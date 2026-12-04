@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카페 검색 - 나중에 바뀌는 화면</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1 id="title">카페 검색</h1>
+<p class="lead">What the result of a click shows when the page answers late.
+The query sets the times, in milliseconds after the click: <code>route</code> changes the address
+with <code>history.pushState</code> and nothing else; <code>fetch</code>, when given, then asks
+<code>/api/delayed</code> for that long; <code>draw</code> after that draws the new panel and
+title. Nothing on the page or the network happens before <code>route</code>.
+Defaults: route=200, draw=250, no fetch. "아무 일 없음" does nothing at all.</p>
+<p><button type="button" id="go">길찾기</button> <button type="button" id="idle">아무 일 없음</button>
+<button type="button" id="now">바로 바뀜</button></p>
+<div id="panel"><ul><li>카페 하나</li><li>카페 둘</li><li>카페 셋</li></ul></div>
+<p id="said" role="status"></p>
+</main>
+<script>
+  const query = new URLSearchParams(location.search);
+  const ms = (name, fallback) => {
+    const value = Number(query.get(name));
+    return query.has(name) && Number.isFinite(value) ? value : fallback;
+  };
+  const route = ms('route', 200);
+  const draw = ms('draw', 250);
+  const fetched = query.has('fetch') ? ms('fetch', 0) : null;
+  const show = () => {
+    history.replaceState({}, '', location.pathname + '?directions=transit');
+    document.title = '길찾기 - 나중에 바뀌는 화면';
+    document.getElementById('title').textContent = '길찾기';
+    document.getElementById('panel').innerHTML = '<label>출발지 <input id="from"></label> <label>도착지 <input id="to"></label>';
+  };
+  document.getElementById('go').addEventListener('click', () => {
+    setTimeout(() => {
+      history.pushState({}, '', location.pathname + '?directions');
+      if (fetched === null) {
+        setTimeout(show, draw);
+      } else {
+        fetch('/api/delayed?ms=' + fetched).then((answer) => answer.json()).then(() => setTimeout(show, draw));
+      }
+    }, route);
+  });
+  document.getElementById('now').addEventListener('click', () => {
+    document.getElementById('said').textContent = '바뀌었습니다';
+  });
+</script>
+</body>
+</html>

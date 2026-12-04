@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>노들 로그인</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* Large fields, so that a person's click through the live view at #where lands in
+     "비밀번호" whatever the height of the browser's own bars. */
+  .big input { display: block; width: 100%; height: 56px; font-size: 24px; margin: 2px 0 8px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>노들 로그인</h1>
+<form id="sign-in" class="big" action="/echo" method="post" autocomplete="off">
+  <label for="user">아이디</label>
+  <input type="text" id="user" name="user" autocomplete="username">
+  <label for="password">비밀번호</label>
+  <input type="password" id="password" name="password" autocomplete="current-password">
+  <label for="code">인증번호</label>
+  <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code">
+  <button type="submit">로그인</button>
+</form>
+<p id="where">비밀번호 칸 위치: 계산 전</p>
+<p id="status" class="status" role="status">로그인하지 않았습니다</p>
+</main>
+<script>
+(function () {
+  var form = document.getElementById('sign-in');
+  var password = document.getElementById('password');
+  // The middle of "비밀번호" in screen pixels, as in live/live.html: "계산 전" until Chromium has
+  // told the page where its window is, looked at again on events and every 100 ms.
+  function where() {
+    var shown = '비밀번호 칸 위치: 계산 전';
+    if (window.innerWidth > 0 && window.innerHeight > 0 &&
+        window.outerWidth >= window.innerWidth && window.outerHeight >= window.innerHeight) {
+      var rect = password.getBoundingClientRect();
+      var x = Math.round(window.screenX + (window.outerWidth - window.innerWidth) / 2 + rect.left + rect.width / 2);
+      var y = Math.round(window.screenY + (window.outerHeight - window.innerHeight) + rect.top + rect.height / 2);
+      shown = '비밀번호 칸 위치: ' + x + ',' + y;
+    }
+    var line = document.getElementById('where');
+    if (line.textContent !== shown) line.textContent = shown;
+  }
+  where();
+  ['resize', 'load', 'pageshow'].forEach(function (type) { window.addEventListener(type, where); });
+  document.addEventListener('visibilitychange', where);
+  setInterval(where, 100);
+  // Signs in on the page itself; the secrets are never shown, only their lengths.
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var user = document.getElementById('user').value;
+    var code = document.getElementById('code').value;
+    document.getElementById('status').textContent =
+      '로그인했습니다: ' + user + ' (비밀번호 ' + password.value.length + '자, 인증번호 ' + code.length + '자)';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>달러 환율 : 검색 결과</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .calc { border: 1px solid #ccc; padding: 12px; width: 520px; }
+  .calc .side { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .calc input { width: 120px; }
+  .blind { position: absolute; clip: rect(0 0 0 0); width: 1px; height: 1px; margin: -1px; overflow: hidden; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>달러 환율</h1>
+<p class="lead">환율 계산기의 나라 목록은 닫힌 select 두 개에 들어 있습니다. A currency calculator as a search page shows it: two closed selects with 57 options between them, and the answer in a link below.</p>
+<div class="calc">
+  <div class="side"><select id="from" title="환율을 계산할 국가를 선택"></select><input type="text" id="amount_from" value="1"><span>달러</span></div>
+  <div class="side"><select id="to" title="전환 환율을 계산할 국가를 선택"></select><input type="text" id="num2_1796351625467" value="1,317.20" readonly><span>원</span></div>
+  <div class="side"><label for="bank">은행</label><select id="bank"><option>하나은행</option><option>신한은행</option><option>국민은행</option></select></div>
+</div>
+<p><a href="#usd">미국 USD 1,316.80 하락 33 (-2.45%)</a></p>
+<p id="said" role="status" class="status"></p>
+</main>
+<script>
+  const from = ['미국', '일본', '유럽연합', '중국', '영국', '호주', '캐나다', '스위스', '홍콩', '스웨덴', '뉴질랜드', '체코', '칠레', '튀르키예', '몽골', '이스라엘', '덴마크', '노르웨이', '사우디아라비아', '쿠웨이트', '바레인', '아랍에미리트', '요르단', '이집트', '태국', '싱가포르', '말레이시아', '인도네시아', '카타르', '카자흐스탄'];
+  const to = ['대한민국', '미국', '일본', '유럽연합', '중국', '영국', '호주', '캐나다', '스위스', '홍콩', '스웨덴', '뉴질랜드', '체코', '칠레', '튀르키예', '몽골', '이스라엘', '덴마크', '노르웨이', '사우디아라비아', '쿠웨이트', '바레인', '아랍에미리트', '요르단', '이집트', '태국', '싱가포르'];
+  for (const [id, names] of [['from', from], ['to', to]]) {
+    for (const name of names) document.getElementById(id).append(new Option(name));
+  }
+  for (const select of document.querySelectorAll('select')) {
+    select.addEventListener('change', () => {
+      document.getElementById('said').textContent = `${select.id}: ${select.value}`;
+    });
+  }
+</script>
+</body>
+</html>

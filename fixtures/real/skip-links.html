@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>바로가기 링크</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* Kept above the start of the page until one has the focus: no scrolling shows them. */
+  .skip a { position: absolute; top: -30px; left: 0; width: 140px; height: 30px; line-height: 30px; background: #fff; }
+  .skip a:focus { top: 0; }
+  .tall { height: 1800px; border-left: 4px solid #ccc; padding-left: 12px; }
+</style>
+</head>
+<body>
+<div class="skip"><a href="#content">본문 바로가기</a><a href="#menu">주 메뉴 바로가기</a></div>
+<nav class="topnav" id="menu" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page" id="content">
+<h1>바로가기 링크</h1>
+<p class="lead">바로가기 링크 2개가 문서의 시작보다 위에 있습니다. 스크롤해도 보이지 않습니다. Two skip links stand above the start of the document, where no scrolling shows them.</p>
+<p><a href="/forms/form-done.html?from=notice">공지사항 보기</a></p>
+<div class="tall"><p>긴 본문입니다.</p></div>
+<h2>맨 아래</h2>
+<p><button type="button" id="bottom">맨 아래 버튼</button></p>
+<p id="said" role="status" class="status"></p>
+</main>
+<script>
+  document.getElementById('bottom').addEventListener('click', () => {
+    document.getElementById('said').textContent = '맨 아래 버튼 완료';
+  });
+</script>
+</body>
+</html>

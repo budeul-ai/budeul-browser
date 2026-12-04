@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>주문/결제</title>
+<!-- What the page script reads for the approval guard (design.md §7): the form's values,
+     the focused control, names that come from pictures, a card that takes a click, a modal's
+     question and a dialog's opener. Each control is one case; `#out` says what the page did. -->
+<style>
+  #card { border: 1px solid #888; padding: 8px; width: 220px; cursor: pointer; }
+  dialog { border: 1px solid #444; }
+</style>
+<h1>주문/결제</h1>
+
+<form id="order" action="/echo" method="post" aria-label="주문">
+  <label>받는 분 <input name="name" value="홍길동"></label>
+  <label>카드 비밀번호 <input name="pw" type="password" value="1234"></label>
+  <label>요청 사항 <textarea name="memo" rows="2">문 앞에 두세요</textarea></label>
+  <label>결제 수단
+    <select name="how">
+      <option>신용카드</option>
+      <option>계좌 이체</option>
+    </select>
+  </label>
+  <button type="submit">결제하기</button>
+  <input type="submit" value="12,000원 결제">
+</form>
+
+<p>
+  <!-- A button named by its picture alone, and a link named the same way. -->
+  <button id="picture" onclick="say('그림 버튼')"><img alt="결제하기" width="24" height="24"
+    src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></button>
+  <a id="pictured" href="/guard/guard-facts.html?paid=1"><img alt="구매하기" width="24" height="24"
+    src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></a>
+</p>
+
+<!-- A card that acts on a click anywhere in it; a step may name the text inside. -->
+<div id="card" role="button" tabindex="0" onclick="say('카드')">
+  <span id="inner">12화 구매</span> <b>300코인</b>
+</div>
+
+<!-- A button that makes no box of its own. -->
+<p><button id="contents" style="display: contents" onclick="say('상자 없는 버튼')"><span>장바구니 담기</span></button></p>
+
+<label>계정
+  <select id="account" onchange="say('계정: ' + this.value)">
+    <option>유지</option>
+    <option>영구 삭제</option>
+  </select>
+</label>
+
+<p>
+  <button id="open" onclick="document.getElementById('ask').showModal()">주문서 보기</button>
+  <button id="asks" onclick="if (confirm('300코인으로 구매하시겠습니까?')) say('구매함'); else say('구매 안 함')">12화 열기</button>
+</p>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title">결제 확인</h2>
+  <p>50,000원을 결제하시겠습니까?</p>
+  <button onclick="say('모달 확인'); this.closest('dialog').close()">확인</button>
+  <button onclick="this.closest('dialog').close()">취소</button>
+</dialog>
+
+<p id="out">아직 아무 일도 없었습니다</p>
+<script>
+  function say(what) {
+    document.getElementById('out').textContent = '한 일: ' + what;
+  }
+  document.getElementById('order').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      say('Control+Enter로 보냄');
+    }
+  });
+</script>
+</html>

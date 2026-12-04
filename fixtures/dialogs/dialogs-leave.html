@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작성 중인 글</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>작성 중인 글</h1>
+<p class="lead">내용을 고친 뒤 이 페이지를 떠나면 브라우저가 beforeunload 확인 창을 띄웁니다. A beforeunload handler guards unsaved changes.</p>
+<div class="field">
+  <label for="draft">내용</label>
+  <textarea id="draft" rows="5"></textarea>
+</div>
+<p class="row">
+  <button type="button" id="save">임시 저장</button>
+  <a id="leave" href="/dialogs/dialogs.html">대화상자 페이지로 돌아가기</a>
+</p>
+<p id="status" class="status" role="status">변경 사항 없음</p>
+</main>
+<script>
+(function () {
+  var dirty = false;
+  var status = document.getElementById('status');
+  document.getElementById('draft').addEventListener('input', function () {
+    dirty = true;
+    status.textContent = '저장하지 않은 변경 사항이 있습니다';
+  });
+  document.getElementById('save').addEventListener('click', function () {
+    dirty = false;
+    status.textContent = '임시 저장했습니다';
+  });
+  window.addEventListener('beforeunload', function (e) {
+    if (!dirty) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+})();
+</script>
+</body>
+</html>

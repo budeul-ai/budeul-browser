@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>전체 화면</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* One large button, so that a click through the live view at the point #where gives lands on
+     it whatever the height of the browser's own bars. */
+  #full { display: block; width: calc(100% - 40px); height: 40vh; margin: 4px 20px; font-size: 28px; }
+  .facts { padding: 0 20px; font-size: 14px; }
+  .facts p { margin: 2px 0; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<h1 style="margin: 4px 20px; font-size: 18px;">전체 화면</h1>
+<button type="button" id="full">전체 화면</button>
+<div class="facts">
+  <p id="where">단추 위치: 계산 전</p>
+  <p id="size">창 크기: 계산 전</p>
+  <p id="enabled">fullscreenEnabled: 계산 전</p>
+  <p id="changes">전체 화면 바뀜: 0</p>
+  <p id="result" class="status" role="status">아직 누르지 않았습니다</p>
+</div>
+<script>
+(function () {
+  var button = document.getElementById('full');
+  var changes = 0;
+  // Sets the text of #id to `shown` when it is not that already.
+  function show(id, shown) {
+    var line = document.getElementById(id);
+    if (line.textContent !== shown) line.textContent = shown;
+  }
+  // The middle of the button in screen pixels, as live/live.html computes the middle of its field:
+  // "계산 전" until Chromium has told the page where its window is.
+  function where() {
+    var shown = '단추 위치: 계산 전';
+    if (window.innerWidth > 0 && window.innerHeight > 0 &&
+        window.outerWidth >= window.innerWidth && window.outerHeight >= window.innerHeight) {
+      var rect = button.getBoundingClientRect();
+      var x = Math.round(window.screenX + (window.outerWidth - window.innerWidth) / 2 + rect.left + rect.width / 2);
+      var y = Math.round(window.screenY + (window.outerHeight - window.innerHeight) + rect.top + rect.height / 2);
+      shown = '단추 위치: ' + x + ',' + y;
+    }
+    show('where', shown);
+  }
+  // The page's own size: it grows by the height of the browser's bars in the browser's
+  // fullscreen (F11) and to the whole screen in the page's.
+  function size() {
+    show('size', window.innerWidth > 0 && window.innerHeight > 0
+      ? '창 크기: ' + window.innerWidth + 'x' + window.innerHeight
+      : '창 크기: 계산 전');
+  }
+  // Looked at again on the events that can change them and every 100 ms, since no event
+  // follows when a new tab learns where its window is.
+  function facts() {
+    where();
+    size();
+  }
+  facts();
+  ['resize', 'load', 'pageshow'].forEach(function (type) { window.addEventListener(type, facts); });
+  document.addEventListener('visibilitychange', facts);
+  setInterval(facts, 100);
+  document.getElementById('enabled').textContent = 'fullscreenEnabled: ' + document.fullscreenEnabled;
+  document.addEventListener('fullscreenchange', function () {
+    changes += 1;
+    document.getElementById('changes').textContent = '전체 화면 바뀜: ' + changes;
+  });
+  button.addEventListener('click', function () {
+    var result = document.getElementById('result');
+    if (!document.documentElement.requestFullscreen) {
+      result.textContent = '전체 화면: 없음';
+      return;
+    }
+    var settled = false;
+    result.textContent = '전체 화면: 묻는 중';
+    // Chromium under the policy FullscreenAllowed false answers the request neither way: two
+    // seconds without an answer, and the page says what it has.
+    setTimeout(function () {
+      if (!settled) {
+        result.textContent = document.fullscreenElement
+          ? '전체 화면: 들어감'
+          : '전체 화면: 들어가지 않음 (2초 동안 답 없음)';
+      }
+    }, 2000);
+    document.documentElement.requestFullscreen().then(function () {
+      settled = true;
+      result.textContent = '전체 화면: 들어감';
+    }, function (error) {
+      settled = true;
+      result.textContent = '전체 화면: 들어가지 않음 (거절됨 ' + error.name + ')';
+    });
+  });
+})();
+</script>
+</body>
+</html>

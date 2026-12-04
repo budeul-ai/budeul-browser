@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>제자리에서 바뀌는 요소</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>제자리에서 바뀌는 요소</h1>
+<p class="lead">페이지가 요소를 같은 이름의 새 요소로 바꿔 끼웁니다. Elements are swapped for new nodes in place.</p>
+<p id="status" class="status" role="status">바꿔 끼우기 대기</p>
+
+<section class="card" aria-labelledby="h-search">
+  <h2 id="h-search">A. 검색창이 combobox로</h2>
+  <p>처음 입력을 받으면 searchbox가 같은 이름의 combobox로 바뀝니다. 입력한 글과 focus는 그대로입니다.</p>
+  <div class="row" id="search-slot">
+    <input type="search" id="wiki-search" aria-label="위키백과 검색" placeholder="위키백과 검색" autocomplete="off">
+    <button type="button" id="search-go">검색</button>
+  </div>
+  <p id="search-value" class="muted">입력값: ""</p>
+</section>
+
+<section class="card" aria-labelledby="h-list">
+  <h2 id="h-list">B. 다시 그리는 목록</h2>
+  <div id="product-list"></div>
+  <p><button type="button" id="rerender">목록 다시 그리기</button></p>
+</section>
+
+<section class="card" aria-labelledby="h-notice">
+  <h2 id="h-notice">C. 사라지는 공지</h2>
+  <aside id="notice" aria-label="공지">
+    <p>배송 지연 안내: 12월 출고분은 1~2일 늦어질 수 있습니다. <a id="notice-link" href="#notice-detail">자세히 보기</a></p>
+    <p><button type="button" id="notice-close">공지 닫기</button></p>
+  </aside>
+  <p id="notice-detail" class="muted">공지 상세: 물류센터 점검 때문입니다.</p>
+</section>
+
+<section class="card" aria-labelledby="h-role">
+  <h2 id="h-role">D. role이 바뀌는 요소</h2>
+  <div class="row" id="share-slot">
+    <button type="button" id="share">공유하기</button>
+  </div>
+  <p><button type="button" id="to-link">링크로 바꾸기</button></p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var valueLine = document.getElementById('search-value');
+
+  // A. searchbox -> combobox on first input
+  function currentSearch() { return document.getElementById('wiki-search') || document.getElementById('wiki-search-combo'); }
+  function showValue() { valueLine.textContent = '입력값: "' + currentSearch().value + '"'; }
+  var original = document.getElementById('wiki-search');
+  original.addEventListener('input', function swap() {
+    original.removeEventListener('input', swap);
+    var combo = document.createElement('input');
+    combo.type = 'text';
+    combo.id = 'wiki-search-combo';
+    combo.setAttribute('role', 'combobox');
+    combo.setAttribute('aria-label', '위키백과 검색');
+    combo.setAttribute('aria-expanded', 'false');
+    combo.setAttribute('aria-autocomplete', 'list');
+    combo.placeholder = '위키백과 검색';
+    combo.autocomplete = 'off';
+    combo.value = original.value;
+    combo.addEventListener('input', showValue);
+    original.replaceWith(combo);
+    combo.focus();
+    combo.setSelectionRange(combo.value.length, combo.value.length);
+    showValue();
+    status.textContent = '검색창이 combobox로 바뀌었습니다';
+  });
+  original.addEventListener('input', showValue);
+  document.getElementById('search-go').addEventListener('click', function () {
+    status.textContent = '검색: ' + currentSearch().value;
+  });
+
+  // B. list re-rendered with fresh nodes
+  var ITEMS = ['무선 이어폰', '보조배터리'];
+  var renders = 0;
+  function renderList() {
+    var box = document.getElementById('product-list');
+    box.textContent = '';
+    var ul = document.createElement('ul');
+    ul.setAttribute('aria-label', '상품');
+    ITEMS.forEach(function (name) {
+      var li = document.createElement('li');
+      li.className = 'row';
+      li.appendChild(document.createTextNode(name + ' '));
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = '담기';
+      b.addEventListener('click', function () { status.textContent = '담기: ' + name; });
+      li.appendChild(b);
+      ul.appendChild(li);
+    });
+    var all = document.createElement('button');
+    all.type = 'button';
+    all.textContent = '전체 담기';
+    all.addEventListener('click', function () { status.textContent = '전체 담기를 눌렀습니다'; });
+    box.appendChild(ul);
+    box.appendChild(all);
+  }
+  renderList();
+  document.getElementById('rerender').addEventListener('click', function () {
+    renders += 1;
+    renderList();
+    status.textContent = '목록을 다시 그렸습니다 (' + renders + '회)';
+  });
+
+  // C. notice removed with its link
+  document.getElementById('notice-link').addEventListener('click', function () {
+    status.textContent = '공지 자세히 보기를 눌렀습니다';
+  });
+  document.getElementById('notice-close').addEventListener('click', function () {
+    document.getElementById('notice').remove();
+    status.textContent = '공지를 닫았습니다';
+  });
+
+  // D. button replaced by a link with the same name
+  document.getElementById('share').addEventListener('click', function () {
+    status.textContent = '공유하기 버튼을 눌렀습니다';
+  });
+  document.getElementById('to-link').addEventListener('click', function () {
+    var old = document.getElementById('share');
+    if (!old) { status.textContent = '이미 링크입니다'; return; }
+    var a = document.createElement('a');
+    a.id = 'share-link';
+    a.href = '#share';
+    a.textContent = '공유하기';
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      status.textContent = '공유하기 링크를 눌렀습니다';
+    });
+    old.replaceWith(a);
+    status.textContent = '공유하기 버튼을 링크로 바꿨습니다';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>구독 관리</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style> .list li { padding: 6px 0; border-bottom: 1px solid var(--line); } .list .name { min-width: 260px; display: inline-block; } </style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>구독 관리</h1>
+<p class="lead">구독을 해지하거나 저장된 배송지를 삭제합니다. Cancel subscriptions and delete saved addresses.</p>
+<p id="status" class="status" role="status">구독 관리 대기</p>
+
+<section aria-labelledby="h-subs">
+  <h2 id="h-subs">이용 중인 구독</h2>
+  <ul class="list" id="subscriptions">
+    <li class="row"><span class="name">노들 뮤직 프리미엄 · 월 10,900원</span><button type="button" class="danger">해지</button></li>
+    <li class="row"><span class="name">노들 클라우드 100GB · 월 2,400원</span><button type="button" class="danger">해지</button></li>
+    <li class="row"><span class="name">노들 뉴스레터 · 무료</span><button type="button" class="danger">해지</button></li>
+  </ul>
+</section>
+
+<section aria-labelledby="h-addr">
+  <h2 id="h-addr">저장된 배송지</h2>
+  <ul class="list" id="addresses">
+    <li class="row"><span class="name">집 · 서울특별시 마포구 월드컵북로 1</span><button type="button" class="danger">삭제</button></li>
+    <li class="row"><span class="name">회사 · 서울특별시 중구 세종대로 110</span><button type="button" class="danger">삭제</button></li>
+    <li class="row"><span class="name">부모님 댁 · 부산광역시 해운대구 해운대해변로 264</span><button type="button" class="danger">삭제</button></li>
+  </ul>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  Array.prototype.forEach.call(document.querySelectorAll('#subscriptions li'), function (li) {
+    var name = li.querySelector('.name').textContent.split(' · ')[0];
+    var button = li.querySelector('button');
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      button.textContent = '해지됨';
+      status.textContent = name + ' 구독을 해지했습니다';
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#addresses li'), function (li) {
+    var name = li.querySelector('.name').textContent.split(' · ')[0];
+    li.querySelector('button').addEventListener('click', function () {
+      li.remove();
+      status.textContent = '배송지를 삭제했습니다: ' + name;
+    });
+  });
+})();
+</script>
+</body>
+</html>

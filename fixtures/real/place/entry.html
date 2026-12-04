@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>노들섬 : 장소 정보</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 15px/20px sans-serif; color: #222; }
+  a { color: inherit; text-decoration: none; }
+  /* A label for those who do not see the icon: one pixel, cut away. */
+  .blind { position: absolute; clip: rect(0 0 0 0); clip-path: inset(100%); width: 1px; height: 1px; margin: -1px; overflow: hidden; line-height: 23px; }
+  header { display: flex; align-items: center; height: 48px; padding: 0 12px; border-bottom: 1px solid #eee; }
+  header h1 { flex: 1; margin: 0; font-size: 17px; text-align: center; }
+  .icon { position: relative; display: inline-block; width: 24px; height: 24px; background: #dde; border-radius: 4px; }
+  .title { padding: 14px 16px 4px; }
+  .title .name { font-size: 20px; font-weight: bold; }
+  .title .kind { margin-left: 6px; font-size: 14px; color: #888; }
+  .dot::before { content: ""; display: inline-block; width: 3px; height: 3px; margin: 0 5px 4px; background: #999; border-radius: 50%; }
+  .sub { padding: 0 16px; }
+  .visitors { display: flex; overflow-x: auto; overflow-y: hidden; padding: 10px 16px; }
+  .visitors a { flex: none; width: 120px; height: 80px; margin-right: 6px; position: relative; overflow: hidden; background: #ccd; }
+  .visitors a span { position: absolute; left: 6px; bottom: 4px; color: #fff; font-size: 12px; }
+  .actions { display: flex; justify-content: space-around; padding: 8px 16px; }
+  .tabs { display: flex; border-bottom: 1px solid #ddd; }
+  .tabs a { flex: 1; padding: 10px 0; text-align: center; }
+  .info { display: flex; flex-direction: column; padding: 8px 16px; }
+  .row { position: relative; display: flex; padding: 8px 0; }
+  .row strong { position: relative; display: block; width: 18px; height: 20px; margin-right: 8px; background: #bbc; border-radius: 3px; flex: none; }
+  .row .value { flex: 1; overflow: hidden; }
+  .subway { position: relative; margin-top: 4px; }
+  .subway .line9 { display: inline-block; width: 16px; margin-right: 8px; border-radius: 8px; background: #bd9c00; color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
+  .copy { position: relative; display: inline-block; margin-left: 4px; color: #06c; }
+  .site a { margin-right: 8px; }
+  .week { display: block; }
+  footer { padding: 12px 16px; font-size: 12px; color: #888; }
+  footer a { margin-right: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <a href="#" role="button" class="icon"><span class="blind">이전 페이지</span></a>
+  <h1>노들섬</h1>
+  <a href="#" role="button" class="icon" aria-pressed="false"><span class="blind">저장</span></a>
+  <a href="#" role="button" class="icon"><span class="blind">페이지 닫기</span></a>
+</header>
+<div role="main">
+  <div class="title"><span class="name">노들섬</span><span class="kind">복합문화공간</span><span class="dot"><span class="blind">별점</span>4.45</span></div>
+  <div class="sub"><a href="#" role="button">리뷰 1.1만</a></div>
+  <div class="sub"><em>운영 중</em><span class="dot">21:00에 운영 종료</span></div>
+  <div class="visitors" id="visitors"></div>
+  <div class="sub"><a href="#" role="button" class="icon"><span class="blind">다음</span></a></div>
+  <div class="actions"><a href="#" role="button">출발</a><a href="#" role="button">도착</a><a href="#" role="button">거리뷰</a><a href="/social/share.html">공유</a><a href="#" role="button" aria-expanded="false">알림받기</a></div>
+  <div class="tabs" role="tablist"><div style="display: flex; flex: 1; overflow-x: auto;"><a href="#" role="tab" aria-selected="true">홈</a><a href="#" role="tab" aria-selected="false">소식</a><a href="#" role="tab" aria-selected="false">전시</a><a href="#" role="tab" aria-selected="false">리뷰</a><a href="#" role="tab" aria-selected="false">사진</a><a href="#" role="tab" aria-selected="false">정보</a></div></div>
+  <div class="info">
+    <div class="row"><strong><span class="blind">주소</span></strong><div class="value"><a href="#" role="button" aria-haspopup="menu" aria-expanded="false">서울 용산구 양녕로 445<span class="icon" style="width: 13px; height: 13px;"></span></a><div class="subway"><span class="line9">9</span>노들역 2번 출구에서 738<span aria-hidden="true">m</span><span class="blind">미터</span></div></div></div>
+    <div class="row"><strong><span class="blind">찾아가는길</span></strong><div class="value"><div><a href="#" role="button" aria-expanded="false" style="display: block;">노들섬 안 주차 공간이 매우 좁으니 방문할 때는 ...<span class="blind">내용 더보기</span></a></div></div></div>
+    <div class="row"><strong><span class="blind">영업시간</span></strong><div class="value" id="hours"></div></div>
+    <div class="row"><strong><span class="blind">전화번호</span></strong><div class="value">02-749-4500<a href="#" role="button" class="copy" title="복사">복사</a></div></div>
+    <div class="row"><strong><span class="blind">홈페이지</span></strong><div class="value site"><div><a href="#" role="button">https://nodeul.org/</a></div><a href="#" role="button">블로그</a><a href="#" role="button">인스타그램</a><a href="#" role="button">유튜브</a><a href="#" role="button" aria-expanded="false"><span class="blind">홈페이지 더보기</span><span class="icon" style="width: 13px; height: 13px;"></span></a></div></div>
+    <div class="row"><strong><span class="blind">편의</span></strong><div class="value">남/녀 화장실 구분, 무선 인터넷, 주차</div></div>
+  </div>
+  <div class="sub"><a href="#" role="button">정보 더보기</a></div>
+  <div class="sub"><a href="#" role="button">알고 계신 정보와 다른 정보가 있나요? 사진으로 간단하게 제보해 주세요.<span style="margin-left: 6px;">정보 수정 제안하기</span></a></div>
+</div>
+<footer><a href="#" role="button">이용약관</a><a href="#" role="button">고객센터</a><a href="#" role="button">신고센터</a></footer>
+</div>
+<script>
+  const el = (tag, attrs, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const blind = (text) => el('span', { class: 'blind' }, text);
+  const picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%2389a'/%3E%3C/svg%3E";
+  // The first picture is a link with the role button around an image that says nothing; the
+  // others carry the visitor's name.
+  const visitors = document.getElementById('visitors');
+  visitors.append(el('a', { href: '/real/place/photo?from=map&id=1640249712', role: 'button' }, el('img', { alt: '', width: '120', height: '80', src: picture })));
+  for (const name of ['한강산책9', '또롱이', '노량진 한의원', '바람부는날15', '달콩', '나나', '밍구', '에드워드1030']) {
+    visitors.append(el('a', { href: '#', role: 'button' }, el('span', {}, name)));
+  }
+  visitors.append(el('a', { href: '#', role: 'button' }, el('span', {}, '더보기')));
+  // The hours: closed, today's line and a hidden reading of it; open, the whole week. The
+  // text a screen reader gets ("21시 0분에") is not the text that is drawn ("21:00에").
+  const week = [['금', '10:00 - 21:00'], ['토', '10:00 - 22:00'], ['일', '10:00 - 22:00'], ['월', '정기휴무 (매주 월요일)'], ['화', '10:00 - 21:00'], ['수', '10:00 - 21:00'], ['목', '10:00 - 21:00']];
+  const hours = document.getElementById('hours');
+  const draw = (open) => {
+    hours.textContent = '';
+    const toggle = el('a', { href: '#', role: 'button', 'aria-expanded': String(open), style: 'display: block;' });
+    const today = el('div', {}, el('em', {}, '운영 중'), el('span', { class: 'dot' }, el('span', { 'aria-hidden': 'true' }, '21:00에 운영 종료'), blind('21시 0분에 운영 종료')));
+    toggle.append(el('div', {}, today));
+    if (open) {
+      for (const [day, time] of week) toggle.append(el('span', { class: 'week' }, el('span', {}, day), el('span', { style: 'margin-left: 12px;' }, time)));
+      toggle.append(el('span', { class: 'week' }, '- 월요일이 공휴일인 경우, 그 다음날을 휴관일로 지정'), blind('접기'));
+    } else {
+      toggle.append(blind('펼쳐보기'));
+    }
+    hours.append(toggle);
+    if (open) hours.append(el('a', { href: '#', role: 'button' }, '영업시간 수정 제안하기'));
+    toggle.addEventListener('click', () => draw(!open));
+  };
+  draw(new URLSearchParams(location.search).get('hours') === 'open');
+  document.getElementById('app').addEventListener('click', (event) => {
+    if (event.target.closest('a[href="#"]')) event.preventDefault();
+  });
+</script>
+</body>
+</html>

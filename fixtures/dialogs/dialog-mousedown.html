@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>누르는 순간 묻는 버튼</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>누르는 순간 묻는 버튼</h1>
+<p class="lead">"주문 취소"는 마우스 버튼이 눌리는 순간(mousedown) confirm을 엽니다. "주문 메모"에서 Enter를 누르는 순간(keydown)도 confirm을 엽니다. 대화상자에 답한 뒤에도 버튼이나 키가 눌린 채로 남지 않아야 합니다. Dialogs opened on mousedown and on keydown; afterwards no button or key may stay down.</p>
+<p id="status" class="status" role="status">대기</p>
+<p><button type="button" id="cancel">주문 취소</button> <button type="button" id="other">다른 버튼</button></p>
+<p><label for="memo">주문 메모</label> <input type="text" id="memo" name="memo"></p>
+<p id="mouse">마우스: 누름 0, 뗌 0, 클릭 0</p>
+<p id="buttons">눌린 마우스 버튼: 없음</p>
+<p id="keys">Enter: 누르기 전</p>
+</main>
+<script>
+  const status = document.getElementById('status');
+  const counts = { down: 0, up: 0, click: 0 };
+  const show = () => {
+    document.getElementById('mouse').textContent =
+      `마우스: 누름 ${counts.down}, 뗌 ${counts.up}, 클릭 ${counts.click}`;
+  };
+  const cancel = document.getElementById('cancel');
+  cancel.addEventListener('mousedown', () => {
+    counts.down += 1;
+    show();
+    status.textContent = '취소 결과: ' + confirm('주문을 취소할까요?');
+  });
+  cancel.addEventListener('mouseup', () => { counts.up += 1; show(); });
+  cancel.addEventListener('click', () => { counts.click += 1; show(); });
+  document.getElementById('other').addEventListener('click', () => {
+    status.textContent = '다른 버튼을 눌렀습니다';
+  });
+  document.addEventListener('mousemove', (event) => {
+    document.getElementById('buttons').textContent =
+      '눌린 마우스 버튼: ' + (event.buttons ? String(event.buttons) : '없음');
+  });
+  const memo = document.getElementById('memo');
+  memo.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    document.getElementById('keys').textContent = 'Enter: 눌림';
+    status.textContent = '주문 결과: ' + confirm('이대로 주문할까요?');
+  });
+  memo.addEventListener('keyup', (event) => {
+    if (event.key === 'Enter') document.getElementById('keys').textContent = 'Enter: 떼어짐';
+  });
+</script>
+</body>
+</html>

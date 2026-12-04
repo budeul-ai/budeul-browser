@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>브라우저 환경</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style> dl.env { display: grid; grid-template-columns: 200px 1fr; gap: 6px 16px; } dl.env dt { font-weight: 600; } dl.env dd { margin: 0; word-break: break-all; } </style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>브라우저 환경</h1>
+<p class="lead">WebGL, 언어, 시간대, 화면 크기를 보여 줍니다. What the page can see about the browser.</p>
+<dl class="env">
+  <dt>WebGL</dt><dd id="webgl">확인 전</dd>
+  <dt>WebGL2</dt><dd id="webgl2">확인 전</dd>
+  <dt>WebGL 렌더러</dt><dd id="renderer">확인 전</dd>
+  <dt>navigator.language</dt><dd id="language">확인 전</dd>
+  <dt>navigator.languages</dt><dd id="languages">확인 전</dd>
+  <dt>시간대</dt><dd id="timezone">확인 전</dd>
+  <dt>화면 크기</dt><dd id="screen">확인 전</dd>
+  <dt>창 안쪽 크기</dt><dd id="inner">확인 전</dd>
+  <dt>devicePixelRatio</dt><dd id="dpr">확인 전</dd>
+  <dt>navigator.webdriver</dt><dd id="webdriver">확인 전</dd>
+  <dt>User-Agent</dt><dd id="ua">확인 전</dd>
+</dl>
+<p><button type="button" id="again">다시 읽기</button></p>
+<p id="status" class="status" role="status">처음 읽었습니다</p>
+</main>
+<script>
+(function () {
+  function set(id, v) { document.getElementById(id).textContent = v; }
+  function read() {
+    var gl = null, gl2 = null;
+    try { gl = document.createElement('canvas').getContext('webgl'); } catch (e) { gl = null; }
+    try { gl2 = document.createElement('canvas').getContext('webgl2'); } catch (e) { gl2 = null; }
+    set('webgl', gl ? '사용 가능' : '사용 불가');
+    set('webgl2', gl2 ? '사용 가능' : '사용 불가');
+    var renderer = '없음';
+    if (gl) {
+      var info = gl.getExtension('WEBGL_debug_renderer_info');
+      renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    }
+    set('renderer', renderer);
+    set('language', navigator.language);
+    set('languages', (navigator.languages || []).join(', '));
+    set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || '알 수 없음');
+    set('screen', screen.width + 'x' + screen.height);
+    set('inner', window.innerWidth + 'x' + window.innerHeight);
+    set('dpr', String(window.devicePixelRatio));
+    set('webdriver', String(navigator.webdriver));
+    set('ua', navigator.userAgent);
+  }
+  read();
+  document.getElementById('again').addEventListener('click', function () {
+    read();
+    set('status', '다시 읽었습니다');
+  });
+})();
+</script>
+</body>
+</html>

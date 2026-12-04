@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가상 요소가 덮은 링크</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .places { list-style: none; padding: 0; max-width: 520px; }
+  .places > li { position: relative; display: flex; gap: 12px; border: 1px solid #999; border-radius: 10px; padding: 12px; margin: 12px 0; }
+  /* The picture is a link whose ::after lies over all of it, as a hairline frame: a click
+     on the picture hits the pseudo-element, not the link and not the image. */
+  .thumb { position: relative; display: block; width: 88px; height: 88px; border-radius: 8px; overflow: hidden; }
+  .thumb img { display: block; }
+  .thumb::after { content: ""; position: absolute; inset: 0; border: 1px solid rgba(0, 0, 0, 0.2); border-radius: 8px; }
+  /* The stretched link: the ::after of the title's link covers the whole card. */
+  .stretched::after { content: ""; position: absolute; inset: 0; }
+  .places h2 { font-size: 18px; margin: 0 0 4px; }
+  .places p { margin: 0; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>가상 요소가 덮은 링크</h1>
+<p class="lead">사진 링크와 카드 전체를 <code>::after</code>가 덮습니다. 누르면 가상 요소가 맞지만 클릭은 링크로 갑니다. A link's own <code>::after</code> lies over it (and over its whole card): the hit test answers with the pseudo-element, and the click goes to the link.</p>
+<ul class="places" aria-label="검색 결과">
+  <li>
+    <a href="#photo-1" role="button" class="thumb" data-says="사진 열림: 노들섬"><img alt="노들섬 사진" width="88" height="88" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88'%3E%3Crect width='88' height='88' fill='%239bc'/%3E%3C/svg%3E"></a>
+    <div>
+      <h2>노들섬</h2>
+      <p>복합문화공간 · 서울 용산구 이촌동</p>
+    </div>
+  </li>
+  <li>
+    <div>
+      <h2><a href="#place-2" class="stretched" data-says="장소 열림: 노들서가">노들서가</a></h2>
+      <p>문화시설 · 서울 용산구 이촌동</p>
+    </div>
+  </li>
+</ul>
+<p id="said" role="status" class="status">아직 누르지 않았습니다.</p>
+</main>
+<script>
+  for (const link of document.querySelectorAll('[data-says]')) {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('said').textContent = link.dataset.says;
+    });
+  }
+</script>
+</body>
+</html>

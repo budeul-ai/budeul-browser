@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>늦게 붙는 shadow root</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>늦게 붙는 shadow root</h1>
+<p class="lead">버튼을 누르면 0.2초 뒤에 요소가 shadow root를 얻고, 그 뒤 1.5초 동안 shadow root 안에서만 그립니다. 바깥 DOM은 바뀌지 않습니다. The host is in the document from the start; its shadow root comes later and nothing outside it changes.</p>
+
+<section aria-label="상품 카드">
+  <h2>늦게 정의되는 custom element</h2>
+  <button type="button" id="load-card">상품 카드 불러오기</button>
+  <late-card></late-card>
+</section>
+
+<section aria-label="배송 위젯">
+  <h2>늦게 shadow root를 받는 div</h2>
+  <button type="button" id="load-widget">배송 위젯 불러오기</button>
+  <div id="widget-host"></div>
+</section>
+</main>
+<script>
+  // Draws inside `root` only: ten status lines 150 ms apart, then a button.
+  function draw(root, done, label, said) {
+    const status = document.createElement('p');
+    root.append(status);
+    let step = 0;
+    const next = () => {
+      step += 1;
+      status.textContent = `불러오는 중 ${step}/10`;
+      if (step < 10) { setTimeout(next, 150); return; }
+      status.textContent = done;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => { status.textContent = said; });
+      root.append(button);
+    };
+    next();
+  }
+  document.getElementById('load-card').addEventListener('click', () => {
+    setTimeout(() => {
+      customElements.define('late-card', class extends HTMLElement {
+        constructor() {
+          super();
+          draw(this.attachShadow({ mode: 'open' }), '상품 카드 준비됨', '장바구니 담기', '장바구니에 담았습니다');
+        }
+      });
+    }, 200);
+  }, { once: true });
+  document.getElementById('load-widget').addEventListener('click', () => {
+    setTimeout(() => {
+      const host = document.getElementById('widget-host');
+      draw(host.attachShadow({ mode: 'open' }), '배송 위젯 준비됨', '배송지 변경', '배송지를 바꿨습니다');
+    }, 200);
+  }, { once: true });
+</script>
+</body>
+</html>

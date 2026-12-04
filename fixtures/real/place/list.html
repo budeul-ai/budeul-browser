@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>장소 검색 결과</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 15px/20px sans-serif; color: #222; }
+  a { color: inherit; text-decoration: none; }
+  /* A label for those who do not see the icon: one pixel, cut away. */
+  .blind { position: absolute; clip: rect(0 0 0 0); clip-path: inset(100%); width: 1px; height: 1px; margin: -1px; overflow: hidden; line-height: 23px; }
+  .filters { display: flex; gap: 6px; padding: 8px 12px; overflow: hidden; white-space: nowrap; }
+  .filters a { border: 1px solid #ccc; border-radius: 14px; padding: 2px 10px; font-size: 13px; }
+  #_list_scroll_container { height: 560px; overflow-y: auto; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.item { position: relative; padding: 18px 24px; border-bottom: 1px solid #eee; }
+  .head { display: block; overflow: hidden; }
+  .name { font-size: 17px; font-weight: bold; }
+  .kind { margin-left: 4px; font-size: 14px; color: #888; white-space: nowrap; }
+  .badge { display: inline-block; width: 40px; height: 14px; margin-left: 4px; background: #2db400; border-radius: 3px; position: relative; }
+  .line { display: flex; margin-top: 4px; }
+  .line a { overflow: hidden; }
+  .dot::before { content: ""; display: inline-block; width: 3px; height: 3px; margin: 0 5px 4px; background: #999; border-radius: 50%; }
+  .ad { position: relative; margin-left: 4px; width: 38px; height: 18px; border: 1px solid #ccc; border-radius: 3px; }
+  .save, .more { position: absolute; top: 16px; width: 26px; height: 26px; }
+  .save { right: 20px; background: #eef; }
+  .more { right: 52px; }
+  .strip { display: flex; overflow-x: auto; overflow-y: hidden; margin-top: 10px; }
+  .strip a { flex: none; width: 104px; height: 72px; margin-right: 2px; overflow: hidden; position: relative; }
+  .strip img { display: inline-block; }
+  .review { display: flex; margin-top: 8px; padding: 8px 12px; background: #f6f7f8; }
+  .pages { padding: 10px; text-align: center; }
+  .pages a { padding: 4px 8px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="filters" id="filters"></div>
+  <div id="_list_scroll_container"><ul id="list"></ul></div>
+  <div class="pages"><a href="#" role="button" aria-disabled="true">이전페이지</a><a href="#" role="button">1</a><a href="#" role="button">2</a><a href="#" role="button">3</a><a href="#" role="button">다음페이지</a></div>
+</div>
+<script>
+  // The shape of a map service's result list: every part of an item is a link with the role
+  // button, the badges are icons with a hidden label, an advertisement says so in a button
+  // of its own next to the rating, and the parts stand apart through margins only.
+  const picture = (colour) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='104' height='72'%3E%3Crect width='104' height='72' fill='%23${colour}'/%3E%3C/svg%3E`;
+  const places = [
+    { name: '모래내 커피로스터스 역삼점', kind: '카페,디저트', badges: ['간편결제', '주문', '배달', '쿠폰'], note: '직접 볶은 원두로 내리는 드립 커피', state: '영업 중', score: '4.87', reviews: '2,351', ad: true, photos: 6, menu: '주간 인기 많은 메뉴|모래내 라떼, 아메리카노, 플랫화이트, 바닐라 라떼', says: ['커피가 진하고 휘낭시에가 고소해요. 점심 먹고 들르기 좋습니다.', '자리가 넓고 조용해서 오래 앉아 있기 좋았어요.'] },
+    { name: '스물한번째 케이크 강남본점', kind: '케이크전문', badges: ['톡톡', '쿠폰'], note: '당일 예약으로 만드는 레터링 케이크', state: '영업 중', reviews: '600', ad: true, photos: 0 },
+    { name: '온다카페', kind: '카페,디저트', badges: ['간편결제', '주문', '톡톡', '쿠폰'], note: '알림받기 하면 리뷰 작성 시 미니쿠키 제공', state: '영업 중', score: '4.94', reviews: '198', ad: true, photos: 0 },
+    { name: '어떤커피 이야기', kind: '카페,디저트', badges: ['간편결제', '예약'], state: '영업 중', reviews: '1만', photos: 5, says: ['치즈케이크와 피스타치오 크림이 잘 어울려요.'] },
+    { name: '카페 아란 강남역점', kind: '카페,디저트', badges: [], state: '영업 전', score: '4.92', reviews: '1,480', photos: 4, menu: '주간 인기 많은 메뉴|아메리카노, 아이스 라떼, 말차 라떼' },
+    { name: '한과마루', kind: '카페,디저트', badges: ['톡톡', '쿠폰'], note: '특별한 한식 디저트 카페', state: '영업 전', score: '4.91', reviews: '8,083', photos: 3 },
+    { name: '느린마을 찻집', kind: '전통찻집', badges: [], state: '21:00에 영업 종료', reviews: '312', photos: 0 },
+    { name: '강남 책다방', kind: '북카페', badges: ['예약'], state: '영업 중', score: '4.60', reviews: '87', photos: 2 },
+  ];
+  const el = (tag, attrs, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const button = (cls, ...children) => el('a', { href: '#', role: 'button', class: cls }, ...children);
+  const blind = (text) => el('span', { class: 'blind' }, text);
+  for (const filter of ['전체필터', '영업중', '예약', '쿠폰', '포장주문', '주차', '애견동반']) {
+    const one = button('', filter);
+    if (filter === '전체필터') one.setAttribute('aria-expanded', 'false');
+    document.getElementById('filters').append(one);
+  }
+  const svg = () => {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('width', '16');
+    icon.setAttribute('height', '16');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M3 8h10M8 3v10');
+    path.setAttribute('stroke', '#555');
+    icon.append(path);
+    return icon;
+  };
+  places.forEach((place, index) => {
+    const head = button('head', el('span', { class: 'name' }, place.name));
+    for (const badge of place.badges) head.append(el('span', { class: 'badge' }, blind(badge)));
+    head.append(el('span', { class: 'kind' }, place.kind));
+    const item = el('li', { class: 'item' }, head);
+    if (place.note) item.append(el('div', { class: 'line' }, button('', place.note)));
+    const rating = button('', el('span', {}, place.state));
+    if (place.score) rating.append(el('span', { class: 'dot' }, blind('별점'), place.score));
+    rating.append(el('span', { class: 'dot' }, '리뷰', el('span', { style: 'margin-left:4px' }, place.reviews)));
+    const line = el('div', { class: 'line' }, rating);
+    if (place.ad) line.append(el('a', { href: '/help/ad.html', role: 'button', class: 'ad' }, blind('광고')));
+    item.append(line);
+    const save = button('save', blind('저장'));
+    save.setAttribute('aria-pressed', 'false');
+    // A button of nothing but a drawing: the page gives it no name at all.
+    item.append(save, button('more', svg(), el('span', { class: 'blind' })));
+    if (place.photos) {
+      const strip = el('div', { class: 'strip' });
+      for (let photo = 0; photo < place.photos; photo += 1) {
+        strip.append(el('a', { href: '#', role: 'button' }, el('img', { alt: place.name, width: '104', height: '72', src: picture(['9bc', 'cb9', 'b9c'][photo % 3]) })));
+      }
+      item.append(strip);
+    }
+    if (place.menu) {
+      const [title, dishes] = place.menu.split('|');
+      item.append(el('div', { class: 'review' }, button('', el('strong', {}, title), el('span', { style: 'margin-left:6px' }, dishes))));
+    }
+    for (const said of place.says || []) item.append(el('div', { class: 'review' }, button('', said)));
+    document.getElementById('list').append(item);
+    void index;
+  });
+  // One listener for the whole list, as a page framework sets it.
+  document.getElementById('app').addEventListener('click', (event) => {
+    const hit = event.target.closest('a');
+    if (hit) event.preventDefault();
+    if (hit && hit.classList.contains('head') && window.parent !== window) {
+      window.parent.postMessage({ place: hit.querySelector('.name').textContent }, '*');
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>라이브 화면 입력</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* One large field, so that a click through the live view at the point #where gives lands in
+     it whatever the height of the browser's own bars. Nothing on this page takes the focus by
+     itself: only a click that reaches the page puts the focus in the field. */
+  #live-input { display: block; width: calc(100% - 20px); height: 52vh; margin: 4px 10px; font-size: 28px; }
+  .facts { padding: 0 20px; font-size: 14px; }
+  .facts p { margin: 2px 0; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<h1 style="margin: 4px 20px; font-size: 18px;">라이브 화면 입력</h1>
+<textarea id="live-input" aria-label="라이브 입력" autocomplete="off" spellcheck="false"></textarea>
+<div class="facts">
+  <p id="where">입력란 위치: 계산 전</p>
+  <p id="focus">포커스: 없음</p>
+  <p id="clicks">마우스 클릭: 0</p>
+  <p id="keys">키:</p>
+  <p id="pasted">붙여넣기: 0</p>
+  <p><label for="copy-source">복사할 글</label> <input type="text" id="copy-source" value="COPY-42 복사한 글" readonly>
+     <button type="button" id="copy">클립보드에 복사</button></p>
+  <p id="status" class="status" role="status">아직 복사하지 않았습니다</p>
+</div>
+<script>
+(function () {
+  var field = document.getElementById('live-input');
+  var clicks = 0;
+  var keys = [];
+  var pastes = 0;
+  // The middle of the field in screen pixels: the window's place, the browser's bars above the
+  // page (outerHeight - innerHeight, nothing below it), and the field's place in the page.
+  // A new tab's script can run before Chromium has told the page where its window is:
+  // screenX, screenY, outerWidth and outerHeight read 0 then, innerWidth and innerHeight are
+  // already right, and no event follows when the rest arrives. So the line says "계산 전"
+  // until the window is known, and the point is looked at again on the events that can move
+  // it and every 100 ms; the text changes only when the point does.
+  function where() {
+    var shown = '입력란 위치: 계산 전';
+    if (window.innerWidth > 0 && window.innerHeight > 0 &&
+        window.outerWidth >= window.innerWidth && window.outerHeight >= window.innerHeight) {
+      var rect = field.getBoundingClientRect();
+      var x = Math.round(window.screenX + (window.outerWidth - window.innerWidth) / 2 + rect.left + rect.width / 2);
+      var y = Math.round(window.screenY + (window.outerHeight - window.innerHeight) + rect.top + rect.height / 2);
+      shown = '입력란 위치: ' + x + ',' + y;
+    }
+    var line = document.getElementById('where');
+    if (line.textContent !== shown) line.textContent = shown;
+  }
+  where();
+  ['resize', 'load', 'pageshow'].forEach(function (type) { window.addEventListener(type, where); });
+  document.addEventListener('visibilitychange', where);
+  setInterval(where, 100);
+  field.addEventListener('focus', function () {
+    document.getElementById('focus').textContent = '포커스: 라이브 입력';
+  });
+  field.addEventListener('blur', function () {
+    document.getElementById('focus').textContent = '포커스: 없음';
+  });
+  field.addEventListener('click', function (event) {
+    if (!event.isTrusted) return;
+    clicks += 1;
+    document.getElementById('clicks').textContent = '마우스 클릭: ' + clicks;
+  });
+  field.addEventListener('keydown', function (event) {
+    if (!event.isTrusted) return;
+    keys.push(event.key);
+    document.getElementById('keys').textContent = '키: ' + keys.join(' ');
+  });
+  field.addEventListener('paste', function () {
+    pastes += 1;
+    document.getElementById('pasted').textContent = '붙여넣기: ' + pastes;
+  });
+  document.getElementById('copy').addEventListener('click', function () {
+    var source = document.getElementById('copy-source');
+    source.focus();
+    source.select();
+    var copied = document.execCommand('copy');
+    document.getElementById('status').textContent = copied ? '복사했습니다' : '복사하지 못했습니다';
+  });
+})();
+</script>
+</body>
+</html>

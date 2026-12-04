@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shadow DOM</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>Shadow DOM</h1>
+<p class="lead">열린(open) shadow root, 닫힌(closed) shadow root, slot이 있는 custom element입니다.</p>
+<p id="status" class="status" role="status">페이지 대기</p>
+
+<open-card></open-card>
+<closed-card></closed-card>
+
+<slot-panel>
+  <span slot="title">오늘의 혜택</span>
+  <p>슬롯으로 들어온 본문입니다. Slotted light DOM content.</p>
+  <button type="button" id="slotted-button">슬롯 버튼</button>
+</slot-panel>
+</main>
+<script>
+(function () {
+  var pageStatus = document.getElementById('status');
+
+  function cardMarkup(word) {
+    return '<link rel="stylesheet" href="/style.css">' +
+      '<section class="card">' +
+      '<h2>' + word + ' shadow root</h2>' +
+      '<div class="field"><label for="in">' + word + ' shadow 입력</label><input type="text" id="in"></div>' +
+      '<p><button type="button" id="btn">' + word + ' shadow 버튼</button></p>' +
+      '<p class="status" role="status" id="st">' + word + ' shadow 대기</p>' +
+      '</section>';
+  }
+  function wire(root, word) {
+    var input = root.getElementById('in');
+    var st = root.getElementById('st');
+    root.getElementById('btn').addEventListener('click', function () {
+      var text = word + ' shadow 버튼을 눌렀습니다: "' + input.value + '"';
+      st.textContent = text;
+      pageStatus.textContent = text;
+    });
+  }
+
+  class OpenCard extends HTMLElement {
+    constructor() {
+      super();
+      var root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = cardMarkup('열린');
+      wire(root, '열린');
+    }
+  }
+  class ClosedCard extends HTMLElement {
+    constructor() {
+      super();
+      var root = this.attachShadow({ mode: 'closed' }); // kept only in this closure
+      root.innerHTML = cardMarkup('닫힌');
+      wire(root, '닫힌');
+    }
+  }
+  class SlotPanel extends HTMLElement {
+    constructor() {
+      super();
+      var root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<link rel="stylesheet" href="/style.css">' +
+        '<section class="card">' +
+        '<h2><slot name="title">제목 없음</slot></h2>' +
+        '<div id="body"><slot></slot></div>' +
+        '<p><button type="button" id="toggle">패널 접기</button></p>' +
+        '</section>';
+      var body = root.getElementById('body');
+      var toggle = root.getElementById('toggle');
+      toggle.addEventListener('click', function () {
+        var collapse = body.style.display !== 'none';
+        body.style.display = collapse ? 'none' : '';
+        toggle.textContent = collapse ? '패널 펼치기' : '패널 접기';
+        pageStatus.textContent = collapse ? '패널을 접었습니다' : '패널을 펼쳤습니다';
+      });
+    }
+  }
+  customElements.define('open-card', OpenCard);
+  customElements.define('closed-card', ClosedCard);
+  customElements.define('slot-panel', SlotPanel);
+
+  document.getElementById('slotted-button').addEventListener('click', function () {
+    pageStatus.textContent = '슬롯 버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

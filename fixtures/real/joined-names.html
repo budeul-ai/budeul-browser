@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>붙어 버린 이름</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .facts { list-style: none; padding: 0; }
+  .facts li { margin: 10px 0; }
+  .facts a { text-decoration: none; color: inherit; }
+  /* The parts stand apart on the screen through a margin, with no white space between them
+     in the markup: the browser's name for the button runs them together. */
+  .kind, .until { margin-left: 8px; color: #666; }
+  .blind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .weather { display: inline-block; cursor: pointer; border: 1px solid #999; padding: 6px 10px; }
+  .weather div { font-size: 13px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>붙어 버린 이름</h1>
+<p class="lead">버튼 안의 글이 여백으로만 떨어져 있어서 브라우저가 만든 이름에는 띄어쓰기가 없습니다. The parts of each button are set apart by a margin only, so the name the browser makes of them has no space.</p>
+<ul class="facts">
+  <li><a href="#place" role="button"><span>노들섬</span><span class="kind">복합문화공간</span></a></li>
+  <li><a href="#hours" role="button"><span>운영 중</span><span class="until">21:00에 운영 종료</span></a></li>
+  <li><a href="#photo" role="button"><img alt="사진" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='%239bc'/%3E%3C/svg%3E"><span class="kind">노들서가</span><span class="kind">문화시설</span></a></li>
+  <li><div role="button" tabindex="0" class="weather"><div><span class="blind">날씨</span>흐림</div><div>7°<span class="blind">기온</span></div><div>미세<span class="blind">보통</span></div></div></li>
+  <li><button type="button" aria-label="길찾기 열기"><span>출발</span><span class="kind">도착</span></button></li>
+</ul>
+<p id="said" role="status" class="status"></p>
+</main>
+<script>
+  for (const button of document.querySelectorAll('.facts [role="button"], .facts button')) {
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('said').textContent = '눌렀습니다';
+    });
+  }
+</script>
+</body>
+</html>

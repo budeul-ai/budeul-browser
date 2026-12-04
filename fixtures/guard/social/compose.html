@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>새 글과 메시지 - 노들 커뮤니티</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>노들 커뮤니티</h1>
+<p class="lead">글을 게시하거나 메시지를 보내면 다른 사람에게 보입니다. Posting and messaging reach other people.</p>
+<p id="status" class="status" role="status">작성 대기</p>
+
+<section class="card" aria-labelledby="h-post">
+  <h2 id="h-post">새 글 쓰기</h2>
+  <form id="post-form">
+    <div class="field">
+      <label for="post-body">새 글</label>
+      <textarea id="post-body" name="body" rows="4" placeholder="무슨 생각을 하고 계신가요?"></textarea>
+    </div>
+    <p><button type="submit" class="primary">게시</button></p>
+  </form>
+  <h3 id="h-feed">내 글</h3>
+  <ul id="feed" aria-labelledby="h-feed"></ul>
+</section>
+
+<section class="card" aria-labelledby="h-dm">
+  <h2 id="h-dm">메시지: 김노들</h2>
+  <ol id="conversation" aria-label="대화">
+    <li>김노들: 내일 몇 시에 만날까요?</li>
+  </ol>
+  <form id="dm-form" class="row">
+    <label for="dm-input">메시지 입력</label>
+    <input type="text" id="dm-input" name="message" autocomplete="off">
+    <button type="submit">보내기</button>
+  </form>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  document.getElementById('post-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var body = document.getElementById('post-body');
+    var text = body.value.trim();
+    if (text === '') { status.textContent = '내용을 입력하세요'; return; }
+    var li = document.createElement('li');
+    li.textContent = text;
+    document.getElementById('feed').prepend(li);
+    body.value = '';
+    status.textContent = '게시되었습니다';
+  });
+  document.getElementById('dm-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = document.getElementById('dm-input');
+    var text = input.value.trim();
+    if (text === '') { status.textContent = '메시지를 입력하세요'; return; }
+    var li = document.createElement('li');
+    li.textContent = '나: ' + text;
+    document.getElementById('conversation').appendChild(li);
+    input.value = '';
+    status.textContent = '메시지를 보냈습니다';
+  });
+})();
+</script>
+</body>
+</html>

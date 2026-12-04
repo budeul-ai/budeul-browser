@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>두 단계 중첩 iframe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .stacks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .stacks iframe { height: 760px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page" style="max-width: 1200px">
+<h1>두 단계 중첩 iframe</h1>
+<p class="lead">각 묶음은 iframe 안의 iframe입니다. 묶음마다 origin 경계가 정확히 한 번 있습니다.</p>
+<p id="origins" class="muted"></p>
+<p><button type="button" id="parent-button">부모 버튼</button></p>
+<p id="status" class="status" role="status">부모 페이지 대기</p>
+<div class="stacks">
+  <iframe id="stack-1" title="중첩 1 바깥 프레임" src="/frames/middle.html?n=1&amp;inner=cross"></iframe>
+  <iframe id="stack-2" title="중첩 2 바깥 프레임"></iframe>
+</div>
+</main>
+<script>
+(function () {
+  var ORIGIN_A = '{{ORIGIN_A}}';
+  var ORIGIN_B = '{{ORIGIN_B}}';
+  var other = location.origin === ORIGIN_A ? ORIGIN_B : ORIGIN_A;
+  document.getElementById('origins').textContent = '이 페이지: ' + location.origin + ' · 다른 origin: ' + other;
+  document.getElementById('stack-2').src = other + '/frames/middle.html?n=2&inner=same';
+  document.getElementById('parent-button').addEventListener('click', function () {
+    document.getElementById('status').textContent = '부모 버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

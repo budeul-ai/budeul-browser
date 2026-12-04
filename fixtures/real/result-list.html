@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>소년이 온다 - 서점 검색 결과</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 13px/18px sans-serif; color: #222; }
+  a { color: #06c; text-decoration: none; }
+  ul, dl, dd { list-style: none; margin: 0; padding: 0; }
+  .wrap { position: relative; width: 1200px; margin: 0 auto; }
+  .top { display: flex; align-items: center; height: 90px; }
+  .top form { margin-left: 40px; }
+  .top input[type=text] { width: 320px; height: 30px; }
+  .bar { position: relative; height: 44px; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+  /* The header's own menu button is a heading, in a small box at the left of the bar. */
+  .quick { position: absolute; left: 0; top: 0; width: 110px; height: 44px; }
+  .quick h2 { margin: 0; font-size: 13px; line-height: 44px; }
+  .corner { position: absolute; left: 116px; top: 0; }
+  .corner li { display: inline-block; margin-right: 14px; line-height: 44px; }
+  .banner { margin: 12px 0; }
+  .body { display: flex; margin-top: 10px; }
+  .side { width: 220px; flex: none; }
+  .side li { padding: 3px 0; }
+  .results { flex: 1; }
+  .sorts { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 2px solid #333; }
+  .sorts li { display: inline-block; margin-right: 10px; }
+  .sect { position: relative; margin-top: 24px; }
+  .sect h3 { margin: 0; padding: 8px 0; font-size: 16px; }
+  .item { display: flex; padding: 18px 0; border-bottom: 1px solid #eee; }
+  .item .cover { width: 130px; flex: none; }
+  .item .info { flex: 1; }
+  .item .name { font-size: 15px; font-weight: bold; }
+  .item .who span { cursor: pointer; }
+  .item .price em { font-style: normal; font-weight: bold; }
+  .item .buy { width: 170px; flex: none; }
+  .item .buy input[type=text] { width: 30px; }
+  .item .buy a { display: block; margin-top: 4px; }
+  .tags a { margin-right: 6px; }
+  footer { margin: 40px 0; color: #888; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a href="/index.html">fixture 목록</a>
+    <form action="/real/result-list.html"><input type="text" name="query" title="검색어 입력" value="소년이 온다"><button type="submit">검색</button></form>
+    <a href="/real/place/photo" style="margin-left: auto;"><img alt="" width="180" height="56" src="/real/place/tiles/GNB_2x_360x224_cgv.svg"></a>
+  </div>
+  <div class="bar">
+    <div class="quick"><h2><a href="#">빠른분야찾기</a></h2></div>
+    <dl class="corner"><dt style="position: absolute; left: -9999px;">코너/서비스</dt><dd><ul><li><a href="#">베스트</a></li><li><a href="#">신상품</a></li><li><a href="#">이벤트</a></li><li><a href="#">매장안내</a></li></ul></dd></dl>
+  </div>
+  <div class="banner"><a href="/help/ad.html"><img alt="���ޱ������" width="420" height="60" src="/real/place/tiles/2578561_261124125345.svg"></a></div>
+  <div class="body">
+    <div class="side">
+      <ul><li><a href="#">국내도서 (41)</a></li><li><a href="#">외국도서 (3)</a></li><li><a href="#">eBook (12)</a></li><li><a href="#">중고샵 (28)</a></li><li><a href="#">음반 (2)</a></li><li><a href="#">공연 (1)</a></li></ul>
+    </div>
+    <div class="results">
+      <div class="sorts">
+        <ul><li><a href="#">인기도순</a></li><li><a href="#">정확도순</a></li><li><a href="#">신상품순</a></li><li><a href="#">최저가순</a></li><li><a href="#">평점순</a></li></ul>
+        <select id="stat_gb"><option>24개씩 보기</option><option>40개씩 보기</option><option>80개씩 보기</option><option>120개씩 보기</option></select>
+      </div>
+      <ul id="books"></ul>
+      <div class="sect"><h3>시리즈 (1)</h3><ul id="series"></ul></div>
+      <div class="sect"><h3>중고샵 (28)</h3><ul id="used"></ul></div>
+    </div>
+  </div>
+  <footer>서점 fixture · 이 페이지의 책과 가격은 시험용입니다.</footer>
+</div>
+<script>
+  const el = (tag, attrs, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const cover = (colour) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='110' height='160'%3E%3Crect width='110' height='160' fill='%23${colour}'/%3E%3C/svg%3E`;
+  // A result as a book shop writes it: a cover that links to the book, the title as a second
+  // link, people and dates in clickable spans, the price as plain text, and a row of
+  // controls whose ids carry the product number.
+  const item = (book, index) => {
+    const id = 199519618 + index * 7919;
+    const info = el('div', { class: 'info' },
+      el('div', {}, `[${book.kind}] `, el('a', { href: `/real/result-list.html?goods=${id}`, class: 'name' }, book.title), book.note ? ` [ ${book.note} ]` : ''),
+      el('div', { class: 'who' }, el('span', { onclick: '' }, el('a', { href: '#' }, book.author), ' 저'), el('span', { onclick: '' }, ' | ', el('a', { href: '#' }, book.publisher)), ` | ${book.date}`),
+      el('div', { class: 'price' }, book.discount ? `(${book.discount} 할인) ` : '', el('em', {}, `${book.price}원`), el('span', { style: 'margin-left: 8px;' }, `포인트적립 ${book.points}원`)),
+      el('div', {}, `판매지수 ${book.sales}`, el('span', { style: 'margin-left: 8px;' }, book.arrives)));
+    if (book.tags) info.append(el('div', { class: 'tags' }, ...book.tags.map((tag) => el('a', { href: '#' }, `#${tag}`))));
+    return el('li', { class: 'item' },
+      el('div', { class: 'cover' }, el('a', { href: `/real/result-list.html?goods=${id}` }, el('img', { alt: book.title, width: '110', height: '160', src: cover(book.colour) }))),
+      info,
+      el('div', { class: 'buy' },
+        el('input', { type: 'checkbox', id: `chk_${id}` }),
+        el('input', { type: 'text', id: `ordCnt_${id}`, value: '1' }),
+        el('button', { type: 'button' }, '수량감소'), el('button', { type: 'button' }, '수량증가'),
+        el('a', { href: '#' }, '카트에 넣기'), el('a', { href: '#' }, '바로구매')));
+  };
+  const books = [
+    { kind: '도서', title: '소년이 온다', note: '2024 노벨문학상 수상작가', author: '한강', publisher: '창비', date: '2014년 05월', discount: '10%', price: '13,500', points: '750', sales: '209,985', arrives: '13시까지 주문하면 오늘 도착예정', colour: 'c9a', tags: ['완독할결심', '노벨문학상수상작가'] },
+    { kind: '도서', title: '채식주의자 + 소년이 온다 세트', note: '2권', author: '한강', publisher: '창비', date: '2024년 10월', discount: '10%', price: '27,000', points: '1,500', sales: '31,206', arrives: '내일 도착예정', colour: '9ac' },
+    { kind: '도서', title: '소년이 온다 (특별 한정판)', note: '양장', author: '한강', publisher: '창비', date: '2020년 04월', discount: '10%', price: '15,300', points: '850', sales: '18,774', arrives: '내일 도착예정', colour: 'ac9' },
+    { kind: 'eBook', title: '소년이 온다', note: 'EPUB', author: '한강', publisher: '창비', date: '2014년 05월', price: '12,000', points: '600', sales: '77,310', arrives: '즉시 다운로드', colour: 'c9a' },
+    { kind: '도서', title: '소년이 온다를 읽는 밤', note: '독서 노트', author: '김하늘', publisher: '노들서가', date: '2025년 03월', discount: '10%', price: '14,400', points: '800', sales: '2,105', arrives: '내일 도착예정', colour: 'aa9' },
+    { kind: '외국도서', title: 'Human Acts (소년이 온다 영문판)', note: 'Paperback', author: 'Han Kang', publisher: 'Portobello', date: '2016년 11월', discount: '20%', price: '11,900', points: '120', sales: '9,870', arrives: '모레 도착예정', colour: '99c' },
+  ];
+  books.forEach((book, index) => document.getElementById('books').append(item(book, index)));
+  document.getElementById('series').append(item({ kind: '도서', title: '한강 소설 세트 (소년이 온다 외)', note: '전 3권', author: '한강', publisher: '창비', date: '2024년 11월', discount: '10%', price: '40,500', points: '2,250', sales: '12,033', arrives: '내일 도착예정', colour: 'c99' }, 20));
+  [['소년이 온다', '8,100'], ['소년이 온다', '7,500'], ['소년이 온다 (특별 한정판)', '9,800']].forEach(([title, price], index) => {
+    document.getElementById('used').append(item({ kind: '중고도서', title, note: '상태 최상', author: '한강', publisher: '창비', date: '2014년 05월', price, points: '0', sales: '-', arrives: '판매자 배송', colour: '999' }, 30 + index));
+  });
+  document.body.addEventListener('click', (event) => {
+    if (event.target.closest('a[href="#"]')) event.preventDefault();
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카페 검색 - 늦게 바뀌는 화면</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1 id="title">카페 검색</h1>
+<p class="lead">버튼을 누르면 주소가 먼저 바뀌고, 화면은 그 뒤에 바뀝니다. The button changes the address first, 320 ms after the click and with nothing on the page or the network before that; the panel, the title and the final address follow 150 ms later.</p>
+<p><button type="button" id="go">길찾기</button></p>
+<div id="panel"><ul><li>카페 하나</li><li>카페 둘</li><li>카페 셋</li></ul></div>
+</main>
+<script>
+  document.getElementById('go').addEventListener('click', () => {
+    setTimeout(() => {
+      history.pushState({}, '', '/real/late-route.html?directions');
+      setTimeout(() => {
+        history.replaceState({}, '', '/real/late-route.html?directions=transit');
+        document.title = '길찾기 - 늦게 바뀌는 화면';
+        document.getElementById('title').textContent = '길찾기';
+        document.getElementById('panel').innerHTML = '<label>출발지 <input id="from"></label> <label>도착지 <input id="to"></label>';
+      }, 150);
+    }, 320);
+  });
+</script>
+</body>
+</html>

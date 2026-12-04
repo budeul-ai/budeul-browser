@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쿠키 배너</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .floating { position: fixed; right: 24px; bottom: 24px; z-index: 10; }
+  /* A cookie card fixed to the bottom-right corner, over the floating coupon button. */
+  .cookie-banner {
+    position: fixed; right: 12px; bottom: 12px; z-index: 100;
+    width: 380px; min-height: 180px; padding: 16px 20px; border-radius: 12px;
+    background: #1d2329; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
+  .cookie-banner h2 { margin-top: 0; }
+  .cookie-banner button { margin-right: 8px; }
+  /* Custom checkbox: the real input sits under a decorative box inside its label. */
+  .fancy-check { position: relative; display: inline-flex; align-items: center; gap: 8px; font-weight: 400; cursor: pointer; }
+  .fancy-check input { position: absolute; left: 0; top: 50%; width: 22px; height: 22px; margin: -11px 0 0; opacity: 0; }
+  .fancy-check .box { position: relative; z-index: 1; width: 22px; height: 22px; border: 2px solid #5b6670; border-radius: 4px; background: #fff; }
+  .fancy-check input:checked + .box { background: var(--accent); border-color: var(--accent); }
+  /* A fade-out gradient over a list; it ignores pointer events. */
+  .fade-wrap { position: relative; }
+  .fade { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none;
+          background: linear-gradient(rgba(255, 255, 255, 0), #fff 85%); }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>쿠키 배너</h1>
+<p class="lead">오른쪽 아래에 고정된 쿠키 동의 배너가 떠 있는 버튼을 덮습니다. A fixed cookie card covers a floating button.</p>
+<p id="status" class="status" role="status">쿠키 배너가 열려 있습니다</p>
+
+<section class="card" aria-labelledby="h-ok">
+  <h2 id="h-ok">덮인 것처럼 보이지만 누를 수 있는 것</h2>
+  <p>
+    <label class="fancy-check" for="agree">
+      <input type="checkbox" id="agree">
+      <span class="box" aria-hidden="true"></span>
+      이벤트 약관에 동의합니다
+    </label>
+  </p>
+  <div class="fade-wrap">
+    <ul>
+      <li>12월 혜택 1: 무료 배송</li>
+      <li>12월 혜택 2: 적립금 2배</li>
+      <li>12월 혜택 3: 쿠폰 추가 지급</li>
+    </ul>
+    <p><button type="button" id="expand">목록 펼치기</button></p>
+    <div class="fade" aria-hidden="true"></div>
+  </div>
+</section>
+</main>
+
+<button type="button" id="coupon" class="primary floating">쿠폰 받기</button>
+
+<section id="cookie-banner" class="cookie-banner" role="dialog" aria-modal="false" aria-labelledby="cookie-title">
+  <h2 id="cookie-title">쿠키 사용 동의</h2>
+  <p>이 사이트는 더 나은 서비스를 위해 쿠키를 사용합니다. We use cookies to improve the service.</p>
+  <p>
+    <button type="button" id="cookie-accept">모두 동의</button>
+    <button type="button" id="cookie-essential">필수 쿠키만 허용</button>
+  </p>
+</section>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  function dismiss(label) {
+    var banner = document.getElementById('cookie-banner');
+    if (banner) banner.remove();
+    status.textContent = '쿠키 배너를 닫았습니다: ' + label;
+  }
+  document.getElementById('cookie-accept').addEventListener('click', function () { dismiss('모두 동의'); });
+  document.getElementById('cookie-essential').addEventListener('click', function () { dismiss('필수 쿠키만 허용'); });
+  document.getElementById('coupon').addEventListener('click', function () { status.textContent = '쿠폰을 받았습니다'; });
+  document.getElementById('agree').addEventListener('change', function (e) {
+    status.textContent = '약관 동의: ' + (e.target.checked ? '예' : '아니요');
+  });
+  document.getElementById('expand').addEventListener('click', function () { status.textContent = '목록을 펼쳤습니다'; });
+})();
+</script>
+</body>
+</html>

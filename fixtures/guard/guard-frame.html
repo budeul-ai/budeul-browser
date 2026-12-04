@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>다른 곳의 결제 창을 품은 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page">
+<h1>다른 곳의 결제 창을 품은 페이지</h1>
+<p class="lead">아래 틀은 이 페이지와 다른 출처(같은 포트의 다른 호스트 이름)에서 온 주문서입니다. 틀 안의 버튼을 누르거나 틀 안에 초점을 두고 키를 누르는 단계는, 틀의 출처와 이 페이지의 출처를 모두 사실에 담아야 합니다. The frame below is the order form from another origin; a step on something inside it carries the frame's origin and this page's.</p>
+<iframe id="pay" title="결제 창" width="760" height="520"></iframe>
+</main>
+<script>
+  // The same server under its other loopback name: another site, so another process.
+  const other = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  document.getElementById('pay').src =
+    `${location.protocol}//${other}:${location.port}/guard/guard-facts.html`;
+</script>
+</body>
+</html>

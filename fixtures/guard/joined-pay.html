@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>주문/결제 - 붙어 버린 이름</title>
+<!-- A payment button whose parts are set apart by a margin only, so the
+     browser's name of it runs them together ("12,000원결제하기") and the outline writes it
+     with a gap. A click on it must reach the approval guard with its name. `#out` says what
+     the page did. -->
+<style>
+  .kind { margin-left: 8px; }
+</style>
+<h1>주문/결제</h1>
+<form id="order" action="/echo" method="post" aria-label="주문">
+  <label>받는 분 <input name="name" value="홍길동"></label>
+  <button type="submit" id="pay"><span>12,000원</span><span class="kind">결제하기</span></button>
+</form>
+<p><button type="button" id="later" onclick="say('나중에')"><span>나중에</span><span class="kind">결제</span></button></p>
+<p id="out">아직 아무 일도 없었습니다</p>
+<script>
+  function say(what) {
+    document.getElementById('out').textContent = '한 일: ' + what;
+  }
+</script>
+</html>

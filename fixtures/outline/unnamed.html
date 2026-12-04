@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이름 없는 컨트롤</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  #orders li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  #orders .title { min-width: 160px; display: inline-block; }
+  .promo { display: inline-block; padding: 12px 16px; border-radius: 10px; background: #fff4e5; cursor: pointer; }
+  .link-like { color: #0b5cad; text-decoration: underline; cursor: pointer; }
+  table.layout td { padding: 6px 10px; vertical-align: top; }
+  .help { padding: 8px 12px; background: var(--soft); border-radius: 8px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>이름 없는 컨트롤</h1>
+<p class="lead">이 페이지는 일부러 접근성이 나쁩니다. This page has deliberate accessibility defects.</p>
+<p id="status" class="status" role="status">이름 없는 컨트롤 대기</p>
+
+<section aria-labelledby="h-orders">
+  <h2 id="h-orders">주문 목록</h2>
+  <ul id="orders"></ul>
+</section>
+
+<div class="row">
+  <section class="card" aria-labelledby="h-notice">
+    <h2 id="h-notice">공지사항</h2>
+    <p>12월 배송 일정 안내</p>
+    <button type="button" id="more-notice">전체 보기</button>
+  </section>
+  <section class="card" aria-labelledby="h-event">
+    <h2 id="h-event">이벤트</h2>
+    <p>연말 감사 쿠폰 이벤트</p>
+    <button type="button" id="more-event">전체 보기</button>
+  </section>
+</div>
+
+<section class="card" aria-labelledby="h-images">
+  <h2 id="h-images">이미지 버튼</h2>
+  <p class="row">
+    <button type="button" id="img-cart" class="icon-button"><img alt="장바구니 담기" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 4h2l2 11h11l2-8H7' fill='none' stroke='%231d2329' stroke-width='2'/%3E%3Ccircle cx='9' cy='19' r='1.6'/%3E%3Ccircle cx='17' cy='19' r='1.6'/%3E%3C/svg%3E"></button>
+    <button type="button" id="img-heart" class="icon-button"><img alt="" width="24" height="24" src="/icons/heart.svg"></button>
+    <button type="button" id="img-share" class="icon-button"><img alt="" width="24" height="24" src="/icons/share.svg"></button>
+  </p>
+</section>
+
+<section class="card" aria-labelledby="h-clickable">
+  <h2 id="h-clickable">누를 수 있는 div와 span</h2>
+  <div id="promo" class="promo" onclick="document.getElementById('status').textContent = '오늘의 특가 보기(div)를 눌렀습니다'">오늘의 특가 보기</div>
+  <p>가입하면 <span id="terms" class="link-like" onclick="document.getElementById('status').textContent = '이용약관(span)을 눌렀습니다'">이용약관</span>에 동의한 것으로 봅니다.</p>
+</section>
+
+<section class="card" aria-labelledby="h-far">
+  <h2 id="h-far">배송지 입력</h2>
+  <div class="help"><label for="memo-far">배송 메모</label>는 이 칸 맨 아래의 입력란에 적어 주세요.</div>
+  <table class="layout">
+    <tr><td>받는 분</td><td>김노들</td></tr>
+    <tr><td>받는 분 연락처</td><td><input type="tel" id="receiver-phone" name="receiver_phone"></td></tr>
+    <tr><td>주소</td><td>서울특별시 용산구 양녕로 445</td></tr>
+  </table>
+  <p class="muted">부재 시 문 앞에 두고 사진을 남겨 드립니다.</p>
+  <input type="text" id="memo-far" name="memo">
+  <p><button type="button" id="check-far">입력 확인</button></p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var PRODUCTS = ['무선 이어폰', '보조배터리', 'USB-C 케이블', '노트북 거치대', '기계식 키보드',
+                  '블루투스 스피커', '스마트 워치', '휴대폰 케이스', '모니터 암', '웹캠'];
+  var PENCIL = '<svg class="icon icon-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>';
+  var TRASH = '<svg class="icon icon-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+  var list = document.getElementById('orders');
+  PRODUCTS.forEach(function (name, i) {
+    var n = i + 1;
+    var li = document.createElement('li');
+    li.className = 'row';
+    li.dataset.row = String(n);
+    li.innerHTML = '<span class="title">' + name + '</span>' +
+      '<span class="price">' + (n * 9900).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원</span>' +
+      '<button type="button" class="icon-button" data-action="edit">' + PENCIL + '</button>' +
+      '<button type="button" class="icon-button" data-action="delete">' + TRASH + '</button>';
+    li.querySelector('[data-action=edit]').addEventListener('click', function () {
+      status.textContent = '행 ' + n + ' 편집: ' + name;
+    });
+    li.querySelector('[data-action=delete]').addEventListener('click', function () {
+      li.remove();
+      status.textContent = '행 ' + n + ' 삭제: ' + name;
+    });
+    list.appendChild(li);
+  });
+  document.getElementById('more-notice').addEventListener('click', function () { status.textContent = '전체 보기: 공지사항'; });
+  document.getElementById('more-event').addEventListener('click', function () { status.textContent = '전체 보기: 이벤트'; });
+  document.getElementById('img-cart').addEventListener('click', function () { status.textContent = '장바구니 담기를 눌렀습니다'; });
+  document.getElementById('img-heart').addEventListener('click', function () { status.textContent = '좋아요를 눌렀습니다'; });
+  document.getElementById('img-share').addEventListener('click', function () { status.textContent = '공유를 눌렀습니다'; });
+  document.getElementById('check-far').addEventListener('click', function () {
+    status.textContent = '연락처: "' + document.getElementById('receiver-phone').value +
+      '", 배송 메모: "' + document.getElementById('memo-far').value + '"';
+  });
+})();
+</script>
+</body>
+</html>

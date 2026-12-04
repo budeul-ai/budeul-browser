@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>요소 상태</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .skip { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+  .skip:focus { position: static; width: auto; height: auto; }
+  .zero { width: 0; height: 0; padding: 0; border: 0; overflow: hidden; }
+  .editor { min-height: 80px; max-width: 440px; padding: 8px 10px; border: 1px solid #b9c1c9; border-radius: 6px; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main-content">본문 바로가기</a>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page" id="main-content">
+<h1>요소 상태</h1>
+<p class="lead">비활성, 숨김, 크기 0, 읽기 전용, 편집 가능한 요소입니다. Disabled, hidden, zero-size, read-only and editable elements.</p>
+<p id="status" class="status" role="status">상태 페이지 대기</p>
+
+<section class="card" aria-labelledby="h-required">
+  <h2 id="h-required">필수 입력 뒤 활성화</h2>
+  <form id="signup">
+    <div class="field">
+      <label for="nickname">닉네임 (필수)</label>
+      <input type="text" id="nickname" name="nickname" required>
+    </div>
+    <p><button type="submit" id="signup-submit" class="primary" disabled>가입하기</button></p>
+  </form>
+  <p><button type="button" id="aria-disabled" aria-disabled="true">다음 단계</button></p>
+</section>
+
+<section class="card" aria-labelledby="h-toggle">
+  <h2 id="h-toggle">펼쳐야 보이는 요소</h2>
+  <p><button type="button" id="toggle" aria-expanded="false" aria-controls="details">상세 정보 펼치기</button></p>
+  <div id="details" hidden>
+    <p>펼친 뒤에만 보이는 내용입니다.</p>
+    <p><button type="button" id="hidden-button">숨은 버튼</button></p>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h-vanish">
+  <h2 id="h-vanish">보이지 않는 요소</h2>
+  <p class="row">
+    <button type="button" id="zero" class="zero">크기 없는 버튼</button>
+    <button type="button" id="target">대상 버튼</button>
+    <button type="button" id="hide-target">대상 숨기기</button>
+    <button type="button" id="show-target">대상 보이기</button>
+  </p>
+</section>
+
+<section class="card" aria-labelledby="h-readonly">
+  <h2 id="h-readonly">읽기 전용과 비활성 입력란</h2>
+  <div class="field">
+    <label for="member-no">회원 번호</label>
+    <input type="text" id="member-no" value="M-2026-0042" readonly>
+  </div>
+  <div class="field">
+    <label for="referral">추천인 코드 (비활성)</label>
+    <input type="text" id="referral" value="NODEUL" disabled>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h-editor">
+  <h2 id="h-editor">편집기</h2>
+  <div id="editor" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="본문 편집기"></div>
+  <p id="editor-count">글자 수: 0</p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var nickname = document.getElementById('nickname');
+  var submit = document.getElementById('signup-submit');
+  nickname.addEventListener('input', function () {
+    submit.disabled = nickname.value.trim() === '';
+  });
+  document.getElementById('signup').addEventListener('submit', function (e) {
+    e.preventDefault();
+    status.textContent = '가입 완료: ' + nickname.value.trim();
+  });
+  document.getElementById('aria-disabled').addEventListener('click', function () {
+    status.textContent = '다음 단계: 비활성 상태라 무시했습니다';
+  });
+
+  var toggle = document.getElementById('toggle');
+  var details = document.getElementById('details');
+  toggle.addEventListener('click', function () {
+    var open = details.hidden;
+    details.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? '상세 정보 접기' : '상세 정보 펼치기';
+    status.textContent = open ? '상세 정보를 펼쳤습니다' : '상세 정보를 접었습니다';
+  });
+  document.getElementById('hidden-button').addEventListener('click', function () {
+    status.textContent = '숨은 버튼을 눌렀습니다';
+  });
+
+  document.getElementById('zero').addEventListener('click', function () {
+    status.textContent = '크기 없는 버튼을 눌렀습니다';
+  });
+  var target = document.getElementById('target');
+  target.addEventListener('click', function () { status.textContent = '대상 버튼을 눌렀습니다'; });
+  document.getElementById('hide-target').addEventListener('click', function () {
+    target.style.display = 'none';
+    status.textContent = '대상 버튼을 숨겼습니다';
+  });
+  document.getElementById('show-target').addEventListener('click', function () {
+    target.style.display = '';
+    status.textContent = '대상 버튼을 다시 보였습니다';
+  });
+
+  var editor = document.getElementById('editor');
+  editor.addEventListener('input', function () {
+    document.getElementById('editor-count').textContent = '글자 수: ' + editor.textContent.length;
+  });
+  document.querySelector('.skip').addEventListener('click', function () {
+    status.textContent = '본문 바로가기를 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

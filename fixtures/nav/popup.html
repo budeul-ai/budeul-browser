@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>팝업과 새 탭</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>팝업과 새 탭</h1>
+<p class="lead">세 가지 방법으로 자식 창을 엽니다. Three ways to open a child window.</p>
+<p><button type="button" id="open-window">새 창 열기 (window.open)</button></p>
+<p><a id="blank-link" href="/nav/popup-child.html?via=blank" target="_blank">새 탭에서 열기 (target=_blank)</a></p>
+<p><a id="opener-link" href="/nav/popup-child.html?via=blank-opener" target="_blank" rel="opener">새 탭에서 열기 (opener 유지)</a></p>
+<p id="status" class="status" role="status">자식 창 메시지 0개</p>
+<h2 id="h-log">자식 창에서 온 메시지</h2>
+<ol id="opener-log" aria-labelledby="h-log"></ol>
+</main>
+<script>
+(function () {
+  document.getElementById('open-window').addEventListener('click', function () {
+    var w = window.open('/nav/popup-child.html?via=window.open', '_blank', 'popup=yes,width=520,height=640');
+    document.getElementById('status').textContent = w ? '새 창을 열었습니다' : '팝업이 차단되었습니다';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPA 홈</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .spa-nav { display: flex; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .spacer { height: 900px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<nav class="spa-nav" aria-label="SPA 메뉴">
+  <a href="/nav/spa.html" data-view="home">홈</a>
+  <a href="/nav/spa.html?view=products" data-view="products">상품</a>
+  <a href="/nav/spa.html?view=cart" data-view="cart" id="cart-link">장바구니 (0)</a>
+</nav>
+<h1 id="view-heading">SPA 홈</h1>
+<p id="status" class="status" role="status">현재 보기: home (처음 읽음)</p>
+<div id="view"></div>
+<p><a href="#spa-bottom">페이지 아래로</a></p>
+<div class="spacer"></div>
+<p id="spa-bottom">페이지 아래 영역입니다. Bottom of the SPA page.</p>
+</main>
+<script>
+(function () {
+  var PRODUCTS = [
+    { id: 'earbuds', name: '무선 이어폰', price: 129000 },
+    { id: 'battery', name: '보조배터리', price: 39000 }
+  ];
+  var LABELS = { home: '홈', products: '상품', cart: '장바구니' };
+  var cart = {};
+  var currentKey = null;
+  var heading = document.getElementById('view-heading');
+  var status = document.getElementById('status');
+  var view = document.getElementById('view');
+  var cartLink = document.getElementById('cart-link');
+
+  function won(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원'; }
+  function readUrl() {
+    var p = new URLSearchParams(location.search);
+    var v = p.get('view');
+    if (!LABELS[v]) v = 'home';
+    return { view: v, sort: p.get('sort') || '' };
+  }
+  function cartCount() {
+    return Object.keys(cart).reduce(function (n, k) { return n + cart[k]; }, 0);
+  }
+  function render(how) {
+    var s = readUrl();
+    currentKey = s.view + '|' + s.sort;
+    heading.textContent = 'SPA ' + LABELS[s.view];
+    document.title = 'SPA ' + LABELS[s.view];
+    view.textContent = '';
+    if (s.view === 'home') {
+      view.innerHTML = '<p>노들마켓 SPA 홈입니다. This view is rendered by script.</p>' +
+        '<p><a href="/nav/spa.html?view=products" data-view="products">상품 보러 가기</a></p>';
+    } else if (s.view === 'products') {
+      var items = PRODUCTS.slice();
+      if (s.sort === 'price') items.sort(function (a, b) { return a.price - b.price; });
+      var ul = document.createElement('ul');
+      ul.setAttribute('aria-label', '상품 목록');
+      items.forEach(function (p) {
+        var li = document.createElement('li');
+        li.className = 'row';
+        li.innerHTML = '<span>' + p.name + '</span> <span class="price">' + won(p.price) + '</span> ';
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = '담기';
+        b.setAttribute('aria-label', p.name + ' 담기');
+        b.addEventListener('click', function () {
+          cart[p.id] = (cart[p.id] || 0) + 1;
+          cartLink.textContent = '장바구니 (' + cartCount() + ')';
+          status.textContent = '장바구니에 담았습니다: ' + p.name;
+        });
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+      view.appendChild(ul);
+      var sortBtn = document.createElement('button');
+      sortBtn.type = 'button';
+      sortBtn.textContent = '가격순 정렬';
+      sortBtn.addEventListener('click', function () {
+        history.replaceState({ view: 'products', sort: 'price' }, '', '/nav/spa.html?view=products&sort=price');
+        render('replaceState');
+      });
+      view.appendChild(sortBtn);
+    } else {
+      var keys = Object.keys(cart);
+      if (keys.length === 0) {
+        view.innerHTML = '<p>장바구니가 비어 있습니다.</p>';
+      } else {
+        var cl = document.createElement('ul');
+        cl.setAttribute('aria-label', '장바구니 목록');
+        PRODUCTS.forEach(function (p) {
+          if (!cart[p.id]) return;
+          var li = document.createElement('li');
+          li.textContent = p.name + ' × ' + cart[p.id];
+          cl.appendChild(li);
+        });
+        view.appendChild(cl);
+      }
+    }
+    status.textContent = '현재 보기: ' + s.view + (s.sort ? ', 정렬: ' + s.sort : '') + ' (' + how + ')';
+  }
+
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[data-view]');
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    history.pushState({ view: a.dataset.view }, '', a.getAttribute('href'));
+    render('pushState');
+  });
+  window.addEventListener('popstate', function () {
+    var s = readUrl();
+    if (s.view + '|' + s.sort === currentKey) return; // fragment-only change; hashchange reports it
+    render('popstate');
+  });
+  window.addEventListener('hashchange', function () {
+    status.textContent = '해시 이동: ' + (location.hash || '(없음)');
+  });
+  render('처음 읽음');
+})();
+</script>
+</body>
+</html>

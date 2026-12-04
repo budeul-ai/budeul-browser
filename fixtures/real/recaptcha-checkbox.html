@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>회원 가입 - 사람 확인</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>회원 가입</h1>
+<p class="lead">가입 양식 안에 사람 확인 상자가 보입니다. A sign-up form with a visible check box of the reCAPTCHA kind in a frame of another site.</p>
+<form>
+  <p><label>이름 <input type="text" name="name"></label></p>
+  <iframe title="reCAPTCHA" width="304" height="78" style="border: 0;" src="http://localhost:18081/real/recaptcha/api2/anchor.html?ar=1&k=6Lfixture&hl=ko&size=normal"></iframe>
+  <p><button type="button">가입하기</button></p>
+</form>
+</main>
+</body>
+</html>

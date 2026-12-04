@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checking your Browser…</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 14px/20px sans-serif; }
+  .box { display: flex; align-items: center; justify-content: space-between; height: 63px; padding: 0 12px; border: 1px solid #ccc; }
+  .links { font-size: 9px; text-align: right; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div role="alert" id="check" style="cursor: pointer;"><label><input type="checkbox"> 사람인지 확인하십시오</label></div>
+  <div class="links"><a href="#" aria-label="Cloudflare, 새 탭에서 열림">CLOUDFLARE</a><br><a href="#" aria-label="개인 정보, 새 탭에서 열림">개인 정보</a> • <a href="#" aria-label="도움말, 새 탭에서 열림">도움말</a></div>
+</div>
+<script>
+  document.getElementById('check').addEventListener('click', () => {});
+</script>
+</body>
+</html>

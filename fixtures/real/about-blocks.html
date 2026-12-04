@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>접속 제한과 사람 확인에 대하여</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>접속 제한과 사람 확인에 대하여</h1>
+<p class="lead">차단 화면의 문구를 인용하는 보통 글입니다. An article that quotes the words of block pages; it is not one.</p>
+<h2>자주 보는 문구</h2>
+<ul>
+  <li>쇼핑몰: “쇼핑 서비스 접속이 일시적으로 제한되었습니다.”</li>
+  <li>사람 확인: “보안 확인을 완료해 주세요”</li>
+  <li>Cloudflare: 제목이 “Just a moment...” 또는 “잠시만 기다리십시오…”인 화면</li>
+</ul>
+<h2>왜 생기나요</h2>
+<div id="body"></div>
+<h2>관련 글</h2>
+<ul id="links"></ul>
+</main>
+<script>
+  const reasons = ['짧은 시간에 요청이 많을 때', 'VPN이나 프록시를 통해 접속할 때', '브라우저 확장 프로그램이 요청을 바꿀 때', '자동화 도구로 접속할 때', '여러 사람이 같은 주소를 쓸 때', '쿠키를 받지 않을 때'];
+  for (let round = 0; round < 6; round += 1) {
+    for (const reason of reasons) {
+      const p = document.createElement('p');
+      p.innerHTML = `<strong>${round + 1}.</strong> ${reason} 사이트는 사람인지 확인하려고 합니다. <a href="#r${round}">자세히</a>`;
+      document.getElementById('body').append(p);
+    }
+  }
+  for (let index = 1; index <= 40; index += 1) {
+    const li = document.createElement('li');
+    li.innerHTML = `<a href="#a${index}">관련 글 ${index}</a> <button type="button">저장</button>`;
+    document.getElementById('links').append(li);
+  }
+</script>
+</body>
+</html>

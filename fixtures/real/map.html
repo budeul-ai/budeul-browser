@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지도: 타일과 마커</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .map { position: relative; overflow: hidden; width: 640px; height: 384px; border: 1px solid #999; cursor: grab; }
+  .pane, .layer { position: absolute; top: 0; left: 0; width: 100%; }
+  .pane { height: 100%; }
+  /* A layer has no height; what is in it is placed from its corner and overflows. */
+  .layer { height: 0; overflow: visible; }
+  .tile { position: absolute; width: 128px; height: 128px; user-select: none; }
+  .tile img { display: block; }
+  /* A marker: an anchor of no size at the place, a wrapper of no size that takes the click,
+     and the picture and the label placed around it. */
+  .anchor { position: absolute; }
+  .marker { position: absolute; left: -14px; top: -14px; width: 28px; }
+  .marker img { display: block; }
+  .marker strong { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; background: #fff; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>지도: 타일과 마커</h1>
+<p class="lead">지도는 그림 타일 15장과 크기 없는 상자 안의 마커 3개로 그려집니다. A map as map libraries draw it: 15 picture tiles, each a <code>draggable="false"</code> box with an image of no description, and 3 markers, each a box of no size around what it shows.</p>
+<div class="map" tabindex="0" role="application" aria-roledescription="지도 탐색" id="map">
+  <div class="pane">
+    <div class="layer" id="tiles"></div>
+    <div class="layer" id="markers">
+      <div class="anchor" style="left: 200px; top: 120px;"><div style="cursor: pointer;" data-place="노들섬"><div class="marker"><img alt="플레이스" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%23e33'/%3E%3C/svg%3E"><strong>노들섬</strong></div></div></div>
+      <div class="anchor" style="left: 380px; top: 210px;"><div style="cursor: pointer;" data-place="노들서가"><div class="marker"><img alt="플레이스" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%23e33'/%3E%3C/svg%3E"><strong>노들서가</strong></div></div></div>
+      <div class="anchor" style="left: 500px; top: 90px;"><div style="cursor: pointer;" data-place="노들섬 라이브하우스" title="노들섬 라이브하우스"><div class="marker"><img alt="" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%2336c'/%3E%3C/svg%3E"></div></div></div>
+    </div>
+  </div>
+</div>
+<p id="said" role="status" class="status">아직 고르지 않았습니다.</p>
+</main>
+<script>
+  // 5 by 3 tiles of 128 px, written as a map library writes them.
+  const tiles = document.getElementById('tiles');
+  const picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Crect width='128' height='128' fill='%23dfe8d8' stroke='%23bcc'/%3E%3C/svg%3E";
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 5; column += 1) {
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      tile.setAttribute('draggable', 'false');
+      tile.setAttribute('unselectable', 'on');
+      tile.style.left = `${column * 128}px`;
+      tile.style.top = `${row * 128}px`;
+      const image = new Image(128, 128);
+      image.alt = '';
+      image.draggable = false;
+      image.src = picture;
+      tile.append(image);
+      tiles.append(tile);
+    }
+  }
+  for (const marker of document.querySelectorAll('[data-place]')) {
+    marker.addEventListener('click', () => {
+      document.getElementById('said').textContent = `고른 곳: ${marker.dataset.place}`;
+    });
+  }
+</script>
+</body>
+</html>

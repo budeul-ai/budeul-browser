@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>중간 프레임</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="frame-body">
+<h1 id="mid-heading">중간 프레임</h1>
+<p id="mid-origin" class="muted"></p>
+<div class="field">
+  <label for="mid-input" id="mid-input-label">중간 프레임 입력</label>
+  <input type="text" id="mid-input">
+</div>
+<p><button type="button" id="mid-button">중간 프레임 버튼</button></p>
+<p id="mid-status" class="status" role="status"></p>
+<iframe id="inner" title="안쪽 프레임" style="height: 330px"></iframe>
+<script>
+(function () {
+  var ORIGIN_A = '{{ORIGIN_A}}';
+  var ORIGIN_B = '{{ORIGIN_B}}';
+  var other = location.origin === ORIGIN_A ? ORIGIN_B : ORIGIN_A;
+  var params = new URLSearchParams(location.search);
+  var n = params.get('n') || '1';
+  var innerOrigin = params.get('inner') === 'cross' ? other : location.origin;
+  var name = '중간 프레임 ' + n;
+  document.title = name;
+  document.getElementById('mid-heading').textContent = name;
+  document.getElementById('mid-origin').textContent = 'origin: ' + location.origin + ' · 안쪽: ' + innerOrigin;
+  document.getElementById('mid-input-label').textContent = name + ' 입력';
+  var input = document.getElementById('mid-input');
+  var button = document.getElementById('mid-button');
+  var status = document.getElementById('mid-status');
+  button.textContent = name + ' 버튼';
+  status.textContent = name + ' 대기';
+  button.addEventListener('click', function () { status.textContent = name + ' 버튼을 눌렀습니다: "' + input.value + '"'; });
+  var inner = document.getElementById('inner');
+  inner.title = '중첩 ' + n + ' 안쪽 프레임';
+  inner.src = innerOrigin + '/frames/child.html?label=N' + encodeURIComponent(n);
+})();
+</script>
+</body>
+</html>

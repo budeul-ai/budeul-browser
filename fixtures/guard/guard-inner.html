@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>내 서재</title>
+<!-- What the driver tells the guard about a click. `#out` says what the page did.
+     - A card that takes a click, with a button inside it over the card's middle: a click on
+       the card's ref presses the inner button, and the guard judges that button.
+     - A link whose address is shown in the approval line.
+     - With `?moving`, a button over which a cover comes and goes every 23 ms: a click
+       reaches the button or is answered `obscured`; the cover's count stays 0. The click is
+       looked at once more when the mouse is there; one round trip remains between that
+       look and the press (design.md §4.3, rule 2).
+     - With `?hover`, the cover comes when the mouse moves over the button: the click is
+       answered `obscured`, naming the cover, and nothing is pressed; the page stays as the
+       pointer left it, with the cover shown. -->
+<style>
+  #card { position: relative; width: 320px; height: 90px; border: 1px solid #888; cursor: pointer; }
+  #card button { position: absolute; left: 60px; top: 25px; width: 200px; height: 40px; }
+  #moving { position: relative; display: inline-block; margin-top: 16px; }
+  #cover { position: absolute; left: -6px; top: -6px; right: -6px; bottom: -6px; background: rgba(0, 0, 0, 0.2); display: none; }
+</style>
+<h1>내 서재</h1>
+<div id="card" role="button" tabindex="0" onclick="say('카드')">12화 보기
+  <button type="button" onclick="event.stopPropagation(); say('삭제하기')">삭제하기</button>
+</div>
+<p><a id="leave" href="/guard/guard-inner.html?account=delete">회원 탈퇴</a></p>
+<p id="moving"><button type="button" id="target" onclick="count('button')">열어 보기</button><span id="cover" onclick="count('cover')"></span></p>
+<p id="out">아직 아무 일도 없었습니다</p>
+<p id="counts">button 0 · cover 0</p>
+<script>
+  function say(what) {
+    document.getElementById('out').textContent = '한 일: ' + what;
+  }
+  const counted = { button: 0, cover: 0 };
+  function count(what) {
+    counted[what] += 1;
+    document.getElementById('counts').textContent = `button ${counted.button} · cover ${counted.cover}`;
+  }
+  const cover = document.getElementById('cover');
+  if (new URLSearchParams(location.search).has('hover')) {
+    document.getElementById('target').addEventListener('mousemove', () => { cover.style.display = 'block'; });
+  }
+  if (new URLSearchParams(location.search).has('moving')) {
+    setInterval(() => { cover.style.display = cover.style.display === 'block' ? 'none' : 'block'; }, 23);
+  }
+</script>
+</html>

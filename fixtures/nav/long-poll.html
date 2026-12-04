@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>롱 폴링</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>롱 폴링</h1>
+<p class="lead">load 이벤트 직후부터 30초씩 걸리는 요청을 끝없이 이어서 엽니다. A long poll that is always in flight.</p>
+<p id="poll-count">응답 0회</p>
+<p><button type="button" id="poke">눌러 보기</button></p>
+<p id="status" class="status" role="status">연결 유지 중</p>
+</main>
+<script>
+(function () {
+  var count = 0;
+  function poll() {
+    fetch('/api/delayed?ms=30000&q=poll')
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        count += 1;
+        document.getElementById('poll-count').textContent = '응답 ' + count + '회';
+        poll();
+      })
+      .catch(function () { setTimeout(poll, 1000); });
+  }
+  window.addEventListener('load', function () { setTimeout(poll, 0); });
+  document.getElementById('poke').addEventListener('click', function () {
+    document.getElementById('status').textContent = '버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

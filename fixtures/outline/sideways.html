@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>옆으로 넘치는 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* The page itself is wider than the window: the rail has no scroller of its own. */
+  .rail { display: flex; gap: 16px; width: 4200px; padding: 0; list-style: none; }
+  .rail li { flex: 0 0 280px; border: 1px solid #999; padding: 12px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>옆으로 넘치는 페이지</h1>
+<p class="lead">상품 줄이 창보다 넓고 자체 스크롤 영역이 없어서 문서가 옆으로 스크롤됩니다. The rail is wider than the window and the document itself scrolls sideways.</p>
+<ul class="rail" aria-label="추천 상품">
+  <li><h2>상품 1</h2><a href="/forms/form-done.html?item=1">상품 1 보기</a> <button type="button">상품 1 담기</button></li>
+  <li><h2>상품 2</h2><a href="/forms/form-done.html?item=2">상품 2 보기</a> <button type="button">상품 2 담기</button></li>
+  <li><h2>상품 3</h2><a href="/forms/form-done.html?item=3">상품 3 보기</a> <button type="button">상품 3 담기</button></li>
+  <li><h2>상품 4</h2><a href="/forms/form-done.html?item=4">상품 4 보기</a> <button type="button">상품 4 담기</button></li>
+  <li><h2>상품 5</h2><a href="/forms/form-done.html?item=5">상품 5 보기</a> <button type="button">상품 5 담기</button></li>
+  <li><h2>상품 6</h2><a href="/forms/form-done.html?item=6">상품 6 보기</a> <button type="button">상품 6 담기</button></li>
+  <li><h2>상품 7</h2><a href="/forms/form-done.html?item=7">상품 7 보기</a> <button type="button">상품 7 담기</button></li>
+  <li><h2>상품 8</h2><a href="/forms/form-done.html?item=8">상품 8 보기</a> <button type="button">상품 8 담기</button></li>
+  <li><h2>상품 9</h2><a href="/forms/form-done.html?item=9">상품 9 보기</a> <button type="button">상품 9 담기</button></li>
+  <li><h2>상품 10</h2><a href="/forms/form-done.html?item=10">상품 10 보기</a> <button type="button">상품 10 담기</button></li>
+  <li><h2>상품 11</h2><a href="/forms/form-done.html?item=11">상품 11 보기</a> <button type="button">상품 11 담기</button></li>
+  <li><h2>상품 12</h2><a href="/forms/form-done.html?item=12">상품 12 보기</a> <button type="button">상품 12 담기</button></li>
+</ul>
+<p id="said" role="status"></p>
+</main>
+<script>
+  for (const button of document.querySelectorAll('.rail button')) {
+    button.addEventListener('click', () => { document.getElementById('said').textContent = button.textContent + ' 완료'; });
+  }
+</script>
+</body>
+</html>

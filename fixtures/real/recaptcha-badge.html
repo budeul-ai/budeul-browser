@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문 내역 - 보이지 않는 사람 확인</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>주문 내역</h1>
+<p class="lead">보통 페이지입니다. 오른쪽 아래의 배지는 보이지 않는 사람 확인이 달아 둔 것입니다. An ordinary page; the badge in the corner belongs to an invisible check that asks a person nothing.</p>
+<ul><li>우유 2개 3,000원</li><li>빵 1개 2,500원</li></ul>
+<p><button type="button">다시 주문</button></p>
+</main>
+<div style="position: fixed; right: 0; bottom: 14px; width: 256px; height: 60px;"><iframe title="reCAPTCHA" width="256" height="60" style="border: 0;" src="http://localhost:18081/real/recaptcha/api2/anchor.html?ar=1&k=6Lfixture&hl=ko&size=invisible"></iframe></div>
+<!-- The frame of the picture question is in every such page from the start, out of sight. -->
+<div style="visibility: hidden; position: absolute; width: 100%; top: -10000px; left: 0; right: 0;"><div><iframe title="reCAPTCHA 보안문자 2분 후 만료" width="400" height="500" style="border: 0;" src="http://localhost:18081/real/recaptcha/api2/bframe.html?hl=ko&amp;v=fixture&amp;k=6Lfixture"></iframe></div></div>
+</body>
+</html>

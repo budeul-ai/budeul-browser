@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계속 바뀌는 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>#spinner { font-size: 28px; }</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>계속 바뀌는 페이지</h1>
+<p class="lead">200 ms마다 숨은(aria-hidden) 요소의 글과 속성을 바꿉니다. 그래서 DOM이 조용해지지 않습니다. The DOM never goes quiet until stopped.</p>
+<div id="spinner" aria-hidden="true" data-frame="0">◐</div>
+<p class="row">
+  <button type="button" id="stop">멈추기</button>
+  <button type="button" id="poke">눌러 보기</button>
+</p>
+<p id="status" class="status" role="status">움직이는 중</p>
+</main>
+<script>
+(function () {
+  var GLYPHS = ['◐', '◓', '◑', '◒'];
+  var frame = 0;
+  var spinner = document.getElementById('spinner');
+  var timer = setInterval(function () {
+    frame = (frame + 1) % GLYPHS.length;
+    spinner.textContent = GLYPHS[frame];
+    spinner.setAttribute('data-frame', String(frame));
+  }, 200);
+  document.getElementById('stop').addEventListener('click', function () {
+    clearInterval(timer);
+    document.getElementById('status').textContent = '멈췄습니다';
+  });
+  document.getElementById('poke').addEventListener('click', function () {
+    document.getElementById('status').textContent = '버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

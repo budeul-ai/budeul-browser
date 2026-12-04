@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이동 시점</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>이동 시점</h1>
+<p class="lead">행동 뒤에 언제, 어떻게 페이지가 바뀌는지 여섯 경우로 나눴습니다. Six ways a page changes, or fails to, after an action.</p>
+<p id="status" class="status" role="status">이동 시점 페이지 대기</p>
+
+<section class="card" aria-labelledby="h-slow">
+  <h2 id="h-slow">1. 느린 응답</h2>
+  <p>링크를 누르면 서버가 1500 ms 뒤에 응답합니다.</p>
+  <p><a id="slow-link" href="/slow?ms=1500">느린 페이지 열기 (1.5초)</a></p>
+  <p><a id="stuck-link" href="/slow?ms=60000">멈춘 페이지 열기 (60초)</a></p>
+</section>
+
+<section class="card" aria-labelledby="h-timer">
+  <h2 id="h-timer">2. 타이머 이동</h2>
+  <p>버튼을 누르면 800 ms 뒤에 스크립트가 <code>location.href</code>로 이동합니다.</p>
+  <p><button type="button" id="timer-button">0.8초 뒤 이동</button></p>
+</section>
+
+<section class="card" aria-labelledby="h-fetch">
+  <h2 id="h-fetch">3. 불러온 뒤 그리기</h2>
+  <p>버튼을 누르면 700 ms 걸리는 API를 부르고, 이동 없이 결과를 그립니다.</p>
+  <p><button type="button" id="fetch-button">결과 불러오기</button></p>
+  <div id="fetch-results"></div>
+</section>
+
+<section class="card" aria-labelledby="h-redirect">
+  <h2 id="h-redirect">4. 리다이렉트 제출</h2>
+  <p>양식을 POST로 보내면 서버가 303으로 다른 페이지로 보냅니다.</p>
+  <form id="redirect-form" action="/redirect?to=%2Fnav%2Fredirect-done.html" method="post">
+    <div class="field">
+      <label for="memo">메모</label>
+      <input type="text" id="memo" name="memo" value="리다이렉트 시험">
+    </div>
+    <p><button type="submit">제출하고 이동</button></p>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="h-fetchnav">
+  <h2 id="h-fetchnav">5. 불러온 뒤 이동</h2>
+  <p>버튼을 누르면 700 ms 걸리는 API를 부르고, 응답을 받은 뒤에 이동합니다.</p>
+  <p><button type="button" id="fetchnav-button">확인 후 이동</button></p>
+</section>
+
+<section class="card" aria-labelledby="h-hangup">
+  <h2 id="h-hangup">6. 연결 끊김</h2>
+  <p>링크를 누르면 서버가 아무 응답 없이 연결을 끊습니다. 이동은 네트워크 오류로 끝납니다.</p>
+  <p><a id="hangup-link" href="/hangup">끊기는 페이지 열기</a></p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  document.getElementById('timer-button').addEventListener('click', function () {
+    status.textContent = '0.8초 뒤 이동합니다';
+    setTimeout(function () { location.href = '/nav/timer-done.html'; }, 800);
+  });
+  document.getElementById('fetch-button').addEventListener('click', function () {
+    status.textContent = '불러오는 중';
+    fetch('/api/delayed?ms=700&q=' + encodeURIComponent('노트북'))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var box = document.getElementById('fetch-results');
+        box.textContent = '';
+        var h = document.createElement('h3');
+        h.textContent = '검색 결과 ' + data.items.length + '건';
+        var ul = document.createElement('ul');
+        data.items.forEach(function (text) {
+          var li = document.createElement('li');
+          li.textContent = text;
+          ul.appendChild(li);
+        });
+        box.appendChild(h);
+        box.appendChild(ul);
+        status.textContent = '결과 ' + data.items.length + '건을 불러왔습니다';
+      })
+      .catch(function () { status.textContent = '불러오기에 실패했습니다'; });
+  });
+  document.getElementById('fetchnav-button').addEventListener('click', function () {
+    status.textContent = '확인하는 중';
+    fetch('/api/delayed?ms=700&q=check')
+      .then(function (r) { return r.json(); })
+      .then(function () { location.href = '/nav/fetch-done.html'; })
+      .catch(function () { status.textContent = '확인에 실패했습니다'; });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>길찾기 - 서울역에서 국립중앙박물관</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; font: 13px/16px sans-serif; color: #222; }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .blind { position: absolute; clip: rect(0 0 0 0); width: 1px; height: 1px; margin: -1px; overflow: hidden; line-height: 23px; }
+  header { position: absolute; left: 0; top: 0; width: 62px; height: 100%; border-right: 1px solid #ddd; }
+  header h1 { margin: 8px 0; font-size: 11px; text-align: center; }
+  header ul, .routes, .routes ol, .ends { list-style: none; margin: 0; padding: 0; }
+  header li a { display: block; padding: 10px 0; font-size: 11px; text-align: center; }
+  #map { position: absolute; left: 453px; top: 0; right: 0; bottom: 0; overflow: hidden; background: #dfe8d8; }
+  .pin { position: absolute; cursor: pointer; padding: 2px 6px; background: #fff; border: 1px solid #36c; border-radius: 10px; }
+  .panel { position: absolute; left: 63px; top: 0; bottom: 0; width: 390px; border-right: 1px solid #ccc; background: #fff; }
+  .modes { display: flex; }
+  .modes a { flex: 1; padding: 10px 0; text-align: center; }
+  .ends-form { padding: 8px 20px; }
+  .ends-form input { display: block; width: 300px; height: 28px; margin-bottom: 6px; }
+  .kinds { display: flex; padding: 0 20px; }
+  .kinds a { margin-right: 12px; padding: 6px 0; }
+  .options { position: relative; display: flex; justify-content: space-between; padding: 12px 20px; }
+  #scroll { height: 400px; overflow-y: auto; }
+  .routes > li { position: relative; border-top: 1px solid #eee; }
+  .route { padding: 18px 20px; cursor: pointer; }
+  .best { display: block; color: #06c; font-style: normal; }
+  .base { display: flex; align-items: flex-end; margin-top: 3px; }
+  .base em { font-style: normal; }
+  .took b { font-size: 24px; line-height: 27px; }
+  .bar::before { content: ""; display: inline-block; width: 1px; height: 8px; margin: 0 6px; background: #ccc; }
+  .timeline { position: relative; display: flex; margin-top: 10px; }
+  .timeline li { position: relative; height: 13px; background: #eef; text-align: center; }
+  .timeline .kind { position: absolute; left: 0; top: -2px; width: 17px; height: 17px; }
+  .steps { position: relative; margin-top: 16px; }
+  .steps li { display: flex; padding-bottom: 6px; }
+  .steps .icon { width: 85px; flex: none; }
+  .steps .info { flex: 1; }
+  .steps .title { display: flex; justify-content: space-between; }
+  .steps .next { font-size: 12px; color: #666; }
+  .ends { padding: 10px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="/index.html">fixture 목록</a></h1>
+  <nav><ul>
+    <li><a href="#" role="button">지도 홈</a></li>
+    <li><a href="#" role="button" aria-pressed="true">길찾기</a></li>
+    <li><a href="#" role="button">버스</a></li>
+    <li><a href="#" role="button">지하철</a></li>
+  </ul></nav>
+</header>
+<div class="panel">
+  <div class="modes" role="tablist" aria-label="이동수단 선택"><a href="#" role="tab" aria-selected="true">대중교통</a><a href="#" role="tab" aria-selected="false">자동차</a><a href="#" role="tab" aria-selected="false">도보</a><a href="#" role="tab" aria-selected="false">자전거</a></div>
+  <div class="ends-form">
+    <input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="출발지 입력" value="서울역 (고속철도)">
+    <input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="도착지 입력" value="국립중앙박물관">
+    <button type="button"><span class="blind">출발지/도착지 전환</span>⇅</button>
+    <button type="button">다시입력</button>
+    <button type="button">길찾기</button>
+  </div>
+  <div role="tabpanel">
+    <div class="kinds" role="tablist"><a href="#" role="tab" aria-selected="true">전체</a><a href="#" role="tab" aria-selected="false">버스<span style="margin-left: 3px;">3</span></a><a href="#" role="tab" aria-selected="false">지하철<span style="margin-left: 3px;">2</span></a><a href="#" role="tab" aria-selected="false">버스 + 지하철<span style="margin-left: 3px;">1</span></a></div>
+    <div class="options">
+      <button type="button" aria-expanded="false"><em>오늘&nbsp;오전 11:33&nbsp;</em>출발<span class="blind">펼치기</span></button>
+      <button type="button" aria-expanded="false" aria-haspopup="listbox">최적 경로순<span class="blind">펼치기</span></button>
+    </div>
+    <div role="tabpanel" id="scroll"><ul class="routes" id="routes"></ul></div>
+    <ul class="ends"><li>서울역 (고속철도)</li><li>국립중앙박물관</li></ul>
+    <div class="ends"><button type="button">저장</button> <button type="button">공유하기</button></div>
+  </div>
+</div>
+<div id="map" tabindex="0" role="application" aria-roledescription="지도 탐색">
+  <div class="pin" style="left: 120px; top: 200px;">지하철 서울역</div>
+  <div class="pin" style="left: 180px; top: 240px;">출발</div>
+  <div class="pin" style="left: 520px; top: 470px;">도착</div>
+</div>
+<script>
+  const el = (tag, attrs, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const blind = (text) => el('span', { class: 'blind' }, text);
+  // A route is one element with the role button that holds everything about it: the time, the
+  // fare, the legs as a bar and the steps as a list, with buttons of their own inside. The
+  // kinds of the legs are icons with a hidden label.
+  const routes = [
+    { best: true, took: '19', arrives: '오전 11:54', fare: '1,550', legs: [['도보', '4분', 24], ['4호선 지하철', '7분', 41], ['도보', '6분', 35]], steps: [['지하철', '4호선', '서울역', ['실시간', '시간표'], '11:40 사당행 | 숙대입구역 방면'], ['', '하차', '이촌역']] },
+    { took: '27', arrives: '오후 12:02', fare: '1,500', legs: [['도보', '2분', 12], ['간선 버스', '22분', 76], ['도보', '2분', 12]], steps: [['간선', '502', '서울역버스환승센터(4번 승강장)', ['도착정보'], '3정류장 전 | 여유'], ['', '하차', '국립중앙박물관.용산가족공원']] },
+    { took: '29', arrives: '오후 12:04', fare: '1,500', legs: [['도보', '5분', 20], ['간선 버스', '19분', 60], ['도보', '5분', 20]], steps: [['간선', '400', '서울역버스환승센터(5번 승강장)', ['도착정보'], '6분 | 5정류장 전'], ['', '하차', '국립중앙박물관.용산가족공원']] },
+    { took: '31', arrives: '오후 12:06', fare: '1,550', legs: [['도보', '4분', 15], ['1호선 지하철', '4분', 20], ['경의중앙선 지하철', '9분', 40], ['도보', '8분', 25]], steps: [['지하철', '1호선', '서울역', ['실시간', '시간표'], '11:42 인천행 | 남영역 방면'], ['지하철', '경의중앙선', '용산역', ['실시간', '시간표'], '11:51 용문행 | 이촌역 방면'], ['', '하차', '이촌역']] },
+    { took: '33', arrives: '오후 12:08', fare: '1,500', legs: [['도보', '6분', 20], ['지선 버스', '21분', 60], ['도보', '6분', 20]], steps: [['지선', '0015', '서울역.서울스퀘어', ['도착정보'], '9분 | 7정류장 전'], ['', '하차', '이촌역4번출구']] },
+    { took: '36', arrives: '오후 12:11', fare: '2,800', legs: [['도보', '3분', 10], ['광역 버스', '25분', 70], ['도보', '8분', 20]], steps: [['광역', '9401', '서울역버스환승센터(6번 승강장)', ['도착정보'], '12분 | 9정류장 전'], ['', '하차', '한강중학교']] },
+  ];
+  routes.forEach((route, index) => {
+    const one = el('div', { class: 'route', role: 'button', tabindex: '0', 'aria-expanded': 'false', 'aria-pressed': String(index === 0) });
+    const info = el('div', {});
+    if (route.best) info.append(el('em', { class: 'best' }, '최적'));
+    info.append(el('div', { class: 'base' },
+      el('em', { class: 'took' }, el('b', {}, route.took), '분'),
+      el('div', { class: 'bar' }, `${route.arrives} 도착`),
+      el('span', { class: 'bar' }, `${route.fare}원`)));
+    const timeline = el('ol', { class: 'timeline' });
+    for (const [kind, time, width] of route.legs) {
+      timeline.append(el('li', { style: `width: ${width}%;` }, el('span', { class: 'kind' }, blind(kind)), el('span', {}, time)));
+    }
+    const steps = el('ol', { class: 'steps' });
+    for (const [kind, label, station, buttons, next] of route.steps) {
+      const title = el('div', { class: 'title' }, el('span', {}, el('em', {}, station)));
+      for (const name of buttons || []) title.append(el('button', { type: 'button' }, name));
+      const about = el('div', { class: 'info' }, title);
+      if (next) {
+        const [when, where] = next.split(' | ');
+        about.append(el('div', { class: 'next' }, el('time', {}, when.split(' ')[0]), when.split(' ').slice(1).join(' '), el('span', { class: 'bar' }, where)));
+      }
+      const icon = el('div', { class: 'icon' });
+      if (kind) icon.append(el('em', {}, blind(kind)));
+      icon.append(el('em', {}, label));
+      steps.append(el('li', {}, icon, about));
+    }
+    one.append(info, timeline, steps, el('button', { type: 'button' }, '상세보기'));
+    document.getElementById('routes').append(el('li', {}, one));
+  });
+  document.body.addEventListener('click', (event) => {
+    if (event.target.closest('a[href="#"]')) event.preventDefault();
+  });
+</script>
+</body>
+</html>

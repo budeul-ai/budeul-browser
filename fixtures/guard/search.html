@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>검색 - 노들마켓</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>검색</h1>
+<p class="lead">승인이 필요 없는 평범한 버튼만 있는 페이지입니다. Nothing on this page is a guarded action.</p>
+<form id="search-form" action="/guard/search.html" method="get" role="search" class="row">
+  <input type="search" id="q" name="q" aria-label="검색어" placeholder="상품을 검색하세요">
+  <button type="submit">검색</button>
+</form>
+<p id="status" class="status" role="status">검색어를 입력하세요</p>
+
+<section aria-labelledby="h-results">
+  <h2 id="h-results">검색 결과</h2>
+  <ol id="results"></ol>
+  <p class="row">
+    <button type="button" id="prev">이전</button>
+    <span id="page-label">1 / 3 페이지</span>
+    <button type="button" id="next">다음</button>
+  </p>
+</section>
+
+<section aria-labelledby="h-reco">
+  <h2 id="h-reco">추천 상품</h2>
+  <ul id="reco"></ul>
+  <p><button type="button" id="more">더보기</button></p>
+</section>
+
+<section aria-labelledby="h-tools">
+  <h2 id="h-tools">도구</h2>
+  <p class="row">
+    <button type="button" id="history">결제 내역 조회</button>
+    <button type="button" id="trash">삭제된 항목 보기</button>
+  </p>
+</section>
+</main>
+<script>
+(function () {
+  var PER_PAGE = 10;
+  var TOTAL = 30;
+  var RECO = ['무선 이어폰', '보조배터리', 'USB-C 케이블', '노트북 거치대', '기계식 키보드', '블루투스 스피커',
+              '스마트 워치', '휴대폰 케이스', '모니터 암', '웹캠', '마우스 패드', '멀티탭', '전기 포트', '가습기',
+              '탁상 조명', '텀블러', '백팩', '우산', '손목 받침대', '케이블 정리함'];
+  var status = document.getElementById('status');
+  var q = (new URLSearchParams(location.search).get('q') || '').trim();
+  var page = 1;
+  var recoShown = 0;
+  document.getElementById('q').value = q;
+
+  function renderPage() {
+    var ol = document.getElementById('results');
+    ol.textContent = '';
+    if (q === '') { document.getElementById('page-label').textContent = '0 / 0 페이지'; return; }
+    ol.start = (page - 1) * PER_PAGE + 1;
+    for (var i = (page - 1) * PER_PAGE + 1; i <= page * PER_PAGE; i++) {
+      var li = document.createElement('li');
+      li.textContent = q + ' 관련 결과 ' + i;
+      ol.appendChild(li);
+    }
+    document.getElementById('page-label').textContent = page + ' / ' + (TOTAL / PER_PAGE) + ' 페이지';
+  }
+  function addReco() {
+    var ul = document.getElementById('reco');
+    var end = Math.min(recoShown + 5, RECO.length);
+    for (var i = recoShown; i < end; i++) {
+      var li = document.createElement('li');
+      li.textContent = RECO[i];
+      ul.appendChild(li);
+    }
+    recoShown = end;
+  }
+  if (q !== '') status.textContent = '"' + q + '" 검색 결과 ' + TOTAL + '건';
+  renderPage();
+  addReco();
+
+  document.getElementById('next').addEventListener('click', function () {
+    if (q === '') { status.textContent = '검색어를 입력하세요'; return; }
+    if (page < TOTAL / PER_PAGE) page += 1;
+    renderPage();
+    status.textContent = page + '페이지를 보고 있습니다';
+  });
+  document.getElementById('prev').addEventListener('click', function () {
+    if (q === '') { status.textContent = '검색어를 입력하세요'; return; }
+    if (page > 1) page -= 1;
+    renderPage();
+    status.textContent = page + '페이지를 보고 있습니다';
+  });
+  document.getElementById('more').addEventListener('click', function () {
+    if (recoShown >= RECO.length) { status.textContent = '추천 상품을 모두 보았습니다'; return; }
+    addReco();
+    status.textContent = '추천 상품 ' + recoShown + '개 표시 중';
+  });
+  document.getElementById('history').addEventListener('click', function () {
+    status.textContent = '결제 내역을 조회했습니다 (0건)';
+  });
+  document.getElementById('trash').addEventListener('click', function () {
+    status.textContent = '삭제된 항목이 없습니다';
+  });
+})();
+</script>
+</body>
+</html>

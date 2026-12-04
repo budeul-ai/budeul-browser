@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>visibility로 여는 메뉴</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .gnb { list-style: none; display: flex; gap: 24px; padding: 0; }
+  .gnb > li { position: relative; padding: 8px 0; }
+  .gnb ul { visibility: hidden; position: absolute; top: 100%; left: 0; margin: 0; padding: 8px; list-style: none; background: #fff; border: 1px solid #999; white-space: nowrap; }
+  .gnb li:hover > ul { visibility: visible; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>visibility로 여는 메뉴</h1>
+<p class="lead">포인터를 올리면 CSS만으로 하위 메뉴가 보입니다. 속성도 노드도 바뀌지 않고 전환 효과도 없습니다. A CSS-only hover menu: no attribute, node or box changes, and no transition.</p>
+<ul class="gnb">
+  <li><a href="#fashion" id="menu-fashion">패션</a>
+    <ul>
+      <li><a href="/forms/form-done.html?menu=women">여성 의류</a></li>
+      <li><a href="/forms/form-done.html?menu=men">남성 의류</a></li>
+    </ul>
+  </li>
+  <li><a href="#food" id="menu-food">식품</a>
+    <ul>
+      <li><a href="/forms/form-done.html?menu=fruit">과일</a></li>
+    </ul>
+  </li>
+</ul>
+<p>메뉴 아래의 본문입니다.</p>
+</main>
+</body>
+</html>

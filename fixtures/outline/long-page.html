@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아주 긴 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  #content section { margin: 0 0 12px; }
+  #content h2 { margin: 16px 0 4px; }
+  #content p { margin: 4px 0; }
+  #content ul { margin: 4px 0; columns: 2; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>아주 긴 페이지</h1>
+<p class="lead">스크립트가 읽는 순간 고정된 순서로 요소 12,009개를 만듭니다. A script builds 12,009 elements in a fixed order on load.</p>
+<p id="gen-summary">생성 전</p>
+<div id="content"></div>
+<section id="bottom" aria-labelledby="bottom-title">
+  <h2 id="bottom-title">맨 아래</h2>
+  <p><button type="button" id="bottom-button">맨 아래 버튼</button></p>
+  <p id="status" class="status" role="status">맨 아래 버튼을 아직 누르지 않았습니다</p>
+</section>
+</main>
+<script>
+(function () {
+  var SECTIONS = 400;
+  var LINKS_PER_SECTION = 10;
+  var TABLE_AFTER_SECTION = 200;
+  var TABLE_ROWS = 400;
+  var UNIQUE_SECTION = 267;
+  var TOPICS = ['역사', '지리', '경제', '문화', '과학', '교통', '음식', '스포츠', '음악', '교육', '환경', '기술'];
+  var TOPICS_EN = ['history', 'geography', 'economy', 'culture', 'science', 'transport', 'food', 'sports', 'music', 'education', 'environment', 'technology'];
+  var REGIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '제주'];
+
+  function el(tag, text) {
+    var e = document.createElement(tag);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function comma(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  function section(i) {
+    var t = TOPICS[(i - 1) % TOPICS.length];
+    var en = TOPICS_EN[(i - 1) % TOPICS_EN.length];
+    var s = el('section');
+    s.id = 's' + i;
+    s.appendChild(el('h2', '섹션 ' + i + '. ' + t));
+    s.appendChild(el('p', t + ' 문단 ' + i + '-1. 이 문단은 긴 페이지 시험을 위한 고정 문장입니다. Paragraph ' + i + '-1 about ' + en + '.'));
+    if (i === UNIQUE_SECTION) {
+      s.appendChild(el('p', '노들섬의 고래는 수요일에만 노래한다. The whale of Nodeul island sings only on Wednesdays.'));
+    } else {
+      s.appendChild(el('p', t + ' 문단 ' + i + '-2. 같은 구조가 400번 되풀이됩니다. Paragraph ' + i + '-2 about ' + en + '.'));
+    }
+    var ul = el('ul');
+    for (var j = 1; j <= LINKS_PER_SECTION; j++) {
+      var li = el('li');
+      var a = el('a', t + ' 링크 ' + i + '-' + j);
+      a.href = '#s' + i;
+      li.appendChild(a);
+      ul.appendChild(li);
+    }
+    s.appendChild(ul);
+    return s; // 1 section + 1 h2 + 2 p + 1 ul + 10 li + 10 a = 25 elements
+  }
+
+  function table() {
+    var tbl = el('table');
+    tbl.className = 'data';
+    tbl.appendChild(el('caption', '지역별 주문 현황 (orders by region)'));
+    var thead = el('thead');
+    var hr = el('tr');
+    ['번호', '지역', '주문 수', '금액'].forEach(function (h) { hr.appendChild(el('th', h)); });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+    var tbody = el('tbody');
+    for (var r = 1; r <= TABLE_ROWS; r++) {
+      var tr = el('tr');
+      tr.appendChild(el('td', String(r)));
+      tr.appendChild(el('td', REGIONS[(r - 1) % REGIONS.length]));
+      tr.appendChild(el('td', String((r * 37) % 500 + 10)));
+      tr.appendChild(el('td', comma(r * 1250) + '원'));
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    return tbl; // 1 table + 1 caption + 1 thead + 1 tr + 4 th + 1 tbody + 400 * (1 tr + 4 td) = 2,009 elements
+  }
+
+  var frag = document.createDocumentFragment();
+  for (var i = 1; i <= SECTIONS; i++) {
+    frag.appendChild(section(i));
+    if (i === TABLE_AFTER_SECTION) frag.appendChild(table());
+  }
+  var content = document.getElementById('content');
+  content.appendChild(frag);
+  document.getElementById('gen-summary').textContent =
+    '생성된 요소: ' + comma(content.querySelectorAll('*').length) + '개 · 문서 전체 요소: ' + comma(document.querySelectorAll('*').length) + '개';
+
+  document.getElementById('bottom-button').addEventListener('click', function () {
+    document.getElementById('status').textContent = '맨 아래 버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

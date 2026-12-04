@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>잠시만 기다리십시오…</title>
+<link rel="icon" href="data:,">
+<style>
+  body { font: 15px/22px sans-serif; margin: 40px; color: #222; }
+  iframe { width: 300px; height: 65px; border: 0; }
+</style>
+</head>
+<body>
+<!-- A shop's page as a bot check of the Cloudflare kind leaves it: the title of the check, the
+     shop's own words about it, and the check itself in a frame of another site. Nothing here
+     checks anything; the page exists so that the outline can be seen to say what it is. -->
+<h2>원활한 서비스 이용을 위한 간단한 확인 안내</h2>
+<p>고객님들의 원활한 쇼핑을 위해 현재 간단한 봇 확인 절차가 진행되고 있습니다.</p>
+<p>[봇(Bot)이란?]</p>
+<p>사람이 직접 조작하지 않고 컴퓨터가 자동으로 작동하는 프로그램이에요.</p>
+<p>간단한 확인만 완료하시면 바로 쇼핑을 이어가실 수 있습니다.</p>
+<div role="main">
+  <h2 id="heading"></h2>
+  <iframe title="Cloudflare 보안 챌린지가 포함된 위젯" src="http://localhost:18081/real/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/normal.html?lang=auto"></iframe>
+</div>
+<div>검토번호: <code>a64773789cefa752</code></div>
+</body>
+</html>

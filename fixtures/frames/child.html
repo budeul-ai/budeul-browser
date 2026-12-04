@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프레임</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="frame-body">
+<h1 id="frame-heading">프레임</h1>
+<p id="frame-origin" class="muted"></p>
+<div class="field">
+  <label for="frame-input" id="frame-input-label">프레임 입력</label>
+  <input type="text" id="frame-input">
+</div>
+<p><button type="button" id="frame-button">프레임 버튼</button></p>
+<p id="frame-status" class="status" role="status"></p>
+<p><a id="frame-next" href="/frames/child-2.html">프레임 다음 페이지</a></p>
+<script>
+(function () {
+  var label = new URLSearchParams(location.search).get('label') || '?';
+  var name = '프레임 ' + label;
+  document.title = name;
+  document.getElementById('frame-heading').textContent = name;
+  document.getElementById('frame-origin').textContent = 'origin: ' + location.origin;
+  document.getElementById('frame-input-label').textContent = name + ' 입력';
+  var button = document.getElementById('frame-button');
+  var status = document.getElementById('frame-status');
+  var input = document.getElementById('frame-input');
+  var next = document.getElementById('frame-next');
+  button.textContent = name + ' 버튼';
+  status.textContent = name + ' 대기';
+  next.textContent = name + ' 다음 페이지';
+  next.href = '/frames/child-2.html?label=' + encodeURIComponent(label);
+  button.addEventListener('click', function () {
+    status.textContent = name + ' 버튼을 눌렀습니다: "' + input.value + '"';
+  });
+})();
+</script>
+</body>
+</html>

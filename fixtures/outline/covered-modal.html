@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모달 대화상자</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .modal-root[hidden] { display: none; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.45); }
+  .modal {
+    position: fixed; z-index: 101; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 420px; max-width: 90vw; padding: 20px 24px; border-radius: 12px; background: #fff;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  }
+  .modal h2 { margin-top: 0; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>모달 대화상자</h1>
+<p class="lead">읽자마자 공지 모달이 페이지 전체를 덮습니다. A modal dialog and its backdrop cover the page until closed.</p>
+<p id="status" class="status" role="status">공지가 열려 있습니다</p>
+<section class="card" aria-labelledby="h-orders">
+  <h2 id="h-orders">주문 내역</h2>
+  <p class="row">
+    <button type="button" id="orders">주문 내역 보기</button>
+    <button type="button" id="reopen">공지 다시 보기</button>
+  </p>
+</section>
+</main>
+
+<div id="modal-root" class="modal-root">
+  <div class="modal-backdrop" aria-hidden="true"></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="notice-title">
+    <h2 id="notice-title">공지사항</h2>
+    <p>12월 10일 오전 2시부터 4시까지 서버 점검이 있습니다. Scheduled maintenance notice.</p>
+    <p class="row">
+      <button type="button" id="modal-close" class="primary">닫기</button>
+      <button type="button" id="modal-today">오늘 하루 보지 않기</button>
+    </p>
+  </div>
+</div>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var root = document.getElementById('modal-root');
+  function close(text) { root.hidden = true; status.textContent = text; }
+  function open() { root.hidden = false; status.textContent = '공지를 다시 열었습니다'; document.getElementById('modal-close').focus(); }
+  document.getElementById('modal-close').addEventListener('click', function () { close('공지를 닫았습니다'); });
+  document.getElementById('modal-today').addEventListener('click', function () { close('오늘 하루 보지 않기를 선택했습니다'); });
+  document.getElementById('orders').addEventListener('click', function () { status.textContent = '주문 내역을 열었습니다'; });
+  document.getElementById('reopen').addEventListener('click', open);
+  document.getElementById('modal-close').focus();
+})();
+</script>
+</body>
+</html>

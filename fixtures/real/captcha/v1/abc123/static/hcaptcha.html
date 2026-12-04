@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hCaptcha</title>
+<link rel="icon" href="data:,">
+<style>body { margin: 0; font: 14px/20px sans-serif; } .box { height: 74px; padding: 0 12px; border: 1px solid #ccc; display: flex; align-items: center; }</style>
+</head>
+<body>
+<div class="box"><div role="checkbox" aria-checked="false" tabindex="0" id="checkbox" style="width: 24px; height: 24px; border: 2px solid #999; margin-right: 10px;"></div><span id="label">사람입니다</span></div>
+<script>document.getElementById('checkbox').setAttribute('aria-labelledby', 'label');</script>
+</body>
+</html>

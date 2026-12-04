@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>같은 출처 iframe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>같은 출처 iframe</h1>
+<p class="lead">아래 프레임은 이 페이지와 같은 origin에서 읽습니다. Same-origin frame, same renderer process.</p>
+<div class="field">
+  <label for="parent-input">부모 입력란</label>
+  <input type="text" id="parent-input">
+</div>
+<p class="row">
+  <button type="button" id="parent-button">부모 버튼</button>
+  <button type="button" id="read-frame">프레임 값 읽기</button>
+</p>
+<p id="status" class="status" role="status">부모 페이지 대기</p>
+<iframe id="frame" title="같은 출처 프레임" src="/frames/child.html?label=S1"></iframe>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  document.getElementById('parent-button').addEventListener('click', function () {
+    status.textContent = '부모 버튼을 눌렀습니다: "' + document.getElementById('parent-input').value + '"';
+  });
+  document.getElementById('read-frame').addEventListener('click', function () {
+    var doc = document.getElementById('frame').contentDocument;
+    var input = doc && doc.getElementById('frame-input');
+    status.textContent = input ? '프레임 입력값: "' + input.value + '"' : '프레임 입력란을 찾지 못했습니다';
+  });
+})();
+</script>
+</body>
+</html>

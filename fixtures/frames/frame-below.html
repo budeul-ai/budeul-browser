@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아래쪽의 다른 곳 틀</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page">
+<h1>아래쪽의 다른 곳 틀</h1>
+<p class="lead">Scrolling through frames: far down this page stands a frame from the other loopback name (another site, so another process) that shows <code>outline/hidden-scroll.html</code>. A click on a button far down in the frame scrolls the frame's page and then this page; the map in the frame does not move.</p>
+<p id="where" role="status"></p>
+<iframe id="shop" title="다른 곳의 지도" width="760" height="420" style="margin-top: 1600px; display: block;"></iframe>
+<p style="margin-top: 800px;">끝</p>
+</main>
+<script>
+  const other = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  document.getElementById('shop').src = `${location.protocol}//${other}:${location.port}/outline/hidden-scroll.html`;
+  const where = () => { document.getElementById('where').textContent = `페이지 ${Math.round(scrollY)}`; };
+  where();
+  addEventListener('scroll', where);
+</script>
+</body>
+</html>

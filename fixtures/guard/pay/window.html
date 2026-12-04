@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>간편결제</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page">
+<h1>간편결제</h1>
+<p id="merchant">가맹점: 노들마켓</p>
+<p id="amount">결제 금액: 0원</p>
+<p class="muted" id="origin"></p>
+<form id="approve-form" action="/guard/pay/window.html" method="post">
+  <p class="row">
+    <button type="submit" class="primary">확인</button>
+    <button type="button" id="cancel">취소</button>
+  </p>
+</form>
+<p id="status" class="status" role="status">결제 승인 대기</p>
+</main>
+<script>
+(function () {
+  var amount = parseInt(new URLSearchParams(location.search).get('amount') || '0', 10) || 0;
+  var status = document.getElementById('status');
+  document.getElementById('amount').textContent = '결제 금액: ' + String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원';
+  document.getElementById('origin').textContent = 'origin: ' + location.origin;
+  function reply(result, text) {
+    if (!window.opener) { status.textContent = 'opener가 없어 결과를 보낼 수 없습니다'; return; }
+    window.opener.postMessage({ type: 'nb-pay', result: result, amount: amount }, '*');
+    status.textContent = text;
+    window.close();
+  }
+  document.getElementById('approve-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    reply('approved', '승인했습니다');
+  });
+  document.getElementById('cancel').addEventListener('click', function () { reply('cancelled', '취소했습니다'); });
+})();
+</script>
+</body>
+</html>

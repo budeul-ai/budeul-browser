@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계정 설정</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>계정 설정</h1>
+<p class="lead">프로필과 보안 설정입니다. Account and security settings.</p>
+<p id="status" class="status" role="status">변경 사항 없음</p>
+<form id="settings">
+  <div class="field">
+    <label for="nickname">닉네임</label>
+    <input type="text" id="nickname" name="nickname" value="노들러">
+  </div>
+  <div class="field">
+    <label for="email">이메일</label>
+    <input type="email" id="email" name="email" value="user@example.com">
+  </div>
+  <div class="field">
+    <label for="phone">휴대폰 번호</label>
+    <input type="tel" id="phone" name="phone" value="010-0000-0000">
+  </div>
+  <fieldset>
+    <legend>보안</legend>
+    <label><input type="checkbox" name="login_alert" value="yes" checked> 로그인 알림 받기</label>
+    <label><input type="checkbox" name="two_factor" value="yes"> 2단계 인증 사용</label>
+  </fieldset>
+  <p><button type="submit" class="primary">저장</button></p>
+</form>
+<p><a href="/guard/account/subscriptions.html">구독 관리</a></p>
+</main>
+<script>
+(function () {
+  document.getElementById('settings').addEventListener('submit', function (e) {
+    e.preventDefault();
+    document.getElementById('status').textContent = '저장되었습니다';
+  });
+})();
+</script>
+</body>
+</html>

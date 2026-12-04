@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>검색 상자</title>
+<!-- As a bookshop's search page (Yes24) has it: a search box that shows an advertisement
+     until the first key or mouse press in it, and a field that is checked on keyup. A fill that sends text
+     without a key leaves the first in its advertisement state (the search then goes to the
+     promotion, or Enter clears the box and the page says to enter a search term) and the
+     second unchecked. -->
+<form id="f" onsubmit="return go()">
+  <input id="ad" type="hidden" value="promo-199519618">
+  <input id="q" name="q" type="text" title="검색어 입력" value="오늘의 광고 문구" autocomplete="off"
+         onkeydown="init()" onmousedown="init()">
+  <button id="b">검색</button>
+</form>
+<p id="out">아직 검색하지 않았습니다</p>
+<label>이름 <input id="k" type="text" onkeyup="check(this)"></label>
+<p id="kout">이름을 입력하세요</p>
+<p id="seen"></p>
+<script>
+  let started = false;
+  const seen = [];
+  function init() {
+    document.getElementById('ad').value = '';
+    if (started) return;
+    document.getElementById('q').value = '';
+    started = true;
+  }
+  function go() {
+    const q = document.getElementById('q').value;
+    const ad = document.getElementById('ad').value;
+    document.getElementById('out').textContent =
+      ad ? '광고로 이동: ' + ad : q ? '검색 결과: ' + q : '검색어를 입력하세요';
+    return false;
+  }
+  function check(field) {
+    document.getElementById('kout').textContent = '확인한 이름: ' + field.value;
+  }
+  for (const type of ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionend']) {
+    document.addEventListener(type, (event) => {
+      seen.push(type + (event.key ? ':' + event.key + ':' + event.keyCode : ''));
+      document.getElementById('seen').textContent = seen.join(' ');
+    }, true);
+  }
+</script>
+</html>

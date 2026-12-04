@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문의하기</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>문의하기</h1>
+<p class="lead">문의 양식 안에 Turnstile 종류의 사람 확인 상자가 보입니다. An ordinary page whose form carries a check of the Turnstile kind in a frame of another site.</p>
+<form>
+  <p><label>이메일 <input type="email" name="email"></label></p>
+  <p><label>내용 <textarea name="body" rows="3"></textarea></label></p>
+  <div class="cf-turnstile"><iframe title="Cloudflare 보안 챌린지가 포함된 위젯" width="300" height="65" style="border: 0;" src="http://localhost:18081/real/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/normal.html?lang=auto&amp;form=1"></iframe></div>
+  <p><button type="button">보내기</button></p>
+</form>
+</main>
+</body>
+</html>

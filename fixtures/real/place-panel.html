@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>노들섬 - 지도와 장소 정보</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; font: 14px/20px sans-serif; color: #222; }
+  a { color: inherit; text-decoration: none; }
+  .blind { position: absolute; clip: rect(0 0 0 0); clip-path: inset(100%); width: 1px; height: 1px; margin: -1px; overflow: hidden; line-height: 23px; }
+  header { position: absolute; left: 0; top: 0; width: 62px; height: 100%; border-right: 1px solid #ddd; background: #fff; z-index: 3; }
+  header h1 { margin: 8px 0; font-size: 11px; text-align: center; }
+  header ul { list-style: none; margin: 0; padding: 0; }
+  header li a { display: block; padding: 10px 0; font-size: 11px; text-align: center; }
+  #map { position: absolute; left: 63px; top: 0; right: 0; bottom: 0; overflow: hidden; background: #dfe8d8; }
+  .layer { position: absolute; left: 0; top: 0; width: 100%; height: 0; overflow: visible; }
+  .pin { position: absolute; cursor: pointer; }
+  .pin img { display: block; }
+  .pin span:not(.blind) { position: absolute; left: 30px; top: 4px; white-space: nowrap; font-size: 12px; background: #fff; }
+  .panel { position: absolute; top: 0; bottom: 0; width: 384px; background: #fff; border-right: 1px solid #ccc; z-index: 2; }
+  #search { left: 63px; }
+  #entry { left: 448px; }
+  .panel iframe { width: 100%; height: 100%; border: 0; }
+  .box { height: 56px; padding: 10px 12px; box-sizing: border-box; border-bottom: 1px solid #eee; }
+  .box input { width: 250px; height: 30px; }
+  /* The buttons of the search box are icons: a box with a label only screen readers get. */
+  .box button { position: relative; width: 25px; height: 24px; padding: 0; border: 0; margin-left: 4px; background: #ddd; cursor: pointer; overflow: hidden; vertical-align: middle; }
+  #search iframe { height: calc(100% - 56px); }
+  .chips { position: absolute; left: 850px; top: 12px; z-index: 2; }
+  .chips ul { display: flex; list-style: none; margin: 0; padding: 0; }
+  .chips a { display: block; margin-right: 6px; padding: 4px 10px; background: #fff; border-radius: 14px; }
+  .tile { position: absolute; width: 256px; height: 256px; user-select: none; }
+  .tile img { display: block; }
+  .tools { position: absolute; right: 12px; top: 12px; z-index: 2; background: #fff; }
+  .tools a { display: block; padding: 4px 8px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="/index.html">fixture 목록</a></h1>
+  <nav><ul>
+    <li><a href="#" role="button">지도 홈</a></li>
+    <li><a href="#" role="button">길찾기</a></li>
+    <li><a href="#" role="button">버스</a></li>
+    <li><a href="#" role="button">지하철</a></li>
+    <li><a href="#" role="button">저장</a></li>
+  </ul></nav>
+</header>
+<div id="map" tabindex="0" role="application" aria-roledescription="지도 탐색">
+  <div class="layer" id="tiles"></div>
+  <div class="layer" id="signs"></div>
+  <div class="layer" id="pins"></div>
+</div>
+<div class="panel" id="search">
+  <div class="box"><input id="input_search1796351625467" role="combobox" aria-expanded="false" aria-autocomplete="list" value="노들섬"><button type="button" class="find"><span class="blind">검색</span></button><button type="button" class="clear"><span class="blind">삭제</span></button></div>
+  <h2 class="blind">검색</h2>
+  <iframe title="장소 검색 결과" src="/real/place/list.html"></iframe>
+</div>
+<div class="panel" id="entry"><iframe id="entryFrame" title="장소 정보"></iframe></div>
+<div class="chips" id="chips"><ul>
+  <li><a href="#" role="button"><img alt="" width="16" height="16" src="/real/place/tiles/booking_category_pc.svg">예약</a></li>
+  <li><a href="#" role="button">음식점</a></li>
+  <li><a href="#" role="button" aria-expanded="false">주변 키워드 더보기</a></li>
+</ul></div>
+<div class="tools"><a href="#" role="button">일반지도</a><a href="#" role="button">위성지도</a><a href="#" role="button">거리뷰</a><a href="#" role="button"><span class="blind">확대</span>+</a><a href="#" role="button"><span class="blind">축소</span>-</a></div>
+<script>
+  document.getElementById('entryFrame').src = '/real/place/entry.html' + location.search;
+  const el = (tag, attrs, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const dot = (colour) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Ccircle cx='9' cy='9' r='8' fill='%23${colour}'/%3E%3C/svg%3E`;
+  // What a map draws besides its places: signs of road works all over the city, each a small
+  // box around an image without a description that shows a hand when the pointer is over it.
+  // Nearly all of them are far outside the part of the map that is shown.
+  const signs = document.getElementById('signs');
+  for (let index = 0; index < 60; index += 1) {
+    const left = index < 3 ? 900 + index * 70 : 2000 + index * 211;
+    const top = index < 3 ? 420 + index * 60 : (index % 2 ? -900 - index * 37 : 1400 + index * 53);
+    const box = el('div', { style: `position: absolute; overflow: hidden; width: 18px; height: 18px; left: ${left}px; top: ${top}px;` });
+    const sign = new Image(18, 18);
+    sign.alt = '';
+    sign.src = dot('f90');
+    sign.style.cssText = 'position: absolute; left: 0; top: 0; cursor: pointer;';
+    // The map listens on each sign, which is why the browser keeps a picture without a
+    // description in what it tells of the page.
+    sign.addEventListener('click', () => {});
+    box.append(sign);
+    signs.append(box);
+  }
+  // The tiles: boxes that cannot be dragged, each with a picture that has only a number for a name.
+  const tiles = document.getElementById('tiles');
+  for (let index = 0; index < 15; index += 1) {
+    const tile = el('div', { class: 'tile', draggable: 'false', unselectable: 'on', style: `left: ${(index % 5) * 256}px; top: ${Math.floor(index / 5) * 256}px;` });
+    const image = new Image(256, 256);
+    image.alt = '';
+    image.draggable = false;
+    image.src = `/real/place/tiles/25388.svg`;
+    tile.append(image);
+    tiles.append(tile);
+  }
+  document.getElementById('chips').addEventListener('click', () => {});
+  const pins = document.getElementById('pins');
+  [['노들섬', 840, 250], ['노들서가', 900, 330], ['노들섬 라이브하우스', 990, 200], ['노들섬공원', 870, 520], ['노들섬 다목적홀 숲', 1060, 390]].forEach(([name, left, top]) => {
+    pins.append(el('div', { class: 'pin', style: `left: ${left}px; top: ${top}px;` }, el('img', { alt: '플레이스', width: '28', height: '28', src: dot('e33') }), el('span', {}, name)));
+  });
+  // Places the map shows as a dot it paints itself: a point of no size that takes the click
+  // and holds nothing but a name for screen readers.
+  [['노들섬 노들라운지', 930, 280], ['노들섬마켓뜰', 1010, 300], ['노들섬맹꽁이숲', 960, 450], ['노들갤러리 1관', 1100, 260]].forEach(([name, left, top]) => {
+    pins.append(el('div', { class: 'pin', style: `left: ${left}px; top: ${top}px; width: 0; height: 0;` }, el('span', { class: 'blind' }, name)));
+  });
+  document.body.addEventListener('click', (event) => {
+    if (event.target.closest('a[href="#"]')) event.preventDefault();
+  });
+</script>
+</body>
+</html>

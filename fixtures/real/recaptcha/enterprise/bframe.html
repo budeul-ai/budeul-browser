@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reCAPTCHA</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 14px/20px sans-serif; }
+  .head { background: #1a73e8; color: #fff; padding: 16px; }
+  table { border-collapse: collapse; margin: 6px; }
+  td { width: 120px; height: 120px; border: 2px solid #fff; background: #cfd8dc; cursor: pointer; }
+  .foot { display: flex; justify-content: space-between; padding: 8px; border-top: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<!-- The picture question of a check of the reCAPTCHA kind. The tiles are grey boxes: the page
+     exists so that the outline can be seen to say that the question is for a person. -->
+<div class="head">다음 항목이 있는 이미지를 모두 선택하세요. <strong>신호등</strong></div>
+<table><tbody id="tiles"></tbody></table>
+<div class="foot">
+  <div><button type="button" title="새로운 보안문자 받기">↻</button> <button type="button" title="음성 보안문자 듣기">♪</button></div>
+  <button type="button" id="verify">확인</button>
+</div>
+<script>
+  const tiles = document.getElementById('tiles');
+  for (let row = 0; row < 3; row++) {
+    const tr = document.createElement('tr');
+    for (let cell = 0; cell < 3; cell++) {
+      const td = document.createElement('td');
+      td.setAttribute('role', 'button');
+      td.tabIndex = 0;
+      td.setAttribute('aria-label', '이미지 ' + (row * 3 + cell + 1));
+      tr.appendChild(td);
+    }
+    tiles.appendChild(tr);
+  }
+</script>
+</body>
+</html>

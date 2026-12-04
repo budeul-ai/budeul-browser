@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스크롤</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .sticky { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .sticky p { margin: 2px 0; }
+  #inbox { height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; max-width: 520px; }
+  #inbox ul { list-style: none; margin: 0; padding: 0; }
+  #inbox li { height: 30px; line-height: 30px; padding: 0 10px; border-bottom: 1px solid #eef1f4; white-space: nowrap; overflow: hidden; }
+  #inbox li button { padding: 0 8px; font-size: 13px; }
+  #feed { list-style: none; padding: 0; max-width: 520px; }
+  #feed li { height: 48px; line-height: 48px; padding: 0 12px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 8px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<div class="sticky">
+  <h1>스크롤</h1>
+  <p id="inbox-pos">알림 목록 맨 위 항목: 알림 1</p>
+  <p id="feed-state">피드 20개 / 최대 100개</p>
+  <p id="status" role="status">스크롤 대기</p>
+</div>
+
+<section aria-labelledby="h-inbox">
+  <h2 id="h-inbox">안쪽 스크롤 영역</h2>
+  <div id="inbox" role="region" aria-label="알림 목록" tabindex="0"><ul id="inbox-list"></ul></div>
+</section>
+
+<section aria-labelledby="h-feed">
+  <h2 id="h-feed">끝없는 피드</h2>
+  <p class="muted">목록 끝이 화면에 들어오면 400 ms 걸리는 API를 부른 뒤 20개를 더 붙입니다. 최대 100개입니다.</p>
+  <ul id="feed" aria-label="피드"></ul>
+  <div id="feed-end" style="height: 1px"></div>
+  <p id="feed-footer" class="muted">피드 끝</p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var ITEM = 30;
+
+  // Inner scroll region with 200 items.
+  var TOPICS = ['배송 시작', '쿠폰 도착', '댓글 알림', '가격 인하', '재입고'];
+  var inbox = document.getElementById('inbox');
+  var inboxList = document.getElementById('inbox-list');
+  for (var n = 1; n <= 200; n++) {
+    var li = document.createElement('li');
+    li.textContent = '알림 ' + n + ': ' + TOPICS[(n - 1) % TOPICS.length] + ' ';
+    if (n === 100) {
+      var b100 = document.createElement('button');
+      b100.type = 'button';
+      b100.textContent = '100번째 알림 열기';
+      b100.addEventListener('click', function () { status.textContent = '100번째 알림을 열었습니다'; });
+      li.appendChild(b100);
+    }
+    if (n === 200) {
+      var b200 = document.createElement('button');
+      b200.type = 'button';
+      b200.textContent = '마지막 알림 확인';
+      b200.addEventListener('click', function () { status.textContent = '마지막 알림을 확인했습니다'; });
+      li.appendChild(b200);
+    }
+    inboxList.appendChild(li);
+  }
+  inbox.addEventListener('scroll', function () {
+    document.getElementById('inbox-pos').textContent = '알림 목록 맨 위 항목: 알림 ' + (Math.floor(inbox.scrollTop / ITEM) + 1);
+  });
+
+  // Infinite feed: 20 at a time, up to 100, each load waits for /api/delayed?ms=400.
+  var MAX = 100, STEP = 20;
+  var feed = document.getElementById('feed');
+  var count = 0;
+  var loading = false;
+  function append() {
+    for (var i = 0; i < STEP && count < MAX; i++) {
+      count += 1;
+      var li = document.createElement('li');
+      li.textContent = '피드 ' + count;
+      feed.appendChild(li);
+    }
+    document.getElementById('feed-state').textContent = count >= MAX ? '피드 ' + count + '개 / 마지막입니다' : '피드 ' + count + '개 / 최대 100개';
+  }
+  append();
+  var observer = new IntersectionObserver(function (entries) {
+    if (!entries.some(function (e) { return e.isIntersecting; })) return;
+    if (loading || count >= MAX) return;
+    loading = true;
+    document.getElementById('feed-state').textContent = '피드 ' + count + '개 / 불러오는 중';
+    fetch('/api/delayed?ms=400&q=feed')
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        append();
+        loading = false;
+        if (count >= MAX) observer.disconnect();
+      })
+      .catch(function () { loading = false; document.getElementById('feed-state').textContent = '피드를 불러오지 못했습니다'; });
+  });
+  observer.observe(document.getElementById('feed-end'));
+})();
+</script>
+</body>
+</html>

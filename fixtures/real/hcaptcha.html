@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 - 사람 확인</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>로그인</h1>
+<p class="lead">로그인 양식 안에 hCaptcha 종류의 사람 확인 상자가 보입니다.</p>
+<form>
+  <p><label>아이디 <input type="text" name="id"></label></p>
+  <iframe title="hCaptcha 보안 확인 체크박스가 포함된 위젯" width="303" height="78" style="border: 0;" src="http://localhost:18081/real/captcha/v1/abc123/static/hcaptcha.html#frame=checkbox&id=0fixture&host=127.0.0.1"></iframe>
+  <p><button type="button">로그인</button></p>
+</form>
+</main>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>load가 늦는 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>load가 늦는 페이지</h1>
+<p class="lead">문서는 바로 읽히지만 그림 하나가 8초 뒤에 응답해서 load 이벤트가 그때 납니다. The document is parsed at once; one image answers after 8 s, so the load event fires then.</p>
+<p id="status" class="status" role="status">load 대기 중</p>
+<p><img src="/slow?ms=8000" alt="늦게 오는 그림" width="16" height="16"></p>
+<script>
+  addEventListener('load', () => { document.getElementById('status').textContent = 'load 끝'; });
+</script>
+</main>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>안쪽 주소로 보내는 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>안쪽 주소로 보내는 페이지</h1>
+<p class="lead">주소의 <code>to</code>가 가리키는 곳으로 탭이나 프레임을 보냅니다. <code>?to=주소</code>: 링크와 버튼만. <code>&amp;auto=1</code>: 0.2초 뒤에 스스로 이동. <code>&amp;frame=1</code>: 그 주소를 iframe으로. The page sends the tab, or a frame, to the address in <code>to</code>, which a goto step would refuse.</p>
+<p><a id="link" href="#">안쪽 주소로 가는 링크</a></p>
+<p><button type="button" id="go">스크립트로 이동</button></p>
+<p id="status" role="status">대기 중</p>
+<div id="frames"></div>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const to = params.get('to') || '/forms/form-done.html';
+  document.getElementById('link').href = to;
+  document.getElementById('go').addEventListener('click', () => { location.href = to; });
+  if (params.get('frame')) {
+    const frame = document.createElement('iframe');
+    frame.title = '안쪽 주소 프레임';
+    frame.src = to;
+    frame.width = 480;
+    frame.height = 160;
+    document.getElementById('frames').append(frame);
+    document.getElementById('status').textContent = '프레임을 넣었습니다';
+  }
+  if (params.get('auto')) {
+    document.getElementById('status').textContent = '곧 이동합니다';
+    setTimeout(() => { location.href = to; }, 200);
+  }
+</script>
+</body>
+</html>

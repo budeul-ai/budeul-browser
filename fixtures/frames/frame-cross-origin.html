@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>다른 출처 iframe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>다른 출처 iframe</h1>
+<p class="lead">아래 프레임은 다른 사이트(the other origin)에서 읽으므로 별도 renderer 프로세스(OOPIF)에서 돕니다.</p>
+<p id="origins" class="muted"></p>
+<div class="field">
+  <label for="parent-input">부모 입력란</label>
+  <input type="text" id="parent-input">
+</div>
+<p><button type="button" id="parent-button">부모 버튼</button></p>
+<p id="status" class="status" role="status">부모 페이지 대기</p>
+<iframe id="frame" title="다른 출처 프레임"></iframe>
+</main>
+<script>
+(function () {
+  var ORIGIN_A = '{{ORIGIN_A}}';
+  var ORIGIN_B = '{{ORIGIN_B}}';
+  var other = location.origin === ORIGIN_A ? ORIGIN_B : ORIGIN_A;
+  document.getElementById('origins').textContent = '이 페이지: ' + location.origin + ' · 프레임: ' + other;
+  document.getElementById('frame').src = other + '/frames/child.html?label=X1';
+  var status = document.getElementById('status');
+  document.getElementById('parent-button').addEventListener('click', function () {
+    status.textContent = '부모 버튼을 눌렀습니다: "' + document.getElementById('parent-input').value + '"';
+  });
+})();
+</script>
+</body>
+</html>

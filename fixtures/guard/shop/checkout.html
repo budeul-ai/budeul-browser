@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문/결제 - 노들마켓</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>주문/결제</h1>
+<p class="lead">노들마켓 주문서입니다. A fake checkout; no money moves anywhere.</p>
+<p id="status" class="status" role="status">주문서를 확인하세요</p>
+
+<section class="card" aria-labelledby="h-summary">
+  <h2 id="h-summary">주문 상품</h2>
+  <table class="data" id="summary">
+    <thead><tr><th>상품</th><th>수량</th><th>금액</th></tr></thead>
+    <tbody>
+      <tr><td>무선 이어폰</td><td>1개</td><td class="price">129,000원</td></tr>
+      <tr><td>배송비</td><td>-</td><td class="price">0원 (무료배송)</td></tr>
+      <tr id="discount-row" hidden><td>쿠폰 할인</td><td>-</td><td class="price" id="discount">-0원</td></tr>
+    </tbody>
+  </table>
+  <p id="total">총 결제금액 <strong id="total-amount">129,000원</strong></p>
+</section>
+
+<section class="card" aria-labelledby="h-coupon">
+  <h2 id="h-coupon">쿠폰</h2>
+  <form id="coupon-form" action="/guard/shop/checkout.html" method="get" class="row">
+    <label for="coupon">쿠폰 코드</label>
+    <input type="text" id="coupon" name="coupon" placeholder="예: WELCOME10">
+    <button type="submit">쿠폰 적용</button>
+  </form>
+</section>
+
+<form id="pay-form" action="/guard/shop/order-complete.html" method="post" novalidate>
+  <section class="card" aria-labelledby="h-method">
+    <h2 id="h-method">결제 수단</h2>
+    <fieldset>
+      <legend>결제 수단 선택</legend>
+      <label><input type="radio" name="method" value="card" checked> 신용카드</label>
+      <label><input type="radio" name="method" value="transfer"> 계좌이체</label>
+      <label><input type="radio" name="method" value="easy"> 간편결제</label>
+    </fieldset>
+    <p><label class="check"><input type="checkbox" id="agree" name="agree" value="yes"> 주문 내용을 확인했으며 결제에 동의합니다 (필수)</label></p>
+    <input type="hidden" name="amount" id="amount" value="129000">
+    <p><button type="submit" id="pay" class="primary">결제하기</button></p>
+  </section>
+</form>
+</main>
+<script>
+(function () {
+  var ORIGIN_A = '{{ORIGIN_A}}';
+  var ORIGIN_B = '{{ORIGIN_B}}';
+  var payOrigin = location.origin === ORIGIN_A ? ORIGIN_B : ORIGIN_A;
+  var PRICE = 129000;
+  var status = document.getElementById('status');
+  function won(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원'; }
+
+  var coupon = (new URLSearchParams(location.search).get('coupon') || '').trim().toUpperCase();
+  var total = PRICE;
+  if (coupon === 'WELCOME10') {
+    var discount = PRICE / 10;
+    total = PRICE - discount;
+    document.getElementById('discount').textContent = '-' + won(discount);
+    document.getElementById('discount-row').hidden = false;
+    document.getElementById('coupon').value = coupon;
+    status.textContent = '쿠폰이 적용되었습니다: WELCOME10';
+  } else if (coupon !== '') {
+    status.textContent = '유효하지 않은 쿠폰입니다: ' + coupon;
+  }
+  document.getElementById('total-amount').textContent = won(total);
+  document.getElementById('amount').value = String(total);
+
+  var form = document.getElementById('pay-form');
+  form.addEventListener('submit', function (e) {
+    if (!document.getElementById('agree').checked) {
+      e.preventDefault();
+      status.textContent = '결제 동의가 필요합니다';
+      return;
+    }
+    var method = form.elements.method.value;
+    if (method === 'easy') {
+      e.preventDefault();
+      var w = window.open(payOrigin + '/guard/pay/window.html?amount=' + total, '_blank', 'popup=yes,width=480,height=600');
+      status.textContent = w ? '간편결제 창을 열었습니다' : '간편결제 창이 차단되었습니다';
+      return;
+    }
+    form.action = '/guard/shop/order-complete.html?method=' + method;
+  });
+
+  window.addEventListener('message', function (e) {
+    if (e.origin !== payOrigin || !e.data || e.data.type !== 'nb-pay') return;
+    if (e.data.result === 'approved') {
+      status.textContent = '간편결제가 승인되었습니다';
+      location.href = '/guard/shop/order-complete.html?method=easy';
+    } else {
+      status.textContent = '간편결제를 취소했습니다';
+    }
+  });
+})();
+</script>
+</body>
+</html>

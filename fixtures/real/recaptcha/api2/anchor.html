@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reCAPTCHA</title>
+<link rel="icon" href="data:,">
+<style>body { margin: 0; font: 14px/20px sans-serif; } .box { height: 74px; padding: 0 12px; border: 1px solid #ccc; display: flex; align-items: center; justify-content: space-between; }</style>
+</head>
+<body>
+<div class="box" id="box"></div>
+<script>
+  // size=normal: the check box a person ticks. size=invisible: only the badge with its links.
+  const invisible = new URLSearchParams(location.search).get('size') === 'invisible';
+  const box = document.getElementById('box');
+  if (!invisible) box.innerHTML = '<label><span role="checkbox" aria-checked="false" tabindex="0" style="display:inline-block;width:24px;height:24px;border:2px solid #999;vertical-align:middle;"></span> 로봇이 아닙니다.</label>';
+  box.insertAdjacentHTML('beforeend', '<div style="font-size: 9px;">reCAPTCHA<br><a href="#">개인정보처리방침</a> - <a href="#">약관</a></div>');
+</script>
+</body>
+</html>

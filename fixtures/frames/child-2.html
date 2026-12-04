@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프레임 두 번째 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="frame-body">
+<h1 id="frame-heading">프레임 두 번째 페이지</h1>
+<p id="frame-origin" class="muted"></p>
+<p><button type="button" id="frame-button">프레임 두 번째 버튼</button></p>
+<p id="frame-status" class="status" role="status"></p>
+<p><a id="frame-back" href="/frames/child.html">프레임 처음으로</a></p>
+<script>
+(function () {
+  var label = new URLSearchParams(location.search).get('label') || '?';
+  var name = '프레임 ' + label;
+  document.title = name + ' 두 번째 페이지';
+  document.getElementById('frame-heading').textContent = name + ' 두 번째 페이지';
+  document.getElementById('frame-origin').textContent = 'origin: ' + location.origin;
+  var button = document.getElementById('frame-button');
+  var status = document.getElementById('frame-status');
+  var back = document.getElementById('frame-back');
+  button.textContent = name + ' 두 번째 버튼';
+  status.textContent = name + ' 두 번째 페이지 대기';
+  back.textContent = name + ' 처음으로';
+  back.href = '/frames/child.html?label=' + encodeURIComponent(label);
+  button.addEventListener('click', function () {
+    status.textContent = name + ' 두 번째 버튼을 눌렀습니다';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선택 상자와 메뉴</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .dd { position: relative; display: inline-block; }
+  #sort-trigger { min-width: 180px; padding: 7px 10px; border: 1px solid #b9c1c9; border-radius: 6px; cursor: pointer; background: #fff; }
+  #sort-list { position: absolute; z-index: 20; left: 0; top: 100%; min-width: 180px; padding: 4px 0; border: 1px solid #b9c1c9; border-radius: 6px; background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+  #sort-list [role=option] { padding: 6px 10px; cursor: pointer; }
+  #sort-list [aria-selected=true] { font-weight: 700; background: #e3f1ec; }
+  .menu { position: relative; display: inline-block; }
+  .submenu { position: absolute; z-index: 20; left: 0; top: 100%; margin: 0; padding: 6px 0; list-style: none; min-width: 160px; border: 1px solid #b9c1c9; border-radius: 6px; background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+  .submenu a { display: block; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>선택 상자와 메뉴</h1>
+<p class="lead">native select, div로 만든 listbox, 마우스를 올려야 열리는 메뉴입니다.</p>
+<p id="status" class="status" role="status">선택 대기</p>
+
+<section class="card" aria-labelledby="ship-heading">
+  <h2 id="ship-heading">배송 방법: 일반 배송</h2>
+  <div class="field">
+    <label for="ship">배송 방법</label>
+    <select id="ship" name="ship">
+      <option value="normal" selected>일반 배송</option>
+      <option value="fast">빠른 배송</option>
+      <option value="dawn">새벽 배송</option>
+      <option value="pickup">편의점 픽업</option>
+    </select>
+  </div>
+  <p id="ship-fee">배송비: 3,000원</p>
+</section>
+
+<section class="card" aria-labelledby="h-sort">
+  <h2 id="h-sort">정렬 (직접 만든 dropdown)</h2>
+  <div class="dd">
+    <div id="sort-trigger" role="combobox" tabindex="0" aria-label="정렬" aria-haspopup="listbox" aria-expanded="false" aria-controls="sort-list"><span id="sort-value">추천순</span> ▾</div>
+    <div id="sort-list" role="listbox" aria-label="정렬 기준" hidden>
+      <div role="option" id="opt-reco" aria-selected="true">추천순</div>
+      <div role="option" id="opt-low" aria-selected="false">낮은 가격순</div>
+      <div role="option" id="opt-high" aria-selected="false">높은 가격순</div>
+      <div role="option" id="opt-review" aria-selected="false">리뷰 많은순</div>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h-hover">
+  <h2 id="h-hover">마우스를 올리면 열리는 메뉴</h2>
+  <nav aria-label="카테고리 메뉴">
+    <div class="menu" id="cat-menu">
+      <button type="button" id="cat-button" aria-haspopup="true" aria-expanded="false" aria-controls="cat-sub">카테고리</button>
+      <ul id="cat-sub" class="submenu" hidden>
+        <li><a href="#electronics" data-cat="가전">가전</a></li>
+        <li><a href="#fashion" data-cat="패션">패션</a></li>
+        <li><a href="#food" data-cat="식품">식품</a></li>
+      </ul>
+    </div>
+  </nav>
+  <div style="height: 140px"></div>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+
+  // Native select
+  var FEES = { normal: '3,000원', fast: '5,000원', dawn: '4,000원', pickup: '0원' };
+  var ship = document.getElementById('ship');
+  ship.addEventListener('change', function () {
+    var label = ship.options[ship.selectedIndex].text;
+    document.getElementById('ship-heading').textContent = '배송 방법: ' + label;
+    document.getElementById('ship-fee').textContent = '배송비: ' + FEES[ship.value];
+    status.textContent = '배송 방법을 바꿨습니다: ' + label;
+  });
+
+  // Custom listbox
+  var trigger = document.getElementById('sort-trigger');
+  var list = document.getElementById('sort-list');
+  function setOpen(open) {
+    list.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+  trigger.addEventListener('click', function (e) {
+    e.stopPropagation();
+    setOpen(list.hidden);
+    status.textContent = list.hidden ? '정렬 목록을 닫았습니다' : '정렬 목록을 열었습니다';
+  });
+  trigger.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); status.textContent = '정렬 목록을 열었습니다'; }
+    if (e.key === 'Escape') { setOpen(false); status.textContent = '정렬 목록을 닫았습니다'; }
+  });
+  Array.prototype.forEach.call(list.querySelectorAll('[role=option]'), function (opt) {
+    opt.addEventListener('click', function (e) {
+      e.stopPropagation();
+      Array.prototype.forEach.call(list.children, function (o) { o.setAttribute('aria-selected', String(o === opt)); });
+      document.getElementById('sort-value').textContent = opt.textContent;
+      setOpen(false);
+      status.textContent = '정렬: ' + opt.textContent;
+    });
+  });
+  document.addEventListener('click', function () { if (!list.hidden) setOpen(false); });
+
+  // Hover menu
+  var menu = document.getElementById('cat-menu');
+  var sub = document.getElementById('cat-sub');
+  var catButton = document.getElementById('cat-button');
+  function setMenu(open) {
+    sub.hidden = !open;
+    catButton.setAttribute('aria-expanded', String(open));
+  }
+  menu.addEventListener('mouseenter', function () { setMenu(true); status.textContent = '카테고리 메뉴가 열렸습니다'; });
+  // A link that was chosen closed the menu already; the pointer then leaves the hidden list,
+  // and that must not overwrite what the click wrote.
+  menu.addEventListener('mouseleave', function () {
+    if (sub.hidden) return;
+    setMenu(false);
+    status.textContent = '카테고리 메뉴가 닫혔습니다';
+  });
+  catButton.addEventListener('click', function () { setMenu(true); status.textContent = '카테고리 메뉴가 열려 있습니다'; });
+  Array.prototype.forEach.call(sub.querySelectorAll('a'), function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      setMenu(false);
+      status.textContent = '카테고리: ' + a.dataset.cat;
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>숨긴 넘침 - 지도와 목록</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<style>
+  /* A map as map sites draw it: a box with `overflow: hidden` whose content is far larger
+     than the box, scrolled only by its own script, with a panel over its left part. */
+  #map { position: relative; width: 640px; height: 280px; overflow: hidden; border: 1px solid #999; background: #dfe8d8; }
+  #land { position: absolute; left: 0; top: 0; width: 2400px; height: 1200px; }
+  #panel { position: absolute; left: 0; top: 0; width: 240px; height: 100%; background: #fff; border-right: 1px solid #ccc; z-index: 2; }
+  .pin { position: absolute; cursor: pointer; }
+  .pin span { display: inline-block; padding: 2px 6px; background: #fff; border: 1px solid #c33; font-size: 12px; }
+  /* A dot of no size, holding only a label for screen readers, as a map paints its own. */
+  .dot { position: absolute; width: 0; height: 0; cursor: pointer; }
+  .blind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* A list a person scrolls. */
+  #list { width: 320px; height: 120px; overflow-y: auto; border: 1px solid #999; margin-top: 16px; }
+  #list li { height: 28px; line-height: 28px; }
+  #below { margin-top: 1400px; }
+  #veiled { position: relative; margin-top: 600px; }
+  .veil { position: absolute; left: 0; top: -10px; width: 200px; height: 50px; background: rgba(255, 255, 255, 0.6); }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>숨긴 넘침</h1>
+<p class="lead">지도는 <code>overflow: hidden</code> 상자라서 사람은 스크롤할 수 없고, 목록과 페이지는 스크롤할 수 있습니다. A step that brings a target into view moves only what a person can scroll; a step that fails leaves nothing scrolled. <code>#where</code> says where the map, the list and the page are.</p>
+<p id="where" role="status"></p>
+<p id="said" role="status">아직 누른 것 없음</p>
+<div id="map" role="application" aria-label="지도">
+  <div id="land">
+    <div class="pin" style="left: 320px; top: 120px;"><span>노들서가</span></div>
+    <div class="pin" style="left: 1500px; top: 600px;"><span>먼 곳</span></div>
+    <!-- Under the panel, inside the part of the map in view. -->
+    <div class="dot" style="left: 120px; top: 140px;"><span class="blind">노들섬마켓뜰</span></div>
+  </div>
+  <div id="panel"><h2>검색 결과</h2><p>노들섬 주변 장소</p></div>
+</div>
+<ul id="list" aria-label="장소 목록">
+  <li>장소 1</li><li>장소 2</li><li>장소 3</li><li>장소 4</li><li>장소 5</li><li>장소 6</li>
+  <li><button type="button" class="say">목록 끝 장소</button></li>
+</ul>
+<p id="below"><button type="button" class="say">페이지 끝 버튼</button></p>
+<!-- Far down the page and under a cover: the page scrolls to it, the click fails, and the
+     page goes back to where it was. -->
+<p id="veiled"><button type="button" class="say">가려진 버튼</button><span class="veil"></span></p>
+</main>
+<script>
+  const map = document.getElementById('map');
+  const list = document.getElementById('list');
+  const where = () => {
+    document.getElementById('where').textContent =
+      `지도 ${map.scrollLeft},${map.scrollTop} · 목록 ${list.scrollTop} · 페이지 ${Math.round(scrollY)}`;
+  };
+  where();
+  map.addEventListener('scroll', where);
+  list.addEventListener('scroll', where);
+  addEventListener('scroll', where);
+  const said = (what) => { document.getElementById('said').textContent = '누름: ' + what; };
+  for (const pin of document.querySelectorAll('.pin, .dot')) {
+    pin.addEventListener('click', () => said(pin.textContent.trim()));
+  }
+  for (const button of document.querySelectorAll('.say')) {
+    button.addEventListener('click', () => said(button.textContent));
+  }
+</script>
+</body>
+</html>

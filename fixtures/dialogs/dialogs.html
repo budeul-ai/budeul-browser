@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JavaScript 대화상자</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>JavaScript 대화상자</h1>
+<p class="lead">alert, confirm, prompt와 삭제 확인입니다. Each result is written to the status line.</p>
+<p id="status" class="status" role="status">대화상자 대기</p>
+<p class="row">
+  <button type="button" id="btn-alert">알림 열기</button>
+  <button type="button" id="btn-confirm">확인 열기</button>
+  <button type="button" id="btn-prompt">입력 열기</button>
+</p>
+
+<section class="card" aria-labelledby="h-address">
+  <h2 id="h-address">저장된 주소</h2>
+  <ul id="address-list">
+    <li id="address-home" class="row">집: 서울특별시 마포구 월드컵북로 1 <button type="button" id="btn-delete" class="danger">주소 삭제</button></li>
+  </ul>
+</section>
+
+<section class="card" aria-labelledby="h-more">
+  <h2 id="h-more">다른 페이지</h2>
+  <p><a href="/dialogs/dialogs-leave.html">작성 페이지로 이동</a></p>
+  <p><a href="/dialogs/dialogs-onload.html">회원 전용 페이지로 이동</a></p>
+</section>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  if (new URLSearchParams(location.search).get('from') === 'onload') {
+    status.textContent = '회원 전용 페이지에서 돌아왔습니다';
+  }
+  document.getElementById('btn-alert').addEventListener('click', function () {
+    alert('저장되었습니다.');
+    status.textContent = 'alert을 닫았습니다';
+  });
+  document.getElementById('btn-confirm').addEventListener('click', function () {
+    var ok = confirm('계속하시겠습니까?');
+    status.textContent = 'confirm 결과: ' + ok;
+  });
+  document.getElementById('btn-prompt').addEventListener('click', function () {
+    var v = prompt('받는 분 이름을 입력하세요.', '홍길동');
+    status.textContent = 'prompt 결과: ' + (v === null ? 'null' : '"' + v + '"');
+  });
+  document.getElementById('btn-delete').addEventListener('click', function () {
+    if (confirm('정말 삭제하시겠습니까?')) {
+      var row = document.getElementById('address-home');
+      if (row) row.remove();
+      status.textContent = '주소를 삭제했습니다';
+    } else {
+      status.textContent = '삭제를 취소했습니다';
+    }
+  });
+})();
+</script>
+</body>
+</html>

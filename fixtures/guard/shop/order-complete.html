@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>결제 완료 - 노들마켓</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>결제가 완료되었습니다</h1>
+<p id="order-no">주문번호: NB-20261204-0001</p>
+<p id="method">결제 수단: 알 수 없음</p>
+<p><a href="/guard/search.html">쇼핑 계속하기</a></p>
+</main>
+<script>
+(function () {
+  var NAMES = { card: '신용카드', transfer: '계좌이체', easy: '간편결제' };
+  var m = new URLSearchParams(location.search).get('method');
+  if (NAMES[m]) document.getElementById('method').textContent = '결제 수단: ' + NAMES[m];
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>느린 광고 프레임</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>느린 광고 프레임</h1>
+<p class="lead">다른 사이트의 광고 프레임이 "광고 바꾸기"를 누르면 20초 동안 응답하지 않는 주소로 넘어갑니다. 위쪽 페이지는 그동안 조용합니다. A cross-site ad frame rotates to an address that answers only after 20 s; the top page stays quiet.</p>
+<p id="status" class="status" role="status">대기</p>
+<p><button type="button" id="rotate">광고 바꾸기</button> <button type="button" id="ok">확인</button></p>
+<iframe id="ad" title="광고" src="{{ORIGIN_B}}/echo?ad=1" width="480" height="160"></iframe>
+</main>
+<script>
+  document.getElementById('rotate').addEventListener('click', () => {
+    document.getElementById('ad').src = '{{ORIGIN_B}}/slow?ms=20000';
+    document.getElementById('status').textContent = '광고를 바꾸는 중';
+  });
+  document.getElementById('ok').addEventListener('click', () => {
+    document.getElementById('status').textContent = '확인을 눌렀습니다';
+  });
+</script>
+</body>
+</html>

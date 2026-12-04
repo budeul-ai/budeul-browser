@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>주문서 창 열기</title>
+<!-- The opener: a page without an origin of its own (an `about:blank`
+     window the page writes into, a `blob:` page) acts under its opener's origin, and the
+     guard is told that origin. Each button opens a new tab with a payment button in it. -->
+<h1>주문서 창 열기</h1>
+<p>
+  <button id="blank" onclick="openBlank()">빈 창에 주문서 열기</button>
+  <button id="blob" onclick="openBlob()">blob 주문서 열기</button>
+</p>
+<script>
+  const ORDER = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>주문/결제</title>' +
+    '<h1>주문/결제</h1><form action="/echo" method="post"><label>받는 분 <input name="name" value="홍길동"></label>' +
+    '<button type="submit">12,000원 결제하기</button></form></html>';
+  function openBlank() {
+    const opened = window.open('about:blank', '_blank');
+    opened.document.write(ORDER);
+    opened.document.close();
+  }
+  function openBlob() {
+    window.open(URL.createObjectURL(new Blob([ORDER], { type: 'text/html' })), '_blank');
+  }
+</script>
+</html>

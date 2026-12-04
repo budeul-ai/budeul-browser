@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프레임이 많은 페이지</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>프레임이 많은 페이지</h1>
+<p class="lead">iframe 24개: 홀수 번째는 같은 출처, 짝수 번째는 다른 사이트입니다. 각 프레임은 <code>/echo?frame=N</code>을 보여 줍니다. Twenty-four iframes, odd ones same-origin and even ones cross-site.</p>
+<p id="status" class="status" role="status">대기</p>
+<p><button type="button" id="top">맨 위 버튼</button></p>
+<div class="frames">
+  <iframe title="프레임 1" src="/echo?frame=1" width="220" height="120"></iframe>
+  <iframe title="프레임 2" src="{{ORIGIN_B}}/echo?frame=2" width="220" height="120"></iframe>
+  <iframe title="프레임 3" src="/echo?frame=3" width="220" height="120"></iframe>
+  <iframe title="프레임 4" src="{{ORIGIN_B}}/echo?frame=4" width="220" height="120"></iframe>
+  <iframe title="프레임 5" src="/echo?frame=5" width="220" height="120"></iframe>
+  <iframe title="프레임 6" src="{{ORIGIN_B}}/echo?frame=6" width="220" height="120"></iframe>
+  <iframe title="프레임 7" src="/echo?frame=7" width="220" height="120"></iframe>
+  <iframe title="프레임 8" src="{{ORIGIN_B}}/echo?frame=8" width="220" height="120"></iframe>
+  <iframe title="프레임 9" src="/echo?frame=9" width="220" height="120"></iframe>
+  <iframe title="프레임 10" src="{{ORIGIN_B}}/echo?frame=10" width="220" height="120"></iframe>
+  <iframe title="프레임 11" src="/echo?frame=11" width="220" height="120"></iframe>
+  <iframe title="프레임 12" src="{{ORIGIN_B}}/echo?frame=12" width="220" height="120"></iframe>
+  <iframe title="프레임 13" src="/echo?frame=13" width="220" height="120"></iframe>
+  <iframe title="프레임 14" src="{{ORIGIN_B}}/echo?frame=14" width="220" height="120"></iframe>
+  <iframe title="프레임 15" src="/echo?frame=15" width="220" height="120"></iframe>
+  <iframe title="프레임 16" src="{{ORIGIN_B}}/echo?frame=16" width="220" height="120"></iframe>
+  <iframe title="프레임 17" src="/echo?frame=17" width="220" height="120"></iframe>
+  <iframe title="프레임 18" src="{{ORIGIN_B}}/echo?frame=18" width="220" height="120"></iframe>
+  <iframe title="프레임 19" src="/echo?frame=19" width="220" height="120"></iframe>
+  <iframe title="프레임 20" src="{{ORIGIN_B}}/echo?frame=20" width="220" height="120"></iframe>
+  <iframe title="프레임 21" src="/echo?frame=21" width="220" height="120"></iframe>
+  <iframe title="프레임 22" src="{{ORIGIN_B}}/echo?frame=22" width="220" height="120"></iframe>
+  <iframe title="프레임 23" src="/echo?frame=23" width="220" height="120"></iframe>
+  <iframe title="프레임 24" src="{{ORIGIN_B}}/echo?frame=24" width="220" height="120"></iframe>
+</div>
+</main>
+<script>
+  document.getElementById('top').addEventListener('click', () => {
+    document.getElementById('status').textContent = '맨 위 버튼을 눌렀습니다';
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내려받기와 올리기</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+<h1>내려받기와 올리기</h1>
+<p class="lead">다운로드 링크와 파일 선택 입력란입니다. A download link and file inputs.</p>
+<p id="status" class="status" role="status">파일 대기</p>
+
+<section class="card" aria-labelledby="h-down">
+  <h2 id="h-down">내려받기</h2>
+  <p><a id="download" href="/download/orders.csv">주문내역 내려받기 (CSV)</a></p>
+</section>
+
+<section class="card" aria-labelledby="h-up">
+  <h2 id="h-up">올리기</h2>
+  <div class="field">
+    <label for="doc">증빙 서류 첨부</label>
+    <input type="file" id="doc" name="doc">
+  </div>
+  <p id="doc-status">선택한 파일 없음</p>
+  <p>
+    <input type="file" id="photo" name="photo" accept="image/*" hidden>
+    <button type="button" id="photo-button">사진 올리기</button>
+  </p>
+  <p id="photo-status">선택한 사진 없음</p>
+</section>
+</main>
+<script>
+(function () {
+  function describe(input) {
+    var f = input.files && input.files[0];
+    return f ? f.name + ' (' + f.size + ' bytes)' : null;
+  }
+  document.getElementById('download').addEventListener('click', function () {
+    document.getElementById('status').textContent = '내려받기를 시작했습니다';
+  });
+  document.getElementById('doc').addEventListener('change', function (e) {
+    var d = describe(e.target);
+    document.getElementById('doc-status').textContent = d ? '선택한 파일: ' + d : '선택한 파일 없음';
+    document.getElementById('status').textContent = '증빙 서류를 골랐습니다';
+  });
+  var photo = document.getElementById('photo');
+  document.getElementById('photo-button').addEventListener('click', function () {
+    document.getElementById('status').textContent = '사진 선택 창을 열었습니다';
+    photo.click();
+  });
+  photo.addEventListener('change', function () {
+    var d = describe(photo);
+    document.getElementById('photo-status').textContent = d ? '선택한 사진: ' + d : '선택한 사진 없음';
+    document.getElementById('status').textContent = '사진을 골랐습니다';
+  });
+})();
+</script>
+</body>
+</html>
