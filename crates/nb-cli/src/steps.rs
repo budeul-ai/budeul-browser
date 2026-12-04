@@ -1,0 +1,332 @@
+//! The steps of `nodeul-browser act`: one step in short words, JSON on the command line, or
+//! JSON on stdin. The daemon checks the steps; this only shapes them.
+
+use std::io::Read;
+
+use serde_json::{Map, Value, json};
+
+/// The short forms, as `act --help` lists them.
+pub const FORMS: &[(&str, &str)] = &[
+    ("goto", "goto URL"),
+    ("click", "click REF"),
+    ("fill", "fill REF TEXT"),
+    ("type", "type TEXT"),
+    ("press", "press KEY"),
+    ("select", "select REF OPTION"),
+    ("check", "check REF"),
+    ("uncheck", "uncheck REF"),
+    ("hover", "hover REF"),
+    (
+        "scroll",
+        "scroll top|bottom|REF [in REF]  or  scroll by PIXELS [in REF]",
+    ),
+    ("back", "back"),
+    ("forward", "forward"),
+    ("reload", "reload"),
+    ("wait", "wait MS  or  wait text TEXT  or  wait gone REF"),
+    (
+        "tab",
+        "tab new [URL]  or  tab focus TAB  or  tab close [TAB]",
+    ),
+    ("dialog", "dialog accept [TEXT]  or  dialog dismiss"),
+];
+
+/// The `act` arguments the words give: an object with `steps`, and anything else a full JSON
+/// argument object carried. `stdin` is read only for `-`, or when there are no words and stdin
+/// is not a terminal.
+pub fn arguments(
+    words: &[String],
+    stdin: &mut dyn Read,
+    stdin_is_terminal: bool,
+) -> Result<Map<String, Value>, String> {
+    match words {
+        [] if stdin_is_terminal => Err(
+            "act needs a step, such as `act click e12`, JSON steps, or JSON on stdin".to_owned(),
+        ),
+        [] => from_stdin(stdin),
+        [dash] if dash == "-" => from_stdin(stdin),
+        [first, ..] if first.starts_with(['{', '[']) => {
+            let values = words
+                .iter()
+                .map(|word| {
+                    serde_json::from_str(word)
+                        .map_err(|error| format!("`{word}` is not JSON: {error}"))
+                })
+                .collect::<Result<Vec<Value>, _>>()?;
+            from_json(values)
+        }
+        words => {
+            let mut arguments = Map::new();
+            arguments.insert("steps".to_owned(), json!([short(words)?]));
+            Ok(arguments)
+        }
+    }
+}
+
+fn from_stdin(stdin: &mut dyn Read) -> Result<Map<String, Value>, String> {
+    let mut text = String::new();
+    stdin
+        .read_to_string(&mut text)
+        .map_err(|error| format!("cannot read stdin: {error}"))?;
+    let value =
+        serde_json::from_str(&text).map_err(|error| format!("stdin is not JSON: {error}"))?;
+    from_json(vec![value])
+}
+
+/// Steps from JSON values: a step object, an array of them, or one whole argument object.
+fn from_json(values: Vec<Value>) -> Result<Map<String, Value>, String> {
+    if let [Value::Object(whole)] = values.as_slice()
+        && whole.contains_key("steps")
+    {
+        return Ok(whole.clone());
+    }
+    let mut steps = Vec::new();
+    for value in values {
+        match value {
+            Value::Object(step) if step.contains_key("do") => steps.push(Value::Object(step)),
+            Value::Array(items) => steps.extend(items),
+            Value::Object(_) => {
+                return Err(
+                    "a JSON object is a step with \"do\", or the only argument, with \"steps\""
+                        .to_owned(),
+                );
+            }
+            other => return Err(format!("`{other}` is not a step")),
+        }
+    }
+    let mut arguments = Map::new();
+    arguments.insert("steps".to_owned(), Value::Array(steps));
+    Ok(arguments)
+}
+
+/// One step from its short form.
+fn short(words: &[String]) -> Result<Value, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let step = match words.as_slice() {
+        ["goto", url] => json!({"do": "goto", "url": url}),
+        [verb @ ("click" | "hover"), target] => json!({"do": verb, "ref": target}),
+        ["fill", target, text] => json!({"do": "fill", "ref": target, "text": text}),
+        ["type", text] => json!({"do": "type", "text": text}),
+        ["press", key] => json!({"do": "press", "key": key}),
+        ["select", target, option] => json!({"do": "select", "ref": target, "option": option}),
+        ["check", target] => json!({"do": "check", "ref": target, "checked": true}),
+        ["uncheck", target] => json!({"do": "check", "ref": target, "checked": false}),
+        ["scroll", rest @ ..] => scroll(rest)?,
+        [verb @ ("back" | "forward" | "reload")] => json!({"do": verb}),
+        ["wait", "text", text] => json!({"do": "wait", "text": text}),
+        ["wait", "gone", target] => json!({"do": "wait", "gone": target}),
+        ["wait", ms] => json!({"do": "wait", "ms": number::<u64>(ms)?}),
+        ["tab", "new"] => json!({"do": "tab", "op": "new"}),
+        ["tab", "new", url] => json!({"do": "tab", "op": "new", "url": url}),
+        ["tab", "focus", id] => json!({"do": "tab", "op": "focus", "id": id}),
+        ["tab", "close"] => json!({"do": "tab", "op": "close"}),
+        ["tab", "close", id] => json!({"do": "tab", "op": "close", "id": id}),
+        ["dialog", "accept"] => json!({"do": "dialog", "op": "accept"}),
+        ["dialog", "accept", text] => json!({"do": "dialog", "op": "accept", "text": text}),
+        ["dialog", "dismiss"] => json!({"do": "dialog", "op": "dismiss"}),
+        [verb, ..] => return Err(usage(verb)),
+        [] => return Err(usage("")),
+    };
+    Ok(step)
+}
+
+fn scroll(words: &[&str]) -> Result<Value, String> {
+    let (words, within) = match words {
+        [head @ .., "in", target] => (head, Some(*target)),
+        _ => (words, None),
+    };
+    let mut step = match words {
+        ["by", pixels] => json!({"do": "scroll", "by": number::<i64>(pixels)?}),
+        [to] => json!({"do": "scroll", "to": to}),
+        _ => return Err(usage("scroll")),
+    };
+    if let Some(target) = within {
+        step["ref"] = json!(target);
+    }
+    Ok(step)
+}
+
+fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
+    word.parse()
+        .map_err(|_| format!("`{word}` is not a whole number"))
+}
+
+fn usage(verb: &str) -> String {
+    if let Some((_, form)) = FORMS.iter().find(|(name, _)| *name == verb) {
+        format!("usage: act {form} (quote a text that has spaces)")
+    } else {
+        let verbs: Vec<&str> = FORMS.iter().map(|(name, _)| *name).collect();
+        format!(
+            "`{verb}` is not a step; the steps are {}, or JSON",
+            verbs.join(", ")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &[&str]) -> Vec<String> {
+        text.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    fn one(text: &[&str]) -> Value {
+        let arguments = arguments(&words(text), &mut std::io::empty(), true).unwrap();
+        assert_eq!(arguments.len(), 1, "{arguments:?}");
+        let steps = arguments["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1);
+        steps[0].clone()
+    }
+
+    #[test]
+    fn short_forms_become_steps() {
+        let cases = [
+            (
+                vec!["goto", "http://127.0.0.1:18080/"],
+                json!({"do": "goto", "url": "http://127.0.0.1:18080/"}),
+            ),
+            (vec!["click", "e12"], json!({"do": "click", "ref": "e12"})),
+            (vec!["hover", "e3"], json!({"do": "hover", "ref": "e3"})),
+            (
+                vec!["fill", "e7", "홍 길동"],
+                json!({"do": "fill", "ref": "e7", "text": "홍 길동"}),
+            ),
+            (
+                vec!["fill", "e7", "-5"],
+                json!({"do": "fill", "ref": "e7", "text": "-5"}),
+            ),
+            (vec!["type", "서울"], json!({"do": "type", "text": "서울"})),
+            (
+                vec!["press", "Enter"],
+                json!({"do": "press", "key": "Enter"}),
+            ),
+            (
+                vec!["select", "e8", "부산"],
+                json!({"do": "select", "ref": "e8", "option": "부산"}),
+            ),
+            (
+                vec!["check", "e9"],
+                json!({"do": "check", "ref": "e9", "checked": true}),
+            ),
+            (
+                vec!["uncheck", "e9"],
+                json!({"do": "check", "ref": "e9", "checked": false}),
+            ),
+            (
+                vec!["scroll", "bottom"],
+                json!({"do": "scroll", "to": "bottom"}),
+            ),
+            (vec!["scroll", "e40"], json!({"do": "scroll", "to": "e40"})),
+            (
+                vec!["scroll", "by", "-300"],
+                json!({"do": "scroll", "by": -300}),
+            ),
+            (
+                vec!["scroll", "bottom", "in", "e5"],
+                json!({"do": "scroll", "to": "bottom", "ref": "e5"}),
+            ),
+            (
+                vec!["scroll", "by", "90", "in", "e5"],
+                json!({"do": "scroll", "by": 90, "ref": "e5"}),
+            ),
+            (vec!["back"], json!({"do": "back"})),
+            (vec!["forward"], json!({"do": "forward"})),
+            (vec!["reload"], json!({"do": "reload"})),
+            (vec!["wait", "500"], json!({"do": "wait", "ms": 500})),
+            (
+                vec!["wait", "text", "결과 3건"],
+                json!({"do": "wait", "text": "결과 3건"}),
+            ),
+            (
+                vec!["wait", "gone", "e4"],
+                json!({"do": "wait", "gone": "e4"}),
+            ),
+            (vec!["tab", "new"], json!({"do": "tab", "op": "new"})),
+            (
+                vec!["tab", "new", "http://x.test/"],
+                json!({"do": "tab", "op": "new", "url": "http://x.test/"}),
+            ),
+            (
+                vec!["tab", "focus", "t2"],
+                json!({"do": "tab", "op": "focus", "id": "t2"}),
+            ),
+            (vec!["tab", "close"], json!({"do": "tab", "op": "close"})),
+            (
+                vec!["tab", "close", "t3"],
+                json!({"do": "tab", "op": "close", "id": "t3"}),
+            ),
+            (
+                vec!["dialog", "accept"],
+                json!({"do": "dialog", "op": "accept"}),
+            ),
+            (
+                vec!["dialog", "accept", "김노들"],
+                json!({"do": "dialog", "op": "accept", "text": "김노들"}),
+            ),
+            (
+                vec!["dialog", "dismiss"],
+                json!({"do": "dialog", "op": "dismiss"}),
+            ),
+        ];
+        for (text, step) in cases {
+            assert_eq!(one(&text), step, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn wrong_short_forms_say_the_right_form() {
+        for (text, message) in [
+            (
+                vec!["fill", "e7", "two", "words"],
+                "usage: act fill REF TEXT",
+            ),
+            (vec!["click"], "usage: act click REF"),
+            (vec!["scroll", "by", "x"], "`x` is not a whole number"),
+            (vec!["wait", "soon"], "`soon` is not a whole number"),
+            (vec!["tab", "split"], "usage: act tab new [URL]"),
+            (
+                vec!["fly", "e1"],
+                "`fly` is not a step; the steps are goto, click",
+            ),
+        ] {
+            let error = arguments(&words(&text), &mut std::io::empty(), true).unwrap_err();
+            assert!(error.starts_with(message), "{text:?}: {error}");
+        }
+        let error = arguments(&[], &mut std::io::empty(), true).unwrap_err();
+        assert!(error.contains("act needs a step"), "{error}");
+    }
+
+    #[test]
+    fn json_steps_come_from_arguments_or_stdin() {
+        let joined = arguments(
+            &words(&[
+                r#"{"do":"fill","ref":"e1","text":"a"}"#,
+                r#"[{"do":"press","key":"Enter"}]"#,
+            ]),
+            &mut std::io::empty(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            Value::Object(joined),
+            json!({"steps": [
+                {"do": "fill", "ref": "e1", "text": "a"},
+                {"do": "press", "key": "Enter"}
+            ]})
+        );
+        let whole = r#"{"steps":[{"do":"back"}],"until":{"text":"x"},"observe":"none"}"#;
+        for (given, terminal) in [(vec!["-"], true), (vec![], false)] {
+            let read = arguments(&words(&given), &mut whole.as_bytes(), terminal).unwrap();
+            assert_eq!(
+                Value::Object(read),
+                serde_json::from_str::<Value>(whole).unwrap()
+            );
+        }
+        let error = arguments(&words(&["{nope"]), &mut std::io::empty(), true).unwrap_err();
+        assert!(error.contains("is not JSON"), "{error}");
+        let error =
+            arguments(&words(&[r#"{"url":"x"}"#]), &mut std::io::empty(), true).unwrap_err();
+        assert!(error.contains("\"do\""), "{error}");
+    }
+}
