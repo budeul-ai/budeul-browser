@@ -1,0 +1,35 @@
+{
+  "PasswordManagerEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "AutofillAddressEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "DefaultNotificationsSetting": 2,
+  "DefaultGeolocationSetting": 2,
+  "VideoCaptureAllowed": false,
+  "AudioCaptureAllowed": false,
+  "TranslateEnabled": false,
+  "PromptForDownloadLocation": false,
+  "DownloadDirectory": "/data/downloads",
+  "BackgroundModeEnabled": false,
+  "MetricsReportingEnabled": false,
+  "RestoreOnStartup": 1,
+  "NewTabPageLocation": "about:blank",
+  "FullscreenAllowed": false,
+  "ExtensionInstallBlocklist": [
+    "*"
+  ],
+  "URLBlocklist": [
+    "file://*",
+    "view-source:*",
+    "devtools://*",
+    "chrome://*",
+    "chrome-untrusted://*"
+  ],
+  "URLAllowlist": [
+    "chrome://newtab",
+    "chrome://policy",
+    "chrome://sandbox",
+    "chrome://top-chrome"
+  ]
+}

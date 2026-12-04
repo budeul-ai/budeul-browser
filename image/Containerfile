@@ -1,0 +1,41 @@
+# The browser container: Debian's Chromium on a virtual X display, run by nodeul-browserd.
+# Build it with scripts/image.sh, which puts the two static binaries under bin/ in the context.
+FROM docker.io/library/debian:trixie-slim
+
+# chromium-l10n: Debian's chromium ships only en-US, so --lang=ko would fall back without it.
+# dbus-x11: dconf (through GTK) needs some D-Bus session package; without this one apt picks
+# dbus-user-session, which pulls in systemd. Nothing starts a bus.
+# openbox depends on python3 (for its autostart script), so python3 comes along; nothing runs it.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      chromium chromium-l10n \
+      tigervnc-standalone-server openbox dbus-x11 \
+      fonts-noto-cjk fonts-nanum fonts-noto-color-emoji fonts-liberation \
+      locales tzdata tini ca-certificates \
+ && sed -i 's/^# *\(ko_KR.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
+ && locale-gen \
+ && ln -sf /usr/share/zoneinfo/Asia/Seoul /etc/localtime \
+ && echo Asia/Seoul > /etc/timezone \
+ && useradd --uid 1000 --user-group --create-home --shell /usr/sbin/nologin browser \
+ && install -d -o browser -g browser -m 0755 /data /run/nodeul-browser \
+ && install -d -m 1777 /tmp/.X11-unix \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/log/apt /var/log/dpkg.log
+
+ENV LANG=ko_KR.UTF-8 \
+    TZ=Asia/Seoul
+
+# Managed policy: no password manager, autofill, sign-in or sync; no notification, location or
+# capture prompts; downloads to /data/downloads without asking; the last session restored; and
+# about:blank as the new-tab page, since Chromium's own one is Google's and calls Google.
+COPY chromium-policy.json /etc/chromium/policies/managed/nodeul-browser.json
+COPY openbox.xml /etc/nodeul-browser/openbox.xml
+COPY bin/nodeul-browserd bin/nodeul-browser /usr/local/bin/
+
+# Chromium and the daemon run as one non-root user, and nothing else runs as that user.
+# Chromium keeps its own sandbox, which needs unprivileged user namespaces.
+USER browser
+WORKDIR /home/browser
+VOLUME /data
+EXPOSE 7310
+# tini forwards SIGTERM to the daemon, which closes Chromium with Browser.close.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nodeul-browserd"]

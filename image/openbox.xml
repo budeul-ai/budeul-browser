@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Openbox for one browser. Chromium's main windows (role "browser") are maximised without a
+  frame, so Chromium's own tab strip and address bar sit at the top of the screen and the page
+  fills the rest. Pop-ups keep a title bar, so a person in the live view sees them as windows
+  and can close them. No key bindings, no menus, one desktop.
+
+  No "Frame" mouse context: Openbox 3.6 grabs the button on the frame window, which lies over
+  the client, so every left press through the live view went to Openbox and never reached
+  Chromium. The "Client" context focuses, raises and passes the press on.
+-->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+  </focus>
+  <placement>
+    <policy>Smart</policy>
+    <center>yes</center>
+  </placement>
+  <desktops>
+    <number>1</number>
+  </desktops>
+  <keyboard/>
+  <mouse>
+    <context name="Client">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+    </context>
+    <context name="Titlebar">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+      <mousebind button="Left" action="Drag"><action name="Move"/></mousebind>
+    </context>
+    <context name="Close">
+      <mousebind button="Left" action="Click"><action name="Close"/></mousebind>
+    </context>
+  </mouse>
+  <applications>
+    <application role="browser" type="normal">
+      <decor>no</decor>
+      <maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>
