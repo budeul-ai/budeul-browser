@@ -1,0 +1,321 @@
+//! The control plane for people and the server that speaks for them: the state, taking the
+//! browser and handing it back, pausing the agent, the event stream and live tokens.
+//!
+//! Every answer of the four control calls is the new [`StateResponse`]. A transition the
+//! state does not allow is 409 with `wrong_state`.
+
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Extension, Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use futures_util::stream;
+use nb_api::control::{
+    ControlRequest, DaemonEvent, LiveRole, LiveTokenId, LiveTokenRequest, LiveTokenResponse,
+    MAX_LABEL_CHARS, MAX_NOTE_CHARS, StateResponse,
+};
+use nb_api::{ApiError, ErrorCode, ErrorResponse};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
+
+use super::access::LiveCaller;
+use super::routes::AppState;
+use crate::control::{Link, Releaser, wall_ms};
+use crate::events;
+
+/// How often an event stream with nothing to say sends a comment, so that the client and
+/// whatever stands between know the stream lives.
+const HEARTBEAT: Duration = Duration::from_secs(15);
+const SUBSCRIBED: &[u8] = b": subscribed\n\n";
+const ALIVE: &[u8] = b": alive\n\n";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/state", get(state))
+        .route("/v1/control/take", post(take))
+        .route("/v1/control/release", post(release))
+        .route("/v1/control/pause", post(pause))
+        .route("/v1/control/resume", post(resume))
+        .route("/v1/events", get(events))
+        .route("/v1/live-tokens", post(live_token))
+        .route("/v1/live-tokens/{id}", delete(revoke_live_token))
+}
+
+/// The HTTP answer for an error of a call that is not a tool call: the status says what kind
+/// it is, the body is the error.
+pub fn refused(error: ApiError) -> Response {
+    let status = match error.code {
+        ErrorCode::InvalidArgument => StatusCode::BAD_REQUEST,
+        ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+        ErrorCode::NotFound => StatusCode::NOT_FOUND,
+        ErrorCode::BrowserRestarted | ErrorCode::Cancelled => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,
+        ErrorCode::Busy => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        // The state of the browser or of who has it does not allow the call now.
+        _ => StatusCode::CONFLICT,
+    };
+    (status, Json(ErrorResponse::from(error))).into_response()
+}
+
+fn current(app: &AppState) -> StateResponse {
+    let view = app.control.view();
+    StateResponse {
+        control: view.control,
+        since_ms: view.since_ms,
+        holder: view.holder,
+        holder_live_token: view.holder_live_token,
+        help: view.help,
+        browser: app.browser.borrow().status,
+        tabs: app.driver.tabs(),
+        last_human: view.last_human,
+    }
+}
+
+async fn state(State(app): State<AppState>) -> Json<StateResponse> {
+    Json(current(&app))
+}
+
+/// The body of a control call. It may be left out.
+fn asked(body: &[u8]) -> Result<ControlRequest, ApiError> {
+    if body.trim_ascii().is_empty() {
+        return Ok(ControlRequest::default());
+    }
+    let mut request: ControlRequest = serde_json::from_slice(body)
+        .map_err(|error| ApiError::invalid_argument(error.to_string()))?;
+    request.by = label(request.by.as_deref(), "by", MAX_LABEL_CHARS)?;
+    request.note = label(request.note.as_deref(), "note", MAX_NOTE_CHARS)?;
+    Ok(request)
+}
+
+/// A label or a note as it is kept: trimmed, and `None` when nothing is left.
+pub(super) fn label(
+    text: Option<&str>,
+    what: &str,
+    most: usize,
+) -> Result<Option<String>, ApiError> {
+    let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > most {
+        return Err(ApiError::invalid_argument(format!(
+            "{what} is at most {most} characters"
+        )));
+    }
+    Ok(Some(text.to_owned()))
+}
+
+fn done(app: &AppState, changed: Result<(), ApiError>) -> Response {
+    match changed {
+        Ok(()) => Json(current(app)).into_response(),
+        Err(error) => refused(error),
+    }
+}
+
+/// `POST /v1/control/take`. With a `controller` live token the person is the token's label and
+/// the token's connections get input; the control scope names both in the body.
+async fn take(
+    State(app): State<AppState>,
+    person: Option<Extension<LiveCaller>>,
+    body: Bytes,
+) -> Response {
+    let request = match asked(&body) {
+        Ok(request) => request,
+        Err(error) => return refused(error),
+    };
+    let taken = match person {
+        Some(Extension(LiveCaller(token))) => {
+            let link = Link {
+                token: token.id,
+                expires_at_ms: token.expires_at_ms,
+            };
+            app.control.take(Some(&token.label), Some(link))
+        }
+        None => holder(&app, request.live_token)
+            .and_then(|link| app.control.take(request.by.as_deref(), link)),
+    };
+    done(&app, taken)
+}
+
+/// The live token the control scope names in a `take` must be one whose connections can
+/// type: a `controller` token this daemon holds now. Anything else would leave the state
+/// `human` under an id nobody answers to, while the caller believes somebody can type.
+fn holder(app: &AppState, named: Option<LiveTokenId>) -> Result<Option<Link>, ApiError> {
+    let Some(id) = named else {
+        return Ok(None);
+    };
+    match app.live.tokens().info(id) {
+        Some(token) if token.role == LiveRole::Controller => Ok(Some(Link {
+            token: id,
+            expires_at_ms: token.expires_at_ms,
+        })),
+        Some(_) => Err(ApiError::invalid_argument(format!(
+            "live_token {} is a viewer's token, and a viewer only watches; name a controller's \
+             token, or leave live_token out to take the browser with nobody typing",
+            id.0
+        ))),
+        None => Err(ApiError::invalid_argument(format!(
+            "live_token {} is no live token this browser holds: it was never made here, has \
+             expired or was revoked; make one with POST /v1/live-tokens, or leave live_token \
+             out",
+            id.0
+        ))),
+    }
+}
+
+/// `POST /v1/control/release`. A live token hands back only what it holds.
+async fn release(
+    State(app): State<AppState>,
+    person: Option<Extension<LiveCaller>>,
+    body: Bytes,
+) -> Response {
+    let request = match asked(&body) {
+        Ok(request) => request,
+        Err(error) => return refused(error),
+    };
+    let who = match &person {
+        Some(Extension(LiveCaller(token))) => Releaser::Token(token.id),
+        None => Releaser::Scope(request.by.as_deref()),
+    };
+    done(&app, app.control.release(who, request.note.as_deref()))
+}
+
+async fn pause(State(app): State<AppState>, body: Bytes) -> Response {
+    match asked(&body) {
+        Ok(request) => done(&app, app.control.pause(request.by.as_deref())),
+        Err(error) => refused(error),
+    }
+}
+
+async fn resume(State(app): State<AppState>, body: Bytes) -> Response {
+    match asked(&body) {
+        Ok(request) => done(&app, app.control.resume(request.by.as_deref())),
+        Err(error) => refused(error),
+    }
+}
+
+/// `POST /v1/live-tokens`: a short-lived token for one person's live view.
+async fn live_token(State(app): State<AppState>, body: Bytes) -> Response {
+    let request: LiveTokenRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(error) => return refused(ApiError::invalid_argument(error.to_string())),
+    };
+    let label = match label(Some(&request.label), "label", MAX_LABEL_CHARS) {
+        Ok(Some(label)) => label,
+        Ok(None) => return refused(ApiError::invalid_argument("label names the person")),
+        Err(error) => return refused(error),
+    };
+    let most = nb_live::MAX_TTL.as_secs();
+    let ttl = match request.ttl_s.map(u64::from) {
+        None => nb_live::DEFAULT_TTL,
+        Some(seconds) if (1..=most).contains(&seconds) => Duration::from_secs(seconds),
+        Some(_) => {
+            return refused(ApiError::invalid_argument(format!(
+                "ttl_s is from 1 to {most}"
+            )));
+        }
+    };
+    match app.live.tokens().issue(request.role, &label, ttl) {
+        Ok(issued) => Json(LiveTokenResponse {
+            token: issued.secret.expose().to_owned(),
+            id: issued.info.id,
+            role: issued.info.role,
+            label: issued.info.label,
+            expires_at_ms: issued.info.expires_at_ms,
+        })
+        .into_response(),
+        Err(error) => refused(ApiError::new(ErrorCode::Internal, error.to_string())),
+    }
+}
+
+/// `DELETE /v1/live-tokens/{id}`: the token opens nothing from now on and its connections
+/// close. If its person has the browser, it goes back to the agent in the same call: nobody
+/// can type or hand back with that link any more. The answer is the state after it.
+async fn revoke_live_token(State(app): State<AppState>, Path(id): Path<String>) -> Response {
+    let Ok(id) = id.parse::<u64>() else {
+        return refused(ApiError::invalid_argument(
+            "the id of a live token is the number POST /v1/live-tokens answered",
+        ));
+    };
+    let id = LiveTokenId(id);
+    if !app.live.tokens().revoke(id) {
+        return super::routes::refusal(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidArgument,
+            format!(
+                "no live token {} is held: it was never made here, has expired or was \
+                 revoked before",
+                id.0
+            ),
+        );
+    }
+    app.control.revoked(id);
+    Json(current(&app)).into_response()
+}
+
+/// `GET /v1/events`: what happens from now on, as server-sent events. The stream begins with
+/// a comment, so that a client knows it is subscribed before it sets anything off, and ends
+/// when the daemon stops or when it is the oldest of too many.
+async fn events(State(app): State<AppState>) -> Response {
+    let mut alive = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
+    alive.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let feed = Feed {
+        stream: app.events.stream(),
+        begun: false,
+        alive,
+    };
+    let body = Body::from_stream(stream::unfold(feed, Feed::next));
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    (headers, body).into_response()
+}
+
+/// One subscriber. It keeps nothing but its place in the bus: a client that does not read
+/// holds up only itself, and is told what it missed when it reads again.
+struct Feed {
+    stream: events::Stream,
+    begun: bool,
+    alive: Interval,
+}
+
+impl Feed {
+    async fn next(mut self) -> Option<(Result<Bytes, Infallible>, Self)> {
+        if !self.begun {
+            self.begun = true;
+            return Some((Ok(Bytes::from_static(SUBSCRIBED)), self));
+        }
+        let chunk = tokio::select! {
+            () = self.stream.closed.notified() => return None,
+            event = self.stream.events.recv() => match event {
+                Ok(event) => written(&event),
+                Err(RecvError::Lagged(missed)) => written(&DaemonEvent::Lagged {
+                    missed,
+                    at_ms: wall_ms(),
+                }),
+                Err(RecvError::Closed) => return None,
+            },
+            _ = self.alive.tick() => Bytes::from_static(ALIVE),
+        };
+        Some((Ok(chunk), self))
+    }
+}
+
+/// One event as the stream carries it: its name, then its JSON on one line.
+fn written(event: &DaemonEvent) -> Bytes {
+    let mut out = Vec::with_capacity(256);
+    out.extend_from_slice(b"event: ");
+    out.extend_from_slice(event.name().as_bytes());
+    out.extend_from_slice(b"\ndata: ");
+    if let Err(error) = serde_json::to_writer(&mut out, event) {
+        tracing::error!(%error, "an event cannot be written as JSON");
+        return Bytes::from_static(ALIVE);
+    }
+    out.extend_from_slice(b"\n\n");
+    Bytes::from(out)
+}

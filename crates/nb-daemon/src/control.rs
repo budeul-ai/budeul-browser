@@ -1,0 +1,1201 @@
+//! Who has the browser: the state machine of design §6.1.
+//!
+//! ```text
+//! AGENT --request_help--> HELP_REQUESTED --take--> HUMAN --release, or no input--> AGENT
+//! AGENT --take--> HUMAN        AGENT --pause--> PAUSED --resume--> AGENT
+//! HELP_REQUESTED --withdrawn, or nobody came--> AGENT        PAUSED --take--> HUMAN
+//! ```
+//!
+//! Every other transition is refused. What the agent's tools and the live view ask on every
+//! call and every input message ([`Control::admit`], [`Control::people`],
+//! [`Control::may_send`]) is one atomic read; everything else is behind a lock that is never
+//! held across an await.
+//!
+//! HUMAN also ends without a release: when the person sent nothing for the idle limit, when
+//! their live token was revoked, and when their live token has expired and no connection of
+//! it is open, since nobody can type or hand back with that link any more.
+//!
+//! The state is in this process's memory: a daemon that restarted begins in AGENT.
+
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use nb_api::control::{
+    ControlReason, ControlState, DaemonEvent, HelpRequest, HumanSpan, LiveTokenId,
+};
+use nb_api::tools::{HelpData, HelpReason};
+use nb_api::{ApiError, ErrorCode, PageText, ToolName};
+use nb_driver::{Cancel, People};
+use tokio::sync::Notify;
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
+
+use crate::events::Events;
+use crate::trace::Trace;
+
+const AGENT: u8 = 0;
+const HELP_REQUESTED: u8 = 1;
+const HUMAN: u8 = 2;
+const PAUSED: u8 = 3;
+
+fn state_of(code: u8) -> ControlState {
+    match code {
+        HELP_REQUESTED => ControlState::HelpRequested,
+        HUMAN => ControlState::Human,
+        PAUSED => ControlState::Paused,
+        _ => ControlState::Agent,
+    }
+}
+
+/// The control state of one daemon. Clones share it.
+#[derive(Clone)]
+pub struct Control {
+    shared: Arc<Shared>,
+    /// Ends the watch for a person who went away with the last clone.
+    _watch: Arc<Watch>,
+}
+
+struct Watch(AbortHandle);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct Shared {
+    state: AtomicU8,
+    /// The live token whose connections may type: set only while the state is HUMAN, and 0
+    /// when control was taken without a token.
+    holder: AtomicU64,
+    /// When the person who has the browser last sent input (or took it), in milliseconds
+    /// since `born`.
+    input_at: AtomicU64,
+    /// A person had the browser and no call of the agent has been told yet.
+    untold: AtomicBool,
+    /// How often a person took the browser (the high half) and how often one paused the
+    /// agent (the low half) since the daemon began.
+    people: AtomicU64,
+    /// What to call at every change of state, besides `changed`: the driver's, so that a
+    /// call that waits looks again at once. Called under the lock; they do not come back
+    /// here.
+    wakes: Mutex<Vec<Wake>>,
+    born: Instant,
+    /// The wall clock at `born`, in milliseconds since the Unix epoch.
+    born_ms: u64,
+    /// For how long a person may send nothing before the browser goes back to the agent.
+    idle: Duration,
+    detail: Mutex<Detail>,
+    /// Told at every change of state.
+    changed: Notify,
+    events: Events,
+    trace: Option<Trace>,
+}
+
+type Wake = Box<dyn Fn() + Send + Sync>;
+
+/// One take in the count of [`Shared::people`].
+const ONE_TAKE: u64 = 1 << 32;
+
+#[derive(Default)]
+struct Detail {
+    since_ms: u64,
+    /// The person who has the browser or paused the agent, as the server labelled them.
+    by: Option<String>,
+    /// When the live token of the person who has the browser stops opening connections,
+    /// on the wall clock; `None` when they took it without one.
+    link_ends_ms: Option<u64>,
+    /// The live tokens that have a connection open now.
+    connected: Vec<u64>,
+    /// When the time without the agent began that still lasts, and whether a person held
+    /// input in it.
+    open: Option<(u64, bool)>,
+    help: Option<Help>,
+    helps: u64,
+    /// How a help request ended, until its call has read it.
+    answered: Option<(u64, HelpData)>,
+    last_human: Option<HumanSpan>,
+    /// The time without the agent that no call has been told of.
+    back: Option<HumanSpan>,
+}
+
+struct Help {
+    number: u64,
+    request: HelpRequest,
+    asked: Instant,
+}
+
+/// The state for `GET /v1/state` and the viewer page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    pub control: ControlState,
+    pub since_ms: u64,
+    pub holder: Option<String>,
+    pub holder_live_token: Option<LiveTokenId>,
+    pub help: Option<HelpRequest>,
+    pub last_human: Option<HumanSpan>,
+}
+
+/// The live token a person takes the browser with: its connections may type while they have
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Link {
+    pub token: LiveTokenId,
+    /// When the token stops opening connections, in milliseconds since the Unix epoch.
+    pub expires_at_ms: u64,
+}
+
+/// Who asks for the browser to be handed back.
+#[derive(Debug, Clone, Copy)]
+pub enum Releaser<'a> {
+    /// The control scope, with the person's label if it gave one.
+    Scope(Option<&'a str>),
+    /// A `controller` live token: it may hand back only what it holds.
+    Token(LiveTokenId),
+}
+
+/// What the agent's tools are told in each state (design §6.1).
+fn admitted(state: u8, tool: ToolName) -> Result<(), ApiError> {
+    match state {
+        AGENT => Ok(()),
+        HELP_REQUESTED if tool == ToolName::Snapshot => Ok(()),
+        HELP_REQUESTED => Err(ApiError::new(
+            ErrorCode::HumanInControl,
+            "the browser waits for the person who was asked for help; only snapshot works \
+             until then",
+        )),
+        PAUSED => Err(ApiError::new(
+            ErrorCode::Paused,
+            "a person paused the agent",
+        )),
+        _ => Err(ApiError::new(
+            ErrorCode::HumanInControl,
+            "a person has the browser",
+        )),
+    }
+}
+
+fn wrong_state(message: String) -> ApiError {
+    ApiError::new(ErrorCode::WrongState, message)
+}
+
+fn person(by: Option<&str>) -> String {
+    by.map_or_else(|| "a person".to_owned(), |by| PageText(by).to_string())
+}
+
+impl Control {
+    /// Begins in AGENT. Needs a Tokio runtime for the watch on a person who went away.
+    /// `trace` gets a line for every time a person had the browser.
+    pub fn new(idle: Duration, events: Events, trace: Option<Trace>) -> Self {
+        let born_ms = wall_ms();
+        let shared = Arc::new(Shared {
+            state: AtomicU8::new(AGENT),
+            holder: AtomicU64::new(0),
+            input_at: AtomicU64::new(0),
+            untold: AtomicBool::new(false),
+            people: AtomicU64::new(0),
+            wakes: Mutex::new(Vec::new()),
+            born: Instant::now(),
+            born_ms,
+            idle,
+            detail: Mutex::new(Detail {
+                since_ms: born_ms,
+                ..Detail::default()
+            }),
+            changed: Notify::new(),
+            events,
+            trace,
+        });
+        let watch = tokio::spawn(watch_for_idle(Arc::clone(&shared)));
+        Self {
+            shared,
+            _watch: Arc::new(Watch(watch.abort_handle())),
+        }
+    }
+
+    /// One atomic read.
+    pub fn state(&self) -> ControlState {
+        state_of(self.shared.state.load(Ordering::Acquire))
+    }
+
+    /// May the agent use `tool` now? One atomic read while it may.
+    pub fn admit(&self, tool: ToolName) -> Result<(), ApiError> {
+        admitted(self.shared.state.load(Ordering::Acquire), tool)
+    }
+
+    /// How often people have come between the agent and the browser. A call of the agent
+    /// notes it when it begins and compares at every later look, so a person who came and
+    /// went in between is seen. One atomic read.
+    pub fn people(&self) -> People {
+        let packed = self.shared.people.load(Ordering::Acquire);
+        People {
+            takes: u32::try_from(packed >> 32).unwrap_or(u32::MAX),
+            pauses: u32::try_from(packed & u64::from(u32::MAX)).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// `wake` is called at every change of state from now on, right after the change. It
+    /// must be cheap and must not ask this control state for anything behind its lock.
+    pub fn on_change(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        let wakes = self.shared.wakes.lock();
+        wakes.unwrap_or_else(PoisonError::into_inner).push(wake);
+    }
+
+    /// May input from the connections of this live token reach the display now? One atomic
+    /// read: the holder is set only while a person has the browser.
+    pub fn may_send(&self, token: LiveTokenId) -> bool {
+        token.0 != 0 && self.shared.holder.load(Ordering::Acquire) == token.0
+    }
+
+    /// Input from this live token reached the display.
+    pub fn input_seen(&self, token: LiveTokenId) {
+        if self.may_send(token) {
+            let now = millis(self.shared.born.elapsed());
+            self.shared.input_at.store(now, Ordering::Release);
+        }
+    }
+
+    pub fn view(&self) -> View {
+        let detail = self.shared.lock();
+        let holder = self.shared.holder.load(Ordering::Acquire);
+        View {
+            control: self.state(),
+            since_ms: detail.since_ms,
+            holder: detail.by.clone(),
+            holder_live_token: (holder != 0).then_some(LiveTokenId(holder)),
+            help: detail.help.as_ref().map(|help| help.request.clone()),
+            last_human: detail.last_human.clone(),
+        }
+    }
+
+    /// A person takes the browser: from AGENT, `HELP_REQUESTED` or PAUSED. With `link`, the
+    /// connections of that live token may type; without one nobody can.
+    pub fn take(&self, by: Option<&str>, link: Option<Link>) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        let from = shared.state.load(Ordering::Acquire);
+        if from == HUMAN {
+            return Err(wrong_state(format!(
+                "{} has the browser already; it is handed back first",
+                person(detail.by.as_deref())
+            )));
+        }
+        let now = shared.now_ms();
+        // A pause that becomes a take is one time without the agent.
+        let began = detail.open.map_or(now, |(began, _)| began);
+        detail.open = Some((began, true));
+        detail.by = by.map(str::to_owned);
+        shared
+            .input_at
+            .store(millis(shared.born.elapsed()), Ordering::Release);
+        shared
+            .holder
+            .store(link.map_or(0, |link| link.token.0), Ordering::Release);
+        detail.link_ends_ms = link.map(|link| link.expires_at_ms);
+        shared.become_state(&mut detail, HUMAN, by, ControlReason::Take);
+        Ok(())
+    }
+
+    /// The live token `token` was revoked. If its person has the browser, it goes back to
+    /// the agent now: nobody can type or hand back with that link any more. Whether it did.
+    pub fn revoked(&self, token: LiveTokenId) -> bool {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        if shared.state.load(Ordering::Acquire) != HUMAN || !self.may_send(token) {
+            return false;
+        }
+        shared.hand_back(&mut detail, None, None, ControlReason::Revoked);
+        true
+    }
+
+    /// The first live connection of `token` opened.
+    pub fn connection_opened(&self, token: LiveTokenId) {
+        let mut detail = self.shared.lock();
+        if !detail.connected.contains(&token.0) {
+            detail.connected.push(token.0);
+        }
+    }
+
+    /// The last live connection of `token` closed. Nothing changes while the token still
+    /// opens connections: a person whose connection broke comes back, or sends nothing for
+    /// the idle limit. The watch looks again, for a holder whose token has expired.
+    pub fn connection_closed(&self, token: LiveTokenId) {
+        let mut detail = self.shared.lock();
+        detail.connected.retain(|open| *open != token.0);
+        drop(detail);
+        self.shared.changed.notify_waiters();
+    }
+
+    /// The person hands the browser back: from HUMAN only.
+    pub fn release(&self, who: Releaser<'_>, note: Option<&str>) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        if shared.state.load(Ordering::Acquire) != HUMAN {
+            return Err(wrong_state(format!(
+                "nobody has the browser to hand it back (the state is {})",
+                self.state()
+            )));
+        }
+        let by = match who {
+            Releaser::Scope(by) => by.map(str::to_owned),
+            Releaser::Token(token) if self.may_send(token) => None,
+            Releaser::Token(_) => {
+                return Err(ApiError::new(
+                    ErrorCode::Forbidden,
+                    "only the live token that holds the browser, or the control scope, hands \
+                     it back",
+                ));
+            }
+        };
+        let by = by.or_else(|| detail.by.clone());
+        shared.hand_back(&mut detail, by.as_deref(), note, ControlReason::Release);
+        Ok(())
+    }
+
+    /// A person stops the agent without taking the browser: from AGENT only.
+    pub fn pause(&self, by: Option<&str>) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        let from = shared.state.load(Ordering::Acquire);
+        if from != AGENT {
+            return Err(wrong_state(format!(
+                "the agent can be paused only while it has the browser (the state is {})",
+                state_of(from)
+            )));
+        }
+        detail.open = Some((shared.now_ms(), false));
+        detail.by = by.map(str::to_owned);
+        shared.become_state(&mut detail, PAUSED, by, ControlReason::Pause);
+        Ok(())
+    }
+
+    /// The agent goes on: from PAUSED only.
+    pub fn resume(&self, by: Option<&str>) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        let from = shared.state.load(Ordering::Acquire);
+        if from != PAUSED {
+            return Err(wrong_state(format!(
+                "the agent is not paused (the state is {})",
+                state_of(from)
+            )));
+        }
+        let by = by.map(str::to_owned).or_else(|| detail.by.clone());
+        shared.close_span(&mut detail, ControlReason::Resume);
+        shared.become_state(&mut detail, AGENT, by.as_deref(), ControlReason::Resume);
+        Ok(())
+    }
+
+    /// The agent asks for a person: from AGENT only. The number names the request for
+    /// [`Control::helped`].
+    pub fn ask_for_help(&self, reason: HelpReason, message: &str) -> Result<u64, ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        admitted(shared.state.load(Ordering::Acquire), ToolName::RequestHelp)?;
+        let request = HelpRequest {
+            reason,
+            message: message.to_owned(),
+            requested_at_ms: shared.now_ms(),
+        };
+        detail.helps += 1;
+        let number = detail.helps;
+        detail.help = Some(Help {
+            number,
+            request: request.clone(),
+            asked: Instant::now(),
+        });
+        shared.events.publish(DaemonEvent::HelpRequested {
+            reason,
+            message: request.message,
+            at_ms: request.requested_at_ms,
+        });
+        shared.become_state(
+            &mut detail,
+            HELP_REQUESTED,
+            None,
+            ControlReason::HelpRequested,
+        );
+        Ok(number)
+    }
+
+    /// Waits for the end of help request `number`: a person took the browser and it came
+    /// back, or nobody took it within `limit`. `None` when `cancel` stopped the wait: the
+    /// request is then withdrawn, and a person who has the browser by then keeps it.
+    pub async fn helped(&self, number: u64, limit: Duration, cancel: &Cancel) -> Option<HelpData> {
+        let shared = &*self.shared;
+        loop {
+            // Listened for before the look, so that a change in between is not missed.
+            let changed = shared.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let waits_until = {
+                let mut detail = shared.lock();
+                if let Some((_, data)) = detail.answered.take_if(|(of, _)| *of == number) {
+                    return Some(data);
+                }
+                match &detail.help {
+                    Some(help) if help.number == number => {
+                        // The limit is for somebody to come. Who came has their own.
+                        let nobody = shared.state.load(Ordering::Acquire) == HELP_REQUESTED;
+                        nobody.then_some(help.asked + limit)
+                    }
+                    // Neither waiting nor answered: the request is not known any more.
+                    _ => return None,
+                }
+            };
+            let limit_passed = async {
+                match waits_until {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = &mut changed => {}
+                () = limit_passed => shared.nobody_came(number),
+                () = cancel.cancelled() => {
+                    shared.withdraw(number);
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// The time a person had the browser, or had paused the agent, that no call of the agent
+    /// has been told of. `Some` once per such time; one atomic read otherwise.
+    pub fn handed_back(&self) -> Option<HumanSpan> {
+        if !self.shared.untold.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        self.shared.lock().back.take()
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Detail> {
+        self.detail.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The wall clock, counted on from the daemon's start with the clock the timers use.
+    fn now_ms(&self) -> u64 {
+        self.born_ms + millis(self.born.elapsed())
+    }
+
+    /// Sets the state under the lock and tells everyone.
+    fn become_state(&self, detail: &mut Detail, to: u8, by: Option<&str>, reason: ControlReason) {
+        let from = self.state.swap(to, Ordering::AcqRel);
+        // Counted after the state is set: a call that reads the count and then the state
+        // either is refused by the state or sees the count move later. The other order
+        // would let a call note a take it was never refused for.
+        match to {
+            HUMAN => {
+                self.people.fetch_add(ONE_TAKE, Ordering::AcqRel);
+            }
+            PAUSED => {
+                self.people.fetch_add(1, Ordering::AcqRel);
+            }
+            _ => {}
+        }
+        if to != HUMAN {
+            self.holder.store(0, Ordering::Release);
+            detail.link_ends_ms = None;
+        }
+        detail.since_ms = self.now_ms();
+        if to == AGENT {
+            detail.by = None;
+        }
+        let (from, to) = (state_of(from), state_of(to));
+        tracing::info!(%from, %to, ?reason, "control");
+        self.events.publish(DaemonEvent::ControlChanged {
+            from,
+            to,
+            by: by.map(str::to_owned),
+            reason,
+            at_ms: detail.since_ms,
+        });
+        self.changed.notify_waiters();
+        let wakes = self.wakes.lock().unwrap_or_else(PoisonError::into_inner);
+        for wake in wakes.iter() {
+            wake();
+        }
+    }
+
+    /// Ends the time without the agent that lasts now, for the next call of the agent to be
+    /// told of. A time no call was told of before this one began is told with it.
+    fn close_span(&self, detail: &mut Detail, ended: ControlReason) -> Option<HumanSpan> {
+        let (from_ms, held) = detail.open.take()?;
+        let span = HumanSpan {
+            from_ms,
+            to_ms: self.now_ms(),
+            by: detail.by.clone(),
+            held,
+            ended,
+        };
+        detail.last_human = Some(span.clone());
+        let told = match detail.back.take() {
+            Some(earlier) => HumanSpan {
+                from_ms: earlier.from_ms,
+                held: earlier.held || held,
+                ..span.clone()
+            },
+            None => span.clone(),
+        };
+        detail.back = Some(told);
+        self.untold.store(true, Ordering::Release);
+        if let Some(trace) = &self.trace {
+            trace.human(span.clone());
+        }
+        Some(span)
+    }
+
+    /// HUMAN ends: the person handed the browser back, or sent nothing for too long.
+    fn hand_back(
+        &self,
+        detail: &mut Detail,
+        by: Option<&str>,
+        note: Option<&str>,
+        why: ControlReason,
+    ) {
+        let holder = detail.by.clone();
+        self.close_span(detail, why);
+        if let Some(help) = detail.help.take() {
+            let by = by.or(holder.as_deref()).unwrap_or("a person").to_owned();
+            let waited_ms = millis(help.asked.elapsed());
+            // The person did not hand it back: the limit without input passed, or their
+            // link stopped working; either way it is since their last input that counts.
+            let data = if why == ControlReason::Idle {
+                HelpData::LeftIdle {
+                    by,
+                    waited_ms,
+                    idle_ms: millis(self.idle),
+                }
+            } else if matches!(why, ControlReason::Left | ControlReason::Revoked) {
+                let last = Duration::from_millis(self.input_at.load(Ordering::Acquire));
+                HelpData::LeftIdle {
+                    by,
+                    waited_ms,
+                    idle_ms: millis(self.born.elapsed().saturating_sub(last)),
+                }
+            } else {
+                HelpData::HandedBack {
+                    by,
+                    waited_ms,
+                    note: note.map(str::to_owned),
+                }
+            };
+            detail.answered = Some((help.number, data));
+        }
+        self.become_state(detail, AGENT, by, why);
+    }
+
+    /// The limit of help request `number` passed. Nothing happens if somebody took the
+    /// browser in the meantime.
+    fn nobody_came(&self, number: u64) {
+        let mut detail = self.lock();
+        if self.state.load(Ordering::Acquire) != HELP_REQUESTED {
+            return;
+        }
+        let Some(help) = detail.help.take_if(|help| help.number == number) else {
+            return;
+        };
+        let waited_ms = millis(help.asked.elapsed());
+        detail.answered = Some((number, HelpData::NobodyCame { waited_ms }));
+        self.become_state(&mut detail, AGENT, None, ControlReason::HelpTimeout);
+    }
+
+    /// The call that asked for help `number` was cancelled. Before anybody came, the state
+    /// goes back to AGENT. A person who took the browser by then keeps it, and whoever
+    /// follows the events is told that the request is gone, with an event in which the
+    /// state stays what it is: a view would otherwise go on showing what the agent asked
+    /// for, and the note of the hand-back would be written to nobody.
+    fn withdraw(&self, number: u64) {
+        let mut detail = self.lock();
+        if detail.help.take_if(|help| help.number == number).is_none() {
+            return;
+        }
+        let state = self.state.load(Ordering::Acquire);
+        if state == HELP_REQUESTED {
+            self.become_state(&mut detail, AGENT, None, ControlReason::HelpWithdrawn);
+        } else {
+            let state = state_of(state);
+            tracing::info!(%state, "a help request was withdrawn while a person has the browser");
+            self.events.publish(DaemonEvent::ControlChanged {
+                from: state,
+                to: state,
+                by: detail.by.clone(),
+                reason: ControlReason::HelpWithdrawn,
+                at_ms: self.now_ms(),
+            });
+        }
+    }
+
+    /// If a person has the browser and has sent nothing for the limit, takes it back; and
+    /// if their live token has expired and none of its connections is open, takes it back
+    /// too, since nobody can type or hand back with that link any more. Returns when to
+    /// look again while a person has it.
+    fn idle_check(&self) -> Option<Instant> {
+        let mut detail = self.lock();
+        if self.state.load(Ordering::Acquire) != HUMAN {
+            return None;
+        }
+        let last = Duration::from_millis(self.input_at.load(Ordering::Acquire));
+        let due = self.born + last + self.idle;
+        let now = Instant::now();
+        if now >= due {
+            self.hand_back(&mut detail, None, None, ControlReason::Idle);
+            return None;
+        }
+        let holder = self.holder.load(Ordering::Acquire);
+        let Some(ends_ms) = detail
+            .link_ends_ms
+            .filter(|_| !detail.connected.contains(&holder))
+        else {
+            return Some(due);
+        };
+        let ends = self.born + Duration::from_millis(ends_ms.saturating_sub(self.born_ms));
+        if now >= ends {
+            self.hand_back(&mut detail, None, None, ControlReason::Left);
+            return None;
+        }
+        Some(due.min(ends))
+    }
+}
+
+/// While a person has the browser: one timer, set for when the limit without input would
+/// pass, and set again when it fires and input came in the meantime. A closed connection
+/// sends no input, so it is waited out like a person who went away.
+async fn watch_for_idle(shared: Arc<Shared>) {
+    loop {
+        let changed = shared.changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        match shared.idle_check() {
+            Some(due) => {
+                tokio::select! {
+                    () = tokio::time::sleep_until(due) => {}
+                    () = &mut changed => {}
+                }
+            }
+            None => changed.await,
+        }
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The wall clock, in milliseconds since the Unix epoch.
+pub fn wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::broadcast::Receiver;
+
+    use super::*;
+
+    const IDLE: Duration = Duration::from_secs(60);
+    const HOLDER: LiveTokenId = LiveTokenId(7);
+
+    /// The holder's live token, which never expires.
+    fn link() -> Link {
+        Link {
+            token: HOLDER,
+            expires_at_ms: u64::MAX,
+        }
+    }
+
+    fn control() -> (Control, Receiver<Arc<DaemonEvent>>) {
+        let events = Events::default();
+        let heard = events.listen();
+        (Control::new(IDLE, events, None), heard)
+    }
+
+    /// The changes of state published so far, as (from, to, reason).
+    fn changes(
+        heard: &mut Receiver<Arc<DaemonEvent>>,
+    ) -> Vec<(ControlState, ControlState, ControlReason)> {
+        let mut changes = Vec::new();
+        while let Ok(event) = heard.try_recv() {
+            if let DaemonEvent::ControlChanged {
+                from, to, reason, ..
+            } = &*event
+            {
+                changes.push((*from, *to, *reason));
+            }
+        }
+        changes
+    }
+
+    /// Lets the tasks that can run do so, without letting time pass.
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn pass(time: Duration) {
+        tokio::time::advance(time).await;
+        settle().await;
+    }
+
+    fn ask(control: &Control) -> Result<u64, ApiError> {
+        control.ask_for_help(HelpReason::SignIn, "로그인해 주세요")
+    }
+
+    /// A control in `state`, reached the shortest way.
+    fn in_state(state: ControlState) -> Control {
+        let (control, _) = control();
+        match state {
+            ControlState::Agent => {}
+            ControlState::HelpRequested => {
+                ask(&control).unwrap();
+            }
+            ControlState::Human => control.take(Some("김철수"), Some(link())).unwrap(),
+            ControlState::Paused => control.pause(Some("김철수")).unwrap(),
+        }
+        assert_eq!(control.state(), state);
+        control
+    }
+
+    /// The diagram of §6.1 with PAUSED -> HUMAN: these transitions, and no other.
+    #[tokio::test(start_paused = true)]
+    async fn the_transitions_of_the_diagram_are_made_and_every_other_is_refused() {
+        use ControlState::{Agent, HelpRequested, Human, Paused};
+        type Attempt = fn(&Control) -> Result<(), ApiError>;
+        let attempts: [(&str, Attempt); 5] = [
+            ("take", |control| control.take(Some("이영희"), None)),
+            ("release", |control| {
+                control.release(Releaser::Scope(None), None)
+            }),
+            ("pause", |control| control.pause(None)),
+            ("resume", |control| control.resume(None)),
+            ("request_help", |control| ask(control).map(drop)),
+        ];
+        let allowed = [
+            (Agent, "take", Human),
+            (Agent, "pause", Paused),
+            (Agent, "request_help", HelpRequested),
+            (HelpRequested, "take", Human),
+            (Human, "release", Agent),
+            (Paused, "take", Human),
+            (Paused, "resume", Agent),
+        ];
+        for from in [Agent, HelpRequested, Human, Paused] {
+            for (name, attempt) in attempts {
+                let control = in_state(from);
+                let to = allowed
+                    .iter()
+                    .find(|(state, action, _)| *state == from && *action == name)
+                    .map(|(_, _, to)| *to);
+                match (attempt(&control), to) {
+                    (Ok(()), Some(to)) => assert_eq!(control.state(), to, "{from} {name}"),
+                    (Err(refused), None) => {
+                        let code = match (name, from) {
+                            ("request_help", Paused) => ErrorCode::Paused,
+                            ("request_help", _) => ErrorCode::HumanInControl,
+                            _ => ErrorCode::WrongState,
+                        };
+                        assert_eq!(refused.code, code, "{from} {name}: {refused}");
+                        assert_eq!(control.state(), from, "{from} {name} changed the state");
+                    }
+                    (made, to) => panic!("{from} {name}: {made:?}, expected {to:?}"),
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_agent_is_told_what_it_may_do_in_each_state() {
+        use ToolName::{Act, Extract, Find, RequestHelp, Snapshot};
+        for tool in [Snapshot, Act, Find, Extract, RequestHelp] {
+            assert_eq!(in_state(ControlState::Agent).admit(tool), Ok(()));
+            let human = in_state(ControlState::Human).admit(tool).unwrap_err();
+            assert_eq!(human.code, ErrorCode::HumanInControl, "{tool:?}");
+            let paused = in_state(ControlState::Paused).admit(tool).unwrap_err();
+            assert_eq!(paused.code, ErrorCode::Paused, "{tool:?}");
+            let waiting = in_state(ControlState::HelpRequested).admit(tool);
+            if tool == Snapshot {
+                assert_eq!(waiting, Ok(()));
+            } else {
+                assert_eq!(waiting.unwrap_err().code, ErrorCode::HumanInControl);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn input_passes_only_from_the_holder_and_only_while_it_holds() {
+        let (control, _) = control();
+        let other = LiveTokenId(8);
+        assert!(!control.may_send(HOLDER));
+        control.take(Some("김철수"), Some(link())).unwrap();
+        assert!(control.may_send(HOLDER) && !control.may_send(other));
+        assert!(!control.may_send(LiveTokenId(0)));
+        assert_eq!(control.view().holder_live_token, Some(HOLDER));
+        // Another token does not hand back what it does not hold; the control scope does.
+        let refused = control.release(Releaser::Token(other), None).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden);
+        control.release(Releaser::Token(HOLDER), None).unwrap();
+        assert!(!control.may_send(HOLDER));
+        // Taken without a token: a person has the browser and nobody types through the view.
+        control.take(Some("김철수"), None).unwrap();
+        assert!(!control.may_send(HOLDER) && !control.may_send(LiveTokenId(0)));
+        assert_eq!(control.view().holder_live_token, None);
+        control
+            .release(Releaser::Scope(Some("서버")), None)
+            .unwrap();
+        // A pause gives nobody input.
+        control.pause(None).unwrap();
+        assert!(!control.may_send(HOLDER));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_person_who_sends_nothing_loses_the_browser_and_input_keeps_it() {
+        use ControlState::{Agent, Human};
+        let (control, mut heard) = control();
+        control.take(Some("김철수"), Some(link())).unwrap();
+        pass(Duration::from_secs(59)).await;
+        control.input_seen(HOLDER);
+        // Input of somebody else does not count.
+        pass(Duration::from_secs(30)).await;
+        control.input_seen(LiveTokenId(8));
+        pass(Duration::from_secs(29)).await;
+        assert_eq!(control.state(), ControlState::Human);
+        pass(Duration::from_secs(1)).await;
+        assert_eq!(control.state(), ControlState::Agent);
+        assert_eq!(
+            changes(&mut heard),
+            [
+                (Agent, Human, ControlReason::Take),
+                (Human, Agent, ControlReason::Idle)
+            ]
+        );
+        let span = control.handed_back().unwrap();
+        assert_eq!(span.ended, ControlReason::Idle);
+        assert_eq!(span.by.as_deref(), Some("김철수"));
+        assert_eq!(span.to_ms - span.from_ms, 2 * 60_000 - 1_000);
+        assert_eq!(control.view().last_human, Some(span));
+        // The watch goes on for whoever takes the browser next.
+        control.take(None, None).unwrap();
+        pass(IDLE).await;
+        assert_eq!(control.state(), ControlState::Agent);
+    }
+
+    /// The call that asked, as the daemon runs it.
+    fn waiting(
+        control: &Control,
+        limit: Duration,
+    ) -> (tokio::task::JoinHandle<Option<HelpData>>, Cancel) {
+        let number = ask(control).unwrap();
+        let cancel = Cancel::new();
+        let (control, stop) = (control.clone(), cancel.clone());
+        let call = tokio::spawn(async move { control.helped(number, limit, &stop).await });
+        (call, cancel)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn help_ends_when_the_person_hands_the_browser_back() {
+        use ControlState::{Agent, HelpRequested, Human};
+        let (control, mut heard) = control();
+        let (call, _cancel) = waiting(&control, Duration::from_secs(10));
+        settle().await;
+        assert_eq!(control.view().help.unwrap().message, "로그인해 주세요");
+        pass(Duration::from_secs(5)).await;
+        control.take(Some("김철수"), Some(link())).unwrap();
+        // Who came has the idle limit, not the limit for somebody to come.
+        pass(Duration::from_secs(30)).await;
+        assert!(!call.is_finished());
+        control
+            .release(Releaser::Token(HOLDER), Some("로그인했어요"))
+            .unwrap();
+        let data = call.await.unwrap().unwrap();
+        assert_eq!(
+            data,
+            HelpData::HandedBack {
+                by: "김철수".to_owned(),
+                waited_ms: 35_000,
+                note: Some("로그인했어요".to_owned()),
+            }
+        );
+        assert_eq!(
+            changes(&mut heard),
+            [
+                (Agent, HelpRequested, ControlReason::HelpRequested),
+                (HelpRequested, Human, ControlReason::Take),
+                (Human, Agent, ControlReason::Release)
+            ]
+        );
+        assert_eq!(control.view().help, None);
+        // The time is told once.
+        let span = control.handed_back().unwrap();
+        assert_eq!((span.held, span.to_ms - span.from_ms), (true, 30_000));
+        assert_eq!(control.handed_back(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn help_ends_when_nobody_comes_or_the_person_goes_away() {
+        let (control, mut heard) = control();
+        let (call, _cancel) = waiting(&control, Duration::from_secs(10));
+        // Nothing else can run: the clock goes on to the limit.
+        let data = call.await.unwrap().unwrap();
+        assert_eq!(data, HelpData::NobodyCame { waited_ms: 10_000 });
+        assert_eq!(control.state(), ControlState::Agent);
+        assert_eq!(
+            changes(&mut heard).last().unwrap().2,
+            ControlReason::HelpTimeout
+        );
+        assert_eq!(control.handed_back(), None, "nobody had the browser");
+
+        let (call, _cancel) = waiting(&control, Duration::from_secs(10));
+        pass(Duration::from_secs(9)).await;
+        control.take(Some("김철수"), Some(link())).unwrap();
+        let data = call.await.unwrap().unwrap();
+        assert_eq!(
+            data,
+            HelpData::LeftIdle {
+                by: "김철수".to_owned(),
+                waited_ms: 69_000,
+                idle_ms: 60_000,
+            }
+        );
+        assert_eq!(control.handed_back().unwrap().ended, ControlReason::Idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_help_request_is_withdrawn_and_a_person_keeps_what_they_took() {
+        let (control, mut heard) = control();
+        let (call, cancel) = waiting(&control, Duration::from_secs(10));
+        settle().await;
+        assert!(cancel.cancel());
+        assert_eq!(call.await.unwrap(), None);
+        assert_eq!(control.state(), ControlState::Agent);
+        assert_eq!(
+            changes(&mut heard).last().unwrap().2,
+            ControlReason::HelpWithdrawn
+        );
+        assert_eq!(control.view().help, None);
+
+        let (call, cancel) = waiting(&control, Duration::from_secs(10));
+        settle().await;
+        control.take(Some("김철수"), Some(link())).unwrap();
+        changes(&mut heard);
+        assert!(cancel.cancel());
+        assert_eq!(call.await.unwrap(), None);
+        assert_eq!(control.state(), ControlState::Human);
+        assert!(control.may_send(HOLDER));
+        // The state stays, and whoever follows the events is told that the request is gone.
+        assert_eq!(
+            changes(&mut heard),
+            [(
+                ControlState::Human,
+                ControlState::Human,
+                ControlReason::HelpWithdrawn
+            )]
+        );
+        assert_eq!(control.view().help, None);
+        // Their hand-back answers no call any more; the next request starts clean.
+        control.release(Releaser::Token(HOLDER), None).unwrap();
+        let (call, _cancel) = waiting(&control, Duration::from_secs(10));
+        assert_eq!(
+            call.await.unwrap(),
+            Some(HelpData::NobodyCame { waited_ms: 10_000 })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_time_without_the_agent_is_told_once_and_as_one() {
+        let (control, _) = control();
+        assert_eq!(control.handed_back(), None);
+        control.pause(Some("김철수")).unwrap();
+        pass(Duration::from_secs(5)).await;
+        control.resume(None).unwrap();
+        // Before the agent made a call, the same person takes the browser from a new pause.
+        pass(Duration::from_secs(1)).await;
+        control.pause(Some("김철수")).unwrap();
+        pass(Duration::from_secs(2)).await;
+        control.take(Some("김철수"), Some(link())).unwrap();
+        pass(Duration::from_secs(3)).await;
+        control.release(Releaser::Token(HOLDER), None).unwrap();
+        let span = control.handed_back().unwrap();
+        assert_eq!(span.to_ms - span.from_ms, 11_000, "from the first pause on");
+        assert!(span.held);
+        assert_eq!(span.ended, ControlReason::Release);
+        assert_eq!(control.handed_back(), None);
+        // What `GET /v1/state` shows is the last time by itself.
+        let last = control.view().last_human.unwrap();
+        assert_eq!(last.to_ms - last.from_ms, 5_000);
+    }
+
+    /// A call of the agent sees that a person came between it and the browser, also when
+    /// they have gone again, by a count that only goes up; and whoever waits is woken at
+    /// every change, not at its next look.
+    #[tokio::test(start_paused = true)]
+    async fn people_are_counted_and_every_change_wakes_who_listens() {
+        let (control, _) = control();
+        let woken = Arc::new(AtomicU64::new(0));
+        let wake = Arc::clone(&woken);
+        control.on_change(Box::new(move || {
+            wake.fetch_add(1, Ordering::Relaxed);
+        }));
+        let count = |control: &Control| {
+            let people = control.people();
+            (people.takes, people.pauses, woken.load(Ordering::Relaxed))
+        };
+        assert_eq!(count(&control), (0, 0, 0));
+        control.take(None, None).unwrap();
+        assert_eq!(count(&control), (1, 0, 1));
+        control.release(Releaser::Scope(None), None).unwrap();
+        assert_eq!(
+            count(&control),
+            (1, 0, 2),
+            "a hand-back is not a person coming"
+        );
+        control.pause(None).unwrap();
+        assert_eq!(count(&control), (1, 1, 3));
+        control.take(None, Some(link())).unwrap();
+        assert_eq!(count(&control), (2, 1, 4), "a take from a pause is a take");
+        control.release(Releaser::Token(HOLDER), None).unwrap();
+        ask(&control).unwrap();
+        assert_eq!(
+            count(&control),
+            (2, 1, 6),
+            "a request for help is no person yet"
+        );
+    }
+
+    /// A person whose live token has expired and who has no connection open cannot type
+    /// and cannot hand back with their link: the browser goes back to the agent at once,
+    /// not after the idle limit. While a connection of the expired token is open, they keep
+    /// it; a person who took the browser without a live token is only ever idle.
+    #[tokio::test(start_paused = true)]
+    async fn a_holder_whose_link_has_expired_and_who_is_gone_loses_the_browser() {
+        let expiring = |control: &Control| {
+            Some(Link {
+                token: HOLDER,
+                expires_at_ms: control.view().since_ms + 10_000,
+            })
+        };
+        // Connected past the expiry: theirs until the connection closes.
+        {
+            let (control, mut heard) = control();
+            control.connection_opened(HOLDER);
+            control.connection_opened(LiveTokenId(8));
+            control.take(Some("김철수"), expiring(&control)).unwrap();
+            pass(Duration::from_secs(15)).await;
+            assert_eq!(control.state(), ControlState::Human);
+            control.connection_closed(LiveTokenId(8));
+            settle().await;
+            assert_eq!(control.state(), ControlState::Human, "another's connection");
+            control.connection_closed(HOLDER);
+            settle().await;
+            assert_eq!(control.state(), ControlState::Agent);
+            assert_eq!(
+                changes(&mut heard).last().unwrap(),
+                &(
+                    ControlState::Human,
+                    ControlState::Agent,
+                    ControlReason::Left
+                )
+            );
+            let span = control.handed_back().unwrap();
+            assert_eq!(
+                (span.ended, span.by.as_deref()),
+                (ControlReason::Left, Some("김철수"))
+            );
+        }
+        // Gone before the expiry: theirs until the link expires, since they may come back.
+        {
+            let (control, _) = control();
+            control.connection_opened(HOLDER);
+            control.take(Some("김철수"), expiring(&control)).unwrap();
+            pass(Duration::from_secs(3)).await;
+            control.connection_closed(HOLDER);
+            pass(Duration::from_secs(6)).await;
+            assert_eq!(control.state(), ControlState::Human);
+            pass(Duration::from_secs(1)).await;
+            assert_eq!(control.state(), ControlState::Agent);
+            assert_eq!(
+                control.view().last_human.unwrap().ended,
+                ControlReason::Left
+            );
+        }
+        // Never connected, and no link at all.
+        let (control, _) = control();
+        control.take(Some("김철수"), expiring(&control)).unwrap();
+        pass(Duration::from_secs(9)).await;
+        assert_eq!(control.state(), ControlState::Human);
+        pass(Duration::from_secs(1)).await;
+        assert_eq!(control.state(), ControlState::Agent);
+        control.take(Some("김철수"), None).unwrap();
+        pass(Duration::from_secs(59)).await;
+        assert_eq!(control.state(), ControlState::Human);
+        pass(Duration::from_secs(1)).await;
+        assert_eq!(
+            control.view().last_human.unwrap().ended,
+            ControlReason::Idle
+        );
+    }
+
+    /// `DELETE /v1/live-tokens/{id}` of the token that holds the browser: the browser goes
+    /// back to the agent, and a help request that waited says the person left.
+    #[tokio::test(start_paused = true)]
+    async fn a_holder_whose_link_is_revoked_loses_the_browser() {
+        let (control, mut heard) = control();
+        let (call, _cancel) = waiting(&control, Duration::from_secs(10));
+        settle().await;
+        control.take(Some("김철수"), Some(link())).unwrap();
+        pass(Duration::from_secs(4)).await;
+        assert!(!control.revoked(LiveTokenId(8)), "not the holder's");
+        assert_eq!(control.state(), ControlState::Human);
+        assert!(control.revoked(HOLDER));
+        assert_eq!(control.state(), ControlState::Agent);
+        assert!(!control.may_send(HOLDER));
+        assert_eq!(
+            changes(&mut heard).last().unwrap().2,
+            ControlReason::Revoked
+        );
+        assert_eq!(
+            call.await.unwrap(),
+            Some(HelpData::LeftIdle {
+                by: "김철수".to_owned(),
+                waited_ms: 4_000,
+                idle_ms: 4_000,
+            })
+        );
+        assert!(!control.revoked(HOLDER), "nobody has the browser");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_for_help_is_published_with_what_it_asks() {
+        let (control, mut heard) = control();
+        ask(&control).unwrap();
+        let Ok(event) = heard.try_recv() else {
+            panic!("nothing was published");
+        };
+        let DaemonEvent::HelpRequested {
+            reason, message, ..
+        } = &*event
+        else {
+            panic!("{event:?}");
+        };
+        assert_eq!(
+            (*reason, message.as_str()),
+            (HelpReason::SignIn, "로그인해 주세요")
+        );
+        // Who took the browser is in the event; the log has no names.
+        control.take(Some("김철수"), None).unwrap();
+        let by = std::iter::from_fn(|| heard.try_recv().ok()).find_map(|event| match &*event {
+            DaemonEvent::ControlChanged {
+                to: ControlState::Human,
+                by,
+                ..
+            } => by.clone(),
+            _ => None,
+        });
+        assert_eq!(by.as_deref(), Some("김철수"));
+    }
+}

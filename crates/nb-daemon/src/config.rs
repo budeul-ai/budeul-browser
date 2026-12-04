@@ -1,0 +1,594 @@
+//! Settings, all from environment variables.
+//!
+//! | Variable | Default | Meaning |
+//! | --- | --- | --- |
+//! | `NODEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
+//! | `NODEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
+//! | `NODEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
+//! | `NODEUL_BROWSER_RUN_DIR` | `/run/nodeul-browser` | `agent.sock`, `control.sock`, the display's `vnc.sock` and its cookie `xauthority`; must belong to the daemon's user, which makes it 0755 |
+//! | `NODEUL_BROWSER_DATA_DIR` | `/data` | The volume: `profile/`, `downloads/`, `journal/` and `trace/`, each made 0700 |
+//! | `NODEUL_BROWSER_SCREEN` | `1280x800` | Display and window size |
+//! | `NODEUL_BROWSER_LANG` | `ko` | Chromium's interface language, which also sets `navigator.languages` |
+//! | `TZ` | `Asia/Seoul` | The browser's time zone |
+//! | `NODEUL_BROWSER_CHROMIUM` | `/usr/lib/chromium/chromium` | The Chromium binary |
+//! | `NODEUL_BROWSER_ALLOW_LOOPBACK` | off | `1` lets `goto` and `tab new` open this container's own loopback (127.0.0.0/8, `::1`, `localhost`, `*.localhost`); private addresses are never opened |
+//! | `NODEUL_BROWSER_TAB_LIMIT` | `8` | The most tabs the agent may have open, 1 to 64 |
+//! | `NODEUL_BROWSER_STEP_TIMEOUT` | `10` | Seconds one `act` step may take, 1 to 120 |
+//! | `NODEUL_BROWSER_BATCH_TIMEOUT` | `30` | Seconds one `act` call may take, 1 to 120 |
+//! | `NODEUL_BROWSER_HELP_TIMEOUT` | `600` | Seconds a `request_help` waits for a person to take the browser, 1 to 86400 |
+//! | `NODEUL_BROWSER_CONTROL_IDLE` | `600` | Seconds a person who has the browser may send no input before it goes back to the agent, 1 to 86400 |
+//! | `NODEUL_BROWSER_TRACE` | `1` | `0` keeps no trace of what `act` did (records and pictures under `trace/`) |
+//! | `NODEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | What happens to a step of that category: `ask` a person, `allow`, or `deny` |
+//! | `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` | none | Hosts, separated by commas, on which every step that changes something asks, whatever the category says |
+//! | `NODEUL_BROWSER_APPROVAL_TTL` | `300` | Seconds an approval token is good for, 1 to 3600 |
+//! | `NODEUL_BROWSER_DEV_CDP` | off | `1` serves `POST /v1/dev/cdp` (control scope): raw CDP, for development only |
+//! | `NODEUL_BROWSER_LOG` | `info` | Log filter, such as `info,nb_cdp=debug` |
+//!
+//! A token is at least 32 characters; give it directly or as a file (a Kubernetes Secret),
+//! not both. Without a token the TCP listener answers only `/healthz`.
+//!
+//! The guard's settings are read and checked by `nb-guard` ([`GuardConfig`]); a value it
+//! refuses stops the daemon like any other.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use nb_api::info::Screen;
+use nb_guard::GuardConfig;
+
+const DEFAULT_LISTEN: &str = "0.0.0.0:7310";
+const DEFAULT_RUN_DIR: &str = "/run/nodeul-browser";
+const DEFAULT_DATA_DIR: &str = "/data";
+const DEFAULT_SCREEN: Screen = Screen {
+    width: 1280,
+    height: 800,
+};
+const DEFAULT_LANGUAGE: &str = "ko";
+const DEFAULT_TIME_ZONE: &str = "Asia/Seoul";
+const DEFAULT_CHROMIUM: &str = "/usr/lib/chromium/chromium";
+const MIN_TOKEN_LEN: usize = 32;
+/// Replaced by `NODEUL_BROWSER_ALLOW_LOOPBACK`.
+const REMOVED_ALLOW_PRIVATE: &str = "NODEUL_BROWSER_ALLOW_PRIVATE";
+const DEFAULT_TAB_LIMIT: u64 = 8;
+const MAX_TAB_LIMIT: u64 = 64;
+const DEFAULT_STEP_TIMEOUT_S: u64 = 10;
+const DEFAULT_BATCH_TIMEOUT_S: u64 = 30;
+/// The longest a step or a call may be allowed to take.
+const MAX_TIMEOUT_S: u64 = 120;
+const DEFAULT_HELP_TIMEOUT_S: u64 = 600;
+const DEFAULT_CONTROL_IDLE_S: u64 = 600;
+/// The longest a person may be waited for, or may sit idle with the browser: a day.
+const MAX_WAIT_FOR_PERSON_S: u64 = 86_400;
+
+#[derive(Debug)]
+pub struct Config {
+    pub listen: SocketAddr,
+    pub run_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub tokens: Arc<Tokens>,
+    pub screen: Screen,
+    pub language: String,
+    pub time_zone: String,
+    pub chromium: PathBuf,
+    pub dev_cdp: bool,
+    pub allow_loopback: bool,
+    pub tab_limit: usize,
+    pub step_timeout: Duration,
+    pub batch_timeout: Duration,
+    /// How long a `request_help` waits for a person to take the browser.
+    pub help_timeout: Duration,
+    /// How long a person who has the browser may send no input before it goes back.
+    pub control_idle: Duration,
+    /// Whether what `act` does is traced.
+    pub trace: bool,
+    pub guard: GuardConfig,
+}
+
+/// The bearer tokens of the TCP listener.
+#[derive(Debug, Default)]
+pub struct Tokens {
+    pub agent: Option<Secret>,
+    pub control: Option<Secret>,
+}
+
+/// A token. Its `Debug` form does not show it.
+pub struct Secret(Box<[u8]>);
+
+impl Secret {
+    pub fn new(token: &str) -> Self {
+        Self(token.as_bytes().into())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{variable}: {problem}")]
+pub struct ConfigError {
+    variable: &'static str,
+    problem: String,
+}
+
+impl ConfigError {
+    fn new(variable: &'static str, problem: impl Into<String>) -> Self {
+        Self {
+            variable,
+            problem: problem.into(),
+        }
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Reads the settings through `lookup`, which returns a variable's value if it is set.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        let or = |name: &str, default: &str| get(name).unwrap_or_else(|| default.to_owned());
+
+        let listen = or("NODEUL_BROWSER_LISTEN", DEFAULT_LISTEN);
+        let listen = listen.parse().map_err(|_| {
+            ConfigError::new(
+                "NODEUL_BROWSER_LISTEN",
+                format!("`{listen}` is not an address such as 0.0.0.0:7310"),
+            )
+        })?;
+        let screen = match get("NODEUL_BROWSER_SCREEN") {
+            Some(screen) => screen
+                .parse()
+                .map_err(|problem| ConfigError::new("NODEUL_BROWSER_SCREEN", problem))?,
+            None => DEFAULT_SCREEN,
+        };
+        let language = or("NODEUL_BROWSER_LANG", DEFAULT_LANGUAGE);
+        if !is_language_tag(&language) {
+            return Err(ConfigError::new(
+                "NODEUL_BROWSER_LANG",
+                format!("`{language}` is not a language tag such as ko or en-US"),
+            ));
+        }
+        let time_zone = or("TZ", DEFAULT_TIME_ZONE);
+        if !time_zone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
+        {
+            return Err(ConfigError::new(
+                "TZ",
+                format!("`{time_zone}` is not a time zone name such as Asia/Seoul"),
+            ));
+        }
+        let dev_cdp = switch(&get, "NODEUL_BROWSER_DEV_CDP", false)?;
+        let allow_loopback = switch(&get, "NODEUL_BROWSER_ALLOW_LOOPBACK", false)?;
+        // The setting this one replaced also opened private ranges, through which a container
+        // reaches the machine it runs on. A deployment that still turns it on must not start
+        // believing it has what it asked for.
+        if get(REMOVED_ALLOW_PRIVATE).is_some_and(|value| !matches!(value.trim(), "0" | "false")) {
+            return Err(ConfigError::new(
+                REMOVED_ALLOW_PRIVATE,
+                "is no longer read: NODEUL_BROWSER_ALLOW_LOOPBACK=1 opens this container's own \
+                 loopback, and no setting opens private addresses",
+            ));
+        }
+        let tab_limit = number(
+            &get,
+            "NODEUL_BROWSER_TAB_LIMIT",
+            DEFAULT_TAB_LIMIT,
+            MAX_TAB_LIMIT,
+        )?;
+        let step_timeout = number(
+            &get,
+            "NODEUL_BROWSER_STEP_TIMEOUT",
+            DEFAULT_STEP_TIMEOUT_S,
+            MAX_TIMEOUT_S,
+        )?;
+        let batch_timeout = number(
+            &get,
+            "NODEUL_BROWSER_BATCH_TIMEOUT",
+            DEFAULT_BATCH_TIMEOUT_S,
+            MAX_TIMEOUT_S,
+        )?;
+        let help_timeout = number(
+            &get,
+            "NODEUL_BROWSER_HELP_TIMEOUT",
+            DEFAULT_HELP_TIMEOUT_S,
+            MAX_WAIT_FOR_PERSON_S,
+        )?;
+        let control_idle = number(
+            &get,
+            "NODEUL_BROWSER_CONTROL_IDLE",
+            DEFAULT_CONTROL_IDLE_S,
+            MAX_WAIT_FOR_PERSON_S,
+        )?;
+        let trace = switch(&get, "NODEUL_BROWSER_TRACE", true)?;
+        let guard = GuardConfig::from_vars(&get)
+            .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
+        let tokens = tokens(&get)?;
+        Ok(Self {
+            listen,
+            run_dir: or("NODEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR).into(),
+            data_dir: or("NODEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR).into(),
+            tokens,
+            screen,
+            language,
+            time_zone,
+            chromium: or("NODEUL_BROWSER_CHROMIUM", DEFAULT_CHROMIUM).into(),
+            dev_cdp,
+            allow_loopback,
+            tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
+            step_timeout: Duration::from_secs(step_timeout),
+            batch_timeout: Duration::from_secs(batch_timeout),
+            help_timeout: Duration::from_secs(help_timeout),
+            control_idle: Duration::from_secs(control_idle),
+            trace,
+            guard,
+        })
+    }
+
+    pub fn agent_socket(&self) -> PathBuf {
+        self.run_dir.join("agent.sock")
+    }
+
+    pub fn control_socket(&self) -> PathBuf {
+        self.run_dir.join("control.sock")
+    }
+
+    /// The display's RFB socket, for the live view.
+    pub fn vnc_socket(&self) -> PathBuf {
+        self.run_dir.join("vnc.sock")
+    }
+
+    /// The X display's cookie, written at each start; see `display.rs`.
+    pub fn x_authority(&self) -> PathBuf {
+        self.run_dir.join("xauthority")
+    }
+
+    pub fn profile_dir(&self) -> PathBuf {
+        self.data_dir.join("profile")
+    }
+
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.data_dir.join("downloads")
+    }
+
+    /// The call journal: what each `call_id` did, for a day.
+    pub fn journal_dir(&self) -> PathBuf {
+        self.data_dir.join("journal")
+    }
+
+    /// The trace: what each `act` did and two pictures of it, for a week.
+    pub fn trace_dir(&self) -> PathBuf {
+        self.data_dir.join("trace")
+    }
+}
+
+/// A setting that is on or off; `default` when it is not set.
+fn switch(
+    get: &impl Fn(&str) -> Option<String>,
+    variable: &'static str,
+    default: bool,
+) -> Result<bool, ConfigError> {
+    match get(variable).as_deref() {
+        None => Ok(default),
+        Some("0" | "false") => Ok(false),
+        Some("1" | "true") => Ok(true),
+        Some(other) => Err(ConfigError::new(
+            variable,
+            format!("`{other}` is not 1 or 0"),
+        )),
+    }
+}
+
+/// A setting that is a number from 1 to `most`; `default` when it is not set.
+fn number(
+    get: &impl Fn(&str) -> Option<String>,
+    variable: &'static str,
+    default: u64,
+    most: u64,
+) -> Result<u64, ConfigError> {
+    match get(variable) {
+        None => Ok(default),
+        Some(value) => match value.trim().parse::<u64>() {
+            Ok(number) if (1..=most).contains(&number) => Ok(number),
+            _ => Err(ConfigError::new(
+                variable,
+                format!("`{value}` is not a number from 1 to {most}"),
+            )),
+        },
+    }
+}
+
+/// The two tokens of the TCP listener, which must differ.
+fn tokens(get: &impl Fn(&str) -> Option<String>) -> Result<Arc<Tokens>, ConfigError> {
+    let tokens = Tokens {
+        agent: token(
+            get,
+            "NODEUL_BROWSER_AGENT_TOKEN",
+            "NODEUL_BROWSER_AGENT_TOKEN_FILE",
+        )?,
+        control: token(
+            get,
+            "NODEUL_BROWSER_CONTROL_TOKEN",
+            "NODEUL_BROWSER_CONTROL_TOKEN_FILE",
+        )?,
+    };
+    if let (Some(agent), Some(control)) = (&tokens.agent, &tokens.control)
+        && agent.bytes() == control.bytes()
+    {
+        return Err(ConfigError::new(
+            "NODEUL_BROWSER_AGENT_TOKEN",
+            "must differ from the control token",
+        ));
+    }
+    Ok(Arc::new(tokens))
+}
+
+/// A token from `variable` or from the file `file_variable` names.
+fn token(
+    get: &impl Fn(&str) -> Option<String>,
+    variable: &'static str,
+    file_variable: &'static str,
+) -> Result<Option<Secret>, ConfigError> {
+    let token = match (get(variable), get(file_variable)) {
+        (None, None) => return Ok(None),
+        (Some(_), Some(_)) => {
+            return Err(ConfigError::new(
+                variable,
+                format!("set it or {file_variable}, not both"),
+            ));
+        }
+        (Some(token), None) => token,
+        (None, Some(path)) => std::fs::read_to_string(Path::new(&path)).map_err(|error| {
+            ConfigError::new(file_variable, format!("cannot read {path}: {error}"))
+        })?,
+    };
+    let token = token.trim();
+    if token.len() < MIN_TOKEN_LEN || token.chars().any(char::is_whitespace) {
+        return Err(ConfigError::new(
+            variable,
+            format!("a token is at least {MIN_TOKEN_LEN} characters with no spaces"),
+        ));
+    }
+    Ok(Some(Secret::new(token)))
+}
+
+/// `ko`, `en-US`, `zh-Hant-TW`: a primary language of two or three letters and optional parts.
+fn is_language_tag(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let primary = parts.next().unwrap_or_default();
+    (2..=3).contains(&primary.len())
+        && primary.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|part| {
+            (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use nb_api::control::GuardCategory;
+
+    use super::*;
+
+    const AGENT: &str = "agent-token-0123456789abcdef0123456789";
+    const CONTROL: &str = "control-token-0123456789abcdef01234567";
+
+    fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        Config::from_lookup(|name| vars.get(name).cloned())
+    }
+
+    fn problem(vars: &[(&str, &str)]) -> String {
+        config(vars).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn defaults_fit_the_image() {
+        let config = config(&[]).unwrap();
+        assert_eq!(config.listen, "0.0.0.0:7310".parse().unwrap());
+        assert_eq!(
+            config.agent_socket(),
+            Path::new("/run/nodeul-browser/agent.sock")
+        );
+        assert_eq!(
+            config.control_socket(),
+            Path::new("/run/nodeul-browser/control.sock")
+        );
+        assert_eq!(config.profile_dir(), Path::new("/data/profile"));
+        assert_eq!(config.screen, DEFAULT_SCREEN);
+        assert_eq!(config.language, "ko");
+        assert_eq!(config.time_zone, "Asia/Seoul");
+        assert_eq!(config.chromium, Path::new("/usr/lib/chromium/chromium"));
+        assert!(!config.dev_cdp);
+        assert!(!config.allow_loopback);
+        assert_eq!(config.tab_limit, 8);
+        assert_eq!(config.step_timeout, Duration::from_secs(10));
+        assert_eq!(config.batch_timeout, Duration::from_secs(30));
+        assert_eq!(config.journal_dir(), Path::new("/data/journal"));
+        assert_eq!(config.trace_dir(), Path::new("/data/trace"));
+        assert!(config.tokens.agent.is_none() && config.tokens.control.is_none());
+        assert_eq!(config.help_timeout, Duration::from_secs(600));
+        assert_eq!(config.control_idle, Duration::from_secs(600));
+        assert!(config.trace);
+        assert_eq!(config.guard, GuardConfig::default());
+        assert_eq!(config.guard.approval_ttl(), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn reads_the_settings_for_people() {
+        let config = config(&[
+            ("NODEUL_BROWSER_HELP_TIMEOUT", "1"),
+            ("NODEUL_BROWSER_CONTROL_IDLE", "86400"),
+            ("NODEUL_BROWSER_TRACE", "0"),
+            ("NODEUL_BROWSER_GUARD_PAYMENT", "deny"),
+            ("NODEUL_BROWSER_GUARD_FILE_TRANSFER", "allow"),
+            ("NODEUL_BROWSER_GUARD_STRICT_ORIGINS", "pay.example.com"),
+            ("NODEUL_BROWSER_APPROVAL_TTL", "1"),
+        ])
+        .unwrap();
+        assert_eq!(config.help_timeout, Duration::from_secs(1));
+        assert_eq!(config.control_idle, Duration::from_hours(24));
+        assert!(!config.trace);
+        let policy = |category| config.guard.policy(category);
+        assert_eq!(policy(GuardCategory::Payment), nb_guard::Policy::Deny);
+        assert_eq!(policy(GuardCategory::FileTransfer), nb_guard::Policy::Allow);
+        assert_eq!(policy(GuardCategory::Publish), nb_guard::Policy::Ask);
+        assert_eq!(config.guard.approval_ttl(), Duration::from_secs(1));
+        assert!(
+            config
+                .guard
+                .strict_hosts()
+                .any(|host| host == "pay.example.com")
+        );
+        // What the guard refuses is refused here, by the variable's name.
+        for (variable, value) in [
+            ("NODEUL_BROWSER_HELP_TIMEOUT", "0"),
+            ("NODEUL_BROWSER_CONTROL_IDLE", "86401"),
+            ("NODEUL_BROWSER_TRACE", "off"),
+            ("NODEUL_BROWSER_GUARD_PUBLISH", "maybe"),
+            ("NODEUL_BROWSER_APPROVAL_TTL", "3601"),
+        ] {
+            let said = problem(&[(variable, value)]);
+            assert!(said.starts_with(&format!("{variable}:")), "{said}");
+        }
+    }
+
+    #[test]
+    fn reads_every_setting() {
+        let config = config(&[
+            ("NODEUL_BROWSER_LISTEN", "127.0.0.1:9000"),
+            ("NODEUL_BROWSER_RUN_DIR", "/tmp/run"),
+            ("NODEUL_BROWSER_DATA_DIR", "/tmp/data"),
+            ("NODEUL_BROWSER_SCREEN", "1920x1080"),
+            ("NODEUL_BROWSER_LANG", "en-US"),
+            ("TZ", "Etc/GMT+9"),
+            ("NODEUL_BROWSER_CHROMIUM", "/opt/chromium/chrome"),
+            ("NODEUL_BROWSER_DEV_CDP", "1"),
+            ("NODEUL_BROWSER_ALLOW_LOOPBACK", "1"),
+            ("NODEUL_BROWSER_TAB_LIMIT", "3"),
+            ("NODEUL_BROWSER_STEP_TIMEOUT", "5"),
+            ("NODEUL_BROWSER_BATCH_TIMEOUT", "120"),
+            ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
+            ("NODEUL_BROWSER_CONTROL_TOKEN", CONTROL),
+        ])
+        .unwrap();
+        assert_eq!(config.listen.port(), 9000);
+        assert_eq!(config.vnc_socket(), Path::new("/tmp/run/vnc.sock"));
+        assert_eq!(config.downloads_dir(), Path::new("/tmp/data/downloads"));
+        assert_eq!(config.screen.to_string(), "1920x1080");
+        assert_eq!(config.language, "en-US");
+        assert_eq!(config.time_zone, "Etc/GMT+9");
+        assert!(config.dev_cdp);
+        assert!(config.allow_loopback);
+        assert_eq!(config.tab_limit, 3);
+        assert_eq!(config.step_timeout, Duration::from_secs(5));
+        assert_eq!(config.batch_timeout, Duration::from_secs(120));
+        assert_eq!(
+            config.tokens.agent.as_ref().unwrap().bytes(),
+            AGENT.as_bytes()
+        );
+        assert_eq!(
+            config.tokens.control.as_ref().unwrap().bytes(),
+            CONTROL.as_bytes()
+        );
+    }
+
+    #[test]
+    fn refuses_bad_values_and_names_the_variable() {
+        assert!(
+            problem(&[("NODEUL_BROWSER_LISTEN", "7310")]).starts_with("NODEUL_BROWSER_LISTEN:")
+        );
+        assert!(
+            problem(&[("NODEUL_BROWSER_SCREEN", "1280")]).starts_with("NODEUL_BROWSER_SCREEN:")
+        );
+        assert!(
+            problem(&[("NODEUL_BROWSER_LANG", "korean language")])
+                .starts_with("NODEUL_BROWSER_LANG:")
+        );
+        assert!(problem(&[("TZ", "Asia/Seoul; rm")]).starts_with("TZ:"));
+        assert!(
+            problem(&[("NODEUL_BROWSER_DEV_CDP", "yes")]).starts_with("NODEUL_BROWSER_DEV_CDP:")
+        );
+        assert!(
+            problem(&[("NODEUL_BROWSER_ALLOW_LOOPBACK", "yes")])
+                .starts_with("NODEUL_BROWSER_ALLOW_LOOPBACK:")
+        );
+        // The setting that also opened private addresses is gone; turning it on is an error.
+        assert!(
+            problem(&[("NODEUL_BROWSER_ALLOW_PRIVATE", "1")])
+                .starts_with("NODEUL_BROWSER_ALLOW_PRIVATE: is no longer read")
+        );
+        assert!(config(&[("NODEUL_BROWSER_ALLOW_PRIVATE", "0")]).is_ok());
+        assert!(
+            problem(&[("NODEUL_BROWSER_TAB_LIMIT", "0")]).starts_with("NODEUL_BROWSER_TAB_LIMIT:")
+        );
+        assert!(
+            problem(&[("NODEUL_BROWSER_BATCH_TIMEOUT", "121")])
+                .starts_with("NODEUL_BROWSER_BATCH_TIMEOUT:")
+        );
+    }
+
+    #[test]
+    fn checks_tokens() {
+        assert!(problem(&[("NODEUL_BROWSER_AGENT_TOKEN", "short")]).contains("at least 32"));
+        assert!(
+            problem(&[(
+                "NODEUL_BROWSER_CONTROL_TOKEN",
+                "has a space in it 0123456789abcdef"
+            )])
+            .contains("no spaces")
+        );
+        assert!(
+            problem(&[
+                ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
+                ("NODEUL_BROWSER_CONTROL_TOKEN", AGENT)
+            ])
+            .contains("must differ")
+        );
+        assert!(
+            problem(&[
+                ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
+                ("NODEUL_BROWSER_AGENT_TOKEN_FILE", "/x")
+            ])
+            .contains("not both")
+        );
+        assert!(
+            problem(&[("NODEUL_BROWSER_CONTROL_TOKEN_FILE", "/nonexistent/token")])
+                .starts_with("NODEUL_BROWSER_CONTROL_TOKEN_FILE: cannot read")
+        );
+    }
+
+    #[test]
+    fn reads_a_token_file_without_its_line_break() {
+        let path = std::env::temp_dir().join(format!("nb-token-{}", std::process::id()));
+        std::fs::write(&path, format!("{CONTROL}\n")).unwrap();
+        let config = config(&[("NODEUL_BROWSER_CONTROL_TOKEN_FILE", path.to_str().unwrap())]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            config.unwrap().tokens.control.as_ref().unwrap().bytes(),
+            CONTROL.as_bytes()
+        );
+    }
+
+    #[test]
+    fn empty_variables_count_as_unset() {
+        let config = config(&[("NODEUL_BROWSER_AGENT_TOKEN", ""), ("TZ", " ")]).unwrap();
+        assert!(config.tokens.agent.is_none());
+        assert_eq!(config.time_zone, "Asia/Seoul");
+    }
+}
