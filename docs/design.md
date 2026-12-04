@@ -1353,6 +1353,7 @@ nodeul-browser/
 - 라이브 뷰(`nb-live`)와 승인(`nb-guard`)은 `nb-daemon`과 따로 crate로 두고, daemon이 둘을 잇는다.
 - toolchain은 agent-navigator와 같은 1.100.1이다(StoneTread는 1.100.0이다).
 - agent-navigator의 adapter는 `nb-api`에만 기댄다.
+- **[결정, 2026-12-04] 저장소.** 코드는 비공개 GitHub 저장소 `nodeul-ai/nodeul-browser`의 `main`에 있다. CI와 이미지 발행(`ghcr.io/nodeul-ai/nodeul-browser`)은 아직 없다(§15 5행).
 
 ### 14.2 빌드
 
@@ -1451,7 +1452,7 @@ nodeul-browser/
 | 2 | CDP 자동화 신호를 감추는 일을 할 것인가 | 하지 않는다. 소유자가 정하기 전까지 감추지 않고, 감추는 flag나 script를 만들거나 시험하지 않는다. 로그인, 2단계 인증, CAPTCHA 단계는 사람이 하고, CAPTCHA 풀이는 만들지 않는다. 이 driver가 보이는 신호: pipe로 몰면 `navigator.webdriver`가 true다. 같은 컨테이너, 같은 프로필 플래그로 `--remote-debugging-port`면 false였다(n=1씩, 2026-12-04). 그래서 B2와 §5.1의 전송이 주된 자동화 신호를 모든 페이지에 보인다. driver는 모든 session에 `Runtime.enable`을 켠다(관찰자의 binding 때문, §5.1). 이것도 페이지가 알아챌 수 있는 신호다. 둘 다 봇 자가 진단 페이지로 재지 않았다. probe에서 봇 자가 진단 페이지는 agent-browser가 붙어 있을 때만 봇으로 판정했다(`isAutomatedWithCDP`, probe F절). 실제 페이지에서 본 것은 8행이다. 새 탭의 이른 script가 바깥 창 크기 0x0을 보는 것도 이 질문 아래 둔다(§16) | 별도 작업으로 범위를 정한다. 사이트 약관과 계정 위험을 함께 따진다. 선택지: pod 안 loopback의 debugging port(CDP 포트를 열지 않는다는 §5.1의 결정을 깨고, 따로 격리해야 한다), `--disable-blink-features=AutomationControlled`(§9.2가 막은 감추는 flag다), binding 대신 driver가 묻거나(pull) promise로 받는 관찰자로 `Runtime.enable`을 없앤다 |
 | 3 | 에이전트가 password, 일회용 코드, 카드 입력란에 쓸 수 있는가 | 없다(`secret_field`) | `secret_field`를 승인 범주로 바꾸고, 값이 결과, journal, trace에 남지 않는 입력 경로를 더한다 |
 | 4 | 누가 제어를 가져가고 승인하는가 | 인스턴스 소유자만 | 서버의 live token 발급 규칙과 StoneTread의 `may_answer`를 바꾼다. 프로필 규칙(B7)과 함께 본다 |
-| 5 | GitHub 저장소와 커밋 | 로컬 저장소 `nodeul-browser/`. 소유자가 말할 때까지 커밋하거나 push하지 않는다 | `nodeul-ai/nodeul-browser`를 만들고 CI와 이미지 발행(`ghcr.io/nodeul-ai/nodeul-browser`)을 더한다 |
+| 5 | CI와 이미지 발행 | 없다. 저장소는 비공개 `nodeul-ai/nodeul-browser`다(§14.1). 검사와 이미지 빌드는 개발자 기계에서 돌리고, 이미지는 발행하지 않는다 | CI와 이미지 발행(`ghcr.io/nodeul-ai/nodeul-browser`)을 더한다 |
 | 6 | 브라우저 빌드 | Debian chromium. Widevine이 없어 DRM 영상은 재생되지 않는다. 받아들인다 | Widevine을 손으로 넣거나 다른 빌드를 쓴다. Google Chrome은 약관이 배포를 금하고, Chrome for Testing은 라이선스가 없다(§9.1) |
 | 7 | 나중, 클러스터와 함께: `terraform destroy`를 넘어 프로필을 지키기, 노드 용량 | 이번 빌드에서 다루지 않는다 | VM 디스크 밖의 저장소나 백업, amd64 노드에서 잰 용량을 통합 작업에 넣는다 |
 | 8 | **(2026-12-04 더함)** 이 브라우저를 막는 사이트를 어떻게 할 것인가. Naver 쇼핑은 새 프로필의 이 브라우저에 "쇼핑 서비스 접속이 일시적으로 제한되었습니다"로 답했고 `shopping.naver.com/ns/home`은 영수증 CAPTCHA를 보였다(요청 둘). Gmarket은 Cloudflare 확인으로 답했다. 이 브라우저가 스스로 보이는 것: pipe로 몰아 `navigator.webdriver`가 true다. WebGL renderer가 SwiftShader다. user agent가 `X11; Linux x86_64`다. 실행마다 새 프로필이다. 모든 session에 `Runtime.enable`을 켠다(2행). 이 가운데 무엇이 막힘의 원인인지, 나가는 주소 때문인지는 모른다. 소유자가 라이브 뷰로 Naver에 로그인한 프로필에서는 Naver 쇼핑 홈, 검색, 앞서 막혔던 주소가 막힘 없이 열렸다(읽기 셋). `navigator.webdriver`는 그대로였다. 모델 QA의 측정 실행에서도 그 프로필의 복사본으로 Naver 쇼핑 네 과제가 막힘 없이 돌았다(문서 7번, §14.4). CAPTCHA를 거쳤는지, 시간과 부하에 따라 계속 열리는지는 모른다. Gmarket은 2026-12-04에 nodeul-browser에 세 번 모두 확인을 보였고, agent-browser의 Chrome 156은 같은 host에서 한 번 막히지 않았다(단서일 뿐이다). 그 차이를 시험하려고 브라우저를 바꾸지 않았다(2행) | 결정이 열려 있고 소유자의 몫이다. 이번 빌드는 감추지 않는다(2행). 결과는 막힘을 말하고(§4.2) 에이전트는 지나가지 않는다. 길은 사람이 라이브 뷰로 한 번 지나가거나 로그인하고 그 프로필을 두는 것이다. QA는 막힌 실행을 따로 센다(§14.4) | 2행의 선택지(신호 감추기)를 범위로 정하거나, 사이트와의 계약이나 공식 API를 찾거나, 그 사이트를 과제에서 뺀다 |
