@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The static checks, before any change is finished: formatting, lint, unit tests, dependency
+# policy, the scripts, the Kubernetes example and the live view's viewer. Needs no container.
+#
+#   scripts/check.sh
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+set -x
+cargo fmt --all --check
+taplo fmt --check
+cargo lint
+cargo test --workspace
+cargo deny check
+shellcheck -x scripts/*.sh qa/run.sh
+scripts/k8s-check.sh | grep -v '^ok '
+node --test crates/nb-live/tests/viewer/*.test.mjs
