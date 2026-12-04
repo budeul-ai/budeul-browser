@@ -1,0 +1,27 @@
+# The browser of the agent "a1": browser-a1 (Service and StatefulSet), its claim
+# data-browser-a1-0, and its tokens.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../agent
+nameSuffix: -a1
+labels:
+  - pairs:
+      nodeul.ai/agent: a1
+    includeSelectors: true
+    includeTemplates: true
+# The two token files are made by hand next to this file and never committed (.gitignore):
+#   (umask 077; openssl rand -hex 32 >agent-token; openssl rand -hex 32 >control-token)
+# The app keeps the agent token for the five tools and the control token for everything else
+# (design 8.3). The generated Secret's name changes with its content, so the pod restarts with
+# new tokens.
+secretGenerator:
+  - name: browser-tokens
+    namespace: nodeul-browser
+    files:
+      - agent-token
+      - control-token
+# The hardened seccomp profile (see seccomp/kustomization.yaml): uncomment once the
+# profile file is on every node.
+# components:
+#   - ../../seccomp

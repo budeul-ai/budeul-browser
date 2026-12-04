@@ -1,0 +1,23 @@
+# Example manifests for nodeul-browser on Kubernetes: one StatefulSet per agent instance.
+# Never run on a cluster; checked offline only (scripts/k8s-check.sh). Design
+# section 10 (docs/design.md) gives the reasons for each choice.
+#
+#   namespace/   once per cluster: the namespace and the NetworkPolicy of every browser pod
+#   agent/       one agent's browser: StatefulSet (with its /data claim) and Service
+#   agents/a1/   an instance of agent/ for the agent "a1", with its own tokens
+#   seccomp/     the Localhost seccomp profiles and the component that switches to them
+#
+# Before the first apply, put the instance's two tokens next to its kustomization (never in
+# git; agents/*/.gitignore keeps them out):
+#
+#   (umask 077; openssl rand -hex 32 >deploy/k8s/agents/a1/agent-token;
+#    openssl rand -hex 32 >deploy/k8s/agents/a1/control-token)
+#   kubectl apply -k deploy/k8s
+#
+# A second agent is a copy of agents/a1 under another name, with nameSuffix and the
+# nodeul.ai/agent label changed, added to the list below.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace
+  - agents/a1

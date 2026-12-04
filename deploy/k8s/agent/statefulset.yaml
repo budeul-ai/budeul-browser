@@ -1,0 +1,127 @@
+# One agent's browser: a single pod whose profile (sign-ins, cookies, tabs), downloads, trace
+# and journal live on the claim at /data. `replicas: 0` puts it to sleep; the claim stays,
+# also when the StatefulSet is deleted (persistentVolumeClaimRetentionPolicy).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: browser
+  labels:
+    app.kubernetes.io/name: nodeul-browser
+spec:
+  serviceName: browser
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nodeul-browser
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nodeul-browser
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The daemon's stop takes about 9 s at most (design 9.3): calls cancelled, Browser.close
+      # up to 7 s, the display 1 s, the listener 1 s. A kill before Chromium has written its
+      # cookies loses them, so the grace leaves room.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        # The image's user `browser` (image/Containerfile); the kubelet needs the number to
+        # check runAsNonRoot.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        # No seccomp profile is set: Chromium's sandbox makes user namespaces (clone and
+        # unshare with namespace flags, chroot), which the runtime's default profile
+        # (RuntimeDefault) refuses to a container without capabilities, so with it Chromium
+        # does not start sandboxed. Unset is Unconfined unless the kubelet runs with
+        # --seccomp-default; K3s does not by default. The hardened choice is the Localhost
+        # profile of seccomp/ (add the component in agents/<name>/kustomization.yaml).
+      containers:
+        - name: browser
+          image: ghcr.io/nodeul-ai/nodeul-browser:0.1.0
+          ports:
+            - name: http
+              containerPort: 7310
+              protocol: TCP
+          env:
+            # Files only the daemon's user reads (the Secret's group is fsGroup, mode 0440).
+            # Never NODEUL_BROWSER_DEV_CDP or NODEUL_BROWSER_ALLOW_LOOPBACK here (design 10).
+            - name: NODEUL_BROWSER_AGENT_TOKEN_FILE
+              value: /etc/nodeul-browser/tokens/agent-token
+            - name: NODEUL_BROWSER_CONTROL_TOKEN_FILE
+              value: /etc/nodeul-browser/tokens/control-token
+          # The daemon answers both without a token. /healthz is 200 while the daemon lives,
+          # also while it starts Chromium again after a crash; /readyz is 200 only while
+          # Chromium runs and is attached.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          # The idle container was measured at about 300 MiB (PSS of all processes, about
+          # 200 MB by podman stats); real pages take several times that, up to 8 tabs.
+          # A starting point (design 10), to be measured on an amd64 node: the limit is where
+          # the kernel kills, and a kill within 30 s of a sign-in loses its cookies.
+          resources:
+            requests:
+              cpu: 500m
+              memory: 768Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            # Chromium and openbox write under $HOME and /tmp (shared memory goes to /tmp:
+            # the daemon passes --disable-dev-shm-usage). A read-only root with emptyDirs
+            # there was not tried.
+            readOnlyRootFilesystem: false
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # The daemon makes /run/nodeul-browser itself (sockets, the display's cookie) and
+            # refuses a run directory it does not own, so the emptyDir goes on /run, not on
+            # /run/nodeul-browser.
+            - name: run
+              mountPath: /run
+            - name: tokens
+              mountPath: /etc/nodeul-browser/tokens
+              readOnly: true
+      # No volume for /dev/shm: Chromium's shared memory is memfd or /tmp (design 10).
+      volumes:
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: tokens
+          secret:
+            secretName: browser-tokens
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        # The trace keeps at most about 1 GiB (design 11) and the journal 256 MiB; the
+        # profile and downloads take the rest. No storageClassName: the cluster's default
+        # (local-path on K3s, which ties the pod to one node).
+        resources:
+          requests:
+            storage: 5Gi

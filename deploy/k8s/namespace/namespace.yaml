@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nodeul-browser
+  labels:
+    # The browser pods meet `baseline` as agent/ has them (no seccomp profile set) and
+    # `restricted` with the Localhost profile of seccomp/; `warn` says which one is in use.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted

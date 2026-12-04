@@ -1,0 +1,12 @@
+# One agent's browser. Not applied by itself: agents/<name>/ gives it a name and its tokens.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nodeul-browser
+resources:
+  - statefulset.yaml
+  - service.yaml
+images:
+  # Not published yet (design 9.1 names it): build with scripts/build.sh --amd64 and
+  # scripts/image.sh, then push it under this name, or point newName at your registry.
+  - name: ghcr.io/nodeul-ai/nodeul-browser
+    newTag: 0.1.0

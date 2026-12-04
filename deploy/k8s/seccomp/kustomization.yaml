@@ -1,0 +1,27 @@
+# The Localhost seccomp profile for the browser pods: the runtime's default plus what
+# Chromium's sandbox needs (clone, clone3 and unshare with namespace flags, chroot), made by
+# convert.py from podman's default profile (containers-common 0.67.0, Apache-2.0), under
+# which Chromium runs sandboxed in podman (crates/nb-e2e/tests/e2e/image.rs checks it).
+#
+# The kubelet reads a Localhost profile from its own directory on the node, so first put the
+# file of the node's architecture on every node that may run a browser pod:
+#
+#   /var/lib/kubelet/seccomp/nodeul-browser.json   (K3s: the same path unless --root-dir)
+#
+# A pod whose profile is missing does not start (CreateContainerError), it is never run
+# without one. Then list this component in agents/<name>/kustomization.yaml.
+#
+# Not run on a cluster. The arm64 profile was tried once with podman (--cap-drop=all
+# --security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json): Chromium started
+# sandboxed, and chrome://sandbox said "adequately sandboxed". The amd64 one was not tried.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: StatefulSet
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext/seccompProfile
+        value:
+          type: Localhost
+          localhostProfile: nodeul-browser.json

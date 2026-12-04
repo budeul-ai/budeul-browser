@@ -1,0 +1,75 @@
+# Who may reach the browser pods, and what they may reach (design sections 8.6 and 10).
+#
+# In: TCP 7310 from the app's namespace only (nodeul-prod in nodeul-devops: the API server,
+# which calls the tools, approves, and passes a person's live view through). Out: DNS to the
+# cluster's resolver, and the internet without the ranges the daemon always refuses: the
+# daemon does not resolve names, so a name that resolves to a private address, and every
+# request that is not a document (pictures, fetch), is stopped here, not by the daemon.
+#
+# K3s enforces NetworkPolicy with its built-in controller, but a new pod has a short window
+# before its rules are in place (k3s pkg/agent/netpol/netpol.go). Not run on a cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nodeul-browser
+  namespace: nodeul-browser
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nodeul-browser
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nodeul-prod
+          # Narrower: only the API server's pods of that namespace.
+          # podSelector:
+          #   matchLabels:
+          #     app: nodeul-api
+      ports:
+        - protocol: TCP
+          port: 7310
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        # What nb-driver's address rules always refuse (design 8.6): unspecified, private,
+        # CGNAT, loopback, link-local (and with it the cloud's metadata service), multicast and
+        # reserved. The cluster's own pod and service ranges and the nodes are inside these.
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/3
+        # The same for IPv6: unspecified, loopback, unique-local, link-local, site-local,
+        # multicast, and the local-use NAT64 prefix. IPv4 inside IPv6 (mapped, NAT64
+        # 64:ff9b::/96) is not narrowed here; the daemon opens it only for a public IPv4.
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::/128
+              - ::1/128
+              - fc00::/7
+              - fe80::/10
+              - fec0::/10
+              - ff00::/8
+              - 64:ff9b:1::/48
