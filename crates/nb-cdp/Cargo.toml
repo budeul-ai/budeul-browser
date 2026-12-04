@@ -1,0 +1,38 @@
+[package]
+name = "nb-cdp"
+description = "Chrome DevTools Protocol client over Chromium's debugging pipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A scripted browser on the other end of an in-memory pipe, for tests here and in other crates.
+fake = []
+
+[dependencies]
+bytes.workspace = true
+command-fds.workspace = true
+memchr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt",
+  "sync",
+  "test-util",
+  "time",
+] }
+
+[lints]
+workspace = true
