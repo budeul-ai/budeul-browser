@@ -1,0 +1,34 @@
+{
+  "id": "naver-map-category",
+  "set": "kr",
+  "site": "map.naver.com",
+  "start_url": "https://map.naver.com/",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line."
+  ],
+  "task": "Open https://map.naver.com/ and use the site's search box to search for 강남역 카페. Report the names of the first three places in the result list, in the order the list shows them. Skip advertisements (items marked 광고).",
+  "answer": [
+    "PLACE1: <name of the first place>",
+    "PLACE2: <name of the second place>",
+    "PLACE3: <name of the third place>"
+  ],
+  "limits": {
+    "max_turns": 30,
+    "wall_s": 420
+  },
+  "check": {
+    "kind": "place_list",
+    "keys": [
+      "PLACE1",
+      "PLACE2",
+      "PLACE3"
+    ],
+    "page_url_contains": "map.naver.com"
+  },
+  "check_note": "The list changes every day, so there is no fixed reference. The check rebuilds the result list from the outlines the tools returned on map.naver.com pages (listitems in first-seen order across scrolls; an item is an ad when one of its lines is named exactly 광고) and requires PLACE1-3 to be the starts of the first three non-ad item names, in order (spacing ignored, a trailing '(category)' ignored). With a tool whose outline has no listitems the check cannot see the list and fails; that needs a human."
+}

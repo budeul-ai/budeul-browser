@@ -1,0 +1,38 @@
+{
+  "id": "kakao-map-place",
+  "set": "kr",
+  "site": "map.kakao.com",
+  "start_url": "https://map.kakao.com/",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line."
+  ],
+  "task": "Open https://map.kakao.com/ and use the site's search box to search for 국립중앙박물관. Report the road address and the phone number of 국립중앙박물관 itself (not of a facility inside it) as the site shows them.",
+  "answer": [
+    "ADDRESS: <road address>",
+    "PHONE: <phone number>"
+  ],
+  "limits": {
+    "max_turns": 30,
+    "wall_s": 420
+  },
+  "check": {
+    "kind": "fields",
+    "page_url_contains": "map.kakao.com",
+    "fields": {
+      "ADDRESS": {
+        "contains": "서빙고로 137",
+        "seen": "서빙고로 137"
+      },
+      "PHONE": {
+        "digits": "0220779000",
+        "seen": "02-2077-9000"
+      }
+    }
+  },
+  "check_note": "Fixed facts read on 2026-12-04: 서울 용산구 서빙고로 137, 02-2077-9000 (the children's museum in the same building has 02-2077-9647, which fails). Both must have appeared in the tool results."
+}

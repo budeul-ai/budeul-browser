@@ -1,0 +1,32 @@
+{
+  "id": "naver-map-transit",
+  "set": "kr",
+  "site": "map.naver.com",
+  "start_url": "https://map.naver.com/",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line."
+  ],
+  "task": "Open https://map.naver.com/ and find a public-transport (대중교통) route from 서울역 to 국립중앙박물관, leaving now. Report the total travel time in minutes and the fare of the first route the page lists.",
+  "answer": [
+    "MINUTES: <total travel time in minutes, digits only>",
+    "FARE: <fare in won, digits only>"
+  ],
+  "limits": {
+    "max_turns": 30,
+    "wall_s": 420
+  },
+  "check": {
+    "kind": "transit_route",
+    "page_url_contains": "map.naver.com",
+    "minutes_range": [
+      5,
+      90
+    ]
+  },
+  "check_note": "Times change with the hour. The check takes the last route list in the tool results (lines like '19분 오전 11:21 도착 1,550원') and requires MINUTES and FARE to equal its first route, whose time must be within 5-90 minutes. Which station of 서울역 the model picked is not checked."
+}

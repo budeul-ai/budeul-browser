@@ -1,0 +1,20 @@
+{
+  "id": "github-latest-release",
+  "set": "global",
+  "site": "github.com",
+  "start_url": "https://github.com/vercel-labs/agent-browser",
+  "applies_to": ["nodeul-browser", "agent-browser"],
+  "rules": [
+    "Do not sign in, star, fork or open issues."
+  ],
+  "task": "Open https://github.com/vercel-labs/agent-browser. Find the tag name of the repository's latest release.",
+  "answer": [
+    "TAG: <the tag name>"
+  ],
+  "limits": {"max_turns": 20, "wall_s": 240},
+  "check": {
+    "kind": "github_latest_release",
+    "repo": "vercel-labs/agent-browser"
+  },
+  "check_note": "Deterministic. Right before and right after the run the runner reads https://api.github.com/repos/vercel-labs/agent-browser/releases/latest (unauthenticated). TAG must equal tag_name of either reading."
+}

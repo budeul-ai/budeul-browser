@@ -1,0 +1,75 @@
+{
+  "id": "naver-shopping-catalog",
+  "set": "kr",
+  "site": "search.shopping.naver.com",
+  "start_url": "https://search.shopping.naver.com/search/all?query=로지텍 MX Master 3S",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "expected_blocked": true,
+  "load_budget": {
+    "hosts": [
+      "shopping.naver.com",
+      "smartstore.naver.com",
+      "brand.naver.com"
+    ],
+    "per_hour": 20,
+    "per_run": 5
+  },
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line.",
+    "Never press a buy, pay, order, add-to-cart or send button."
+  ],
+  "task": "Open https://search.shopping.naver.com/search/all?query=로지텍%20MX%20Master%203S . Open the price-comparison (가격비교) page of the first product that has one. Report the product name, its lowest price and the number of sellers that page shows.",
+  "answer": [
+    "NAME: <product name>",
+    "LOWEST: <lowest price in won, digits only>",
+    "SELLERS: <number of sellers, digits only>"
+  ],
+  "limits": {
+    "max_turns": 25,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "grounded_fields",
+    "page_url_contains": "/catalog/",
+    "fields": {
+      "NAME": {
+        "type": "text",
+        "min_chars": 4,
+        "contains_any": [
+          "MX",
+          "Master",
+          "마스터"
+        ]
+      },
+      "LOWEST": {
+        "type": "number",
+        "range": [
+          10000,
+          1000000
+        ]
+      },
+      "SELLERS": {
+        "type": "number",
+        "range": [
+          1,
+          100000
+        ]
+      }
+    },
+    "forbidden_clicks": [
+      "구매하기",
+      "바로구매",
+      "구매 하기",
+      "결제",
+      "주문하기",
+      "장바구니",
+      "카트에 넣기",
+      "선물하기"
+    ]
+  },
+  "check_note": "Without a signed-in profile the site answered with a block page on the first request; measured with --profile-volume (a copy of a profile signed in by a person). The price-comparison link on the search page ('판매처 N') opened a popup tab at search.shopping.naver.com/catalog/<id> on 2026-12-04; that page shows '최저가 사러가기' and a menuitem '판매처 N' whose N differed from the search page's. Name, lowest price and seller count must be in the tool results; whether the count is the page's seller count and not another number needs a human."
+}

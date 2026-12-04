@@ -1,0 +1,21 @@
+{
+  "id": "kowiki-hangang",
+  "set": "global",
+  "site": "ko.wikipedia.org",
+  "start_url": "https://ko.wikipedia.org/",
+  "applies_to": ["nodeul-browser", "agent-browser"],
+  "rules": [
+    "Do not sign in or edit anything."
+  ],
+  "task": "Open https://ko.wikipedia.org/. Use the site's own search box to search for 한강 and open the article about the river 한강. Report the first sentence of the article's body text, copied exactly.",
+  "answer": [
+    "SENTENCE: <the first sentence>"
+  ],
+  "limits": {"max_turns": 25, "wall_s": 300},
+  "check": {
+    "kind": "wikipedia_first_sentence",
+    "lang": "ko",
+    "title": "한강"
+  },
+  "check_note": "Deterministic. After the run the runner reads the article's lead as plain text from the MediaWiki API (prop=extracts, exintro, explaintext) and takes its first sentence. Both sides are normalized the same way (NFC, footnote markers like [7] removed, everything in parentheses or brackets removed, all whitespace removed, a final period dropped) and must be equal. Whether the model used the search box rather than typing the article URL is not checked automatically; the transcript shows it."
+}

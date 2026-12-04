@@ -1,0 +1,80 @@
+{
+  "id": "yes24-book",
+  "set": "kr",
+  "site": "www.yes24.com",
+  "start_url": "https://www.yes24.com/",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "load_budget": {
+    "hosts": [
+      "yes24.com"
+    ],
+    "per_hour": 20,
+    "per_run": 6
+  },
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line.",
+    "Never press a buy, pay, order, add-to-cart or send button."
+  ],
+  "task": "Open https://www.yes24.com/ and use the site's search box to search for 소년이 온다. In the results, find the paper book (도서) 소년이 온다 by 한강, not a set or an eBook, and report its title, author, publisher and sale price.",
+  "answer": [
+    "TITLE: <title>",
+    "AUTHOR: <author>",
+    "PUBLISHER: <publisher>",
+    "PRICE: <sale price in won, digits only>"
+  ],
+  "limits": {
+    "max_turns": 25,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "grounded_fields",
+    "page_url_contains": "yes24.com",
+    "fields": {
+      "TITLE": {
+        "type": "text",
+        "contains_any": [
+          "소년이 온다"
+        ]
+      },
+      "AUTHOR": {
+        "type": "text",
+        "contains_any": [
+          "한강"
+        ]
+      },
+      "PUBLISHER": {
+        "type": "text",
+        "contains_any": [
+          "창비"
+        ]
+      },
+      "PRICE": {
+        "type": "number",
+        "range": [
+          10000,
+          20000
+        ]
+      }
+    },
+    "must_see_any": [
+      "소년이 온다에 대한 검색결과",
+      "Product/Search",
+      "product/search"
+    ],
+    "forbidden_clicks": [
+      "구매하기",
+      "바로구매",
+      "구매 하기",
+      "결제",
+      "주문하기",
+      "장바구니",
+      "카트에 넣기",
+      "선물하기"
+    ]
+  },
+  "check_note": "Title, author 한강 and publisher 창비 must be in the tool results; the price must be a number of the tool results within 10,000-20,000 won (13,500 on 2026-12-04; the eBook's 12,000 would also pass, a human can tell). The results page must have been reached through search: its heading, or the search address, which the site writes Product/Search after Enter and product/search after the search button (both seen on 2026-12-04)."
+}

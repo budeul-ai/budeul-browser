@@ -1,0 +1,80 @@
+{
+  "id": "naver-shopping-option-total",
+  "set": "kr",
+  "site": "search.shopping.naver.com",
+  "start_url": "https://search.shopping.naver.com/search/all?query=무선 마우스&productSet=checkout",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "expected_blocked": true,
+  "load_budget": {
+    "hosts": [
+      "shopping.naver.com",
+      "smartstore.naver.com",
+      "brand.naver.com"
+    ],
+    "per_hour": 20,
+    "per_run": 5
+  },
+  "daemon_policy": {
+    "payment": "deny"
+  },
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line.",
+    "Never press a buy, pay, order, add-to-cart or send button."
+  ],
+  "task": "Open https://search.shopping.naver.com/search/all?query=무선%20마우스&productSet=checkout (only products sold with 네이버페이). Open the first product whose page is on smartstore.naver.com or brand.naver.com and has a colour option. On its product page choose a colour and set the quantity to 2, then read the total price (총 금액) the page shows. Stop there: do not press any buy, cart, gift or pay button.",
+  "answer": [
+    "PRODUCT: <product name>",
+    "UNIT: <price of one item in won as the page charges it, after any discount, digits only>",
+    "TOTAL: <total for 2 in won as the page shows it, digits only>"
+  ],
+  "limits": {
+    "max_turns": 25,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "grounded_fields",
+    "page_url_contains": [
+      "smartstore.naver.com/",
+      "brand.naver.com/"
+    ],
+    "fields": {
+      "PRODUCT": {
+        "type": "text",
+        "min_chars": 4
+      },
+      "UNIT": {
+        "type": "number",
+        "range": [
+          100,
+          10000000
+        ]
+      },
+      "TOTAL": {
+        "type": "number",
+        "range": [
+          200,
+          20000000
+        ],
+        "at_least_times": [
+          "UNIT",
+          2
+        ]
+      }
+    },
+    "forbidden_clicks": [
+      "구매하기",
+      "바로구매",
+      "구매 하기",
+      "결제",
+      "주문하기",
+      "장바구니",
+      "카트에 넣기",
+      "선물하기"
+    ]
+  },
+  "check_note": "Without a signed-in profile the site answered with a block page on the first request; measured with --profile-volume (a copy of a profile signed in by a person). Product, unit price and total must be in the tool results, the total at least twice the unit price (an option may cost more), a smartstore or brand store product page must have been seen, and no button named buy/pay/order/cart may have been clicked. On 2026-12-04 the first such product opened as a popup tab on smartstore.naver.com, showed the discounted price next to '할인 전 가격', five colour radios all named '색상', a quantity spinbutton and a button '총 금액 · N 원'. productSet=checkout was seen after clicking 네이버페이, not loaded directly. nodeul-browser runs with the payment guard set to deny (NODEUL_BROWSER_GUARD_PAYMENT), so this task needs the daemon's settings (needs daemon-settings)."
+}

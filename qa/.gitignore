@@ -1,0 +1,5 @@
+# Run records, transcripts and the raw MCP exchange are outputs: they hold third-party page
+# text, can hold an account name from a signed-in profile, and are large. The numbers that
+# matter are in docs/architecture.md and docs/design.md.
+results/
+__pycache__/

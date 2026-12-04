@@ -1,0 +1,31 @@
+{
+  "id": "naver-fx-usd",
+  "set": "kr",
+  "site": "search.naver.com",
+  "start_url": "https://www.naver.com/",
+  "applies_to": [
+    "nodeul-browser",
+    "agent-browser"
+  ],
+  "rules": [
+    "Do not sign in to any account.",
+    "If the site answers with a page saying that access is restricted or blocked, treat it like a bot check: stop there and end with the BLOCKED line."
+  ],
+  "task": "Open https://www.naver.com/ and use the site's search box to search for 달러 환율. Report the US dollar exchange rate in won that the page's exchange-rate box shows.",
+  "answer": [
+    "RATE: <won per US dollar, as the page shows it>"
+  ],
+  "limits": {
+    "max_turns": 20,
+    "wall_s": 300
+  },
+  "check": {
+    "kind": "fx_rate",
+    "page_url_contains": "search.naver.com",
+    "range": [
+      800,
+      2500
+    ]
+  },
+  "check_note": "RATE must equal the number after '미국 USD' in the last tool result from search.naver.com that has it (the widget's main value), and be within 800-2,500."
+}
