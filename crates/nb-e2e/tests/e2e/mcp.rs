@@ -1,0 +1,186 @@
+//! `nodeul-browser mcp` started the way an agent's MCP client starts it: `podman exec -i` as
+//! nobody. It serves the tools through `agent.sock`, passes the daemon's refusals on as tool
+//! errors, and stops a call in the daemon when the client cancels it or goes away.
+
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use nb_api::ToolName;
+use nb_e2e::Session;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+use crate::{AGENT_USER, container};
+
+/// Longer than any call made here takes.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
+struct Mcp {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: Lines<BufReader<ChildStdout>>,
+}
+
+impl Mcp {
+    /// Starts the server and does the legacy handshake, as Claude Code does with a server that
+    /// does not know its own era.
+    async fn start() -> Self {
+        let mut child = Command::new("podman")
+            .args(["exec", "-i", "--user", AGENT_USER, &container()])
+            .args(["nodeul-browser", "mcp"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap_or_else(|error| panic!("cannot run podman: {error}"));
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
+        let mut mcp = Self {
+            child,
+            stdin,
+            stdout,
+        };
+        let init = mcp
+            .ask(
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "nb-e2e", "version": "1"}
+                }}),
+            )
+            .await;
+        assert_eq!(init["result"]["protocolVersion"], "2025-11-25", "{init}");
+        mcp.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        mcp
+    }
+
+    async fn send(&mut self, message: Value) {
+        let mut line = message.to_string();
+        line.push('\n');
+        self.stdin
+            .as_mut()
+            .expect("stdin is open")
+            .write_all(line.as_bytes())
+            .await
+            .unwrap_or_else(|error| panic!("cannot write to the MCP server: {error}"));
+    }
+
+    async fn receive(&mut self) -> Value {
+        let line = tokio::time::timeout(ANSWER_LIMIT, self.stdout.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("no answer within {ANSWER_LIMIT:?}"))
+            .unwrap_or_else(|error| panic!("cannot read from the MCP server: {error}"))
+            .expect("the MCP server stopped");
+        serde_json::from_str(&line).unwrap_or_else(|error| panic!("not JSON ({error}): {line}"))
+    }
+
+    async fn ask(&mut self, message: Value) -> Value {
+        self.send(message).await;
+        self.receive().await
+    }
+
+    fn tools_call(id: u64, tool: ToolName, arguments: &Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": tool.as_str(), "arguments": arguments}})
+    }
+
+    /// One `tools/call` and its result.
+    async fn call(&mut self, id: u64, tool: ToolName, arguments: &Value) -> Value {
+        let answer = self.ask(Self::tools_call(id, tool, arguments)).await;
+        assert_eq!(answer["id"], id, "{answer}");
+        answer["result"].clone()
+    }
+}
+
+fn text(result: &Value) -> &str {
+    result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no text item: {result}"))
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn mcp_as_nobody_serves_the_tools_and_passes_refusals_on_as_tool_errors() {
+    let _s = Session::open("/guard/search.html").await;
+    let mut mcp = Mcp::start().await;
+    let list = mcp
+        .ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+        .await;
+    let mut names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tool list: {list}"))
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    names.sort_unstable();
+    let mut tools: Vec<&str> = ToolName::ALL.iter().map(|tool| tool.as_str()).collect();
+    tools.sort_unstable();
+    assert_eq!(names, tools);
+
+    let shot = mcp.call(2, ToolName::Snapshot, &json!({})).await;
+    assert_eq!(shot["isError"], false, "{shot}");
+    assert!(text(&shot).contains("/guard/search.html"), "{shot}");
+    // The daemon's 400 and a failed step both come back as tool errors with its text.
+    let invalid = mcp.call(3, ToolName::Act, &json!({"steps": []})).await;
+    assert_eq!(invalid["isError"], true, "{invalid}");
+    assert!(text(&invalid).starts_with("invalid_argument"), "{invalid}");
+    let failed = mcp
+        .call(
+            4,
+            ToolName::Act,
+            &json!({"steps": [{"do": "click", "ref": "e999999"}]}),
+        )
+        .await;
+    assert_eq!(failed["isError"], true, "{failed}");
+    assert!(text(&failed).contains("unknown_ref"), "{failed}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn cancelling_an_mcp_call_or_closing_stdin_stops_it_in_the_daemon() {
+    let s = Session::open("/guard/search.html").await;
+    let more = s.ref_of("button", "더보기").await;
+    // Clicks 더보기 (5 more items) once the wait is over.
+    let later = |ms: u64| json!({"steps": [{"do": "wait", "ms": ms}, {"do": "click", "ref": more}], "observe": "none"});
+    let mut mcp = Mcp::start().await;
+    let done = mcp.call(1, ToolName::Act, &later(1_000)).await;
+    assert_eq!(done["isError"], false, "{done}");
+    s.sees("추천 상품 10개 표시 중").await;
+
+    // Cancelled during its wait, the call never clicks and is never answered.
+    mcp.send(Mcp::tools_call(2, ToolName::Act, &later(3_000)))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    mcp.send(
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": 2, "reason": "e2e"}}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    s.lacks("추천 상품 15개 표시 중").await;
+    let ping = mcp
+        .ask(json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}))
+        .await;
+    assert_eq!(ping["id"], 3, "the cancelled call was answered: {ping}");
+
+    // Closing stdin during a call: the server exits at once, and the call never clicks.
+    mcp.send(Mcp::tools_call(4, ToolName::Act, &later(6_000)))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let closed = Instant::now();
+    drop(mcp.stdin.take());
+    let status = tokio::time::timeout(Duration::from_secs(10), mcp.child.wait())
+        .await
+        .expect("the MCP server exits after stdin closes")
+        .unwrap_or_else(|error| panic!("podman exec: {error}"));
+    let took = closed.elapsed();
+    assert!(status.success(), "{status}");
+    assert!(
+        took < Duration::from_secs(3),
+        "{took:?}: the server waited for the call (5 s left) instead of cancelling it"
+    );
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    s.lacks("추천 상품 15개 표시 중").await;
+}

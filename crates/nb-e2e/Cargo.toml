@@ -1,0 +1,34 @@
+[package]
+name = "nb-e2e"
+description = "End-to-end tests: the daemon's HTTP API in a container, driving Chromium on the fixture site (scripts/e2e.sh)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+hyper.workspace = true
+nb-api.workspace = true
+nb-cli.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+# The live view's WebSocket, as nb-live's own tests reach it.
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
+
+[lints]
+workspace = true
