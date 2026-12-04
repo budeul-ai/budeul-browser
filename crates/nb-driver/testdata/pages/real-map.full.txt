@@ -1,0 +1,16 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/map.html · "지도: 타일과 마커"
+[view] 0-713 of 713 px · snapshot s3 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "지도: 타일과 마커" [level=1]
+  - paragraph "지도는 그림 타일 15장과 크기 없는 상자 안의 마커 3개로 그려집니다. A map as map libraries draw it: 15 picture tiles, each a draggable=\"false\" box with an image of no description, and 3 markers, each a box of no size around wha…"
+  - application [ref=e4] hint="map"
+    - generic [ref=e5] clickable hint="플레이스"
+      - img "플레이스"
+      - text "노들섬"
+    - generic [ref=e6] clickable hint="플레이스"
+      - img "플레이스"
+      - text "노들서가"
+    - generic [ref=e7] clickable hint="노들섬 라이브하우스"
+  - status "아직 고르지 않았습니다."

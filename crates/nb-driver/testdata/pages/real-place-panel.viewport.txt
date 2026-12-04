@@ -1,0 +1,137 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/place-panel.html · "노들섬 - 지도와 장소 정보"
+[view] 0-713 of 717 px · snapshot s1 · control: agent
+- banner [ref=e1]
+  - heading "fixture 목록" [level=1]
+    - link "fixture 목록" [ref=e2]
+  - navigation [ref=e3]
+    - list
+      - button "지도 홈" [ref=e4]
+      - button "길찾기" [ref=e5]
+      - button "버스" [ref=e6]
+      - button "지하철" [ref=e7]
+      - button "저장" [ref=e8]
+- application [ref=e9] hint="map" [hidden: 29 above, 28 below]
+  - img [ref=e10] clickable
+  - img [ref=e11] clickable
+  - img [ref=e12] clickable
+  - generic [ref=e13] clickable hint="플레이스"
+    - img "플레이스"
+    - text "노들섬"
+  - generic [ref=e14] clickable hint="플레이스"
+    - img "플레이스"
+    - text "노들서가"
+  - generic [ref=e15] clickable hint="플레이스"
+    - img "플레이스"
+    - text "노들섬 라이브하우스"
+  - generic [ref=e16] clickable hint="플레이스"
+    - img "플레이스"
+    - text "노들섬공원"
+  - generic [ref=e17] clickable hint="플레이스"
+    - img "플레이스"
+    - text "노들섬 다목적홀 숲"
+- combobox [ref=e18] collapsed value="노들섬"
+- button "검색" [ref=e19]
+- button "삭제" [ref=e20]
+- heading "검색" [level=2]
+- iframe "장소 검색 결과" [ref=e21]
+  - generic [ref=e22] clickable hint="app"
+    - button "전체필터" [ref=e23] collapsed
+    - button "영업중" [ref=e24]
+    - button "예약" [ref=e25]
+    - button "쿠폰" [ref=e26]
+    - button "포장주문" [ref=e27]
+    - button "주차" [ref=e28]
+    - button "애견동반" [ref=e29]
+    - generic [ref=e30] hint="_list_scroll_container" [hidden: 8 below]
+      - list
+        - listitem ad
+          - button "모래내 커피로스터스 역삼점 · 간편결제 · 주문 · 배달 · 쿠폰 · 카페,디저트" [ref=e31]
+          - button "직접 볶은 원두로 내리는 드립 커피" [ref=e32]
+          - button "영업 중 · 별점 4.87 · 리뷰 2,351" [ref=e33]
+          - button "광고" [ref=e34]
+          - button "저장" [ref=e35]
+          - button [ref=e36]
+          - generic [ref=e37] hint="모래내 커피로스터스 역삼점" [hidden: 2 beside]
+            - button "모래내 커피로스터스 역삼점" [ref=e38]
+            - button "모래내 커피로스터스 역삼점" [ref=e39]
+            - button "모래내 커피로스터스 역삼점" [ref=e40]
+            - button "모래내 커피로스터스 역삼점" [ref=e41]
+          - button "주간 인기 많은 메뉴모래내 라떼, 아메리카노, 플랫화이트, 바닐라 라떼" [ref=e42]
+          - button "커피가 진하고 휘낭시에가 고소해요. 점심 먹고 들르기 좋습니다." [ref=e43]
+          - button "자리가 넓고 조용해서 오래 앉아 있기 좋았어요." [ref=e44]
+        - listitem ad
+          - button "스물한번째 케이크 강남본점 · 톡톡 · 쿠폰 · 케이크전문" [ref=e45]
+          - button "당일 예약으로 만드는 레터링 케이크" [ref=e46]
+          - button "영업 중 · 리뷰 600" [ref=e47]
+          - button "광고" [ref=e48]
+          - button "저장" [ref=e49]
+          - button [ref=e50]
+        - listitem ad
+          - button "온다카페 · 간편결제 · 주문 · 톡톡 · 쿠폰 · 카페,디저트" [ref=e51]
+          - button "저장" [ref=e52]
+          - button [ref=e53]
+    - button "이전페이지" [ref=e54] disabled
+    - button "1" [ref=e55]
+    - button "2" [ref=e56]
+    - button "3" [ref=e57]
+    - button "다음페이지" [ref=e58]
+- iframe "장소 정보" [ref=e59]
+  - generic [ref=e60] clickable hint="app"
+    - banner [ref=e61]
+      - button "이전 페이지" [ref=e62]
+      - heading "노들섬" [level=1]
+      - button "저장" [ref=e63]
+      - button "페이지 닫기" [ref=e64]
+    - main [ref=e65]
+      - text "노들섬 · 복합문화공간 · 별점 4.45"
+      - button "리뷰 1.1만" [ref=e66]
+      - text "운영 중 · 21:00에 운영 종료"
+      - generic [ref=e67] hint="visitors" [hidden: 7 beside]
+        - button [ref=e68] hint="photo"
+        - button "한강산책9" [ref=e69]
+        - button "또롱이" [ref=e70]
+      - button "다음" [ref=e71]
+      - button "출발" [ref=e72]
+      - button "도착" [ref=e73]
+      - button "거리뷰" [ref=e74]
+      - link "공유" [ref=e75]
+      - button "알림받기" [ref=e76] collapsed
+      - tablist
+        - tab "홈" [ref=e77] selected
+        - tab "소식" [ref=e78]
+        - tab "전시" [ref=e79]
+        - tab "리뷰" [ref=e80]
+        - tab "사진" [ref=e81]
+        - tab "정보" [ref=e82]
+      - text "주소"
+      - button "서울 용산구 양녕로 445" [ref=e83] collapsed
+      - text "9 · 노들역 2번 출구에서 738 · 미터 · 찾아가는길"
+      - button "노들섬 안 주차 공간이 매우 좁으니 방문할 때는 ... 내용 더보기" [ref=e84] collapsed
+      - text "영업시간"
+      - button "운영 중 · 21시 0분에 운영 종료 · 펼쳐보기" [ref=e85] collapsed
+      - text "전화번호 · 02-749-4500"
+      - button "복사" [ref=e86]
+      - text "홈페이지"
+      - button "https://nodeul.org/" [ref=e87]
+      - button "블로그" [ref=e88]
+      - button "인스타그램" [ref=e89]
+      - button "유튜브" [ref=e90]
+      - button "홈페이지 더보기" [ref=e91] collapsed
+      - text "편의 · 남/녀 화장실 구분, 무선 인터넷, 주차"
+      - button "정보 더보기" [ref=e92]
+      - button "알고 계신 정보와 다른 정보가 있나요? 사진으로 간단하게 제보해 주세요.정보 수정 제안하기" [ref=e93]
+    - contentinfo [ref=e94]
+      - button "이용약관" [ref=e95]
+      - button "고객센터" [ref=e96]
+      - button "신고센터" [ref=e97]
+- generic [ref=e98] clickable hint="booking category pc"
+  - list
+    - button "예약" [ref=e99]
+    - button "음식점" [ref=e100]
+    - button "주변 키워드 더보기" [ref=e101] collapsed
+- button "일반지도" [ref=e102]
+- button "위성지도" [ref=e103]
+- button "거리뷰" [ref=e104]
+- button "확대 +" [ref=e105]
+- button "축소 -" [ref=e106]
+[below] 4 px more

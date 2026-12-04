@@ -1,0 +1,9 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/captcha-question.html · "보안 확인"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (Naver); it is for a person, not for you: do not try to pass it, call request_help
+- heading "보안 확인을 완료해 주세요" [level=1]
+- paragraph "아래 영수증을 보고 질문에 답해 주세요. 가게에서 산 물건은 모두 몇 개입니까?"
+- img "영수증"
+- form
+  - textbox "정답"
+  - button "확인"

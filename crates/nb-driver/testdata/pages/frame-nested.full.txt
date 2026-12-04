@@ -1,0 +1,36 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/frames/frame-nested.html · "두 단계 중첩 iframe"
+[view] 0-713 of 1,105 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "두 단계 중첩 iframe" [level=1]
+  - paragraph "각 묶음은 iframe 안의 iframe입니다. 묶음마다 origin 경계가 정확히 한 번 있습니다."
+  - paragraph "이 페이지: http://127.0.0.1:18080 · 다른 origin: http://localhost:18081"
+  - button "부모 버튼" [ref=e4]
+  - status "부모 페이지 대기"
+  - iframe "중첩 1 바깥 프레임" [ref=e5]
+    - heading "중간 프레임 1" [level=1]
+    - paragraph "origin: http://127.0.0.1:18080 · 안쪽: http://localhost:18081"
+    - textbox "중간 프레임 1 입력" [ref=e6]
+    - button "중간 프레임 1 버튼" [ref=e7]
+    - status "중간 프레임 1 대기"
+    - iframe "중첩 1 안쪽 프레임" [ref=e8]
+      - heading "프레임 N1" [level=1]
+      - paragraph "origin: http://localhost:18081"
+      - textbox "프레임 N1 입력" [ref=e9]
+      - button "프레임 N1 버튼" [ref=e10]
+      - status "프레임 N1 대기"
+      - link "프레임 N1 다음 페이지" [ref=e11]
+  - iframe "중첩 2 바깥 프레임" [ref=e12]
+    - heading "중간 프레임 2" [level=1]
+    - paragraph "origin: http://localhost:18081 · 안쪽: http://localhost:18081"
+    - textbox "중간 프레임 2 입력" [ref=e13]
+    - button "중간 프레임 2 버튼" [ref=e14]
+    - status "중간 프레임 2 대기"
+    - iframe "중첩 2 안쪽 프레임" [ref=e15]
+      - heading "프레임 N2" [level=1]
+      - paragraph "origin: http://localhost:18081"
+      - textbox "프레임 N2 입력" [ref=e16]
+      - button "프레임 N2 버튼" [ref=e17]
+      - status "프레임 N2 대기"
+      - link "프레임 N2 다음 페이지" [ref=e18]

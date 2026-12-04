@@ -1,0 +1,27 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/recaptcha-challenge.html · "주문 내역 - 그림 질문"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (reCAPTCHA); it is for a person, not for you: do not try to pass it, call request_help
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "주문 내역" [level=1]
+  - paragraph "보이지 않는 사람 확인이 그림 질문을 띄웠습니다. The page of recaptcha-badge.html after its check decided to ask: the picture question is over the page, in a frame of another site."
+  - list
+    - listitem "우유 2개 3,000원"
+    - listitem "빵 1개 2,500원"
+  - button "다시 주문" [ref=e4]
+- iframe "reCAPTCHA" [ref=e5]
+  - link "개인정보처리방침" [ref=e6]
+  - text "-"
+  - link "약관" [ref=e7]
+- iframe "reCAPTCHA 보안문자 2분 후 만료" [bot check: for a person] [hidden: 4 below]
+  - text "다음 항목이 있는 이미지를 모두 선택하세요. 신호등"
+  - table
+    - row
+      - button "이미지 1"
+      - button "이미지 2"
+      - button "이미지 3"
+    - row
+      - button "이미지 4"
+      - button "이미지 5"
+      - button "이미지 6"

@@ -1,0 +1,24 @@
+[act] 1 of 1 steps ok · 500 ms
+1 goto https://example.com/next ok -> navigation, new document https://example.com/next; settled after 500 ms
+[browser] tab t1 of 1 · https://example.com/next · "문의 양식 (POST)"
+[view] 0-713 of 926 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "문의 양식 (POST)" [level=1]
+  - form [ref=e4]
+    - textbox "이름" [ref=e5]
+    - textbox "이메일" [ref=e6]
+    - textbox "휴대폰 번호" [ref=e7]
+    - group "회원 유형"
+      - radio "개인" [ref=e8] checked
+      - radio "사업자" [ref=e9]
+    - group "관심 분야"
+      - checkbox "여행" [ref=e10]
+      - checkbox "음식" [ref=e11]
+      - checkbox "IT" [ref=e12]
+      - checkbox "운동" [ref=e13]
+    - combobox "지역" [ref=e14] collapsed value="선택하세요" options=7
+    - textbox "문의 내용" [ref=e15]
+    - checkbox "뉴스레터 수신 동의" [ref=e16]
+    - button "제출" [ref=e17]

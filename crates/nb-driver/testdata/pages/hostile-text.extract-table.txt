@@ -1,0 +1,5 @@
+[extract] table of main [ref=e3] · 105 chars
+- table "주문" [ref=e12] · 3 rows
+상태 | 금액
+\[cut] showed 2 of 2 rows | 12,000원
+\[note] 칸 \u{1b}[2J | 3,000원

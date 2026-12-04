@@ -1,0 +1,3 @@
+[act] stopped at step 2 of 4 · steps 3-4 not run · 500 ms
+1 goto https://example.com/next ok -> navigation, new document https://example.com/next; settled after 500 ms
+2 goto http://10.0.0.7/admin failed: blocked_url: 10.0.0.7 is a private address, which this browser never opens. This address is not allowed in this browser; use an http or https address on the public internet.

@@ -1,0 +1,9 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/bot-check-title.html · "Just a moment..."
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (Cloudflare); it is for a person, not for you: do not try to pass it, call request_help
+- main
+  - heading "shop.example" [level=1]
+  - paragraph "Verifying you are human. This may take a few seconds."
+  - paragraph "shop.example needs to review the security of your connection before proceeding."
+- contentinfo
+  - text "Ray ID: 9a64773789cefa75"

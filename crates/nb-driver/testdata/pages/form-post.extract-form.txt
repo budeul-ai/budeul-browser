@@ -1,0 +1,25 @@
+[extract] form of main [ref=e1] · 677 chars
+- main [ref=e1]
+  - heading "문의 양식 (POST)" [level=1]
+  - form [ref=e2]
+    - textbox "이름" [ref=e3]
+    - textbox "이메일" [ref=e4]
+    - textbox "휴대폰 번호" [ref=e5]
+    - group "회원 유형"
+      - radio "개인" [ref=e6] checked
+      - radio "사업자" [ref=e7]
+    - group "관심 분야"
+      - checkbox "여행" [ref=e8]
+      - checkbox "음식" [ref=e9]
+      - checkbox "IT" [ref=e10]
+      - checkbox "운동" [ref=e11]
+    - combobox "지역" [ref=e12] collapsed value="선택하세요" options=7
+      - option "선택하세요" selected
+      - option "서울"
+      - option "부산"
+      - option "대구"
+      - option "인천"
+      - option "광주"
+      - option "제주"
+    - textbox "문의 내용" [ref=e13]
+    - checkbox "뉴스레터 수신 동의" [ref=e14]

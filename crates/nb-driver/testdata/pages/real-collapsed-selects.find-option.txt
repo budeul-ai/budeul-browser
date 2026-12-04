@@ -1,0 +1,3 @@
+[find] 2 matches for text "일본"
+- option "일본" · in combobox "환율을 계산할 국가를 선택" [ref=e1] · under heading "달러 환율" · not shown
+- option "일본" · in combobox "전환 환율을 계산할 국가를 선택" [ref=e2] · under heading "달러 환율" · not shown

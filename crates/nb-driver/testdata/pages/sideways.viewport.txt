@@ -1,0 +1,26 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/outline/sideways.html · "옆으로 넘치는 페이지"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[beside] 8 headings, 8 links, 8 buttons left or right of the view; snapshot mode full lists them
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "옆으로 넘치는 페이지" [level=1]
+  - paragraph "상품 줄이 창보다 넓고 자체 스크롤 영역이 없어서 문서가 옆으로 스크롤됩니다. The rail is wider than the window and the document itself scrolls sideways."
+  - list "추천 상품"
+    - listitem
+      - heading "상품 1" [level=2]
+      - link "상품 1 보기" [ref=e4]
+      - button "상품 1 담기" [ref=e5]
+    - listitem
+      - heading "상품 2" [level=2]
+      - link "상품 2 보기" [ref=e6]
+      - button "상품 2 담기" [ref=e7]
+    - listitem
+      - heading "상품 3" [level=2]
+      - link "상품 3 보기" [ref=e8]
+      - button "상품 3 담기" [ref=e9]
+    - listitem
+      - heading "상품 4" [level=2]
+      - link "상품 4 보기" [ref=e10]
+      - button "상품 4 담기" [ref=e11]
+  - status

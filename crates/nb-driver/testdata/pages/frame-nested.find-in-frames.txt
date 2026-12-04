@@ -1,0 +1,5 @@
+[find] 4 matches for text "입력", role textbox
+- textbox "중간 프레임 1 입력" [ref=e1] · under heading "중간 프레임 1" · in view
+- textbox "프레임 N1 입력" [ref=e2] · under heading "프레임 N1" · in view
+- textbox "중간 프레임 2 입력" [ref=e3] · under heading "중간 프레임 2" · in view
+- textbox "프레임 N2 입력" [ref=e4] · under heading "프레임 N2" · in view

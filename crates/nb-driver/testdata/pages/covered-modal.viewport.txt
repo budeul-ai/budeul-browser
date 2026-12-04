@@ -1,0 +1,17 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/outline/covered-modal.html · "모달 대화상자"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "모달 대화상자" [level=1]
+  - paragraph "읽자마자 공지 모달이 페이지 전체를 덮습니다. A modal dialog and its backdrop cover the page until closed."
+  - status "공지가 열려 있습니다"
+  - region "주문 내역" [ref=e4]
+    - heading "주문 내역" [level=2]
+    - button "주문 내역 보기" [ref=e5]
+    - button "공지 다시 보기" [ref=e6]
+- dialog "공지사항" [ref=e7]
+  - heading "공지사항" [level=2]
+  - paragraph "12월 10일 오전 2시부터 4시까지 서버 점검이 있습니다. Scheduled maintenance notice."
+  - button "닫기" [ref=e8] focused
+  - button "오늘 하루 보지 않기" [ref=e9]

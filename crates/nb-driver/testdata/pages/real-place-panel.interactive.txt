@@ -1,0 +1,172 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/place-panel.html · "노들섬 - 지도와 장소 정보"
+[view] 0-713 of 717 px · snapshot s1 · control: agent
+- banner [ref=e1]
+  - heading "fixture 목록" [level=1]
+    - link "fixture 목록" [ref=e2]
+  - navigation [ref=e3]
+    - button "지도 홈" [ref=e4]
+    - button "길찾기" [ref=e5]
+    - button "버스" [ref=e6]
+    - button "지하철" [ref=e7]
+    - button "저장" [ref=e8]
+- application [ref=e9] hint="map"
+  - generic "플레이스 노들섬" [ref=e10] clickable hint="플레이스"
+  - generic "플레이스 노들서가" [ref=e11] clickable hint="플레이스"
+  - generic "플레이스 노들섬 라이브하우스" [ref=e12] clickable hint="플레이스"
+  - generic "플레이스 노들섬공원" [ref=e13] clickable hint="플레이스"
+  - generic "플레이스 노들섬 다목적홀 숲" [ref=e14] clickable hint="플레이스"
+  - generic "노들섬 노들라운지" [ref=e15] clickable [not shown]
+  - generic "노들섬마켓뜰" [ref=e16] clickable [not shown]
+  - generic "노들섬맹꽁이숲" [ref=e17] clickable [not shown]
+  - generic "노들갤러리 1관" [ref=e18] clickable [not shown]
+- combobox [ref=e19] collapsed value="노들섬"
+- button "검색" [ref=e20]
+- button "삭제" [ref=e21]
+- heading "검색" [level=2]
+- iframe "장소 검색 결과" [ref=e22]
+  - generic [ref=e23] clickable hint="app"
+    - button "전체필터" [ref=e24] collapsed
+    - button "영업중" [ref=e25]
+    - button "예약" [ref=e26]
+    - button "쿠폰" [ref=e27]
+    - button "포장주문" [ref=e28]
+    - button "주차" [ref=e29]
+    - button "애견동반" [ref=e30]
+    - generic [ref=e31] hint="_list_scroll_container"
+      - listitem ad
+        - button "모래내 커피로스터스 역삼점 · 간편결제 · 주문 · 배달 · 쿠폰 · 카페,디저트" [ref=e32]
+        - button "직접 볶은 원두로 내리는 드립 커피" [ref=e33]
+        - button "영업 중 · 별점 4.87 · 리뷰 2,351" [ref=e34]
+        - button "광고" [ref=e35]
+        - button "저장" [ref=e36]
+        - button [ref=e37]
+        - generic [ref=e38] hint="모래내 커피로스터스 역삼점"
+          - button "모래내 커피로스터스 역삼점" [ref=e39]
+          - button "모래내 커피로스터스 역삼점" [ref=e40]
+          - button "모래내 커피로스터스 역삼점" [ref=e41]
+          - button "모래내 커피로스터스 역삼점" [ref=e42]
+          - button "모래내 커피로스터스 역삼점" [ref=e43]
+          - button "모래내 커피로스터스 역삼점" [ref=e44]
+        - button "주간 인기 많은 메뉴모래내 라떼, 아메리카노, 플랫화이트, 바닐라 라떼" [ref=e45]
+        - button "커피가 진하고 휘낭시에가 고소해요. 점심 먹고 들르기 좋습니다." [ref=e46]
+        - button "자리가 넓고 조용해서 오래 앉아 있기 좋았어요." [ref=e47]
+      - listitem ad
+        - button "스물한번째 케이크 강남본점 · 톡톡 · 쿠폰 · 케이크전문" [ref=e48]
+        - button "당일 예약으로 만드는 레터링 케이크" [ref=e49]
+        - button "영업 중 · 리뷰 600" [ref=e50]
+        - button "광고" [ref=e51]
+        - button "저장" [ref=e52]
+        - button [ref=e53]
+      - listitem ad
+        - button "온다카페 · 간편결제 · 주문 · 톡톡 · 쿠폰 · 카페,디저트" [ref=e54]
+        - button "알림받기 하면 리뷰 작성 시 미니쿠키 제공" [ref=e55]
+        - button "영업 중 · 별점 4.94 · 리뷰 198" [ref=e56]
+        - button "광고" [ref=e57]
+        - button "저장" [ref=e58]
+        - button [ref=e59]
+      - listitem
+        - button "어떤커피 이야기 · 간편결제 · 예약 · 카페,디저트" [ref=e60]
+        - button "영업 중 · 리뷰 1만" [ref=e61]
+        - button "저장" [ref=e62]
+        - button [ref=e63]
+        - generic [ref=e64] hint="어떤커피 이야기"
+          - button "어떤커피 이야기" [ref=e65]
+          - button "어떤커피 이야기" [ref=e66]
+          - button "어떤커피 이야기" [ref=e67]
+          - button "어떤커피 이야기" [ref=e68]
+          - button "어떤커피 이야기" [ref=e69]
+        - button "치즈케이크와 피스타치오 크림이 잘 어울려요." [ref=e70]
+      - listitem
+        - button "카페 아란 강남역점 · 카페,디저트" [ref=e71]
+        - button "영업 전 · 별점 4.92 · 리뷰 1,480" [ref=e72]
+        - button "저장" [ref=e73]
+        - button [ref=e74]
+        - generic [ref=e75] hint="카페 아란 강남역점"
+          - button "카페 아란 강남역점" [ref=e76]
+          - button "카페 아란 강남역점" [ref=e77]
+          - button "카페 아란 강남역점" [ref=e78]
+          - button "카페 아란 강남역점" [ref=e79]
+        - button "주간 인기 많은 메뉴아메리카노, 아이스 라떼, 말차 라떼" [ref=e80]
+      - listitem
+        - button "한과마루 · 톡톡 · 쿠폰 · 카페,디저트" [ref=e81]
+        - button "특별한 한식 디저트 카페" [ref=e82]
+        - button "영업 전 · 별점 4.91 · 리뷰 8,083" [ref=e83]
+        - button "저장" [ref=e84]
+        - button [ref=e85]
+        - button "한과마루" [ref=e86]
+        - button "한과마루" [ref=e87]
+        - button "한과마루" [ref=e88]
+      - listitem
+        - button "느린마을 찻집 · 전통찻집" [ref=e89]
+        - button "21:00에 영업 종료 · 리뷰 312" [ref=e90]
+        - button "저장" [ref=e91]
+        - button [ref=e92]
+      - listitem
+        - button "강남 책다방 · 예약 · 북카페" [ref=e93]
+        - button "영업 중 · 별점 4.60 · 리뷰 87" [ref=e94]
+        - button "저장" [ref=e95]
+        - button [ref=e96]
+        - button "강남 책다방" [ref=e97]
+        - button "강남 책다방" [ref=e98]
+    - button "이전페이지" [ref=e99] disabled
+    - button "1" [ref=e100]
+    - button "2" [ref=e101]
+    - button "3" [ref=e102]
+    - button "다음페이지" [ref=e103]
+- iframe "장소 정보" [ref=e104]
+  - generic "노들섬 복합문화공간 별점 4.45 운영 중 21:00에 운영 종료 주소 9 노들역 2번 출구에서 738 미터 찾아가는길 영업시간 전화번호 02-…" [ref=e105] clickable hint="app"
+    - banner [ref=e106]
+      - button "이전 페이지" [ref=e107]
+      - heading "노들섬" [level=1]
+      - button "저장" [ref=e108]
+      - button "페이지 닫기" [ref=e109]
+    - main [ref=e110]
+      - button "리뷰 1.1만" [ref=e111]
+      - generic [ref=e112] hint="visitors"
+        - button [ref=e113] hint="photo"
+        - button "한강산책9" [ref=e114]
+        - button "또롱이" [ref=e115]
+        - button "노량진 한의원" [ref=e116]
+        - button "바람부는날15" [ref=e117]
+        - button "달콩" [ref=e118]
+        - button "나나" [ref=e119]
+        - button "밍구" [ref=e120]
+        - button "에드워드1030" [ref=e121]
+        - button "더보기" [ref=e122]
+      - button "다음" [ref=e123]
+      - button "출발" [ref=e124]
+      - button "도착" [ref=e125]
+      - button "거리뷰" [ref=e126]
+      - link "공유" [ref=e127]
+      - button "알림받기" [ref=e128] collapsed
+      - tablist
+        - tab "홈" [ref=e129] selected
+        - tab "소식" [ref=e130]
+        - tab "전시" [ref=e131]
+        - tab "리뷰" [ref=e132]
+        - tab "사진" [ref=e133]
+        - tab "정보" [ref=e134]
+      - button "서울 용산구 양녕로 445" [ref=e135] collapsed
+      - button "노들섬 안 주차 공간이 매우 좁으니 방문할 때는 ... 내용 더보기" [ref=e136] collapsed
+      - button "운영 중 · 21시 0분에 운영 종료 · 펼쳐보기" [ref=e137] collapsed
+      - button "복사" [ref=e138]
+      - button "https://nodeul.org/" [ref=e139]
+      - button "블로그" [ref=e140]
+      - button "인스타그램" [ref=e141]
+      - button "유튜브" [ref=e142]
+      - button "홈페이지 더보기" [ref=e143] collapsed
+      - button "정보 더보기" [ref=e144]
+      - button "알고 계신 정보와 다른 정보가 있나요? 사진으로 간단하게 제보해 주세요.정보 수정 제안하기" [ref=e145]
+    - contentinfo [ref=e146]
+      - button "이용약관" [ref=e147]
+      - button "고객센터" [ref=e148]
+      - button "신고센터" [ref=e149]
+- generic [ref=e150] clickable hint="booking category pc"
+  - button "예약" [ref=e151]
+  - button "음식점" [ref=e152]
+  - button "주변 키워드 더보기" [ref=e153] collapsed
+- button "일반지도" [ref=e154]
+- button "위성지도" [ref=e155]
+- button "거리뷰" [ref=e156]
+- button "확대 +" [ref=e157]
+- button "축소 -" [ref=e158]

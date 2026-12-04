@@ -1,0 +1,15 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/joined-names.html · "붙어 버린 이름"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "붙어 버린 이름" [level=1]
+  - paragraph "버튼 안의 글이 여백으로만 떨어져 있어서 브라우저가 만든 이름에는 띄어쓰기가 없습니다. The parts of each button are set apart by a margin only, so the name the browser makes of them has no space."
+  - list
+    - button "노들섬 · 복합문화공간" [ref=e4]
+    - button "운영 중 · 21:00에 운영 종료" [ref=e5]
+    - button "사진 노들서가 · 문화시설" [ref=e6]
+    - button "날씨 흐림 · 7° 기온 · 미세 보통" [ref=e7]
+    - button "길찾기 열기" [ref=e8]
+      - text "출발 · 도착"
+  - status

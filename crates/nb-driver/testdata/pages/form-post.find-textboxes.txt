@@ -1,0 +1,5 @@
+[find] 4 matches for role textbox
+- textbox "이름" [ref=e1] · under heading "문의 양식 (POST)" · in view
+- textbox "이메일" [ref=e2] · under heading "문의 양식 (POST)" · in view
+- textbox "휴대폰 번호" [ref=e3] · under heading "문의 양식 (POST)" · in view
+- textbox "문의 내용" [ref=e4] · under heading "문의 양식 (POST)" · in view

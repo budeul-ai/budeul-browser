@@ -1,0 +1,9 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/block-page.html · "쇼핑"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (Naver); it is for a person, not for you: do not try to pass it, call request_help
+- text "쇼핑 서비스 접속이 일시적으로 제한되었습니다. 안정적인 쇼핑 서비스를 제공하고자 시스템을 통해 아래와 같은 비정상적인 접근이 감지될 경우 해당 네트워크의 접속을 일시적으로 제한하고 있습니다."
+- list
+  - listitem "상품 구매, 탐색과 무관한 외부 이벤트를 통한 접속"
+  - listitem "짧은 시간 내에 너무 많은 요청이 이루어진 IP"
+  - listitem "VPN을 사용하여 접속한 IP"
+  - listitem "특정 확장 프로그램 이용 시"

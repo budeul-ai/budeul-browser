@@ -1,0 +1,16 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/collapsed-selects.html · "달러 환율 : 검색 결과"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "달러 환율" [level=1]
+  - paragraph "환율 계산기의 나라 목록은 닫힌 select 두 개에 들어 있습니다. A currency calculator as a search page shows it: two closed selects with 57 options between them, and the answer in a link below."
+  - combobox "환율을 계산할 국가를 선택" [ref=e4] collapsed value="미국" options=30
+  - textbox [ref=e5] value="1" hint="amount_from"
+  - text "달러"
+  - combobox "전환 환율을 계산할 국가를 선택" [ref=e6] collapsed value="대한민국" options=27
+  - textbox [ref=e7] readonly value="1,317.20"
+  - text "원 은행"
+  - combobox "은행" [ref=e8] collapsed value="하나은행" options=3
+  - link "미국 USD 1,316.80 하락 33 (-2.45%)" [ref=e9]
+  - status

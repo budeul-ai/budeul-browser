@@ -1,0 +1,5 @@
+[extract] table of main [ref=e2] · 82 chars
+- table [ref=e1] · 3 rows
+상품 | 수량 | 금액
+무선 이어폰 | 1개 | 129,000원
+배송비 | - | 0원 (무료배송)

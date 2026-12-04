@@ -1,0 +1,11 @@
+[find] 10 of 21 matches for text "소년이 온다"; add a role or a longer text to narrow it
+- link "소년이 온다" [ref=e1] · in item 1 of 6 · in view
+- link "소년이 온다" [ref=e2] · in item 1 of 6 · in view
+- link "소년이 온다" [ref=e3] · in item 4 of 6 · 314 px below
+- link "소년이 온다" [ref=e4] · in item 4 of 6 · 167 px below
+- link "소년이 온다" [ref=e5] · under heading "중고샵 (28)" · 1,234 px below
+- link "소년이 온다" [ref=e6] · under heading "중고샵 (28)" · 1,087 px below
+- link "소년이 온다" [ref=e7] · under heading "중고샵 (28)" · 1,435 px below
+- link "소년이 온다" [ref=e8] · under heading "중고샵 (28)" · 1,288 px below
+- textbox "검색어 입력" [ref=e9] value="소년이 온다" · in form · in view
+- link "채식주의자 + 소년이 온다 세트" [ref=e10] · in item 2 of 6 · in view

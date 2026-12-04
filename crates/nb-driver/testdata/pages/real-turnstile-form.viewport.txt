@@ -1,0 +1,21 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/turnstile-form.html · "문의하기"
+[view] 0-713 of 763 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (Cloudflare); it is for a person, not for you: do not try to pass it, call request_help
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "문의하기" [level=1]
+  - paragraph "문의 양식 안에 Turnstile 종류의 사람 확인 상자가 보입니다. An ordinary page whose form carries a check of the Turnstile kind in a frame of another site."
+  - form [ref=e4]
+    - textbox "이메일" [ref=e5]
+    - textbox "내용" [ref=e6]
+    - iframe "Cloudflare 보안 챌린지가 포함된 위젯" [bot check: for a person]
+      - alert hint="check"
+        - checkbox "사람인지 확인하십시오"
+      - link "Cloudflare, 새 탭에서 열림"
+        - text "CLOUDFLARE"
+      - link "개인 정보, 새 탭에서 열림"
+      - text "•"
+      - link "도움말, 새 탭에서 열림"
+    - button "보내기" [ref=e7]
+[below] 50 px more

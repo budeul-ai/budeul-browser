@@ -1,0 +1,24 @@
+[extract] text of main [ref=e1] · 494 chars
+# 두 단계 중첩 iframe
+각 묶음은 iframe 안의 iframe입니다. 묶음마다 origin 경계가 정확히 한 번 있습니다.
+이 페이지: http://127.0.0.1:18080 · 다른 origin: http://localhost:18081
+부모 버튼
+부모 페이지 대기
+# 중간 프레임 1
+origin: http://127.0.0.1:18080 · 안쪽: http://localhost:18081
+중간 프레임 1 버튼
+중간 프레임 1 대기
+# 프레임 N1
+origin: http://localhost:18081
+프레임 N1 버튼
+프레임 N1 대기
+프레임 N1 다음 페이지
+# 중간 프레임 2
+origin: http://localhost:18081 · 안쪽: http://localhost:18081
+중간 프레임 2 버튼
+중간 프레임 2 대기
+# 프레임 N2
+origin: http://localhost:18081
+프레임 N2 버튼
+프레임 N2 대기
+프레임 N2 다음 페이지

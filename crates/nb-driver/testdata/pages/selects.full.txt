@@ -1,0 +1,19 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/forms/selects.html · "선택 상자와 메뉴"
+[view] 0-713 of 895 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "선택 상자와 메뉴" [level=1]
+  - paragraph "native select, div로 만든 listbox, 마우스를 올려야 열리는 메뉴입니다."
+  - status "선택 대기"
+  - region "배송 방법: 일반 배송" [ref=e4]
+    - heading "배송 방법: 일반 배송" [level=2]
+    - combobox "배송 방법" [ref=e5] collapsed value="일반 배송" options=4
+    - paragraph "배송비: 3,000원"
+  - region "정렬 (직접 만든 dropdown)" [ref=e6]
+    - heading "정렬 (직접 만든 dropdown)" [level=2]
+    - combobox "정렬" [ref=e7] collapsed value="추천순 ▾"
+  - region "마우스를 올리면 열리는 메뉴" [ref=e8]
+    - heading "마우스를 올리면 열리는 메뉴" [level=2]
+    - navigation "카테고리 메뉴" [ref=e9]
+      - button "카테고리" [ref=e10] collapsed

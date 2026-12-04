@@ -1,0 +1,10 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/skip-links.html · "바로가기 링크"
+[view] 0-713 of 2,238 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "바로가기 링크" [level=1]
+  - paragraph "바로가기 링크 2개가 문서의 시작보다 위에 있습니다. 스크롤해도 보이지 않습니다. Two skip links stand above the start of the document, where no scrolling shows them."
+  - link "공지사항 보기" [ref=e4]
+  - paragraph "긴 본문입니다."
+[below] 1,525 px more: 1 heading, 1 button

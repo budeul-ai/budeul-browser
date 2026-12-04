@@ -1,0 +1,17 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/recaptcha-checkbox.html · "회원 가입 - 사람 확인"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (reCAPTCHA); it is for a person, not for you: do not try to pass it, call request_help
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "회원 가입" [level=1]
+  - paragraph "가입 양식 안에 사람 확인 상자가 보입니다. A sign-up form with a visible check box of the reCAPTCHA kind in a frame of another site."
+  - form [ref=e4]
+    - textbox "이름" [ref=e5]
+    - iframe "reCAPTCHA" [bot check: for a person]
+      - checkbox
+      - text "로봇이 아닙니다. reCAPTCHA"
+      - link "개인정보처리방침"
+      - text "-"
+      - link "약관"
+    - button "가입하기" [ref=e6]

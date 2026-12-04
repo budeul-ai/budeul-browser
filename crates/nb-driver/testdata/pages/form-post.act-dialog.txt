@@ -1,0 +1,7 @@
+[act] stopped at step 2 of 2 · 0 ms
+1 goto https://example.com/next ok
+2 wait 100 ms failed: dialog_open: tab t1 shows a beforeunload dialog "작성 중인 내용이 있습니다". A JavaScript dialog is open; answer it with a dialog step before anything else.
+[events] dialog: beforeunload "작성 중인 내용이 있습니다"
+[browser] tab t1 of 1 · http://127.0.0.1:18080/forms/form-post.html · "문의 양식 (POST)"
+[dialog] beforeunload "작성 중인 내용이 있습니다" is open; answer it with a dialog step
+[view] 0-0 of 0 px · snapshot s1 · control: agent

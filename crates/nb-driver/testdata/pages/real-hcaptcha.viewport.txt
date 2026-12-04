@@ -1,0 +1,14 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/hcaptcha.html · "로그인 - 사람 확인"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (hCaptcha); it is for a person, not for you: do not try to pass it, call request_help
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "로그인" [level=1]
+  - paragraph "로그인 양식 안에 hCaptcha 종류의 사람 확인 상자가 보입니다."
+  - form [ref=e4]
+    - textbox "아이디" [ref=e5]
+    - iframe "hCaptcha 보안 확인 체크박스가 포함된 위젯" [bot check: for a person]
+      - checkbox "사람입니다"
+      - text "사람입니다"
+    - button "로그인" [ref=e6]

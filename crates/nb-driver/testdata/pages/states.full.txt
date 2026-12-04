@@ -1,0 +1,32 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/outline/states.html · "요소 상태"
+[view] 0-713 of 1,370 px · snapshot s1 · control: agent
+- link "본문 바로가기" [ref=e1] [not shown]
+- navigation "fixture 메뉴" [ref=e2]
+  - link "fixture 목록" [ref=e3]
+- main [ref=e4]
+  - heading "요소 상태" [level=1]
+  - paragraph "비활성, 숨김, 크기 0, 읽기 전용, 편집 가능한 요소입니다. Disabled, hidden, zero-size, read-only and editable elements."
+  - status "상태 페이지 대기"
+  - region "필수 입력 뒤 활성화" [ref=e5]
+    - heading "필수 입력 뒤 활성화" [level=2]
+    - form [ref=e6]
+      - textbox "닉네임 (필수)" [ref=e7] required
+      - button "가입하기" [ref=e8] disabled
+    - button "다음 단계" [ref=e9] disabled
+  - region "펼쳐야 보이는 요소" [ref=e10]
+    - heading "펼쳐야 보이는 요소" [level=2]
+    - button "상세 정보 펼치기" [ref=e11] collapsed
+  - region "보이지 않는 요소" [ref=e12]
+    - heading "보이지 않는 요소" [level=2]
+    - button "크기 없는 버튼" [ref=e13] [not shown]
+    - button "대상 버튼" [ref=e14]
+    - button "대상 숨기기" [ref=e15]
+    - button "대상 보이기" [ref=e16]
+  - region "읽기 전용과 비활성 입력란" [ref=e17]
+    - heading "읽기 전용과 비활성 입력란" [level=2]
+    - textbox "회원 번호" [ref=e18] readonly value="M-2026-0042"
+    - textbox "추천인 코드 (비활성)" [ref=e19] disabled value="NODEUL"
+  - region "편집기" [ref=e20]
+    - heading "편집기" [level=2]
+    - textbox "본문 편집기" [ref=e21]
+    - paragraph "글자 수: 0"

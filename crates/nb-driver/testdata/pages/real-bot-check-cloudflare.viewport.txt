@@ -1,0 +1,19 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/bot-check-cloudflare.html · "잠시만 기다리십시오…"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] this looks like a bot check or a block page (Cloudflare); it is for a person, not for you: do not try to pass it, call request_help
+- heading "원활한 서비스 이용을 위한 간단한 확인 안내" [level=2]
+- paragraph "고객님들의 원활한 쇼핑을 위해 현재 간단한 봇 확인 절차가 진행되고 있습니다."
+- paragraph "[봇(Bot)이란?]"
+- paragraph "사람이 직접 조작하지 않고 컴퓨터가 자동으로 작동하는 프로그램이에요."
+- paragraph "간단한 확인만 완료하시면 바로 쇼핑을 이어가실 수 있습니다."
+- main
+  - heading [level=2]
+  - iframe "Cloudflare 보안 챌린지가 포함된 위젯" [bot check: for a person]
+    - alert hint="check"
+      - checkbox "사람인지 확인하십시오"
+    - link "Cloudflare, 새 탭에서 열림"
+      - text "CLOUDFLARE"
+    - link "개인 정보, 새 탭에서 열림"
+    - text "•"
+    - link "도움말, 새 탭에서 열림"
+- text "검토번호: a64773789cefa752"

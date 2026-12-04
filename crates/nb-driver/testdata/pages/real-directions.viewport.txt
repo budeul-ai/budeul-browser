@@ -1,0 +1,74 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/directions.html · "길찾기 - 서울역에서 국립중앙박물관"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+- banner [ref=e1]
+  - heading "fixture 목록" [level=1]
+    - link "fixture 목록" [ref=e2]
+  - navigation [ref=e3]
+    - list
+      - button "지도 홈" [ref=e4]
+      - button "길찾기" [ref=e5] pressed
+      - button "버스" [ref=e6]
+      - button "지하철" [ref=e7]
+- tablist "이동수단 선택"
+  - tab "대중교통" [ref=e8] selected
+  - tab "자동차" [ref=e9]
+  - tab "도보" [ref=e10]
+  - tab "자전거" [ref=e11]
+- combobox "출발지 입력" [ref=e12] collapsed value="서울역 (고속철도)"
+- combobox "도착지 입력" [ref=e13] collapsed value="국립중앙박물관"
+- button "출발지/도착지 전환 ⇅" [ref=e14]
+- button "다시입력" [ref=e15]
+- button "길찾기" [ref=e16]
+- tabpanel [ref=e17]
+  - tablist
+    - tab "전체" [ref=e18] selected
+    - tab "버스 3" [ref=e19]
+    - tab "지하철 2" [ref=e20]
+    - tab "버스 + 지하철 1" [ref=e21]
+  - button "오늘 오전 11:33 출발 펼치기" [ref=e22] collapsed
+  - button "최적 경로순 펼치기" [ref=e23] collapsed
+  - tabpanel [ref=e24] [hidden: 6 below]
+    - list
+      - button "최적 · 19분 · 오전 11:54 도착 · 1,550원 도보 4분 4호선 지하철 7분 도보 6분 지하철4호선 서울역 실시간 시간표 11:40사당행숙대입구역 방면 하차 이촌역 상세보기" [ref=e25] collapsed pressed
+        - list
+          - listitem "도보 · 4분"
+          - listitem "4호선 지하철 · 7분"
+          - listitem "도보 · 6분"
+        - list
+          - listitem
+            - text "지하철 4호선 · 서울역"
+            - button "실시간" [ref=e26]
+            - button "시간표" [ref=e27]
+            - text "11:40사당행 · 숙대입구역 방면"
+          - listitem "하차 · 이촌역"
+        - button "상세보기" [ref=e28]
+      - button "27분 · 오후 12:02 도착 · 1,500원 도보 2분 간선 버스 22분 도보 2분 간선502 서울역버스환승센터(4번 승강장) 도착정보 3정류장전여유 하차 국립중앙박물관.용산가족공원 상세보기" [ref=e29] collapsed
+        - list
+          - listitem "도보 · 2분"
+          - listitem "간선 버스 · 22분"
+          - listitem "도보 · 2분"
+        - list
+          - listitem
+            - text "간선 502 · 서울역버스환승센터(4번 승강장)"
+            - button "도착정보" [ref=e30]
+            - text "3정류장전 · 여유"
+          - listitem "하차 · 국립중앙박물관.용산가족공원"
+        - button "상세보기" [ref=e31]
+      - button "29분 · 오후 12:04 도착 · 1,500원 도보 5분 간선 버스 19분 도보 5분 간선400 서울역버스환승센터(5번 승강장) 도착정보 6분5정류장 전 하차 국립중앙박물관.용산가족공원 상세보기" [ref=e32] collapsed
+        - list
+          - listitem "도보 · 5분"
+          - listitem "간선 버스 · 19분"
+          - listitem "도보 · 5분"
+        - list
+          - listitem
+            - text "간선 400 · 서울역버스환승센터(5번 승강장)"
+            - button "도착정보" [ref=e33]
+  - list
+    - listitem "서울역 (고속철도)"
+    - listitem "국립중앙박물관"
+  - button "저장" [ref=e34]
+  - button "공유하기" [ref=e35]
+- application [ref=e36] hint="map"
+  - generic "지하철 서울역" [ref=e37] clickable
+  - generic "출발" [ref=e38] clickable
+  - generic "도착" [ref=e39] clickable

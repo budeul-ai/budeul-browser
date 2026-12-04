@@ -1,0 +1,16 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/secrets/text-security.html · "글자를 가리는 입력란"
+[view] 0-713 of 713 px · snapshot s1 · control: agent
+[note] fields marked secret are for a person; if the task needs them filled, call request_help
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "글자를 가리는 입력란" [level=1]
+  - paragraph "type=password가 아니지만 -webkit-text-security로 글자를 가리는 입력란입니다. Text fields the page masks with a style instead of type=password."
+  - status "대기"
+  - form [ref=e4]
+    - textbox "계좌 번호" [ref=e5] value="110-123-456789"
+    - textbox "계좌 비밀번호" [ref=e6] secret value=<hidden>
+    - textbox "카드 비밀번호 앞 두 자리" [ref=e7] secret empty
+    - textbox "메모" [ref=e8] value="보이는 값"
+    - button "이체" [ref=e9]
+  - paragraph "입력된 글자 수: 4/0"

@@ -1,0 +1,3 @@
+[find] 2 matches for text "전체 보기", role button
+- button "전체 보기" [ref=e1] · under heading "공지사항" · 104 px below
+- button "전체 보기" [ref=e2] · under heading "이벤트" · 104 px below

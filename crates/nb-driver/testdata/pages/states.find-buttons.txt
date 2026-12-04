@@ -1,0 +1,8 @@
+[find] 7 matches for role button
+- button "가입하기" [ref=e1] disabled · under heading "필수 입력 뒤 활성화" · in view
+- button "다음 단계" [ref=e2] disabled · under heading "필수 입력 뒤 활성화" · in view
+- button "상세 정보 펼치기" [ref=e3] collapsed · under heading "펼쳐야 보이는 요소" · in view
+- button "크기 없는 버튼" [ref=e4] · under heading "보이지 않는 요소" · not shown
+- button "대상 버튼" [ref=e5] · under heading "보이지 않는 요소" · 31 px below
+- button "대상 숨기기" [ref=e6] · under heading "보이지 않는 요소" · 31 px below
+- button "대상 보이기" [ref=e7] · under heading "보이지 않는 요소" · 31 px below

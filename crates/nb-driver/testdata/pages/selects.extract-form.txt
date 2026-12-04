@@ -1,0 +1,12 @@
+[extract] form of main [ref=e1] · 399 chars
+- main [ref=e1]
+  - region "배송 방법: 일반 배송" [ref=e2]
+    - heading "배송 방법: 일반 배송" [level=2]
+    - combobox "배송 방법" [ref=e3] collapsed value="일반 배송" options=4
+      - option "일반 배송" selected
+      - option "빠른 배송"
+      - option "새벽 배송"
+      - option "편의점 픽업"
+  - region "정렬 (직접 만든 dropdown)" [ref=e4]
+    - heading "정렬 (직접 만든 dropdown)" [level=2]
+    - combobox "정렬" [ref=e5] collapsed value="추천순 ▾"

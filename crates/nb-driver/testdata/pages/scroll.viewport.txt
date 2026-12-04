@@ -1,0 +1,29 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/outline/scroll.html · "스크롤"
+[view] 0-713 of 1,860 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "스크롤" [level=1]
+  - paragraph "알림 목록 맨 위 항목: 알림 1"
+  - paragraph "피드 20개 / 최대 100개"
+  - status "스크롤 대기"
+  - region "안쪽 스크롤 영역" [ref=e4]
+    - heading "안쪽 스크롤 영역" [level=2]
+    - region "알림 목록" [ref=e5] [hidden: 190 below]
+      - list
+        - listitem "알림 1: 배송 시작"
+        - listitem "알림 2: 쿠폰 도착"
+        - listitem "알림 3: 댓글 알림"
+        - listitem "알림 4: 가격 인하"
+        - listitem "알림 5: 재입고"
+        - listitem "알림 6: 배송 시작"
+        - listitem "알림 7: 쿠폰 도착"
+        - listitem "알림 8: 댓글 알림"
+        - listitem "알림 9: 가격 인하"
+        - listitem "알림 10: 재입고"
+  - region "끝없는 피드" [ref=e6]
+    - heading "끝없는 피드" [level=2]
+    - paragraph "목록 끝이 화면에 들어오면 400 ms 걸리는 API를 부른 뒤 20개를 더 붙입니다. 최대 100개입니다."
+    - list "피드"
+      - listitem "피드 1"
+[below] 1,147 px more

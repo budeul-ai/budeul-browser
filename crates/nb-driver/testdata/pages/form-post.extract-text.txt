@@ -1,0 +1,6 @@
+[extract] text of main [ref=e1] · 112 chars
+# 문의 양식 (POST)
+입력한 내용은 POST /echo로 전송됩니다. The form is sent as application/x-www-form-urlencoded.
+회원 유형
+관심 분야
+제출

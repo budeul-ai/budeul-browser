@@ -1,0 +1,2 @@
+[extract] links of the page · 66 chars
+- link "fixture 목록" [ref=e1] -> http://127.0.0.1:18080/index.html

@@ -1,0 +1,86 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/real/result-list.html · "소년이 온다 - 서점 검색 결과"
+[view] 0-713 of 2,485 px · snapshot s1 · control: agent
+- link "fixture 목록" [ref=e1]
+- form [ref=e2]
+  - textbox "검색어 입력" [ref=e3] value="소년이 온다"
+  - button "검색" [ref=e4]
+- link [ref=e5] hint="photo"
+- heading "빠른분야찾기" [level=2]
+  - link "빠른분야찾기" [ref=e6]
+- descriptionlist
+  - definition
+    - list
+      - link "베스트" [ref=e7]
+      - link "신상품" [ref=e8]
+      - link "이벤트" [ref=e9]
+      - link "매장안내" [ref=e10]
+- link "���ޱ������" [ref=e11]
+- list
+  - link "국내도서 (41)" [ref=e12]
+  - link "외국도서 (3)" [ref=e13]
+  - link "eBook (12)" [ref=e14]
+  - link "중고샵 (28)" [ref=e15]
+  - link "음반 (2)" [ref=e16]
+  - link "공연 (1)" [ref=e17]
+- list
+  - link "인기도순" [ref=e18]
+  - link "정확도순" [ref=e19]
+  - link "신상품순" [ref=e20]
+  - link "최저가순" [ref=e21]
+  - link "평점순" [ref=e22]
+- combobox [ref=e23] collapsed value="24개씩 보기" options=4 hint="stat_gb"
+- list
+  - listitem
+    - link "소년이 온다" [ref=e24]
+    - text "[도서]"
+    - link "소년이 온다" [ref=e25]
+    - text "[ 2024 노벨문학상 수상작가 ]"
+    - generic [ref=e26] clickable
+      - link "한강" [ref=e27]
+      - text "저"
+    - generic [ref=e28] clickable
+      - text "|"
+      - link "창비" [ref=e29]
+    - text "| 2014년 05월 (10% 할인) 13,500원 포인트적립 750원 판매지수 209,985 13시까지 주문하면 오늘 도착예정"
+    - link "#완독할결심" [ref=e30]
+    - link "#노벨문학상수상작가" [ref=e31]
+    - checkbox [ref=e32] hint="#노벨문학상수상작가"
+    - textbox [ref=e33] value="1"
+    - button "수량감소" [ref=e34]
+    - button "수량증가" [ref=e35]
+    - link "카트에 넣기" [ref=e36]
+    - link "바로구매" [ref=e37]
+  - listitem
+    - link "채식주의자 + 소년이 온다 세트" [ref=e38]
+    - text "[도서]"
+    - link "채식주의자 + 소년이 온다 세트" [ref=e39]
+    - text "[ 2권 ]"
+    - generic [ref=e40] clickable
+      - link "한강" [ref=e41]
+      - text "저"
+    - generic [ref=e42] clickable
+      - text "|"
+      - link "창비" [ref=e43]
+    - text "| 2024년 10월 (10% 할인) 27,000원 포인트적립 1,500원 판매지수 31,206 내일 도착예정"
+    - checkbox [ref=e44] hint="| 2024년 10월 (10% 할인) 27,000원 포인트적립 1,500원 판매지수 31,206 내일 도착예정"
+    - textbox [ref=e45] value="1"
+    - button "수량감소" [ref=e46]
+    - button "수량증가" [ref=e47]
+    - link "카트에 넣기" [ref=e48]
+    - link "바로구매" [ref=e49]
+  - listitem
+    - text "[도서]"
+    - link "소년이 온다 (특별 한정판)" [ref=e50]
+    - text "[ 양장 ]"
+    - generic [ref=e51] clickable
+      - link "한강" [ref=e52]
+      - text "저"
+    - generic [ref=e53] clickable
+      - text "|"
+      - link "창비" [ref=e54]
+    - text "| 2020년 04월 (10% 할인) 15,300원 포인트적립 850원 판매지수 18,774 내일 도착예정"
+    - checkbox [ref=e55] hint="| 2020년 04월 (10% 할인) 15,300원 포인트적립 850원 판매지수 18,774 내일 도착예정"
+    - textbox [ref=e56] value="1"
+    - button "수량감소" [ref=e57]
+    - button "수량증가" [ref=e58]
+[below] 1,772 px more: 2 headings, 45 links, 14 buttons, 14 fields

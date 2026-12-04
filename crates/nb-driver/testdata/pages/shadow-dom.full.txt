@@ -1,0 +1,20 @@
+[browser] tab t1 of 1 · http://127.0.0.1:18080/outline/shadow-dom.html · "Shadow DOM"
+[view] 0-713 of 1,097 px · snapshot s1 · control: agent
+- navigation "fixture 메뉴" [ref=e1]
+  - link "fixture 목록" [ref=e2]
+- main [ref=e3]
+  - heading "Shadow DOM" [level=1]
+  - paragraph "열린(open) shadow root, 닫힌(closed) shadow root, slot이 있는 custom element입니다."
+  - status "페이지 대기"
+  - heading "열린 shadow root" [level=2]
+  - textbox "열린 shadow 입력" [ref=e4]
+  - button "열린 shadow 버튼" [ref=e5]
+  - status "열린 shadow 대기"
+  - heading "닫힌 shadow root" [level=2]
+  - textbox "닫힌 shadow 입력" [ref=e6]
+  - button "닫힌 shadow 버튼" [ref=e7]
+  - status "닫힌 shadow 대기"
+  - heading "오늘의 혜택" [level=2]
+  - paragraph "슬롯으로 들어온 본문입니다. Slotted light DOM content."
+  - button "슬롯 버튼" [ref=e8]
+  - button "패널 접기" [ref=e9]
