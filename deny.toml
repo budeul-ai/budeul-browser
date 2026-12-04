@@ -1,0 +1,41 @@
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+# Reached only through `jsonschema`, a dev-dependency of nb-api's schema tests.
+exceptions = [{ crate = "borrow-or-share", allow = ["MIT-0"] }]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# No C: the binaries are static musl builds made with rust-lld and nothing else.
+deny = [
+  { crate = "cc", reason = "compiles C" },
+  { crate = "cmake", reason = "builds C or C++" },
+  { crate = "pkg-config", reason = "links system C libraries" },
+  { crate = "bindgen", reason = "binds C headers" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

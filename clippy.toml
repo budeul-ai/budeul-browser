@@ -1,0 +1,11 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+doc-valid-idents = [
+  "DevTools",
+  "JavaScript",
+  "StoneTread",
+  "SwiftShader",
+  "WebGL",
+  "WebSocket",
+  "..",
+]

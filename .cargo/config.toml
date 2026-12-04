@@ -1,0 +1,11 @@
+# Static Linux binaries are cross-compiled on the developer's machine with the linker that ships
+# with Rust, so the build needs no C toolchain for Linux. This is also why no dependency may build
+# C code.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+
+[alias]
+lint = "clippy --workspace --all-targets -- -D warnings"
