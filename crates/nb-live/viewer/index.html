@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Live view - nodeul-browser</title>
+<link rel="stylesheet" href="viewer.css">
+<script type="module" src="viewer.js"></script>
+</head>
+<body>
+<header>
+  <span id="connection" role="status">Starting</span>
+  <span id="driver" role="status"></span>
+  <span id="help" hidden></span>
+  <button id="take" type="button" hidden>Take control</button>
+  <button id="release" type="button" hidden>Hand back</button>
+  <button id="reconnect" type="button" hidden>Reconnect</button>
+  <span id="you"></span>
+  <span id="notice" role="alert"></span>
+</header>
+<main id="screen"><textarea id="ime" tabindex="-1" aria-label="Keys and text for the browser"
+autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></main>
+<footer>Shown with <a href="novnc/LICENSE.txt">noVNC</a> 1.7.0 (MPL-2.0; its source is served
+unchanged under novnc/core/).</footer>
+</body>
+</html>

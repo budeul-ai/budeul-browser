@@ -1,0 +1,91 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font: 14px/1.4 system-ui, sans-serif;
+  background: #1d1f21;
+  color: #e8e8e8;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 10px;
+  background: #2b2e31;
+}
+
+#help {
+  color: #ffd479;
+}
+
+#notice {
+  color: #ff8c8c;
+}
+
+#you {
+  margin-left: auto;
+  color: #a8a8a8;
+}
+
+button {
+  font: inherit;
+  padding: 3px 10px;
+}
+
+#screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The field keys go through (see ime.js): invisible, under the last press on the screen, and
+   shown only while an input method composes in it. */
+#ime {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 1;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+  font: 16px/1.4 system-ui, sans-serif;
+}
+
+#ime.composing {
+  width: 16em;
+  height: 1.6em;
+  padding: 0 4px;
+  opacity: 1;
+  color: #000;
+  background: #fffbe6;
+  outline: 2px solid #4a90d9;
+}
+
+footer {
+  padding: 2px 10px;
+  font-size: 12px;
+  color: #a8a8a8;
+}
+
+footer a {
+  color: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
