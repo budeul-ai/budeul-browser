@@ -80,6 +80,7 @@
 - [네이버 검색·지도 실사이트에서의 첫 응답과 최종 정답](notes/m3/naver-live-default-wait.md)
 - [네이버 환율 위젯이 보인 뒤의 대기 시간](notes/m3/naver-fx-widget-lag.md)
 - [결과 영역·비활성 ARIA·다수 슬라이드의 기본 대기 검증](notes/m3/default-wait-language-aria-slides.md)
+- [웹 조작 중심 QA 개편과 모델별 기준선](notes/m3/action-workflow-evaluation.md)
 
 - [real-sites.md](notes/m3/real-sites.md): 실제 한국어 서비스 페이지에서 찾은 것(A, C, H, J, N, T1~T4)과 측정 실행에서 찾은 M1~M6.
 - [real-sites-fixes-reading.md](notes/m3/real-sites-fixes-reading.md): 읽는 쪽 fixer의 고침.
