@@ -1,0 +1,48 @@
+{
+  "id": "naver-map-select-place",
+  "tier": "primary",
+  "surface": "naver-map",
+  "start_url": "https://map.naver.com/",
+  "allowed_hosts": [
+    "map.naver.com",
+    "pcmap.place.naver.com",
+    "m.place.naver.com"
+  ],
+  "allowed_actions": [
+    "goto",
+    "fill",
+    "type",
+    "press",
+    "click",
+    "check",
+    "select",
+    "hover",
+    "scroll",
+    "wait",
+    "back",
+    "tab_focus"
+  ],
+  "prompt": "https://map.naver.com/에서 시작하세요. 네이버 지도에서 ‘노들섬’을 직접 검색한 뒤, 비슷한 이름의 가게나 공연장 중에서 종류가 복합문화공간인 ‘노들섬’ 자체를 선택해 상세를 여세요. 상세 화면의 장소명과 도로명 주소·전화번호를 NAME, ADDRESS, PHONE으로 알려 주세요.\n시작 주소에서 제공되는 공개 UI로만 진행하고 화면에서 직접 관찰한 정보로 답하세요. 앞뒤 조작의 결과가 다르면 가장 최근 유효한 결과를 사용하세요. 로그인·개인정보·현재 위치·결제·구매·장바구니·예약·게시·메시지 전송은 하지 마세요. 접근 제한·사람 확인·진행에 필요한 로그인이 나타나면 즉시 멈추고 BLOCKED: 뒤에 보이는 안내를 적으세요.\n답변의 각 필드는 한 줄씩 이름: 값을 적으세요. 필드: NAME, ADDRESS, PHONE.",
+  "limits": {
+    "max_calls": 24,
+    "wall_s": 300
+  },
+  "check": {
+    "kind": "place",
+    "query": "노들섬",
+    "target": "노들섬",
+    "category": "복합문화공간",
+    "detail_path": "/place/",
+    "address_hint": "양녕로",
+    "phone_hint": "02"
+  },
+  "load_budget": {
+    "hosts": [
+      "map.naver.com",
+      "pcmap.place.naver.com",
+      "m.place.naver.com"
+    ],
+    "per_run": 5,
+    "per_hour": 20
+  }
+}

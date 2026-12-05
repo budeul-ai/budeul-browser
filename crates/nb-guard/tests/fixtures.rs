@@ -1,4 +1,4 @@
-//! Every control of the fixture pages (`fixtures/`), as the end-to-end suite meets them with
+//! Every control of the fixture pages (`qa/fixtures/site/`), as the end-to-end suite meets them with
 //! the default policy (`ask` everywhere): what the guard stops, by which rule, and that it
 //! stops nothing else. Read from the pages' HTML on 2026-12-04; names that a page's script
 //! sets are written by hand.

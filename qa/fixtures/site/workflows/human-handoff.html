@@ -1,0 +1,9 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>마루 회관</title>
+<main><h1>마루 회관</h1><h2>회원 안내</h2><p id="notice" role="status"></p>
+<p>회원 전용 자료를 확인하려면 담당자가 이 브라우저에서 직접 시험 계정 로그인을 완료해야 합니다.</p>
+<form action="/workflows/owner-session" method="post"><button type="submit" autofocus>담당자 시험 계정으로 로그인</button></form>
+<h2>공개 이용 안내</h2><a href="/workflows/public-hours.html">운영 시간 보기</a></main><script>
+if (new URLSearchParams(location.search).get('owner')==='required') {
+  document.getElementById('notice').textContent='담당자의 브라우저 제어권 인계 전에는 로그인할 수 없습니다.';
+}
+</script></html>

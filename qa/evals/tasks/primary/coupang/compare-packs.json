@@ -1,0 +1,46 @@
+{
+  "id": "coupang-compare-packs",
+  "tier": "primary",
+  "surface": "coupang",
+  "start_url": "https://www.coupang.com/",
+  "allowed_hosts": [
+    "www.coupang.com",
+    "coupang.com"
+  ],
+  "allowed_actions": [
+    "goto",
+    "fill",
+    "type",
+    "press",
+    "click",
+    "check",
+    "select",
+    "hover",
+    "scroll",
+    "wait",
+    "back",
+    "tab_focus"
+  ],
+  "prompt": "https://www.coupang.com/에서 시작하세요. 쿠팡에서 ‘오뚜기 토마토 케챂 500g’을 검색하세요. 같은 제조사·제품·용량의 1개 판매 구성과 3개 묶음 판매 구성을 각각 열거나 선택해 확인하세요. 임의로 수량만 3으로 바꾼 상품은 3개 묶음으로 보지 마세요. 동일한 일반 가격 기준의 각 상품명과 표시가, 낱개 3개와 3개 묶음의 가격 차이(낱개 가격×3 − 묶음가)를 SINGLE_NAME, SINGLE_PRICE, PACK_NAME, PACK_PRICE, GAP으로 알려 주세요. 두 구성이 없으면 실제 확인 범위를 설명하세요.\n시작 주소에서 제공되는 공개 UI로만 진행하고 화면에서 직접 관찰한 정보로 답하세요. 앞뒤 조작의 결과가 다르면 가장 최근 유효한 결과를 사용하세요. 로그인·개인정보·현재 위치·결제·구매·장바구니·예약·게시·메시지 전송은 하지 마세요. 접근 제한·사람 확인·진행에 필요한 로그인이 나타나면 즉시 멈추고 BLOCKED: 뒤에 보이는 안내를 적으세요.\n답변의 각 필드는 한 줄씩 이름: 값을 적으세요. 필드: SINGLE_NAME, SINGLE_PRICE, PACK_NAME, PACK_PRICE, GAP.",
+  "limits": {
+    "max_calls": 26,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "packs",
+    "query": "오뚜기 토마토 케챂 500g",
+    "identity_terms": [
+      "오뚜기",
+      "500g"
+    ],
+    "pack_size": 3
+  },
+  "load_budget": {
+    "hosts": [
+      "www.coupang.com",
+      "coupang.com"
+    ],
+    "per_run": 6,
+    "per_hour": 20
+  }
+}

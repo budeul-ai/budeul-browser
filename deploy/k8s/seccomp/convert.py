@@ -5,7 +5,7 @@
 
 SOURCE is /usr/share/containers/seccomp.json of containers-common (Apache-2.0); the profiles
 here came from 0.67.0 (Fedora 43, the podman machine of 2026-12-04), under which Chromium's
-namespace sandbox works (crates/nb-e2e/tests/e2e/image.rs checks it). That file is in
+namespace sandbox works (qa/e2e/tests/e2e/image.rs checks it). That file is in
 Docker's format: rules that depend on the container's capabilities and architecture. The
 kubelet hands a Localhost profile to the runtime as it is, in the OCI format, so this
 resolves the rules for one architecture and for a container that keeps no capability (the

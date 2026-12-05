@@ -6,7 +6,7 @@ use nb_api::CallId;
 use nb_api::tools::DialogKind;
 use nb_guard::{Action, FieldKind, FieldValue, Form, Modifiers, Page, Site, Target};
 
-/// The two fixture origins (`fixtures/README.md`).
+/// The two fixture origins (`qa/fixtures/site/README.md`).
 pub const ORIGIN_A: &str = "http://127.0.0.1:18080";
 pub const ORIGIN_B: &str = "http://localhost:18081";
 pub const SHOP: &str = "https://shop.example";

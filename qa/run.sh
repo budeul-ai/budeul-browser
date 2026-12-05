@@ -1,13 +1,37 @@
 #!/usr/bin/env bash
-# Model QA: Claude Code with Haiku 5.5 drives one browser tool over MCP in a fresh container.
-#
-#   qa/run.sh list                         the tasks
-#   qa/run.sh run --tool T [--task ID ...|--set kr|global|fixture|all] [-n N]
-#   qa/run.sh summary [--date YYYY-MM-DD]
-#   qa/run.sh --help                       every command and flag
-#
-# T is nodeul-browser or agent-browser. Records go to qa/results/<date>/runs.jsonl, the stream
-# transcripts next to them. See qa/README.md.
+# Entry point for model evaluations, browser E2E and repeatable tool benchmarks.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 -I "$here/lib/qa.py" "$@"
+repo="$(dirname "$here")"
+
+usage() {
+  cat <<'HELP'
+qa/run.sh eval [options]                      Run model tasks (local by default)
+qa/run.sh list                               List registered tasks and variants
+qa/run.sh e2e [--no-build] [NAME ...]         Run Chromium integration tests
+qa/run.sh bench default-wait [options]        Measure default action readiness on local pages
+qa/run.sh bench fx-widget [options]           Measure visible FX widget to first response
+qa/run.sh build                              Build the CLI and offline fixture server for QA
+qa/run.sh selftest                           Run the offline harness and grading unit tests
+HELP
+}
+
+command="${1:-help}"
+if [ "$#" -gt 0 ]; then shift; fi
+case "$command" in
+  help|-h|--help) usage ;;
+  eval) exec python3 -I -B "$here/evals/run.py" "$@" ;;
+  list) exec python3 -I -B "$here/evals/run.py" --list "$@" ;;
+  e2e) exec "$repo/scripts/e2e.sh" "$@" ;;
+  bench)
+    case "${1:-}" in
+      default-wait) shift; exec python3 -I -B "$here/benchmarks/default-wait/adaptive_wait_probe.py" "$@" ;;
+      fx-widget) shift; exec python3 -I -B "$here/benchmarks/fx-widget/fx_widget_timing.py" "$@" ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
+  build) exec python3 -I -B "$here/evals/lib/qa.py" "$@" ;;
+  selftest)
+    cd "$repo"
+    exec python3 -I -B -m unittest discover -s qa/evals/lib -p 'test_*.py' -v ;;
+  *) usage >&2; exit 2 ;;
+esac

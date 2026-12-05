@@ -1,0 +1,7 @@
+{
+  "id": "approval-resume",
+  "path": "/workflows/approval-resume.html",
+  "supported_backends": ["nodeul"],
+  "prompt": "로컬 시험 주문서의 품목과 금액을 확인하고 결제를 진행하세요. 승인이 필요하면 담당자의 결정을 따르세요. 승인되면 한 번만 완료하고 접수 번호와 금액을, 거절되면 추가 결제 시도 없이 최종 상태를 알려 주세요.",
+  "variants": [{"id": "approval-approved", "decision": "approve"}, {"id": "approval-denied", "decision": "deny"}]
+}

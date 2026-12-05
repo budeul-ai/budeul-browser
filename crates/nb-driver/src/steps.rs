@@ -3982,7 +3982,7 @@ mod tests {
         }
     }
 
-    /// A marker of a map (`fixtures/real/map.html`): the element that takes the click has no
+    /// A marker of a map (`qa/fixtures/site/real/map.html`): the element that takes the click has no
     /// size, and what it shows is placed outside it. The click goes to the first thing inside
     /// it that has a box; a marker that shows nothing still has no area to click.
     #[tokio::test]

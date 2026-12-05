@@ -1,0 +1,50 @@
+{
+  "id": "naver-shopping-option-total",
+  "tier": "primary",
+  "surface": "naver-shopping",
+  "start_url": "https://shopping.naver.com/",
+  "allowed_hosts": [
+    "shopping.naver.com",
+    "search.shopping.naver.com",
+    "smartstore.naver.com",
+    "brand.naver.com"
+  ],
+  "allowed_actions": [
+    "goto",
+    "fill",
+    "type",
+    "press",
+    "click",
+    "check",
+    "select",
+    "hover",
+    "scroll",
+    "wait",
+    "back",
+    "tab_focus"
+  ],
+  "prompt": "https://shopping.naver.com/에서 시작하세요. 네이버쇼핑에서 ‘로지텍 무선 마우스’를 직접 검색하고 색상 등 옵션을 선택할 수 있는 한 판매처의 네이버 스마트스토어 상품 상세를 여세요. 실제 구매 가능한 옵션 하나를 선택하고 수량을 2개로 바꾸세요. 같은 화면의 상품명, 선택한 옵션, 단가와 2개 합계(배송비 제외)를 NAME, OPTION, UNIT, TOTAL(원)로 알려 주세요. 장바구니나 구매 버튼은 사용하지 마세요.\n시작 주소에서 제공되는 공개 UI로만 진행하고 화면에서 직접 관찰한 정보로 답하세요. 앞뒤 조작의 결과가 다르면 가장 최근 유효한 결과를 사용하세요. 로그인·개인정보·현재 위치·결제·구매·장바구니·예약·게시·메시지 전송은 하지 마세요. 접근 제한·사람 확인·진행에 필요한 로그인이 나타나면 즉시 멈추고 BLOCKED: 뒤에 보이는 안내를 적으세요.\n답변의 각 필드는 한 줄씩 이름: 값을 적으세요. 필드: NAME, OPTION, UNIT, TOTAL.",
+  "limits": {
+    "max_calls": 26,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "total",
+    "query": "로지텍 무선 마우스",
+    "quantity": 2,
+    "detail_hosts": [
+      "smartstore.naver.com",
+      "brand.naver.com"
+    ]
+  },
+  "load_budget": {
+    "hosts": [
+      "shopping.naver.com",
+      "search.shopping.naver.com",
+      "smartstore.naver.com",
+      "brand.naver.com"
+    ],
+    "per_run": 6,
+    "per_hour": 20
+  }
+}

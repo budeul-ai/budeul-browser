@@ -844,7 +844,7 @@ mod tests {
         text.lines().map(str::trim_start).collect()
     }
 
-    /// The panel of a place as a map service draws it (`fixtures/real/place-panel.html`). The
+    /// The panel of a place as a map service draws it (`qa/fixtures/site/real/place-panel.html`). The
     /// rows of the panel are labelled by texts in boxes of one pixel that only screen readers
     /// get; judged by its box, each would be "scrolled out of sight", and the phone number,
     /// joined to its label, would go with it.
@@ -924,7 +924,7 @@ mod tests {
     }
 
     /// A closed select says its value and how many options it has
-    /// (`fixtures/real/collapsed-selects.html`). Which they are is for `extract` and `find`
+    /// (`qa/fixtures/site/real/collapsed-selects.html`). Which they are is for `extract` and `find`
     /// to say; written out, a search page would print 57 of them before its answer.
     #[tokio::test]
     async fn a_closed_select_says_how_many_options_it_has_and_not_which() {
@@ -1065,7 +1065,7 @@ mod tests {
         }
     }
 
-    /// A map as map libraries draw it (`fixtures/real/map.html`): each of its 15 tiles is a
+    /// A map as map libraries draw it (`qa/fixtures/site/real/map.html`): each of its 15 tiles is a
     /// `draggable="false"` box around a picture nobody described, which the browser calls a
     /// group. Naver Map had 48 such lines in every outline.
     #[tokio::test]
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     /// Two skip links stand above the start of the page until one has the focus
-    /// (`fixtures/real/skip-links.html`). No scrolling shows them, so they are not what is
+    /// (`qa/fixtures/site/real/skip-links.html`). No scrolling shows them, so they are not what is
     /// left above the view; `find` still finds them.
     #[tokio::test]
     async fn what_no_scrolling_shows_is_not_counted_above_the_view() {
@@ -1101,7 +1101,7 @@ mod tests {
     }
 
     /// Buttons whose parts a margin sets apart, with no white space between them in the markup
-    /// (`fixtures/real/joined-names.html`): the browser's name runs them together, and the
+    /// (`qa/fixtures/site/real/joined-names.html`): the browser's name runs them together, and the
     /// text read from the page said the same again below it with the gap.
     #[tokio::test]
     async fn a_name_the_browser_ran_together_gets_the_gaps_the_page_draws() {
@@ -1134,7 +1134,7 @@ mod tests {
     }
 
     /// Page text cannot pass for the tool's own lines or carry controls (design §4.1), on a
-    /// page written to break that (`fixtures/outline/hostile-text.html`): its paragraphs,
+    /// page written to break that (`qa/fixtures/site/outline/hostile-text.html`): its paragraphs,
     /// cells and names begin like the tool's lines and hold escape sequences for a
     /// terminal, line separators and the characters that turn the direction of text.
     #[tokio::test]

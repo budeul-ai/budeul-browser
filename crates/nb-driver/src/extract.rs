@@ -553,7 +553,7 @@ mod tests {
     }
 
     /// The facts of a place and the routes between two places sit in buttons
-    /// (`fixtures/real/place-panel.html`, `directions.html`). Read without them, the text
+    /// (`qa/fixtures/site/real/place-panel.html`, `directions.html`). Read without them, the text
     /// of the place panel has no address, hours or homepage, and that of the routes is 50
     /// characters.
     #[tokio::test]

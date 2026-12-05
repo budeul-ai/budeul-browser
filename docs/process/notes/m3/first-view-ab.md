@@ -29,7 +29,7 @@ Codex app server `0.173.0-alpha.4.1`에서 명시한 모델의 낮은 추론 강
 
 체크는 필드 값과 브라우저 결과에 근거가 있는지를 모두 검사한다. Terra의 첫 경로 실행 두 건에서 답변의 영어 단위(19 minutes, ₩1,550)를 초기 채점기가 오답으로 분류했다. 같은 시간과 통화 단위를 정규화한 뒤 기존 답변과 원본 도구 결과를 재채점했으며 위 표는 그 결과다. 이 실험은 고정된 로컬 페이지에서 모델당 조건별로 세 과제를 두 번 수행한 결과다.
 
-[러너 및 실행 방법](../../../../qa/README.md#first-interactive-observation-with-terra-and-luna) · [책 검색 fixture](../../../../fixtures/real/result-list.html) · [길찾기 fixture](../../../../fixtures/real/directions.html) · [장소 패널 fixture](../../../../fixtures/real/place-panel.html)
+[러너 및 실행 방법](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md#first-interactive-observation-with-terra-and-luna) · [책 검색 fixture](../../../../qa/fixtures/site/real/result-list.html) · [길찾기 fixture](../../../../qa/fixtures/site/real/directions.html) · [장소 패널 fixture](../../../../qa/fixtures/site/real/place-panel.html)
 
 로컬 원본과 도구 응답은 다음 세 폴더에 있다. 결과 파일은 Git에서 제외한다.
 
