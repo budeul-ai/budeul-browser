@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Collection results</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>Collection</h1>
+  <section aria-label="Popular categories"><ul><li>Architecture</li><li>Gardens</li></ul></section>
+  <section aria-label="Collection terms"><p>Pickup is available on weekends.</p></section>
+  <section aria-label="Current inventory" id="inventory"></section>
+</main>
+<script>
+  const query = new URLSearchParams(location.search);
+  const inventory = document.getElementById('inventory');
+  const mode = query.get('mode');
+  const finish = () => {
+    const row = document.createElement('p');
+    row.textContent = 'West garden · 17 seats available';
+    inventory.replaceChildren(row);
+    inventory.removeAttribute('aria-busy');
+  };
+  if (mode === 'frame') {
+    const frame = document.createElement('iframe');
+    frame.title = 'Inventory details';
+    frame.height = '340';
+    frame.src = '?mode=status';
+    inventory.append(frame);
+  } else if (mode === 'request') {
+    // A fully populated sibling list is on screen while the primary data is pending.
+    fetch('/api/delayed?ms=1600&q=garden').then(response => response.json()).then(finish);
+  } else if (mode === 'status') {
+    inventory.setAttribute('aria-busy', 'true');
+    inventory.textContent = 'Checking availability';
+    setTimeout(finish, 1650);
+  } else if (mode === 'plain-status') {
+    const pending = document.createElement('p');
+    pending.textContent = '검색 결과를 불러오는 중입니다';
+    // This noninteractive message is still painted and can be read.
+    pending.style.pointerEvents = 'none';
+    inventory.append(pending);
+    setTimeout(finish, 1650);
+  } else if (mode === 'region-message') {
+    if (query.has('previous')) {
+      const list = document.createElement('ul');
+      const item = document.createElement('li');
+      item.textContent = 'Old collection · 4 seats';
+      list.append(item);
+      inventory.append(list);
+    }
+    const show = () => {
+      const message = document.createElement('p');
+      message.textContent = query.get('message');
+      inventory.replaceChildren(message);
+      if (!query.has('stable')) {
+        setTimeout(() => {
+          if (query.has('reuse')) message.textContent = 'West garden · 17 seats available';
+          else finish();
+        }, 1650);
+      }
+    };
+    if (query.has('action')) {
+      const button = document.createElement('button');
+      button.textContent = 'Show inventory';
+      button.addEventListener('click', show, { once: true });
+      inventory.before(button);
+    } else {
+      show();
+    }
+  }
+</script>
+</html>

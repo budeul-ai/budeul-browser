@@ -12,6 +12,111 @@ use crate::{navigation, page};
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_new_panel_with_nested_progress_is_not_a_finished_result() {
+    let s = Session::open("/nav/nested-progress.html").await;
+    let button = s.ref_of("button", "조회").await;
+    let reply = s.act(json!({"steps":[{"do":"click","ref":button}]})).await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+    assert!(!reply.text().contains("- progressbar"), "{}", reply.text());
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn an_existing_visible_ticker_is_not_the_answer_to_a_new_click() {
+    let s = Session::open("/index.html").await;
+    let opened = s.goto(&a("/nav/nested-progress.html?ticker=1")).await;
+    assert!(
+        opened.elapsed_ms < 3_000,
+        "ticker held navigation for {}ms",
+        opened.elapsed_ms
+    );
+    let button = s.ref_of("button", "조회").await;
+    let reply = s.act(json!({"steps":[{"do":"click","ref":button}]})).await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn an_immediate_plain_text_result_does_not_need_the_silent_response_grace() {
+    let s = Session::open("/index.html").await;
+    let opened = s
+        .goto(&a("/nav/nested-progress.html?plain=1&dashboard=1"))
+        .await;
+    assert!(
+        opened.elapsed_ms < 3_000,
+        "static progress held navigation: {}ms",
+        opened.elapsed_ms
+    );
+    let button = s.ref_of("button", "조회").await;
+    let reply = s.act(json!({"steps":[{"do":"click","ref":button}]})).await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+    assert!(reply.data().elapsed_ms < 900, "{}", reply.text());
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_loaded_document_with_pending_progress_waits_for_its_initial_data() {
+    let s = Session::open("/index.html").await;
+    let reply = s
+        .act(json!({"steps":[{
+            "do":"goto", "url":a("/nav/nested-progress.html?onload=1")
+        }]}))
+        .await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_filter_selection_observes_results_after_its_visible_loading_indicator() {
+    let s = Session::open("/nav/nested-progress.html?filter=1").await;
+    let select = s.ref_of("combobox", "배송 분류").await;
+    let reply = s
+        .act(json!({"steps":[{"do":"select", "ref":select, "option":"준비 항목"}]}))
+        .await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_visible_loading_status_alone_is_not_the_result() {
+    let s = Session::open("/nav/nested-progress.html?status=1").await;
+    let button = s.ref_of("button", "조회").await;
+    let reply = s.steps(json!([{"do":"click", "ref":button}])).await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(
+        reply.text().contains("배송 준비된 항목 2개"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn single_page_navigation_stays_in_the_document_and_keeps_refs() {
     let s = Session::open("/nav/spa.html").await;
     let products = s.ref_of("link", "상품").await;
@@ -47,6 +152,25 @@ async fn a_slow_response_after_a_click_is_waited_for() {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn the_default_observation_follows_a_delayed_top_level_navigation() {
+    let s = Session::open("/nav/nav-timing.html").await;
+    let button = s.ref_of("button", "0.8초 뒤 이동").await;
+    let reply = s.steps(json!([{"do":"click","ref":button}])).await;
+    assert!(
+        reply.text().contains("타이머 이동 완료"),
+        "{}",
+        reply.text()
+    );
+    let done = reply.ok();
+    assert_eq!(page(&done).url, a("/nav/timer-done.html"));
+    assert_eq!(
+        navigation(&done.steps[0]),
+        Some((a("/nav/timer-done.html").as_str(), false))
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn navigations_that_start_late_are_caught_by_until() {
     let s = Session::open("/nav/nav-timing.html").await;
     for (button, glob, title) in [
@@ -78,10 +202,10 @@ async fn navigations_that_start_late_are_caught_by_until() {
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn the_observation_waits_for_a_fetch_to_render() {
     let s = Session::open("/nav/nav-timing.html").await;
-    s.click("button", "결과 불러오기").await;
-    // No wait here: the click settled only after the response was drawn.
-    let text = s.page_text().await;
-    assert!(text.contains("노트북 결과 3"), "{text}");
+    let button = s.ref_of("button", "결과 불러오기").await;
+    let reply = s.steps(json!([{"do":"click","ref":button}])).await;
+    assert!(reply.text().contains("노트북 결과 3"), "{}", reply.text());
+    reply.ok();
 }
 
 #[tokio::test]
@@ -180,29 +304,42 @@ async fn a_long_poll_does_not_hold_the_page() {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
-async fn a_page_that_never_goes_quiet_settles_at_the_cap_without_failing() {
+async fn decorative_churn_returns_the_observed_page_without_claiming_dom_quiet() {
     let s = Session::open("/index.html").await;
-    let loaded = still_busy(
-        s.steps(json!([{"do": "goto", "url": a("/nav/busy.html")}]))
-            .await,
-    );
+    let url = a("/nav/busy.html");
+    let opened = s.steps(json!([{"do":"goto","url":url}])).await;
     assert!(
-        (9_000..15_000).contains(&loaded.elapsed_ms),
-        "{} ms; after a navigation the wait for quiet runs to the 10 s step limit",
-        loaded.elapsed_ms
+        opened.text().contains("status \"움직이는 중\""),
+        "{}",
+        opened.text()
+    );
+    let data = opened.ok();
+    assert_eq!(navigation(&data.steps[0]), Some((url.as_str(), false)));
+    assert!(
+        data.elapsed_ms < 3_000,
+        "goto waited for decoration: {data:#?}"
     );
     let press = s.ref_of("button", "눌러 보기").await;
-    let pressed = still_busy(s.steps(json!([{"do": "click", "ref": press}])).await);
+    let pressed = s.steps(json!([{"do":"click","ref":press}])).await;
     assert!(
-        (2_900..6_000).contains(&pressed.elapsed_ms),
-        "{} ms; a click without navigation waits at most 3 s for quiet",
-        pressed.elapsed_ms
+        pressed.text().contains("status \"버튼을 눌렀습니다\""),
+        "{}",
+        pressed.text()
     );
-    s.sees("버튼을 눌렀습니다").await;
-    s.click("button", "멈추기").await;
-    let quiet = s.run(json!([{"do": "click", "ref": press}])).await;
-    assert!(quiet.elapsed_ms < 2_000, "{} ms", quiet.elapsed_ms);
-    assert_eq!(unsettled(&quiet.steps[0]), None, "{quiet:#?}");
+    let clicked = pressed.ok();
+    assert!(
+        clicked.elapsed_ms < 2_000,
+        "click waited for decoration: {clicked:#?}"
+    );
+    for step in [&data.steps[0], &clicked.steps[0]] {
+        assert!(
+            !step
+                .receipts
+                .iter()
+                .any(|r| matches!(r, Receipt::Settled { .. } | Receipt::Unsettled { .. })),
+            "the raw DOM is still changing, and the wait did not exhaust its limit: {step:#?}"
+        );
+    }
 }
 
 /// An unrelated spinner changes the DOM every 200 ms. The click synchronously puts a new

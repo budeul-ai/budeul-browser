@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Order counters</title>
+<link rel="icon" href="data:,">
+<style>
+  #window { width: 380px; overflow: hidden; }
+  #strip { display: flex; }
+  section { flex: 0 0 380px; }
+</style>
+<main><h1>Pickup orders</h1><div id="window"><div id="strip"></div></div></main>
+<script>
+  async function loadCounters() {
+    const strip = document.getElementById('strip');
+    const counters = [];
+    for (let index = 0; index < 13; index++) {
+      const counter = document.createElement('section');
+      counter.setAttribute('aria-label', `Counter ${index + 1}`);
+      strip.append(counter);
+      counters.push(counter);
+      await Promise.resolve();
+    }
+    strip.style.transform = `translateX(${-380 * (counters.length - 1)}px)`;
+    for (const counter of counters) {
+      const message = document.createElement('p');
+      message.textContent = 'Qelori';
+      counter.append(message);
+      await Promise.resolve();
+    }
+    setTimeout(() => { counters.at(-1).firstElementChild.textContent = 'Pickup · 79 items'; }, 1650);
+  }
+  loadCounters();
+</script>
+</html>

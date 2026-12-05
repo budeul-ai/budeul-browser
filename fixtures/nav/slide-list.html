@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Inventory display</title>
+<link rel="icon" href="data:,">
+<style>
+  #display { width: 320px; overflow: hidden; }
+  #strip { display: flex; }
+  article { flex: 0 0 320px; }
+</style>
+<main>
+  <h1>Inventory display</h1>
+  <button>Open last department</button>
+  <div id="display"><div id="strip"><article><p>Current stock · 41 cans</p></article></div></div>
+</main>
+<script>
+  const query = new URLSearchParams(location.search);
+  const count = Number(query.get('count')) || 1;
+  const strip = document.getElementById('strip');
+  let last;
+  async function prepare() {
+    for (let index = 1; index <= count; index++) {
+      const slide = document.createElement('article');
+      let layer = slide;
+      for (let depth = 0; depth < 6; depth++) {
+        const wrapper = document.createElement('div');
+        layer.append(wrapper);
+        layer = wrapper;
+      }
+      last = document.createElement('p');
+      last.textContent = 'Loading…';
+      if (query.has('off')) last.setAttribute('aria-live', 'off');
+      if (query.has('false')) last.setAttribute('aria-busy', 'false');
+      layer.append(last);
+      strip.append(slide);
+      // Separate observer deliveries reproduce pages that create slides incrementally.
+      if (!query.has('bulk')) await Promise.resolve();
+    }
+    if (query.has('active') || query.has('below')) {
+      if (query.has('below')) {
+        last.style.marginTop = '150vh';
+        document.querySelector('main').append(last);
+      } else {
+        last.setAttribute('aria-busy', 'true');
+      }
+      setTimeout(() => {
+        last.textContent = 'Complete';
+        last.setAttribute('aria-busy', 'false');
+        strip.firstElementChild.firstElementChild.textContent = 'Verified stock · 41 cans';
+      }, 1650);
+    }
+  }
+  prepare().then(() => {
+    if (!query.has('motion')) return;
+    // All neighbour cards remain clipped horizontally throughout this animation.
+    const end = performance.now() + 6500;
+    let frames = 0;
+    function animate() {
+      strip.style.transform = `translateY(${(++frames % 2) / 2}px)`;
+      if (performance.now() < end) requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  });
+  document.querySelector('button').addEventListener('click', () => {
+    strip.style.transform = `translateX(${-320 * count}px)`;
+    setTimeout(() => { last.textContent = 'Final stock · 29 panels'; }, 1650);
+  });
+</script>
+</html>

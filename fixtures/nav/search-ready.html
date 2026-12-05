@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>동네 장소 검색</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page">
+  <h1>동네 장소 검색</h1>
+  <form id="search">
+    <label for="query">검색어</label>
+    <input id="query" type="search" autocomplete="off">
+    <button id="submit">검색</button>
+  </form>
+  <span id="decoration" aria-hidden="true"></span>
+  <section aria-label="장소 목록" id="results">
+    <p role="status" id="status">검색을 기다립니다</p>
+    <ol id="places"></ol>
+  </section>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const scenarios = {a: ['immediate', 0], b: ['silent', 470], c: ['loading', 470], d: ['request', 900]};
+  const key = params.get('case');
+  const [defaultMode, defaultDelay] = Object.hasOwn(scenarios, key) ? scenarios[key] : ['immediate', 470];
+  const mode = params.get('mode') || defaultMode;
+  const delay = Math.max(0, Math.min(10000, Number(params.get('delay') || defaultDelay)));
+  const results = document.getElementById('results');
+  const status = document.getElementById('status');
+  const places = document.getElementById('places');
+  const submit = document.getElementById('submit');
+  const catalog = new Map([
+    ['노을', ['서쪽 정원', '물빛 책방', '저녁 마루']],
+    ['비', ['유리 온실', '연못 산책로']],
+  ]);
+  if (params.get('spin') === '1') {
+    const decoration = document.getElementById('decoration');
+    let turn = 0;
+    setInterval(() => { decoration.textContent = ['◐', '◓', '◑', '◒'][turn++ % 4]; }, 120);
+  }
+  if (mode === 'reveal') results.setAttribute('aria-hidden', 'true');
+  let request = 0;
+  document.getElementById('search').addEventListener('submit', async event => {
+    event.preventDefault();
+    const id = ++request;
+    let query = document.getElementById('query').value.trim();
+    if (mode === 'noop') return;
+    if (mode === 'control') submit.disabled = true;
+    if (mode === 'loading') {
+      status.textContent = '찾는 중';
+      results.setAttribute('aria-busy', 'true');
+    }
+    if (mode === 'request') {
+      const response = await fetch('/api/delayed?' + new URLSearchParams({ms: String(delay), q: query}));
+      query = (await response.json()).query;
+    } else if (mode === 'silent' || mode === 'loading' || mode === 'control') {
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+    if (id !== request) return;
+    const names = catalog.get(query) || [];
+    places.replaceChildren(...names.map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    status.textContent = '검색 완료 · ' + names.length + '건';
+    if (mode === 'reveal') {
+      // Only the ancestor's aria-hidden attribute changes when the rows become accessible.
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (id !== request) return;
+      results.removeAttribute('aria-hidden');
+    }
+    submit.disabled = false;
+    results.removeAttribute('aria-busy');
+  });
+</script>
+</body>
+</html>

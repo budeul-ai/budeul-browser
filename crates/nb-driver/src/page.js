@@ -874,6 +874,23 @@
   if (typeof report !== 'function') return;
   // 1: the DOM, a value or the focus changed. 2: something scrolled or the window resized.
   // After a comma: how many milliseconds ago the last of those changes was.
+  // Preserve all cache-invalidating events. The extra flags are only a hint about when
+  // a final observation can read a result. They never authorize input or validate a ref.
+  const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
+  const UI_CHECKING = 512, UI_CHECKED = 1024;
+  let lastInput = -Infinity;
+  const textSources = new WeakMap();
+  const pendingUI = new Set();
+  const blockingUI = new Set();
+  const dirtyUI = new Set();
+  const indicatorBranches = new WeakSet();
+  const discovery = new Map();
+  const clipObservers = new WeakMap(), observedClip = new WeakMap();
+  let recheck = null, recheckAgain = false, checkBeforeRead = false, nextPassBeforeRead = false;
+  let checkAfterInput = false, preferDirty = true, workScheduled = false, workPort;
+  // CSS movement can reveal a tracked label without replacing its text. Geometry
+  // below determines local clipping; a viewport intersection alone never clears it.
+  const movement = new IntersectionObserver(movedIndicators, {threshold:[0, 1e-8]});
   let bits = 0;
   let timer = 0;
   let last = -1000;
@@ -885,7 +902,9 @@
     last = performance.now();
     if (now) {
       const age = Math.max(0, Math.round(last - changed));
-      try { report(`${now},${age}`); } catch (error) { /* the binding is gone with its document */ }
+      const sparse = structuralReport(last);
+      const flags = now | CLASSIFIED | pendingState() | sparse.flags;
+      try { report(`${flags},${age}${sparse.remaining ? ',' + sparse.remaining : ''}`); } catch (error) { /* the binding is gone with its document */ }
     }
   };
   // At once when the page was quiet, then at most every 50 ms while it keeps changing: a
@@ -905,6 +924,8 @@
   // Set further down: looks for shadow roots that were attached late.
   let search = () => {};
   fresh = () => {
+    lastInput = performance.now();
+    checkAfterInput = true;
     if (timer) {
       clearTimeout(timer);
       send();
@@ -918,7 +939,7 @@
   // page is not quiet while it does, and the outline may read differently after; it is not
   // the page's answer to a step.
   const feedback = () => note(4);
-  const options = { subtree: true, childList: true, attributes: true, characterData: true };
+  const options = { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true };
   const observe = (root) => {
     try { observer.observe(root, options); } catch (error) { /* not a node any more */ }
   };
@@ -927,12 +948,17 @@
   // time.
   const watched = new WeakSet();
   const host = (element) => {
+    // This walk already runs after actual input. Rediscover still-connected dormant
+    // sparse regions without a second document scan or holding the hidden node alive.
+    if (sparseDormant && Number.isFinite(lastInput)) wakeSparse(element);
     const inner = element.shadowRoot;
     if (!inner) return false;
     const met = !watched.has(inner);
     if (met) {
       watched.add(inner);
       observe(inner);
+      // It may already contain a status that will not change again until the work ends.
+      note(1 | shadowIndicators(inner));
     }
     return adopt(inner) || met;
   };
@@ -943,7 +969,649 @@
     }
     return met;
   };
+  const ignored = '[hidden],[inert],[aria-hidden="true" i],head,script,style,template';
+  const indicator = '[aria-busy],[role="progressbar"],progress,[role="status"],[role="alert"],[aria-live]';
+  const activeIndicator = '[aria-busy="true" i],[role="progressbar"],progress,[role="status"],[role="alert"],[aria-live="polite" i],[aria-live="assertive" i]';
+  const liveRegion = 'output,[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])';
+  // A live announcement of a pending navigation is an intermediate result.
+  // Apply these phrases only to live status, never to instructions or a button label.
+  const navigationNotice = /^(?:redirecting|navigating|will redirect|will navigate)\b|^(?:곧|(?:잠시|\d+(?:\.\d+)?\s*(?:초|분))\s*(?:뒤|후)(?:에)?)\s+(?:.*\s)?(?:이동|전환)(?:합니다|됩니다|할 예정입니다|될 예정입니다)[.!…\s]*$/i;
+  const loadingLabel = /^(?:loading|searching|fetching|processing|please wait)(?: (?:the )?(?:results?|data|content|page))?[.!…\s]*$|(?:불러오는|가져오는|로딩|검색|조회|준비|처리)\s*중(?:입니다)?[.!…\s]*$/i;
+
+  // Explicitly hidden spinners exit here, without asking the renderer for layout. Cross
+  // a shadow boundary when checking the host's ancestors.
+  function exposed(el) {
+    if (!el || !el.isConnected) return false;
+    for (let part = el; part; part = part.getRootNode().host) {
+      if (part.closest(ignored)) return false;
+    }
+    return !el.checkVisibility || el.checkVisibility({ visibilityProperty: true });
+  }
+
+  // Read only a short possible status, with bounded work even for an aria-live region
+  // around the entire application. Ordinary containers never require a subtree text read.
+  function shortLabel(el) {
+    const stack = [el];
+    let count = 0, text = '';
+    while (stack.length) {
+      if (++count > 24) return '';
+      const node = stack.pop();
+      if (node.nodeType === 3) {
+        if (text.length + node.length > 96) return '';
+        text += node.data;
+      } else {
+        for (let c = node.lastChild; c; c = c.previousSibling) {
+          if (stack.length >= 24) return '';
+          stack.push(c);
+        }
+      }
+    }
+    return text.trim();
+  }
+
+  function loading(el) {
+    if (attribute(el, 'aria-busy') === 'true') return true;
+    if (el.matches('[role="progressbar"],progress')) {
+      const value = el.getAttribute('aria-valuenow') ?? el.getAttribute('value');
+      // A dashboard may keep determinate course completion or capacity on screen forever.
+      // A determinate meter asserts pending only through an explicit busy/loading signal.
+      return value === null;
+    }
+    if (el.childElementCount && !el.matches(activeIndicator)) return false;
+    // A count extends a loading label; a number by itself (e.g. a static 40% meter)
+    // does not assert pending work.
+    const status = shortLabel(el).replace(/[\s:·]*[([]?\s*\d+(?:\.\d+)?\s*(?:%|(?:\/|of)\s*\d+)\s*[)\]]?[.!…\s]*$/i, '').trim();
+    return loadingLabel.test(status) || (el.matches(liveRegion) && navigationNotice.test(status));
+  }
+
+  function trackIndicator(el) {
+    if (!el) return 0;
+    if (!loading(el) || !exposed(el)) {
+      if (pendingUI.has(el)) forgetIndicator(el);
+      return 0;
+    }
+    // Mark branches so that changing the geometry of an unrelated animation never
+    // schedules a pass over all the loading labels. Include assigned slots and hosts.
+    let ancestor = el;
+    for (let i = 0; ancestor && i < 64; i++, ancestor = boxAround(ancestor)) indicatorBranches.add(ancestor);
+    if (!el.matches(activeIndicator)) movement.observe(el);
+    pendingUI.add(el);
+    dirtyUI.add(el);
+    scheduleChecks();
+    return 0;
+  }
+
+  function forgetIndicator(el) {
+    movement.unobserve(el);
+    watchClip(el, null);
+    pendingUI.delete(el);
+    blockingUI.delete(el);
+    dirtyUI.delete(el);
+  }
+
+  const clipContainer = /^(block|inline-block|flow-root|(?:inline-)?flex|(?:inline-)?grid)$/;
+  const clipsAxis = (value, margin) => value === 'hidden' ||
+    (value === 'clip' && (!margin || /(?:^| )0px$/.test(margin)));
+  const transformedAxes = style => style.transform !== 'none' || style.rotate !== 'none' ||
+    style.perspective !== 'none';
+
+  function pendingState() {
+    const work = dirtyUI.size || checkBeforeRead || discovery.size;
+    return (blockingUI.size ? LOADING : 0) | (work ? UI_CHECKING : UI_CHECKED);
+  }
+
+  function scheduleChecks() {
+    if (workScheduled) return;
+    workScheduled = true;
+    if (!workPort) {
+      // Independent tasks yield to rendering without the nested-timer 4 ms clamp.
+      const channel = new MessageChannel();
+      channel.port1.onmessage = checkIndicators;
+      workPort = channel.port2;
+    }
+    workPort.postMessage(null);
+  }
+
+  // Use a local intersection root so a slide entering its clipping container also
+  // wakes an offscreen panel. Cache geometry until it can have changed; moving a
+  // clipped track need not invalidate every invisible sibling on every frame.
+  function watchClip(el, root) {
+    const before = observedClip.get(el);
+    if (before === root || (!root && !before)) return;
+    if (before) clipObservers.get(before).unobserve(el);
+    if (!root) { observedClip.delete(el); return; }
+    let observer = clipObservers.get(root);
+    if (!observer) {
+      observer = new IntersectionObserver(movedIndicators, {root, threshold:[0, 1e-8]});
+      clipObservers.set(root, observer);
+    }
+    observedClip.set(el, root);
+    observer.observe(el);
+  }
+
+  function movedIndicators(entries) {
+    if (entries.length > 16) { refreshIndicators(true); return; }
+    for (const {target} of entries) if (pendingUI.has(target)) dirtyUI.add(target);
+    if (dirtyUI.size) { scheduleChecks(); note(CLASSIFIED); }
+  }
+
+  function refreshIndicators(beforeRead = false) {
+    if (!pendingUI.size) return;
+    const previous = pendingState();
+    checkBeforeRead ||= beforeRead;
+    if (recheck) {
+      recheckAgain = true;
+      nextPassBeforeRead ||= beforeRead;
+    }
+    else recheck = pendingUI.values();
+    scheduleChecks();
+    if (previous !== pendingState()) note(CLASSIFIED);
+  }
+
+  // Keep live roots, not mutation records or replaced subtrees. Overlapping
+  // branches share one cursor. Under a flood use one bounded document walk.
+  function deferIndicators(root) {
+    if (!root || !root.isConnected) return;
+    if (discovery.size >= 8) root = document;
+    for (const [old, job] of discovery) {
+      if (old === root || old === document || old.contains(root)) {
+        job.again = true;
+        return;
+      }
+      if (root === document || root.contains(old) || !old.isConnected) discovery.delete(old);
+    }
+    discovery.set(root, {cursor: indicatorNodes(root), again: false});
+    scheduleChecks();
+  }
+
+  function* indicatorNodes(root) {
+    if (root.nodeType === 1) yield root;
+    const walker = node => document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT,
+      el => el.matches(ignored) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    const roots = [walker(root)];
+    if (root.shadowRoot) roots.push(walker(root.shadowRoot));
+    while (roots.length && root.isConnected) {
+      const current = roots[roots.length - 1];
+      // A virtual list may remove the cursor's current row between slices.
+      if (!current.root.contains(current.currentNode)) {
+        deferIndicators(root);
+        roots.pop();
+        yield null;
+        continue;
+      }
+      const el = current.nextNode();
+      if (!el) { roots.pop(); yield null; continue; }
+      yield el;
+      if (el.shadowRoot) roots.push(walker(el.shadowRoot));
+    }
+  }
+
+  function checkIndicators() {
+    workScheduled = false;
+    const previous = pendingState();
+    // Resume the same cursor next turn. A late visible label gets its turn even
+    // when dozens of earlier, clipped siblings shared exactly the same ancestry.
+    const until = performance.now() + 3;
+    for (let i = 0; i < 128 && discovery.size && performance.now() < until; i++) {
+      const [root, job] = discovery.entries().next().value;
+      const step = job.cursor.next();
+      if (step.done) {
+        discovery.delete(root);
+        if (job.again && root.isConnected) deferIndicators(root);
+      } else if (step.value) trackIndicator(step.value);
+    }
+    for (let i = 0; i < 8 && (dirtyUI.size || recheck); i++) {
+      if (i && performance.now() >= until) break;
+      let el;
+      if (dirtyUI.size && (!recheck || preferDirty)) {
+        el = dirtyUI.values().next().value;
+        dirtyUI.delete(el);
+        preferDirty = false;
+      } else {
+        preferDirty = true;
+        const step = recheck.next();
+        if (step.done) {
+          checkBeforeRead = nextPassBeforeRead;
+          nextPassBeforeRead = false;
+          recheck = recheckAgain ? pendingUI.values() : null;
+          recheckAgain = false;
+          continue;
+        }
+        el = step.value;
+      }
+      if (!el.isConnected || !loading(el) || !exposed(el)) forgetIndicator(el);
+      else {
+        let clip = null;
+        if (holdsRead(el, root => { clip = root; })) blockingUI.add(el);
+        else blockingUI.delete(el);
+        watchClip(el, clip);
+      }
+    }
+    if (previous !== pendingState()) note(CLASSIFIED);
+    if (dirtyUI.size || recheck || discovery.size) scheduleChecks();
+  }
+
+  function holdsRead(el, foundClip) {
+    // An unmarked "Loading…" in a prebuilt, fully clipped slide is not pending
+    // content. Retain the element so moving that same slide can make it pending.
+    // Explicit status, progress and aria-busy retain their original semantics.
+    let budget = 64;
+    if (el.matches(activeIndicator)) return true;
+    let node = el, box, clipped = false, singleAxis = false;
+    while (node) {
+      if (--budget < 0) return true;
+      const style = getComputedStyle(node);
+      // Beyond a rotated coordinate system a single viewport axis cannot prove
+      // local-axis clipping. Two fully clipped axes use the enclosing border box.
+      if (singleAxis && transformedAxes(style)) return true;
+      if (node !== el && node !== document.documentElement && node !== document.body &&
+          !clipped && clipContainer.test(style.display)) {
+        const x = clipsAxis(style.overflowX, style.overflowClipMargin);
+        const y = clipsAxis(style.overflowY, style.overflowClipMargin);
+        if (x || y) {
+          if (!box && foundClip) foundClip(node);
+          if (!box) {
+            // Text can visibly overflow its own element. Measure the actual text range;
+            // a missing or empty text box proves nothing about a loading announcement.
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const text = range.getBoundingClientRect(), block = el.getBoundingClientRect();
+            if (!text.width || !text.height) return true;
+            box = { left: Math.min(text.left, block.left), right: Math.max(text.right, block.right),
+                    top: Math.min(text.top, block.top), bottom: Math.max(text.bottom, block.bottom) };
+          }
+          const bounds = node.getBoundingClientRect();
+          clipped = (x && (box.right <= bounds.left || box.left >= bounds.right)) ||
+                    (y && (box.bottom <= bounds.top || box.top >= bounds.bottom));
+          if (clipped && foundClip) foundClip(node);
+          if (clipped && x && y) break;
+          if (clipped) {
+            if (transformedAxes(style)) return true;
+            singleAxis = true;
+          }
+        }
+      }
+      // Out-of-flow boxes can escape intervening overflow ancestors. A
+      // transformed box establishes a containing block even when it is static.
+      if (!clipped && (style.position === 'absolute' || style.position === 'fixed')) {
+        const parent = node.offsetParent;
+        if (!parent) return true;
+        const container = getComputedStyle(parent);
+        const transformed = container.transform !== 'none' && clipContainer.test(container.display);
+        if (!transformed && (style.position === 'fixed' || container.position === 'static')) return true;
+        node = parent;
+      } else {
+        node = boxAround(node);
+      }
+    }
+    return !clipped;
+  }
+
+  function shadowIndicators(root) {
+    // Run once on discovery, with the same bound as inserted branches. Plain short
+    // loading text in a newly attached root may have no ARIA role.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT,
+      el => el.matches(ignored) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    let flags = 0, count = 0;
+    for (let el = walker.nextNode(); el; el = walker.nextNode()) {
+      if (++count > 64) {
+        deferIndicators(root);
+        return flags | UNCERTAIN;
+      }
+      flags |= trackIndicator(el);
+    }
+    return flags;
+  }
+
+  function indicatorsWithin(root) {
+    // Once at document setup. Dynamic updates inspect only their own mutation targets.
+    const matches = root.querySelectorAll(indicator);
+    let flags = 0;
+    for (let i = 0; i < Math.min(matches.length, 64); i++) {
+      flags |= trackIndicator(matches[i]);
+    }
+    if (matches.length > 64) deferIndicators(root);
+    return flags | (matches.length > 64 ? UNCERTAIN : 0);
+  }
+
+
+  // A changing clock, rotating banner or generic text label does not establish that the
+  // requested work completed. A plain replacement needs a full 300 ms of stability.
+  const incidental = 'header,aside,nav,[role="banner"],[role="complementary"],[role="navigation"],[role="timer"]';
+  const resultScope = 'output,[role="status"],[role="alert"],[aria-live]:not([aria-live="off"]),h1,h2,h3,h4,h5,h6,[role="heading"],li,[role="listitem"],[role="option"],tr,[role="row"],td,[role="cell"]';
+  const resultStructure = resultScope + ',ul,ol,table,form,input,select,textarea,[role="list"],[role="grid"],[role="listbox"]';
+  const resultRegion = el => el.closest(resultScope) && !el.closest(incidental);
+
+  function textSignal(el, now) {
+    if (el.closest(incidental)) return 0;
+    if (resultRegion(el)) return CONTENT;
+    // If this same source was already changing repeatedly before the input, its next
+    // tick is no new evidence. Weak keys retain no detached nodes, and one observer
+    // delivery counts only once even if both a removal and addition describe the text.
+    let source = textSources.get(el);
+    if (!source) {
+      source = { previous: -Infinity, last: -Infinity, input: null, background: false };
+      textSources.set(el, source);
+    }
+    if (source.input !== lastInput) {
+      source.background = source.previous > lastInput - 2000 && source.last <= lastInput;
+      source.input = lastInput;
+    }
+    if (!Number.isFinite(lastInput) && source.previous > now - 2000) source.background = true;
+    if (source.last !== now) { source.previous = source.last; source.last = now; }
+    return source.background ? 0 : PLAIN;
+  }
+
+  const displayProperties = ['display','visibility','content-visibility','overflow-x','overflow-y','overflow-clip-margin','position','contain'];
+  const displayProperty = /(?:^|;)\s*(?:display|visibility|content-visibility|overflow(?:-[xy]|-clip-margin)?|position|contain)\s*:/i;
+  let previousStyle;
+  function displayStyleChanged(el, old) {
+    const css = el.style;
+    if (!css || (!displayProperty.test(old) && !displayProperty.test(css.cssText))) return false;
+    if (old.length > 4096) return true;
+    previousStyle ??= document.createElement('span').style;
+    previousStyle.cssText = old;
+    return displayProperties.some(prop => css.getPropertyValue(prop) !== previousStyle.getPropertyValue(prop) ||
+      css.getPropertyPriority(prop) !== previousStyle.getPropertyPriority(prop));
+  }
+
+  function readingChanges(records) {
+    let flags = 0, inspected = 0;
+    const now = performance.now();
+    // New trees may already contain a nested progress/status node by the time they
+    // are attached or shown. Only visit the changed branch, sharing one per-batch cap.
+    function trackBranch(root, addedContent = false) {
+      const stack = [root];
+      while (stack.length) {
+        if (++inspected > 64) { flags |= UNCERTAIN; return; }
+        const el = stack.pop();
+        if (el.matches(ignored)) continue;
+        flags |= trackIndicator(el);
+        if (addedContent && el.matches(resultStructure) && !el.closest(incidental) && exposed(el)) flags |= CONTENT;
+        for (const parent of [el, el.shadowRoot]) {
+          for (let child = parent?.lastElementChild; child; child = child.previousElementSibling) {
+            if (stack.length + inspected >= 64) { flags |= UNCERTAIN; return; }
+            stack.push(child);
+          }
+        }
+      }
+    }
+    for (const rec of records) {
+      if (++inspected > 64) { flags |= UNCERTAIN; break; }
+      const el = elementOf(rec.target) || rec.target.host;
+      if (!el) continue;
+      const attr = rec.attributeName;
+      if (attr === 'hidden' || attr === 'aria-hidden' || attr === 'inert') {
+        // The act of hiding visible content is also a visible structural change.
+        if (indicatorBranches.has(el)) refreshIndicators();
+        if (exposed(el.parentElement || el.getRootNode().host)) {
+          if (!el.closest(incidental)) flags |= CONTENT;
+          if (exposed(el)) trackBranch(el);
+        }
+        continue;
+      }
+      if (attr === 'class' || attr === 'style') {
+        // A CSS change can reveal a pending subtree. Motion/colour alone is not an
+        // answer. Inline transform-only ticks do not require a visibility/layout query.
+        if (attr === 'style' && !displayStyleChanged(el, rec.oldValue || '')) {
+          if (indicatorBranches.has(el)) {
+            // Only the first move following an input requires a fresh validation pass.
+            // Perpetual decorative ticks can refresh cached geometry in the background.
+            refreshIndicators(checkAfterInput);
+            checkAfterInput = false;
+          }
+          continue;
+        }
+        if (indicatorBranches.has(el)) refreshIndicators();
+        if (exposed(el)) trackBranch(el);
+        continue;
+      }
+      if (attr && attr !== 'aria-busy' && attr !== 'aria-live' && attr !== 'aria-valuenow' && attr !== 'value'
+          && attr !== 'role' && attr !== 'aria-label' && attr !== 'alt') {
+        continue;
+      }
+      if (rec.removedNodes.length && indicatorBranches.has(el) &&
+          (rec.removedNodes.length > 1 || rec.removedNodes[0].nodeType === 1)) refreshIndicators();
+      if (!exposed(el)) continue;
+      flags |= trackIndicator(el);
+      const group = el.closest(activeIndicator);
+      if (group && group !== el) flags |= trackIndicator(group);
+      if (attr) {
+        if ((attr === 'aria-label' || attr === 'alt') && resultRegion(el)) flags |= CONTENT;
+      } else if (rec.type === 'characterData') {
+        if (rec.target.data.trim()) flags |= textSignal(el, now);
+      } else {
+        for (const added of [true, false]) {
+          const nodes = added ? rec.addedNodes : rec.removedNodes;
+          for (const node of nodes) {
+            if (++inspected > 64) { flags |= UNCERTAIN; break; }
+            if (node.nodeType === 3 && node.data.trim()) {
+              if (added || resultRegion(el)) flags |= textSignal(el, now);
+            } else if (node.nodeType === 1 && !node.matches(ignored)) {
+              // For removed children their previously exposed parent is the evidence.
+              if (!node.isConnected || exposed(node)) {
+                if (resultRegion(el) || (node.matches(resultStructure) && !el.closest(incidental))) flags |= CONTENT;
+                if (node.isConnected) {
+                  trackBranch(node, true);
+                  if (shortLabel(node)) flags |= textSignal(el, now);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (flags & UNCERTAIN) {
+      const target = records[0]?.target;
+      deferIndicators(records.length === 1 ? (elementOf(target) || target) : document);
+      if (pendingUI.size) refreshIndicators();
+    }
+    return flags;
+  }
+
+  // Language-independent evidence: a previously empty semantic region acquired just
+  // one short inert message, or a user action replaced its actual results with one.
+  // Do not infer this state from a snapshot of an already populated region.
+  const sparseAnchor = 'main,[role="main"],output,[role="status"],section[aria-label],section[aria-labelledby],[role="region"][aria-label],[role="region"][aria-labelledby]';
+  const oldResults = 'ul,ol,table,[role="list"],[role="listbox"],[role="table"],[role="grid"]';
+  const emptyRegions = new WeakSet();
+  const byRegion = new WeakMap(), bySparseElement = new WeakMap(), sparseBranches = new WeakSet();
+  const watchedSparse = new Set(), visibleSparse = new Set(), dirtySparse = new Set();
+  const structuralWindow = 2000, NEW_REGION_MESSAGE = 256;
+  let sparseDormant = false, sparseDeadline = 0, newSparse = false;
+  let geometryTimer = 0, expiryTimer = 0, scanSparse = null, rescanSparse = false;
+  const sparseMovement = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const item = bySparseElement.get(entry.target);
+      if (item && watchedSparse.has(item)) dirtySparse.add(item);
+    }
+    queueSparse();
+  }, { threshold: [0, 1e-8] });
+
+  function isAnchor(el) {
+    if (!el?.matches || !el.matches(sparseAnchor) || el.closest(incidental)) return false;
+    if (el.matches('main,[role="main"],output,[role="status"]')) return true;
+    if (el.getAttribute('aria-label')?.trim()) return true;
+    return (el.getAttribute('aria-labelledby') || '').slice(0, 256).trim().split(/\s+/).slice(0, 4)
+      .some(id => id && el.getRootNode().getElementById?.(id));
+  }
+
+  // null = empty, false = multiple/complex/over budget, otherwise its only content node.
+  function soleContent(parent) {
+    let found = null;
+    if (parent.childNodes.length > 12) return false;
+    for (const node of parent.childNodes) {
+      if (node.nodeType === 8) continue;
+      if (node.nodeType === 3 && node.length <= 256 && !node.data.trim()) continue;
+      if (found !== null) return false;
+      found = node;
+    }
+    return found;
+  }
+
+  function plainMessage(region) {
+    const node = soleContent(region);
+    if (!node) return null;
+    const element = node.nodeType === 3 ? region : node;
+    if (element !== region && !element.matches?.('p,span,div')) return null;
+    if (element.matches('[tabindex],[contenteditable]:not([contenteditable="false"]),[onclick]')) return null;
+    if (element !== region && element.hasAttribute('role')) return null;
+    const leaf = node.nodeType === 3 ? node : soleContent(element);
+    if (!leaf || leaf.nodeType !== 3 || leaf.length > 96 || !leaf.data.trim()) return null;
+    return { node, element, text: leaf.data };
+  }
+
+  // Trailing punctuation often animates on an unchanged message. Structural decisions
+  // compare its substantive text, without classifying any word in any language.
+  const substance = text => text.trim().replace(/[\p{P}\s]+$/gu, '');
+
+  function sameSparse(item) {
+    const current = item.region.isConnected && plainMessage(item.region);
+    // Reassigning textContent recreates a Text node even for punctuation-only ticks.
+    // The watched element (the region for direct text, the paragraph otherwise) remains.
+    return current && current.element === item.element && substance(current.text) === item.text;
+  }
+
+  function unwatchSparse(item, dormant = false) {
+    sparseMovement.unobserve(item.element);
+    watchedSparse.delete(item);
+    dirtySparse.delete(item);
+    if (visibleSparse.delete(item) && item.until === sparseDeadline) {
+      sparseDeadline = 0;
+      for (const visible of visibleSparse) sparseDeadline = Math.max(sparseDeadline, visible.until);
+    }
+    if (dormant) sparseDormant = true; // provenance survives only in the weak maps
+    else { byRegion.delete(item.region); bySparseElement.delete(item.element); }
+  }
+
+  function expireSparse() {
+    expiryTimer = 0;
+    const now = performance.now();
+    const before = sparseDeadline;
+    let count = 0;
+    for (const item of watchedSparse) {
+      if (item.until > now || count++ === 32) break;
+      unwatchSparse(item, !item.seen && sameSparse(item));
+    }
+    const first = watchedSparse.values().next().value;
+    if (first) expiryTimer = setTimeout(expireSparse, Math.max(0, first.until - now));
+    if (before !== sparseDeadline) note(CLASSIFIED);
+  }
+
+  function watchSparse(item) {
+    item.input = lastInput;
+    item.until = performance.now() + structuralWindow;
+    watchedSparse.add(item); // deadline order; first visibility moves it to the end
+    dirtySparse.add(item);
+    for (let p = item.region, n = 0; p && n < 64; p = boxAround(p), n++) sparseBranches.add(p);
+    sparseMovement.observe(item.element);
+    if (!expiryTimer) expiryTimer = setTimeout(expireSparse, structuralWindow);
+    queueSparse();
+  }
+
+  function wakeSparse(el) {
+    const item = byRegion.get(el);
+    if (item && item.input !== lastInput && !watchedSparse.has(item)) {
+      if (sameSparse(item)) watchSparse(item);
+      else unwatchSparse(item);
+    }
+  }
+
+  function checkSparse(item) {
+    if (!sameSparse(item)) { unwatchSparse(item); return; }
+    const visible = exposed(item.element) && holdsRead(item.element);
+    if (!visible) {
+      if (visibleSparse.delete(item) && item.until === sparseDeadline) {
+        sparseDeadline = 0;
+        for (const other of visibleSparse) sparseDeadline = Math.max(sparseDeadline, other.until);
+      }
+      return;
+    }
+    if (!item.seen) {
+      item.seen = true; newSparse = true;
+      item.until = performance.now() + structuralWindow;
+      watchedSparse.delete(item);
+      watchedSparse.add(item);
+    }
+    visibleSparse.add(item);
+    sparseDeadline = Math.max(sparseDeadline, item.until);
+  }
+
+  function queueSparse() {
+    if (geometryTimer || (!dirtySparse.size && !scanSparse)) return;
+    geometryTimer = setTimeout(() => {
+      geometryTimer = 0;
+      const before = sparseDeadline, hadStart = newSparse;
+      // A targeted intersection/replacement and a bounded sweep both make progress
+      // even while an ancestor keeps moving.
+      let count = 0;
+      for (const item of dirtySparse) {
+        dirtySparse.delete(item); checkSparse(item);
+        if (++count === 12) break;
+      }
+      for (let i = 0; scanSparse && i < 12; i++) {
+        const next = scanSparse.next();
+        if (next.done) {
+          scanSparse = rescanSparse && watchedSparse.size ? watchedSparse.values() : null;
+          rescanSparse = false;
+        } else if (watchedSparse.has(next.value)) checkSparse(next.value);
+      }
+      // Checking an unchanged, still-clipped item produces no new readiness event.
+      if (before !== sparseDeadline || hadStart !== newSparse) note(CLASSIFIED);
+      queueSparse();
+    }, 0);
+  }
+
+  function structuralChanges(records) {
+    const touched = new Set();
+    let geom = false;
+    for (const rec of records) {
+      const region = rec.target;
+      if (rec.type === 'attributes') {
+        if (sparseBranches.has(region) && ['style','class','hidden','inert','aria-hidden'].includes(rec.attributeName)) geom = true;
+        continue;
+      }
+      const existing = byRegion.get(region) || bySparseElement.get(elementOf(region));
+      if (existing) {
+        if (!sameSparse(existing)) unwatchSparse(existing);
+        else if (watchedSparse.has(existing)) dirtySparse.add(existing);
+      }
+      if (rec.type !== 'childList') continue;
+      if (isAnchor(region)) {
+        touched.add(region);
+        if (!byRegion.has(region) && rec.addedNodes.length === 1 && rec.removedNodes.length <= 8) {
+          const previousList = performance.now() - lastInput <= structuralWindow &&
+            Array.from(rec.removedNodes).some(n => n.matches?.(oldResults));
+          if (emptyRegions.has(region) || previousList) {
+            const next = plainMessage(region);
+            if (next && next.node === rec.addedNodes[0] && substance(next.text)) {
+              const item = { element: next.element, region, text: substance(next.text), seen: false };
+              byRegion.set(region,item); bySparseElement.set(item.element,item); watchSparse(item);
+            }
+          }
+        }
+      }
+      for (const added of rec.addedNodes) if (isAnchor(added)) touched.add(added);
+    }
+    for (const region of touched) {
+      if (soleContent(region) === null) emptyRegions.add(region);
+      else emptyRegions.delete(region);
+    }
+    if (geom && watchedSparse.size) {
+      if (scanSparse) rescanSparse = true;
+      else scanSparse = watchedSparse.values();
+    }
+    queueSparse();
+  }
+
+  function structuralReport(now) {
+    const flags = newSparse ? NEW_REGION_MESSAGE : 0;
+    newSparse = false;
+    return { flags, remaining: Math.max(0, Math.ceil(sparseDeadline - now)) };
+  }
+
   const observer = new MutationObserver((records) => {
+    structuralChanges(records);
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
@@ -951,7 +1619,7 @@
         if (node.firstElementChild) adopt(node);
       }
     }
-    dom();
+    note(1 | readingChanges(records));
   });
   observe(document);
   if (document.documentElement) adopt(document);
@@ -977,7 +1645,9 @@
     look = setTimeout(again, LOOK);
   };
   const quiet = { capture: true, passive: true };
-  addEventListener('DOMContentLoaded', () => { adopt(document); search(); }, quiet);
+  const documentReady = () => { adopt(document); note(1 | indicatorsWithin(document)); search(); };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', documentReady, quiet);
+  else documentReady();
   for (const type of ['input', 'change', 'toggle']) addEventListener(type, dom, quiet);
   for (const type of ['focusin', 'focusout', 'transitionend', 'animationend']) {
     addEventListener(type, feedback, quiet);

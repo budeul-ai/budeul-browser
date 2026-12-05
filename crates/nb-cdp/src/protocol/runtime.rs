@@ -68,6 +68,7 @@ protocol!(command AddBinding<'_> = "Runtime.addBinding" => Empty);
 #[serde(rename_all = "camelCase")]
 pub struct BindingCalled<'a> {
     pub name: &'a str,
+    pub execution_context_id: Option<ExecutionContextId>,
     #[serde(borrow)]
     pub payload: Cow<'a, str>,
 }

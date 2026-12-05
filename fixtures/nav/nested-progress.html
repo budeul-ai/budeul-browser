@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>배송 조회</title>
+<main>
+  <h1>배송 조회</h1>
+  <aside id="updates"></aside>
+  <button type="button">조회</button>
+  <section aria-label="배송 현황" id="panel"></section>
+</main>
+<script>
+  const panel = document.querySelector('#panel');
+  const params = new URLSearchParams(location.search);
+  const ticker = params.has('ticker');
+  const plain = params.has('plain');
+  if (params.has('dashboard')) {
+    const meter = document.createElement('progress');
+    meter.max = 100;
+    meter.value = 40;
+    meter.setAttribute('aria-label', '이번 달 목표 달성률');
+    document.querySelector('main').append(meter);
+  }
+  if (ticker) {
+    let counter = 0;
+    const updates = document.querySelector('#updates');
+    setInterval(() => { updates.textContent = '매장 소식 ' + (++counter); }, 180);
+    panel.innerHTML = '<p role="status">조회 대기</p>';
+  }
+  if (plain) panel.innerHTML = '<div>조회 대기</div>';
+  function loadDelivery() {
+    if (params.has('status')) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'status');
+      message.textContent = '검색 중';
+      panel.replaceChildren(message);
+      setTimeout(() => { message.textContent = '배송 준비된 항목 2개'; }, 1250);
+      return;
+    }
+    if (plain) {
+      panel.firstElementChild.textContent = '배송 준비된 항목 2개';
+      return;
+    }
+    if (ticker) {
+      setTimeout(() => { panel.firstElementChild.textContent = '배송 준비된 항목 2개'; }, 650);
+      return;
+    }
+    // The observer receives a single added wrapper. Its grandchild carries the pending state.
+    const wrapper = document.createElement('div');
+    const label = document.createElement('label');
+    label.append('배송 현황', document.createElement('progress'));
+    wrapper.append(label);
+    panel.replaceChildren(wrapper);
+    setTimeout(() => {
+      const result = document.createElement('p');
+      result.textContent = '배송 준비된 항목 2개';
+      panel.replaceChildren(result);
+    }, 1250);
+  }
+  document.querySelector('button').addEventListener('click', loadDelivery);
+  if (params.has('filter')) {
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    select.append(new Option('전체'), new Option('준비 항목'));
+    select.addEventListener('change', loadDelivery);
+    label.append('배송 분류', select);
+    panel.before(label);
+  }
+  if (params.has('onload')) window.addEventListener('load', loadDelivery);
+</script>
+</html>

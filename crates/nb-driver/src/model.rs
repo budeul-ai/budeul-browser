@@ -128,6 +128,18 @@ const REPORT_DOM: u32 = 1;
 const REPORT_SCROLL: u32 = 2;
 /// What the browser does about input by itself: the focus moved, a style ran out.
 const REPORT_FEEDBACK: u32 = 4;
+// These bits are additional readiness hints. DOM/cache invalidation above is unconditional.
+const REPORT_CLASSIFIED: u32 = 8;
+const REPORT_CONTENT: u32 = 16;
+const REPORT_LOADING: u32 = 32;
+const REPORT_UNCERTAIN: u32 = 64;
+const REPORT_PLAIN_TEXT: u32 = 128;
+const REPORT_NEW_REGION_MESSAGE: u32 = 256;
+// UI validation is a current-state sample separate from the mutation flags
+// accumulated during a report interval.
+const REPORT_UI_CHECKING: u32 = 512;
+const REPORT_UI_CHECKED: u32 = 1024;
+const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
 /// with.
@@ -151,6 +163,42 @@ impl Stamp {
     }
 }
 
+/// A binding may report readiness only in the isolated context established for this
+/// frame's current document. The world cached for addressing elements can predate a commit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DocumentObserver {
+    context: ExecutionContextId,
+    pub loading: bool,
+    pub checking: bool,
+    pub region_message: Option<RegionMessage>,
+}
+
+/// The first time this message was observable and its fixed ambiguity limit.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RegionMessage {
+    pub since: Instant,
+    pub until: Instant,
+}
+
+impl DocumentObserver {
+    fn region_message(&mut self, bits: u32, remaining: Option<Duration>) {
+        let Some(remaining) = remaining.filter(|value| !value.is_zero()) else {
+            self.region_message = None;
+            return;
+        };
+        let now = Instant::now();
+        let until = now + remaining.min(REGION_MESSAGE_WINDOW);
+        // Repeated reports can shorten the remaining budget. Only a new visible
+        // transition can extend it; unrelated activity never restarts the deadline.
+        if bits & REPORT_NEW_REGION_MESSAGE != 0
+            || self.region_message.is_none_or(|old| until < old.until)
+        {
+            let since = until.checked_sub(REGION_MESSAGE_WINDOW).unwrap_or(now);
+            self.region_message = Some(RegionMessage { since, until });
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Frame {
     pub parent: Option<Arc<str>>,
@@ -168,6 +216,7 @@ pub(crate) struct Frame {
     pub pending: bool,
     /// The observer script's JavaScript world in this document, once asked for.
     pub world: Option<ExecutionContextId>,
+    pub observer: Option<DocumentObserver>,
     /// The frame element in the parent's document, for a frame in another process.
     pub owner: Option<BackendNodeId>,
     /// The document is at an address this browser does not open (see [`address::refused`]):
@@ -370,6 +419,16 @@ pub(crate) struct Tab {
     pub stamp: Stamp,
     /// When the network or the DOM last did something.
     pub activity: Instant,
+    /// Last content/network activity affecting adaptive observation. Decorative mutations
+    /// still advance activity and cache stamps.
+    pub read_activity: Instant,
+    pub content_updates: u64,
+    pub plain_updates: u64,
+    pub plain_at: Instant,
+    /// Only a report which was itself uncertain extends this fallback interval.
+    pub unclassified_at: Option<Instant>,
+    /// A same-document route whose panel has not changed yet.
+    pub route_started: Option<Instant>,
     /// How often they did; a step compares the number with the one before its action.
     pub stirs: u64,
     /// How often of those the page did something of its own: a request, a change of what
@@ -599,7 +658,10 @@ impl Tab {
     /// [`STREAM_AFTER`] in flight and nothing happening for that long. `None` when it is quiet
     /// now.
     pub fn busy_until(&self, now: Instant, window: Duration) -> Option<Instant> {
-        let mut until = self.activity + window;
+        self.requests_until(now, self.activity + window)
+    }
+
+    pub fn requests_until(&self, now: Instant, mut until: Instant) -> Option<Instant> {
         for request in self.requests.values() {
             let stream_at = request.at + STREAM_AFTER;
             if stream_at > now {
@@ -607,6 +669,48 @@ impl Tab {
             }
         }
         (until > now).then_some(until)
+    }
+
+    fn observer_readiness(
+        &mut self,
+        bits: u32,
+        at: Instant,
+        session: &str,
+        world: Option<ExecutionContextId>,
+        region_remaining: Option<Duration>,
+    ) {
+        let observer = self
+            .frames
+            .values_mut()
+            .filter(|frame| frame.session.as_str() == session)
+            .filter_map(|frame| frame.observer.as_mut())
+            .find(|observer| Some(observer.context) == world);
+        let uncertain = bits & REPORT_UNCERTAIN != 0;
+        if bits & REPORT_CLASSIFIED == 0 || uncertain || observer.is_none() {
+            self.unclassified_at = Some(self.unclassified_at.map_or(at, |last| last.max(at)));
+        }
+        let Some(observer) = observer.filter(|_| bits & REPORT_CLASSIFIED != 0) else {
+            // DOM stamps were still invalidated by the caller. No content/loading from
+            // an old or unidentified context can qualify the current document's answer.
+            return;
+        };
+        observer.region_message(bits, region_remaining);
+        if bits & REPORT_CONTENT != 0 && !uncertain {
+            self.content_updates += 1;
+            self.read_activity = self.read_activity.max(at);
+            self.route_started = None;
+        }
+        if bits & REPORT_PLAIN_TEXT != 0 && !uncertain {
+            self.plain_updates += 1;
+            self.plain_at = self.plain_at.max(at);
+        }
+        let busy = bits & REPORT_LOADING != 0;
+        let checked = bits & REPORT_UI_CHECKED != 0;
+        observer.checking = bits & REPORT_UI_CHECKING != 0;
+        if observer.loading != busy && (busy || checked || !uncertain) {
+            observer.loading = busy;
+            self.read_activity = self.read_activity.max(at);
+        }
     }
 
     /// What happened to the navigation of the top frame after event number `since`.
@@ -654,11 +758,13 @@ impl Tab {
     /// before it is checked against the page before it is used again.
     pub fn acted(&mut self) {
         self.activity = Instant::now();
+        self.read_activity = self.activity;
         self.stamp.input += 1;
     }
 
     /// The network or the DOM did something at `at`.
     fn stir(&mut self, at: Instant) {
+        self.read_activity = self.read_activity.max(at);
         self.feedback(at);
         self.changes += 1;
     }
@@ -732,6 +838,21 @@ impl Tab {
     }
 
     /// Removes a frame and the frames inside it; returns the numbers of their documents.
+    /// Documents of the child frames lost when this frame commits another document.
+    fn remove_children(&mut self, id: &Arc<str>) -> Vec<u64> {
+        let mut gone = Vec::new();
+        let children: Vec<_> = self
+            .frames
+            .iter()
+            .filter(|(_, frame)| frame.parent.as_ref() == Some(id))
+            .map(|(child, _)| Arc::clone(child))
+            .collect();
+        for child in children {
+            gone.extend(self.remove_frame(&child));
+        }
+        gone
+    }
+
     fn remove_frame(&mut self, id: &str) -> Vec<u64> {
         let mut gone = Vec::new();
         let mut queue = vec![id.to_owned()];
@@ -1128,6 +1249,7 @@ impl State {
                         loaded: false,
                         pending: false,
                         world: None,
+                        observer: None,
                         owner: None,
                         refused: false,
                     },
@@ -1154,6 +1276,12 @@ impl State {
                         file_chooser: false,
                         stamp: Stamp::default(),
                         activity: Instant::now(),
+                        read_activity: Instant::now(),
+                        content_updates: 0,
+                        plain_updates: 0,
+                        plain_at: Instant::now(),
+                        unclassified_at: None,
+                        route_started: None,
                         stirs: 0,
                         changes: 0,
                         landed: None,
@@ -1211,6 +1339,7 @@ impl State {
                         loaded: false,
                         pending: false,
                         world: None,
+                        observer: None,
                         owner: None,
                         refused: false,
                     },
@@ -1332,6 +1461,7 @@ impl State {
                             loaded: true,
                             pending: false,
                             world: None,
+                            observer: None,
                             owner: None,
                             refused: false,
                         },
@@ -1371,6 +1501,7 @@ impl State {
                         loaded: false,
                         pending: false,
                         world: None,
+                        observer: None,
                         owner: None,
                         refused: false,
                     },
@@ -1421,6 +1552,7 @@ impl State {
                 }
                 if id == tab.main {
                     tab.moved = Some((seq, navigated.url.into_owned()));
+                    tab.route_started = Some(Instant::now());
                 }
                 // A page that takes a new address without a new document (a route of a
                 // single-page site) draws what belongs to it next: not quiet yet.
@@ -1484,6 +1616,9 @@ impl State {
                 match tab.frames.get_mut(lifecycle.frame_id) {
                     Some(frame) if &*frame.loader == lifecycle.loader_id => {
                         frame.loaded = true;
+                        if lifecycle.frame_id == tab.main.as_ref() {
+                            tab.read_activity = Instant::now();
+                        }
                         true
                     }
                     _ => false,
@@ -1674,22 +1809,36 @@ impl State {
                 // `bits,age`: what changed, and how many milliseconds before the report. The
                 // script holds a report back while the page keeps changing; the wait for quiet
                 // counts from the change, not from the report.
-                let (bits, age) = called
-                    .payload
-                    .split_once(',')
-                    .unwrap_or((&called.payload, "0"));
-                let bits: u32 = bits.parse().unwrap_or(REPORT_DOM);
-                let age = Duration::from_millis(age.parse().unwrap_or(0)).min(REPORT_HOLD);
+                let mut parts = called.payload.split(',');
+                let bits = parts
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(REPORT_DOM);
+                let age =
+                    Duration::from_millis(parts.next().and_then(|n| n.parse().ok()).unwrap_or(0))
+                        .min(REPORT_HOLD);
+                let region_remaining = parts
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .map(Duration::from_millis);
                 let Some(tab) = self.tabs.get_mut(&tab_id) else {
                     return false;
                 };
                 let now = Instant::now();
                 let at = now.checked_sub(age).unwrap_or(now);
-                if bits & (REPORT_DOM | REPORT_SCROLL) == 0 {
-                    tab.feedback(at);
-                } else {
-                    tab.stir(at);
+                // Keep the original activity signal and the capture stamps independent
+                // of how a visible result is recognized.
+                tab.feedback(at);
+                if bits & (REPORT_DOM | REPORT_SCROLL) != 0 {
+                    tab.changes += 1;
                 }
+                tab.observer_readiness(
+                    bits,
+                    at,
+                    session,
+                    called.execution_context_id,
+                    region_remaining,
+                );
                 // A focus that moved reads differently in the outline too.
                 if bits & (REPORT_DOM | REPORT_FEEDBACK) != 0 {
                     tab.stamp.dom += 1;
@@ -1712,6 +1861,17 @@ impl State {
                     && let Some(frame) = frame.and_then(|frame| tab.frames.get_mut(frame))
                     && frame.session.as_str() == session
                 {
+                    if frame
+                        .observer
+                        .is_none_or(|observer| observer.context != context.id)
+                    {
+                        frame.observer = Some(DocumentObserver {
+                            context: context.id,
+                            loading: false,
+                            checking: false,
+                            region_message: None,
+                        });
+                    }
                     frame.world = Some(context.id);
                 }
                 false
@@ -1722,10 +1882,15 @@ impl State {
                 };
                 if let Some(tab) = self.tabs.get_mut(&tab_id) {
                     for frame in tab.frames.values_mut() {
-                        if frame.session.as_str() == session
-                            && frame.world == Some(destroyed.execution_context_id)
-                        {
-                            frame.world = None;
+                        if frame.session.as_str() == session {
+                            if frame.world == Some(destroyed.execution_context_id) {
+                                frame.world = None;
+                            }
+                            if frame.observer.is_some_and(|observer| {
+                                observer.context == destroyed.execution_context_id
+                            }) {
+                                frame.observer = None;
+                            }
                         }
                     }
                 }
@@ -1736,6 +1901,7 @@ impl State {
                     for frame in tab.frames.values_mut() {
                         if frame.session.as_str() == session {
                             frame.world = None;
+                            frame.observer = None;
                         }
                     }
                 }
@@ -1783,16 +1949,7 @@ impl State {
             frame.url = url;
             return;
         }
-        let mut gone: Vec<u64> = Vec::new();
-        let children: Vec<Arc<str>> = tab
-            .frames
-            .iter()
-            .filter(|(_, frame)| frame.parent.as_ref() == Some(&id))
-            .map(|(child, _)| Arc::clone(child))
-            .collect();
-        for child in children {
-            gone.extend(tab.remove_frame(&child));
-        }
+        let mut gone = tab.remove_children(&id);
         let known = tab.frames.get(&id);
         let parent = read
             .parent_id
@@ -1826,6 +1983,7 @@ impl State {
                 loaded: navigated.kind == Some("BackForwardCacheRestore"),
                 pending: false,
                 world,
+                observer: None,
                 owner,
                 refused: refused.is_some(),
             },
@@ -1839,6 +1997,7 @@ impl State {
         tab.stamp.doc += 1;
         tab.stir(Instant::now());
         if is_main {
+            tab.route_started = None;
             // A page the browser shows again comes with what its fields held.
             let restored = navigated.kind == Some("BackForwardCacheRestore")
                 || std::mem::take(&mut tab.restoring);

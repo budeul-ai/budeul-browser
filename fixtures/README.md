@@ -402,7 +402,7 @@ Example: load → click "상품" → URL `/nav/spa.html?view=products`, h1 "SPA 
 Each destination page has a link "이동 시점 페이지로 돌아가기". What each case tests against §4.3 and §5.6:
 
 1. A renderer-initiated navigation whose commit is 1.5 s late: the step must wait for the new document and not evaluate `until` against the old one.
-2. A navigation that starts outside the barrier: the click alone settles (`settled`) before the timer fires; `until {"url": "**/nav/timer-done.html"}` or `wait` must catch it. This is the risk in §5.6.
+2. A navigation starts 800ms after the click. The default observation waits for that late start, then for the new document to load. An explicit `until {"url": "**/nav/timer-done.html"}` checks the destination as well.
 3. Settle across an in-flight request: the observation must already contain the three results.
 4. A form submit through a redirect: one navigation, the final document is the redirect target.
 5. A navigation that starts when a fetch ends, also outside the barrier.
@@ -410,7 +410,30 @@ Each destination page has a link "이동 시점 페이지로 돌아가기". What
 
 **`nav/long-poll.html`**: h1 "롱 폴링". After `load` it requests `GET /api/delayed?ms=30000&q=poll` and re-requests forever, one at a time. `#poll-count` `응답 N회` (0 for the first 30 s). Button "눌러 보기" → `#status` `버튼을 눌렀습니다` (initial "연결 유지 중"). Expected: a request older than 5 s leaves the quiet calculation, so `goto` returns about 5.5 s after `load` instead of 30 s, and a click after that settles normally.
 
-**`nav/busy.html`**: h1 "계속 바뀌는 페이지". Every 200 ms an `aria-hidden` element `#spinner` changes its text (◐ ◓ ◑ ◒) and its `data-frame` attribute, so the DOM never goes quiet while the snapshot stays the same. Buttons "멈추기" (stops the timer, `#status` `멈췄습니다`) and "눌러 보기" (`버튼을 눌렀습니다`); initial status "움직이는 중". Expected: a click settles only at the 3 s cap; after `goto` the implicit wait runs to the step limit and the step line says the page did not go quiet, without failing (§4.3 [해석]).
+**`nav/busy.html`** has the heading "계속 바뀌는 페이지". Every 200 ms an `aria-hidden` spinner changes text and attributes. "눌러 보기" sets the visible status to "버튼을 눌렀습니다". "멈추기" stops the interval and sets "멈췄습니다". The default-observation checks read the destination and click receipts and require the matching status in the same response. The explicit `until` cases also exercise a target already present before the click.
+
+**`nav/nested-progress.html`** inserts a panel containing an indeterminate progress element. Its result arrives 1.25s later. Variants exercise an initial load, a filter change, visible loading text, an independently ticking sidebar and a static determinate progress meter. End-to-end checks inspect the original action response.
+
+**`nav/clipped-slides.html`** shows one of three inventory slides. Both neighbours start with plain loading text, fully clipped by the slide container. Selecting the next department reveals its loading message and the final inventory follows 1.65s later. `?positioned` places each message in an absolute layer inside a transformed slide. `?partial` exposes part of the previous slide, `?overflowing` exposes text outside its element box, `?below` moves the message below the document fold, and `?escape` lets a positioned label remain visible outside an intervening overflow container.
+
+**`nav/late-document.html`** loads an inventory result after an unrelated category list is already visible. The `request`, `status`, `frame`, and `plain-status` modes exercise an active fetch, ARIA busy state, an embedded document, and a visible plain loading message that ignores pointer input.
+
+**`nav/late-document.html?mode=region-message`** first displays the supplied `message` and renders inventory 1.65s later. `action` starts this transition on a button click, `previous` starts with an existing list, `reuse` edits the same text element and `stable` keeps the first message. A separate static terms section is always present.
+
+**`nav/slide-list.html`** makes `count` clipped loading cards beside a ready card. `off` and `false` attach inactive ARIA attributes. Cards normally arrive across separate mutation deliveries. `bulk` appends them together. Opening the last department reveals the existing message until inventory arrives 1.65s later. `active` places an explicit busy state on the last card and `below` moves its message below the document fold. `motion` moves the strip vertically for 6.5s while the neighbouring cards remain clipped horizontally.
+
+**`nav/order-regions.html`** creates 13 named empty regions, then adds the same arbitrary short message to each. The last region is visible and receives its final quantity 1.65s later.
+
+**`nav/search-ready.html`** has a "검색어" search box and a "검색" button. Submit "노을" to see "검색 완료 · 3건" and the ordered places "서쪽 정원", "물빛 책방", "저녁 마루". Submit "비" for a different two-row result. The model QA uses four URLs with the same task.
+
+| Query | Page behavior |
+| --- | --- |
+| `?case=a` | The result appears in the input handler. |
+| `?case=b` | A silent 470 ms timer renders the result. |
+| `?case=c` | The result section immediately says "찾는 중" and sets `aria-busy`. The final list appears after 470 ms. |
+| `?case=d` | The page renders the query received from `/api/delayed` after 900 ms. |
+
+For timing and edge cases `mode` and `delay` override the preset. Modes are `immediate`, `silent`, `loading`, `request`, `control` (disables the button before the delayed result), `reveal` (releases a prepopulated, `aria-hidden` ancestor) and `noop`. Add `spin=1` for a decorative, accessibility-hidden mutation every 120 ms. All requests stay on the fixture origin.
 
 Three more navigation pages:
 

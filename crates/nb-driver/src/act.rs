@@ -121,6 +121,7 @@ pub(crate) struct Run<'a> {
     /// The step that runs now is the last of the call: the page is read or handed back after
     /// it, so it gets the full wait.
     last: bool,
+    adaptive: bool,
     /// A condition known to be absent before the final input, and the exact capture that
     /// confirmed it after dispatch, if it beat the usual wait for quiet.
     pub(crate) text_watch: Option<TextWatch>,
@@ -478,6 +479,7 @@ impl<'a> Run<'a> {
             deadline: started,
             batch_deadline: started + inner.options.batch_timeout,
             last: false,
+            adaptive: false,
             text_watch: None,
             confirmed_text: None,
             approval,
@@ -516,6 +518,19 @@ impl Run<'_> {
             }
             if error.is_none() {
                 self.last = index + 1 == steps.len();
+                self.adaptive = self.last
+                    && args.until.is_none()
+                    && args.observe != Observe::None
+                    && matches!(
+                        step,
+                        Step::Click { .. }
+                            | Step::Press { .. }
+                            | Step::Goto { .. }
+                            | Step::Fill { .. }
+                            | Step::Type { .. }
+                            | Step::Check { .. }
+                            | Step::Select { .. }
+                    );
                 let ran = self.step(index + 1, step, args).await;
                 // A person who has the browser by the time the step ended, or had it while
                 // it ran: what the step says it caused, and why it failed, may be of the
@@ -1079,6 +1094,9 @@ impl Run<'_> {
     ) -> Stepped {
         let also = at.map(Site::frame_and_session);
         let pace = match expect {
+            _ if self.adaptive => Pace::Adaptive {
+                wait_for_answer: matches!(expect, Expect::Answer),
+            },
             _ if self.last => Pace::Full,
             Expect::Little => Pace::Skip,
             Expect::Anything | Expect::Answer | Expect::Navigation(_) => Pace::Brief,
@@ -1134,6 +1152,11 @@ impl Run<'_> {
                 receipts.push(Receipt::Settled { after_ms });
                 // The page may answer later than the wait looks: the model is told that
                 // what it reads next can still be the page from before.
+                if matches!(expect, Expect::Answer) && !settled.answered {
+                    receipts.push(Receipt::NoChange);
+                }
+            }
+            End::Observable => {
                 if matches!(expect, Expect::Answer) && !settled.answered {
                     receipts.push(Receipt::NoChange);
                 }

@@ -1,6 +1,7 @@
 //! The end-to-end cases, one module per group of fixture pages. `scripts/e2e.sh` runs them one at a
 //! time against the container; see the crate's documentation.
 
+mod adaptive;
 mod api;
 mod approvals;
 mod blocked;

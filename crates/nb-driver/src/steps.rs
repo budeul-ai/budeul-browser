@@ -1216,7 +1216,7 @@ impl Run<'_> {
             .settle(tab, begun, Pace::Full, self.deadline, self.cancel)
             .await;
         match settled.end {
-            End::Quiet | End::Busy => Ok(None),
+            End::Quiet | End::Busy | End::Observable => Ok(None),
             End::Pending => Err(self.halted(tab, Halt::Timeout)),
             End::Failed { url, reason } => Err(ApiError::new(
                 ErrorCode::NavigationFailed,

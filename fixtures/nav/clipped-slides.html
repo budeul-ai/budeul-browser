@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Inventory by department</title>
+<link rel="icon" href="data:,">
+<style>
+  #window { width: 380px; margin-left: 120px; overflow: hidden; }
+  #track { display: flex; transform: translateX(-380px); }
+  article { flex: 0 0 380px; }
+</style>
+<main>
+  <h1>Inventory by department</h1>
+  <button>Next department</button>
+  <div id="window"><div id="track">
+    <article><p id="previous" style="text-align: right">자료를 불러오는 중입니다</p></article>
+    <article><p id="selected">Paint · 41 cans available</p></article>
+    <article><p id="next">자료를 불러오는 중입니다</p></article>
+  </div></div>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const track = document.getElementById('track');
+  if (params.has('positioned')) {
+    // A transform establishes the containing block of an absolute child even
+    // when the slide's computed position is static.
+    document.getElementById('window').style.position = 'relative';
+    Object.assign(track.style, { display: 'grid', transform: 'none' });
+    [...track.children].forEach((slide, i) => {
+      Object.assign(slide.style, { gridArea: '1 / 1', height: '80px', transform: `translateX(${(i - 1) * 380}px)` });
+      const layer = document.createElement('div');
+      Object.assign(layer.style, { position: 'absolute', inset: '0' });
+      layer.append(slide.firstElementChild);
+      slide.append(layer);
+    });
+  }
+  if (params.has('partial')) document.getElementById('track').style.transform = 'translateX(-315px)';
+  if (params.has('overflowing')) {
+    // This paragraph's own box ends before the clip. Its text extends inside it.
+    const previous = document.getElementById('previous');
+    Object.assign(previous.style, { marginLeft: '354px', width: '4px', textAlign: 'left', whiteSpace: 'nowrap' });
+  }
+  if (params.has('below')) {
+    const previous = document.getElementById('previous');
+    document.querySelector('main').append(previous);
+    previous.style.marginTop = '150vh';
+  }
+  if (params.has('escape')) {
+    // Here the containing block is outside the overflow ancestor. The absolute
+    // label really can be seen outside that ancestor's small box.
+    const main = document.querySelector('main');
+    main.style.position = 'relative';
+    const clip = document.createElement('div');
+    Object.assign(clip.style, { overflow: 'hidden', width: '5px', height: '10px' });
+    const previous = document.getElementById('previous');
+    Object.assign(previous.style, { position: 'absolute', left: '560px', top: '30px' });
+    clip.append(previous);
+    main.append(clip);
+  }
+  if (['partial', 'below', 'overflowing', 'escape'].some(key => params.has(key))) {
+    setTimeout(() => {
+      document.getElementById('previous').remove();
+      document.getElementById('selected').textContent = 'Current stock verified · 41 cans';
+    }, 1650);
+  }
+  document.querySelector('button').addEventListener('click', () => {
+    if (params.has('positioned')) {
+      [...track.children].forEach((slide, i) => { slide.style.transform = `translateX(${(i - 2) * 380}px)`; });
+    } else {
+      track.style.transform = 'translateX(-760px)';
+    }
+    setTimeout(() => { document.getElementById('next').textContent = 'Wood · 29 panels available'; }, 1650);
+  });
+</script>
+</html>

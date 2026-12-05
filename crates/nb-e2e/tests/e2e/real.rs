@@ -465,23 +465,22 @@ async fn a_name_written_with_its_gaps_is_still_the_element_s_name() {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
-async fn a_click_the_page_has_not_answered_yet_says_so() {
+async fn a_delayed_route_returns_its_panel_in_the_click_observation() {
     let s = Session::open("/real/late-route.html").await;
     let go = s.ref_of("button", "길찾기").await;
     let clicked = s.steps(json!([{"do": "click", "ref": go}])).await;
     let text = clicked.text().to_owned();
     let data = clicked.ok();
     assert!(
-        data.steps[0].receipts.contains(&Receipt::NoChange),
+        !data.steps[0].receipts.contains(&Receipt::NoChange),
         "{text}"
     );
-    assert!(text.contains("no change seen yet"), "{text}");
-    s.sees("출발지").await;
-    let later = outline(&s, "viewport").await;
     assert!(
-        later.contains("/real/late-route.html?directions=transit")
-            && later.contains("- heading \"길찾기\" [level=1]"),
-        "{later}"
+        text.contains("/real/late-route.html?directions=transit")
+            && text.contains("- heading \"길찾기\" [level=1]")
+            && text.contains("textbox \"출발지\"")
+            && text.contains("textbox \"도착지\""),
+        "{text}"
     );
     drop(s);
     // A click the page answers at once has no such line.
