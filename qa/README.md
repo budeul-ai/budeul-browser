@@ -457,3 +457,129 @@ first-view experiment. The browser is disconnected from the network and no
 person approves the test checkout or answers the test sign-in request.
 
 The [core and public-place report](../docs/process/notes/m3/model-core-and-spot.md) contains the per-task outcomes and the limits of the collected evidence.
+
+## Matched Nodeul and ego browser comparison
+
+`qa/lib/ego_nodeul_benchmark.py` uses a fresh Codex app-server thread for every
+browser, task, model and replicate. Both arms receive the same Korean prompt
+and use medium effort, with provider fallback disabled. The Nodeul arm uses the
+five tools in the chosen image over MCP. The bounded ego arm exposes batched
+native Page operations. The optional native-code arm uses a separate reviewed
+JavaScript tool. Tool schemas and model-visible outputs are retained for audit.
+
+For local fixtures, prepare the in-container fixture binary with `qa/run.sh build`.
+Start the host fixture server from the same checkout for the ego adapter. The
+Nodeul browser uses a fresh offline container per run. The ego adapter uses an
+agent-owned Space, cleans up temporary tabs and uses a fresh loopback origin
+per fixture run. The host fixture service is needed for the duration of the run.
+
+```sh
+cargo run -p nb-fixture --bin nodeul-browser-fixture -- --root fixtures
+```
+
+In a second terminal, run the paired local matrix. Run `ego-browser skill`
+before beginning an ego browser session. The signed-in Codex CLI must support
+experimental dynamic tools and both requested models.
+
+```sh
+python3 -B qa/lib/ego_nodeul_benchmark.py --image localhost/nodeul-browser:final \
+  --out qa/results/ego-nodeul-comparison-repro
+```
+
+The standard run uses six local tasks, two models and two replicates per arm.
+The runner alternates browser order across cells. It skips completed cell keys
+already present in the output directory. `--include-rfc` adds a one-off
+public reading task, run serially on the exact RFC URL. `--native-spot` adds
+one independently reviewed native JavaScript run per local task and model; when the RFC
+is selected it adds a native public run with the same task budget. The review
+tool in `lib/ego_native_benchmark_adapter.py` can inspect the pending program.
+Only an exact approved digest can execute. This native arm must have a reviewer
+present while it is running.
+
+The timer starts immediately before the model turn, after browser and thread
+setup. Call durations measure serialized host round trips to the browser. Native
+code review time is reported separately from timed wall and call time. Model
+rounds count distinct increases in the app server's cumulative token usage
+during the turn. Token splits include cached input and reasoning output where
+reported. Post-run witnesses and fixture audits are withheld from the model
+and the timer. Each row in `runs.jsonl` links by run ID to its tool schemas,
+exact model-visible outputs and final witness. Page headers and geometry can
+differ between the two Chromium builds.
+
+For a local replay of the final common checker, run the following command.
+It loads the exact outputs delivered to each model, the separate final-state
+witness and, when present, the independent form POST audit. It does not start
+a browser or contact a model.
+
+```sh
+python3 -B qa/lib/ego_nodeul_benchmark.py --rejudge --out qa/results/ego-nodeul-comparison-01
+```
+
+If an instrumentation defect invalidates a completed trial, retain the raw row
+and its review evidence. An `instrumentation-exclusions.jsonl` entry identifies
+its run ID, reason and replacement run ID. The runner can replace that exact
+cell under the same model, prompt, arm and replicate. The replay prints
+exclusions alongside the original and recomputed verdicts.
+
+`--guided-spot` appends a separate reviewed native JavaScript arm on the same
+tasks and budgets, adding the exact installed ego-browser 2.2.1 usage guide
+to the model's developer instructions. A short note scopes the guide to the
+provided task, page and startUrl and leaves Space setup/cleanup to the runner.
+The common base instructions and user prompts do not change. The guide bytes,
+SHA-256 and instruction hash are retained. Use `--include-rfc` if this arm
+should also include the public document.
+
+The [measured seven-scenario comparison](../docs/process/notes/m3/ego-nodeul-comparison.md)
+includes per-task times and success-normalized API estimates. Use
+`python3 -B qa/lib/ego_nodeul_summary.py --surface guided RESULTS/runs.jsonl` for
+the paired Nodeul and full-guide ego comparisons, replacing `RESULTS` with the run directory.
+
+## Default-wait comparison on search tasks
+
+For timing without a model, run the two image digests separately, each with a fresh output directory:
+
+```sh
+python3 -B qa/lib/adaptive_wait_probe.py --image IMAGE_DIGEST --out qa/results/wait-probe-run --n 30
+```
+
+Each round opens the spinner, immediate, silent, loading and delayed HTTP fixtures in sequence. The
+probe times the navigation and the search click separately. The initial and result checks use text
+from the respective action's own response. `samples.jsonl` also retains the receipts and host
+round-trip times. `summary.json` reports the number of correct observations, median, and nearest-rank
+p95 for the daemon's elapsed milliseconds. `versions.json` records the image and fixture hashes.
+For the held-out late shadow-root check, use a separate directory and add
+`--n 5 --case shadow-card --case shadow-widget`. Each click must return the final ready text
+and actionable button in its first observation. The ledger records any intermediate progress
+text returned by an early observation.
+
+`qa/lib/default_wait_benchmark.py` uses the same isolated Codex sessions, fresh
+Nodeul profiles, reviewed native ego Page JS, complete pinned ego guide and
+medium model effort. Start the host fixture server as described above. Give
+each experiment a new private review directory and use that same directory for
+the review CLI. The paths below identify the December 5 run. To repeat it,
+use a new output directory with `--out` and a new `--review-dir`.
+
+```sh
+NODEUL_EGO_REVIEW_DIR=/tmp/nodeul-defaultwait-ego-review-20261205 \
+  python3 -B qa/lib/ego_native_benchmark_adapter.py pending
+python3 -B qa/lib/default_wait_benchmark.py --phase all --baseline-image BASELINE_IMAGE \
+  --candidate-image CANDIDATE_IMAGE --review-dir /tmp/nodeul-defaultwait-ego-review-20261205
+python3 -B qa/lib/default_wait_results.py --out qa/results/defaultwait-20261205 --all --write
+```
+
+The primary set distinguishes an unrelated busy DOM with an immediate action
+result from a silent timer, a visible loading marker and a pending request.
+The search presets have opaque URLs and the same Korean task wording. The
+generalization set repeats the existing route, form, popup and long-page tasks.
+The runner leaves the model's requested observations and waits unchanged. The
+analysis records explicit waits, the first model-visible observation after
+submission, later corrective reads, and the separate final witness.
+
+Use `--phase first-read` for the separate 12-cell no-wait instruction: both
+models get the same task suffix asking them to read immediately after the
+action, before setting any wait or timer, then recover if needed. Actual
+compliance and first observed state are measured from the saved browser
+responses. `--phase all` schedules primary, first-read and generalization
+cohorts, skipping cells already present. Each remains in its own ledger.
+The [December 5 default-wait results](../docs/process/notes/m3/default-wait-and-models.md)
+include the two image IDs, per-action timing, first-read accuracy and comparisons with ego-browser.
