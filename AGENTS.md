@@ -1,5 +1,13 @@
 # nodeul-browser: 코딩 에이전트를 위한 안내
 
+## 제품 목표
+
+**nodeul-browser는 실제 웹 화면을 조작해 과제를 끝내고, 그 결과를 화면에서 확인하는 일에 특화한다.**
+
+웹 검색(`websearch`)과 페이지 조회(`webfetch`)만으로 끝낼 수 없는 업무가 대상이다. 예를 들어 네이버 지도에서 식당과 시간을 골라 예약 양식을 제출하고 예약 내역을 확인하거나, 쇼핑몰에서 상품 옵션과 수량을 선택해 주문하고 주문번호를 확인한다.
+
+## 구현 개요
+
 AI 에이전트가 쓰는 브라우저 컨테이너다. Rust daemon이 Xvnc 위의 Chromium을 CDP pipe로 몰고, 모델에게 다섯 도구를 MCP, CLI, HTTP로 내준다.
 먼저 [docs/architecture.md](docs/architecture.md)를 읽는다. 계약은 [docs/design.md](docs/design.md)다. 동작을 바꾸면 design.md를 먼저 고치고 architecture.md도 맞춘다. 과정의 기록(계획, 노트, 검토)은 [docs/process/](docs/process/README.md) 아래에 둔다.
 
