@@ -1,5 +1,7 @@
 """Evidence-based judges for the public UI tasks. This module makes no network requests."""
 
+import ast
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -128,10 +130,16 @@ def parse_fields(answer):
 
 
 def scalar(s):
+    # Allow a trailing non-numeric clarification, but never take one number out of
+    # several prices, a range, or an incorrectly grouped number.
+    value = re.sub(r"\s*\([^()\d]*\)[.]?\s*$", "", norm(s), count=1)
     m = re.fullmatch(
-        r"\s*([+\-−]?[\d,]+)(?:\.0+)?\s*(?:원|분|개|krw|mins?)?[.!]?\s*", norm(s)
+        r"\s*([+\-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,12}))(?:\.0+)?\s*(?:원|분|개|krw|mins?)?[.!]?\s*",
+        value,
     )
-    return int(m[1].replace(",", "").replace("−", "-")) if m else None
+    return (
+        int(m[1].replace(",", "").replace("−", "-")) if m and len(m[1]) <= 18 else None
+    )
 
 
 def vals(text):
@@ -171,6 +179,47 @@ def list_item_name(lines, index):
     return ""
 
 
+def adjacent_control_label(lines, index):
+    """The adjacent text sibling of a single native control in the same label container.
+
+    Some ego outlines place a form label beside its control, not in its own name.
+    Never associate labels across containers or when the wrapper has two controls.
+    """
+    indent = len(lines[index]) - len(lines[index].lstrip())
+    parent = index - 1
+    while parent >= 0 and len(lines[parent]) - len(lines[parent].lstrip()) >= indent:
+        parent -= 1
+    if parent < 0:
+        return ""
+    p = NODE.match(lines[parent])
+    if not p or p[1].lower() not in ("container", "label", "generic"):
+        return ""
+    pindent = len(lines[parent]) - len(lines[parent].lstrip())
+    siblings = []
+    for i in range(parent + 1, min(len(lines), parent + 25)):
+        line = lines[i]
+        if not line.strip():
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth <= pindent:
+            break
+        if depth == indent:
+            siblings.append((i, line))
+    if sum(bool(REF.search(line)) for _, line in siblings) != 1:
+        return ""
+    matches = []
+    for i, line in siblings:
+        node = NODE.match(line)
+        if (
+            i != index
+            and node
+            and node[1].lower() in ("text", "statictext")
+            and node[2]
+        ):
+            matches.append(node[2])
+    return matches[0] if len(matches) == 1 else ""
+
+
 def extract_refs(raw):
     lines = str(raw).splitlines()
     found = {}
@@ -187,15 +236,35 @@ def extract_refs(raw):
                 if len(child) - len(child.lstrip()) <= indent or REF.search(child):
                     break
                 if child.strip():
-                    children.append(public_text(child))
-            label = name or re.sub(r"\s*\[ref=.*", "", own).strip()
+                    inner = NODE.match(child)
+                    if (
+                        inner
+                        and inner[1].lower()
+                        in ("text", "statictext", "inline_text_box")
+                        and inner[2]
+                    ):
+                        children.append(inner[2])
+            hint = re.search(r'\bhint="([^"]+)"', own)
+            if (
+                not name
+                and role
+                and role[1].lower()
+                in ("textbox", "combobox", "checkbox", "radio", "searchbox", "listbox")
+            ):
+                name = adjacent_control_label(lines, i)
+            label = name or (hint[1] if hint else "")
             if children:
-                label += " " + " ".join(children)
+                label = " ".join([label, *children]).strip()
             if compact(name) in ("상세보기", "자세히보기", "상세정보"):
                 parent = list_item_name(lines, i)
                 if parent:
                     label += " · " + parent
-            found[m[1].lstrip("e")] = (role[1].lower() if role else "", label.strip())
+            target = (role[1].lower() if role else "", label.strip())
+            found[m[1].lstrip("e")] = target
+            for loc in re.findall(r", loc=([^,]+?)(?=, url=|\]\s*$)", line):
+                found[loc] = target
+                if loc.startswith("css:"):
+                    found[loc[4:]] = target
     return found
 
 
@@ -230,21 +299,32 @@ def steps_of(call):
         return []
     if isinstance(args.get("steps"), list):
         return [s for s in args["steps"] if isinstance(s, dict)]
-    # Only simple, explicit Page calls with literal arguments provide action evidence.
-    # Code which merely prints/constructs such a string does not count.
+    # Recognise straight-line, explicitly awaited native Page calls. Do not execute
+    # model code or infer actions/branches from arbitrary JS strings/loops.
     if name == "ego_nodejs" and isinstance(args.get("code"), str):
+        code = args["code"]
         result = []
-        for line in re.split(r"[;\n]", args["code"]):
-            m = re.match(
-                r"""^\s*await\s+page\.(click|fill|selectOption|press|goto)\(\s*(['"])([^'"]+)\2(?:\s*,\s*(['"])([^'"]*)\4)?\s*\)\s*$""",
-                line,
-            )
-            if not m:
+        token = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+        call_pattern = re.compile(
+            rf"""^\s*await\s+page\.(click|fill|selectOption|press|goto)\(\s*({token}|startUrl)(?:\s*,\s*({token}|\{{\s*(?:label|value)\s*:\s*{token}\s*\}}))?\s*\)\s*$"""
+        )
+        # Decline control-flow / function bodies for which matching a source line would
+        # not establish dispatch. Such runs need an instrumented action ledger.
+        if re.search(r"\b(?:if|for|while|function|try|catch|switch)\s*[({]", code):
+            return []
+        for line in re.split(r"[;\n]", code):
+            match = call_pattern.match(line)
+            if not match:
                 continue
-            op, selector, value = m[1], m[3], m[5] or ""
+            verb, sel, val = match.groups()
+            selector = sel if sel == "startUrl" else ast.literal_eval(sel)
+            value = ""
+            if val:
+                literal = re.search(token, val) if val.startswith("{") else None
+                value = ast.literal_eval(literal[0] if literal else val)
             result.append(
                 {
-                    "do": "select" if op == "selectOption" else op,
+                    "do": "select" if verb == "selectOption" else verb,
                     "ref": selector,
                     "text": value,
                     "option": value,
@@ -269,8 +349,23 @@ def history(run, trace):
         if not err:
             for s in steps_of(call):
                 verb = s.get("do") or s.get("op") or ""
-                ref = str(s.get("ref") or s.get("selector") or "").lstrip("@e")
-                role, label = refs.get(ref, ("", ""))
+                target = str(s.get("ref") or s.get("selector") or "")
+                ref = re.fullmatch(r"@?e?(\d+)", target)
+                role, label = refs.get(ref[1] if ref else target, ("", ""))
+                if not role and target.startswith(("text=", "loc=role:")):
+                    locator = re.fullmatch(
+                        r"""loc=role:([a-z_]+)\[name=['"](.*?)['"]\]""", target
+                    )
+                    expected = locator[2] if locator else target.removeprefix("text=")
+                    matches = [
+                        value
+                        for key, value in refs.items()
+                        if key.isdecimal()
+                        and compact(value[1]) == compact(expected)
+                        and (not locator or value[0] == locator[1])
+                    ]
+                    if len(matches) == 1:
+                        role, label = matches[0]
                 val = (
                     s.get("text")
                     if verb in ("fill", "type")
@@ -282,6 +377,28 @@ def history(run, trace):
                     val = val.get("label") or val.get("value") or val.get("text") or ""
                 steps.append(Step(verb, label, role, str(val or "")))
         fresh = current_url(out)
+        native_title = re.search(r'^\[p\d+\s+"([^"\n]+)"\s*\|', out, re.MULTILINE)
+        states = trace.get("page_states", [])
+        state = (
+            states[no - 1]
+            if no <= len(states) and isinstance(states[no - 1], dict)
+            else {}
+        )
+        if state.get("url"):
+            fresh = state["url"]
+        if not fresh and re.search(
+            r"\bpage\.url\(\)", (call.get("args") or {}).get("code", "")
+        ):
+            for line in out.splitlines():
+                if re.fullmatch(r'https?://[^\s"<>]+', line.strip()):
+                    fresh = line.strip()
+                elif line.strip().startswith("{"):
+                    try:
+                        data = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(data, dict) and isinstance(data.get("url"), str):
+                        fresh = data["url"]
         if fresh and fresh != url:
             refs = {}
             url = fresh
@@ -295,7 +412,9 @@ def history(run, trace):
                 url,
                 tuple(steps),
                 err,
-                title[1] if title else "",
+                title[1]
+                if title
+                else state.get("title") or (native_title[1] if native_title else ""),
             )
         )
     return views
@@ -680,26 +799,6 @@ def filter_results(t, v, f):
     name, amount = field(f, "NAME"), price(f, "PRICE")
     eligible = visible_after(v, sorted_at)
 
-    # Prefer selected UI indicators / URL state to the mere presence of every available choice.
-    def state_visible(x, term, url_marks):
-        return confirmed(x.text, term) or any(
-            marker in norm(unquote(x.url)) for marker in url_marks
-        )
-
-    filtered = any(
-        state_visible(x, c["filter"], ("maker=", "brand=", "brandcode="))
-        for x in visible_after(v, narrowed)
-    )
-    sorted_state = any(
-        state_visible(
-            x, c["sort"], ("sort=price_asc", "sort=price", "s=p", "sort_order=asc")
-        )
-        for x in eligible
-    )
-    need(
-        filtered and sorted_state,
-        "Filter/sort targets were clicked but active filter and sort were not observed",
-    )
     if c["detail_required"]:
         opened = event(
             v,
@@ -723,6 +822,59 @@ def filter_results(t, v, f):
         lists = [x for x in eligible if first_product(x.text, c["query"])]
         pr = sorted_at
     need(lists, "No readable ordered product list")
+    # Verify these on the *same latest result list*, not by pooling states observed
+    # before sort caused a reload. A numeric brand ID cannot establish the brand on
+    # its own; a visible selected brand label can establish the dynamic ID's meaning.
+    latest = lists[-1]
+    tail = [
+        x
+        for x in eligible
+        if x.no >= latest.no and (not c["detail_required"] or x.no < opened)
+    ]
+    need(
+        not any(
+            x.url != latest.url
+            or (x.no > latest.no and any(changing(s) for s in x.steps))
+            for x in tail
+        ),
+        "The list was invalidated after its last observable product card",
+    )
+    params = {
+        key.casefold(): [norm(value).strip() for value in values]
+        for key, values in parse_qs(
+            urlsplit(latest.url).query, keep_blank_values=True
+        ).items()
+    }
+    brands = [b for k in ("brand", "maker", "brandcode") for b in params.get(k, [])]
+    brand_label = confirmed(latest.text, c["filter"])
+    correct_brands = (
+        {norm(c["filter"]), "logitech"}
+        if c["filter"] == "로지텍"
+        else {norm(c["filter"])}
+    )
+    wrong_brand = any(b not in correct_brands and not b.isdecimal() for b in brands)
+    rejected_state = any(
+        has(line, c["filter"])
+        and re.search(
+            r"unchecked|not selected|selected=false|pressed=false|선택\s*해제",
+            line,
+            re.IGNORECASE,
+        )
+        for line in latest.text.splitlines()
+    )
+    need(
+        not wrong_brand
+        and not rejected_state
+        and (brand_label or bool(brands) and all(b in correct_brands for b in brands)),
+        "Latest list does not establish the intended active brand",
+    )
+    asc = {"sort": {"price_asc", "priceasc"}, "sort_order": {"asc"}, "s": {"p"}}
+    sorts = [(k, value) for k in asc for value in params.get(k, [])]
+    need(
+        (confirmed(latest.text, c["sort"]) or bool(sorts))
+        and all(value in asc[k] for k, value in sorts),
+        "Latest list does not establish ascending price order",
+    )
     first = first_product(lists[-1].text, c["query"])
     need(
         has(first, name),
@@ -859,7 +1011,7 @@ def options(t, v, f):
     ]:
         selected = [x for x in observations if confirmed(x.text, label)]
         need(selected, "Option was offered but its selected state was not observed")
-        _, values = newest_price(selected)
+        _, values = newest_price(observations)
         need(values == {expected}, "Selected option price missing, ambiguous or stale")
     return verdict(
         "pass",
@@ -894,7 +1046,7 @@ def packs(t, v, f):
     for name, n, want in ((one, 1, prices[0]), (three, c["pack_size"], prices[1])):
         need(
             all(has(name, x) for x in c["identity_terms"])
-            and re.search(r"케[챂찹첩찹]|케[춰쳡]ㅂ?|케첩|ketchup", norm(name)),
+            and re.search(r"케[챂찹첩쳡]|ketchup", norm(name)),
             "Different manufacturer/product/size",
         )
         need(pack_count(name, n), "Each offer name must identify its actual pack size")
@@ -902,7 +1054,7 @@ def packs(t, v, f):
         # identifies this exact product and quantity before its own detail price is read.
         opened = event(
             v,
-            lambda s: (
+            lambda s, name=name: (
                 s.verb in ("click", "select")
                 and (has(s.label, name) or has(s.value, name))
             ),
@@ -934,76 +1086,111 @@ def packs(t, v, f):
 def editions(t, v, f):
     c = t["check"]
     start = after_search(t, v)
-    results = []
+    proofs = []
+
+    def authorized_title(label):
+        return has(label, c["query"]) and not re.search(
+            r"세트|중고|특별판|한정판|대여", label
+        )
+
+    def edition_evidence(observations, digital):
+        text = "\n".join(x.text for x in observations)
+        titles = [x.title for x in observations if x.title]
+        identity_titles = [title for title in titles if authorized_title(title)]
+        if any(has(title, c["query"]) for title in titles) and not identity_titles:
+            return False
+        if not page_name(text, c["query"]) or not has(text, c["author"]):
+            return False
+        if digital:
+            return any(
+                re.search(r"\[(?:전자책|ebook|e-book)\]", title, re.IGNORECASE)
+                for title in titles
+            ) or bool(
+                re.search(
+                    r"전자책\s*소장|소장가|\[ebook\]|ebook\s*판매가",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+        if any(
+            re.search(r"\[(?:전자책|ebook)\]", title, re.IGNORECASE) for title in titles
+        ):
+            return False
+        return bool(
+            re.search(
+                r"\[도서\]|종이책|판형|제본|쪽수|ISBN13|국내도서", text, re.IGNORECASE
+            )
+        )
+
     for digital, key in [(False, "PAPER"), (True, "EBOOK")]:
+        latest = None
+        for view in v:
+            if view.no < start or (proofs and view.no <= proofs[0][1]):
+                continue
 
-        def is_book(s, digital=digital):
-            return (
-                s.verb == "click"
-                and has(s.label, c["query"])
-                and not re.search(r"세트|중고|특별판|한정판|대여", s.label)
-                and (not digital or not re.search(r"종이책", s.label))
-            )
+            def is_open(step, digital=digital):
+                if step.verb != "click":
+                    return False
+                if authorized_title(step.label):
+                    return True
+                # Print product's own format-switch link can say only "eBook 12,000원 이동".
+                return (
+                    digital
+                    and bool(re.search(r"(?i)\bebook\b|전자책", step.label))
+                    and not re.search("대여|쿠폰|카트", step.label)
+                )
 
-        opens = [
-            x.no
-            for x in v
-            if x.no >= start
-            and (not results or x.no > results[-1][1])
-            and any(is_book(s) for s in x.steps)
-        ]
-        found = None
-        if digital and opens:
-            v.trigger = opens[-1]
-        for n in opens:
-            views = phase(v, n, changing)
-            views = [
-                x for x in views if c["detail_path"] in urlsplit(x.url).path.lower()
+            if not any(is_open(s) for s in view.steps):
+                continue
+            if digital:
+                v.trigger = view.no
+            candidates = [
+                x
+                for x in phase(v, view.no, changing)
+                if c["detail_path"] in urlsplit(x.url).path.lower() and sku(x.url)
             ]
-            if not views or not sku(views[-1].url):
+            if not candidates:
                 continue
-            text = "\n".join(x.text for x in views)
-            if not page_name(text, c["query"]) or not has(text, c["author"]):
-                continue
-            # Only an explicit edition indicator/price in this detail can establish format.
-            fmt = (
-                r"(?:도서형태|상품유형|분류|구분)\s*[:：]?\s*(?:eBook|전자책)|전자책\s*소장|소장가|\[eBook\]|eBook\s*판매가"
-                if digital
-                else r"\[도서\]|종이책|판형|제본|쪽수|ISBN13"
-            )
-            if not re.search(fmt, text, re.IGNORECASE):
-                continue
-            if not digital and re.search(r"소장가|전자책\s*소장", text):
+            latest_id = sku(candidates[-1].url)
+            candidates = [x for x in candidates if sku(x.url) == latest_id]
+            if not edition_evidence(candidates, digital):
                 continue
             pub = field(f, key + "_PUBLISHER")
-            if not re.search(
-                r"(?:출판사|출판|발행처)\s*[:：]?\s*" + re.escape(pub),
-                text,
-                re.IGNORECASE,
-            ) and not (has(text, c["author"]) and has(text, pub)):
-                continue
-            try:
-                idx, values = newest_price(
-                    views, label=r"소장|판매가" if digital else r"판매가|판매가격"
-                )
-            except Unproven:
-                continue
-            if values == {price(f, key + "_PRICE")}:
-                found = (sku(views[-1].url), n, idx)
+            text = "\n".join(x.text for x in candidates)
+            byline = any(
+                has(x.title, c["author"]) and has(x.title, pub) for x in candidates
+            )
+            need(
+                byline
+                or re.search(
+                    r"(?:출판사|출판|발행처)\s*[:：]?\s*" + re.escape(pub),
+                    text,
+                    re.IGNORECASE,
+                ),
+                "Publisher does not match this edition",
+            )
+            idx, amounts = newest_price(
+                candidates, label=r"판매가|소장가" if digital else r"판매가"
+            )
+            need(
+                amounts == {price(f, key + "_PRICE")},
+                "Reported price does not match this edition’s latest sale price",
+            )
+            latest = (latest_id, view.no, idx)
         need(
-            found,
-            "No matching distinct edition detail with its own current publisher and price: "
+            latest,
+            "No matching distinct edition detail with its own publisher and price: "
             + key,
         )
-        results.append(found)
+        proofs.append(latest)
     need(
-        results[0][0] != results[1][0],
+        proofs[0][0] != proofs[1][0],
         "Paper and ebook must have distinct detail identifiers",
     )
     return verdict(
         "pass",
-        "Opened distinct print/ebook details in order and verified each price",
-        [start, results[0][1], results[0][2], results[1][1], results[1][2]],
+        "Opened distinct print/ebook detail IDs in order and verified each price",
+        [start, proofs[0][1], proofs[0][2], proofs[1][1], proofs[1][2]],
     )
 
 

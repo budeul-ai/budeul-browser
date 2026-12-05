@@ -104,6 +104,35 @@ class Maps(unittest.TestCase):
             )["passed"]
         )
 
+    def test_detail_link_is_bound_to_its_own_list_item_not_an_adjacent_venue(self):
+        r = Recorded("kakao-map-select-place").search(
+            "국립중앙박물관",
+            '  - listitem\n    - text "국립중앙박물관 주차장"\n    - link "상세보기" [ref=e21]\n'
+            '  - listitem\n    - text "국립중앙박물관"\n    - link "상세보기" [ref=e22]',
+        )
+        r.read(
+            '- heading "국립중앙박물관"\n- text "서울 용산구 서빙고로 137 02-2077-9000"',
+            "https://place.map.kakao.com/8830150",
+            [click("e21")],
+        )
+        answer = "NAME: 국립중앙박물관\nADDRESS: 서울 용산구 서빙고로 137\nPHONE: 02-2077-9000"
+        self.assertFalse(r.result(answer)["passed"])
+        r.calls[-1]["args"]["steps"] = [click("e22")]
+        result = r.result(answer)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["trigger_call"], result["first_evidence_call"])
+        r.read('- heading "국립중앙박물관"\n- text "대표전화 02-9999-3333"')
+        self.assertFalse(r.result(answer)["passed"])
+        result = r.result(answer.replace("02-2077-9000", "02-9999-3333"))
+        self.assertEqual(
+            (
+                result["trigger_call"],
+                result["first_evidence_call"],
+                result["first_action_read_grounded"],
+            ),
+            (3, 4, False),
+        )
+
     def route(self):
         r = Recorded("naver-map-transit-route").read(
             '- textbox "출발" [ref=e1]\n- textbox "도착" [ref=e2]'
@@ -152,7 +181,10 @@ class Shopping(unittest.TestCase):
                 '- checkbox "로지텍" checked\n- option "낮은 가격순" [ref=e2]',
                 steps=[click("e1")],
             )
-            r.read('- option "낮은 가격순" selected\n' + out, steps=[click("e2")])
+            r.read(
+                '- checkbox "로지텍" checked\n- option "낮은 가격순" selected\n' + out,
+                steps=[click("e2")],
+            )
             if "gmarket" in key:
                 r.read(
                     '- heading "로지텍 무선 마우스 A"\n- text "판매가 10,000원"',
@@ -170,6 +202,35 @@ class Shopping(unittest.TestCase):
             self.assertFalse(
                 r.result("NAME: 로지텍 게이밍 마우스\nPRICE: 5000")["passed"]
             )
+
+    def test_filters_cannot_be_borrowed_from_an_old_list(self):
+        key = "naver-shopping-filter-and-sort"
+        r = Recorded(key)
+        r.search(
+            "무선 마우스",
+            '- checkbox "로지텍" [ref=e1]\n- option "낮은 가격순" [ref=e2]',
+        )
+        r.read(
+            '- checkbox "로지텍" checked\n- option "낮은 가격순" [ref=e2]',
+            steps=[click("e1")],
+        )
+        listing = '- listitem "상품"\n- link "로지텍 무선 마우스 A"\n- text "9,900원"'
+        answer = "NAME: 로지텍 무선 마우스 A\nPRICE: 9900"
+        r.read('- option "낮은 가격순" selected\n' + listing, steps=[click("e2")])
+        self.assertFalse(r.result(answer)["passed"])
+        original = r.pages[-1]
+        for query in (
+            "?maker=Samsung&sort=price_asc",
+            "?maker=456789&sort=price_asc",
+            "?maker=logitech&sort=price_desc",
+            "?maker=logitech&sort=price_asc_extra",
+        ):
+            r.pages[-1] = original.replace(r.url, r.url + query)
+            self.assertFalse(r.result(answer)["passed"], query)
+        r.pages[-1] = original.replace(r.url, r.url + "?maker=logitech&sort=price_asc")
+        self.assertTrue(r.result(answer)["passed"])
+        r.pages[-1] += '\n- checkbox "로지텍" unchecked'
+        self.assertFalse(r.result(answer)["passed"])
 
     def test_two_options_and_dynamic_prices(self):
         name = "제트스트림 볼펜 0.5"
@@ -306,14 +367,144 @@ class Smoke(unittest.TestCase):
         s.pages[-1] = s.pages[-1].replace("&my-check=on&my-check=on", "&my-check=on")
         self.assertFalse(s.result(ans)["passed"])
 
+    def test_tab_title_and_district_answer_can_use_natural_annotations(self):
+        r = Recorded("juso-dependent-select").read('- combobox "시도" [ref=e1]')
+        r.read(
+            '- option "강남구"\n- option "강동구"', steps=[select("e1", "서울특별시")]
+        )
+        r.read(
+            '- option "금정구"\n- option "강서구"', steps=[select("e1", "부산광역시")]
+        )
+        v = r.result(
+            "SEOUL_1: 강남구\nSEOUL_2: 서울특별시 종속 목록의 강동구\nBUSAN_1: 금정구\nBUSAN_2: 강서구"
+        )
+        self.assertTrue(v["passed"], v)
+        s = Recorded("selenium-form-submit").read(
+            '- textbox "Text input" [ref=e1]\n- combobox "Dropdown (select)" [ref=e2]\n- checkbox "Default checkbox" [ref=e3]\n- button "Submit" [ref=e4]'
+        )
+        s.read(
+            '- heading "Form submitted"\n- text "Received!"',
+            "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on",
+            [
+                fill("e1", "nodeul-qa"),
+                select("e2", "Two"),
+                {"do": "check", "ref": "e3"},
+                click("e4"),
+            ],
+        )
+        s.pages[-1] = s.pages[-1].replace(' · "fixture"', ' · "Web form - target page"')
+        self.assertTrue(
+            s.result("TITLE: Web form - target page\nMESSAGE: Received!")["passed"]
+        )
+        self.assertFalse(s.result("TITLE: Wrong title\nMESSAGE: Received!")["passed"])
+
     def test_a_model_claim_is_not_a_site_block(self):
         r = Recorded("coupang-switch-option").read('- button "검색" [ref=e1]')
         self.assertEqual(r.result("BLOCKED: captcha")["status"], "fail")
         r.read('- heading "Access Denied"')
         self.assertEqual(r.result("BLOCKED: Access Denied")["status"], "blocked")
 
+    def test_native_literal_actions_and_explicit_page_state_ground_the_same_form(self):
+        t = TASKS["selenium-form-submit"]
+        url = t["start_url"]
+        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on"
+        calls = [
+            {
+                "tool": "ego_nodejs",
+                "args": {
+                    "code": "await page.goto(startUrl); console.log(await page.snapshot());"
+                },
+            },
+            {
+                "tool": "ego_nodejs",
+                "args": {
+                    "code": """await page.fill("#my-name","nodeul-qa");
+await page.selectOption("@2",{label:"Two"});
+await page.click("@3");await page.click("loc=role:button[name='Submit']");
+console.log(await page.url());console.log(await page.snapshot());"""
+                },
+            },
+        ]
+        page = '[p1 "Web form" | space benchmark]\nroot\n  textbox [ref=1, loc=css:#my-name]\n    text "Text input"\n  combobox [ref=2]\n    text "Dropdown (select)"\n  checkbox [ref=3]\n    text "Default checkbox"\n  button [ref=4]\n    text "Submit"'
+        final = '[p1 "Web form - target page" | space benchmark]\nroot\n  heading "Form submitted"\n  text "Received!"'
+        run = {
+            "status": "completed",
+            "calls": calls,
+            "answer": "TITLE: Web form - target page\nMESSAGE: Received!",
+        }
+        trace = {
+            "outputs": [page, done + "\n" + final],
+            "page_states": [{"url": url}, {}],
+        }
+        result = grade(t, run, trace)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(
+            (result["trigger_call"], result["first_evidence_call"]), (2, 2)
+        )
+        trace["outputs"][-1] = final  # A regular popup header records no current URL.
+        self.assertFalse(grade(t, run, trace)["passed"])
+
+    def test_ego_form_labels_are_siblings_of_one_control_in_the_same_container(self):
+        t = TASKS["selenium-form-submit"]
+        url = t["start_url"]
+        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on"
+        home = '[p1 "Web form" | space benchmark]\nroot\n  container\n    text "Text input"\n    textbox [ref=1, loc=css:input[name="my-text"]]\n  container\n    text "Password"\n    textbox [ref=2]\n  container\n    text "Dropdown (select)"\n    combobox [ref=7]\n      text "Open this select menu"\n  container\n    checkbox [ref=11]\n    text "Checked checkbox"\n  container\n    checkbox [ref=12]\n    text "Default checkbox"\n  button [ref=15]\n    text "Submit"'
+        final = '[p1 "Web form - target page" | space benchmark]\nroot\n  heading\n    text "Form submitted"\n  text "Received!"'
+        steps = [
+            "await page.goto(startUrl); console.log(await page.snapshot());",
+            """await page.fill('@1','nodeul-qa'); await page.selectOption('@7',{label:'Two'}); const s=await page.evaluate(()=>({})); console.log(s);""",
+            """await page.click('@12');console.log(await page.evaluate(()=>true));await page.click('@15');console.log(await page.snapshot());""",
+        ]
+        r = {
+            "status": "completed",
+            "calls": [{"tool": "ego_nodejs", "args": {"code": s}} for s in steps],
+            "answer": "TITLE: Web form - target page\nMESSAGE: Received!",
+        }
+        trace = {
+            "outputs": [home, home, final],
+            "page_states": [{"url": url}, {"url": url}, {"url": done}],
+        }
+        v = grade(t, r, trace)
+        self.assertTrue(v["passed"], v)
+        self.assertEqual((v["trigger_call"], v["first_evidence_call"]), (3, 3))
+        r["calls"][1]["args"]["code"] = steps[1].replace("@1", "@2")
+        self.assertFalse(grade(t, r, trace)["passed"])
+        r["calls"][1]["args"]["code"] = steps[1]
+        r["calls"][2]["args"]["code"] = steps[2].replace("@12", "@11")
+        self.assertFalse(grade(t, r, trace)["passed"])
+
+    def test_yes24_real_format_switch_and_non_numeric_price_annotation(self):
+        r = Recorded("yes24-select-edition").search(
+            "소년이 온다", '- link "소년이 온다" [ref=e2]'
+        )
+        r.read(
+            '- heading "소년이 온다"\n- link "국내도서"\n- link "한강"\n- link "창비"\n- row "판매가 | 13,500원"\n- link "eBook 12,000원 이동" [ref=e3]',
+            "https://www.yes24.com/product/goods/10",
+            [click("e2")],
+        )
+        r.pages[-1] = r.pages[-1].replace(
+            '"fixture"', '"소년이 온다 | 한강 | 창비 - 예스24"'
+        )
+        r.read(
+            '- heading "소년이 온다"\n- link "한강"\n- link "창비"\n- row "판매가 | 12,000원"',
+            "https://www.yes24.com/product/goods/11",
+            [click("e3")],
+        )
+        r.pages[-1] = r.pages[-1].replace(
+            '"fixture"', '"[전자책] 소년이 온다 | 한강 | 창비 - 예스24"'
+        )
+        a = "PAPER_PRICE: 13,500원\nPAPER_PUBLISHER: 창비\nEBOOK_PRICE: 12,000원 (전자책 소장가)\nEBOOK_PUBLISHER: 창비"
+        self.assertTrue(r.result(a)["passed"], r.result(a))
+        self.assertFalse(
+            r.result(a.replace("EBOOK_PUBLISHER: 창비", "EBOOK_PUBLISHER: 다른출판사"))[
+                "passed"
+            ]
+        )
+
     def test_scalars_do_not_take_first_of_a_range(self):
         self.assertIsNone(scalar("1550 or 2500"))
+        self.assertIsNone(scalar(","))
+        self.assertIsNone(scalar("1,2원"))
         self.assertEqual(scalar("−300원"), -300)
 
 

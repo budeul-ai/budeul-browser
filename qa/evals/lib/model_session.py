@@ -153,7 +153,7 @@ def start_model(stack, model, tools, record, base_instructions, developer_instru
     return codex, tid
 
 
-def model_turn(record, task, backend, codex, tid, trace):
+def model_turn(record, task, backend, codex, tid, trace, on_result=None):
     names = {tool["name"] for tool in backend.tools}
     limit = task.get("limits", {})
     wall_budget = limit.get("wall_s", 180)
@@ -179,6 +179,9 @@ def model_turn(record, task, backend, codex, tid, trace):
                 name, args = data["tool"], data["arguments"]
                 if name not in names:
                     raise RuntimeError("Model requested an unregistered tool")
+                if getattr(backend, "scope_error", None):
+                    record["status"] = "out_of_scope"
+                    return
                 if getattr(backend, "blocked", None):
                     record["status"] = "blocked"
                     return
@@ -201,6 +204,10 @@ def model_turn(record, task, backend, codex, tid, trace):
                     record["calls"].append(call)
                 call.update(chars=len(text), error=err)
                 trace["outputs"].append(text)
+                if hasattr(backend, "last_page_state"):
+                    trace.setdefault("page_states", []).append(backend.last_page_state or {})
+                if on_result is not None:
+                    on_result(trace["outputs"])
                 codex.send(
                     id=event["id"],
                     result={"success": not err, "contentItems": [{"type": "inputText", "text": text}]},

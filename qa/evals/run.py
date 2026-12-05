@@ -15,6 +15,7 @@ import sys
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "lib"))
@@ -68,37 +69,79 @@ def supported(task, backend):
 
 
 def verdict(case, record, trace):
-    if record["status"] in ("unsupported", "skipped_budget", "skipped_blocked"):
+    """Use the same final-status precedence online and when replaying the trace."""
+    status = record["status"]
+    if status in ("unsupported", "skipped_budget", "skipped_blocked"):
         return record["verdict"]
-    if record["status"] not in ("completed", "blocked", "call_limit", "timeout"):
+    if status not in ("completed", "blocked", "call_limit", "timeout"):
         return {
-            "status": record["status"],
+            "status": status,
             "passed": False,
             "grounded": False,
-            "reason": record.get("error", record["status"]),
+            "reason": record.get("error", status),
         }
     if case["fixture"]:
         from local_workflows import judge
 
-        score = judge(case, record["answer"], record["calls"], trace["outputs"], record["audit"])
-        if record["status"] != "completed":
-            return {
-                **score,
-                "passed": False,
-                "status": record["status"],
-                "reason": record["status"] + ": " + score["reason"],
-            }
-        return {"status": "pass" if score["passed"] else "fail", **score}
-    from public_workflows import grade
+        result = judge(case, record["answer"], record["calls"], trace["outputs"], record["audit"])
+        score = {**result, "status": "pass" if result["passed"] else "fail"}
+    else:
+        from public_workflows import grade
 
-    return grade(case, record, trace)
+        score = grade(case, record, trace)
+    if record.get("observed_block"):
+        return {
+            **score,
+            "status": "blocked",
+            "passed": False,
+            "grounded": True,
+            "reason": record["observed_block"],
+        }
+    if status in ("timeout", "call_limit") and score["status"] != "blocked":
+        return {
+            **score,
+            "status": status,
+            "passed": False,
+            "reason": status + ": " + score.get("reason", ""),
+        }
+    return score
 
 
 def read_rows(file):
     if not file.exists():
         return []
-    with file.open() as f:
-        return [json.loads(line) for line in f if line.strip()]
+    with file.open() as stream:
+        return [json.loads(line) for line in stream if line.strip()]
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def pin_cohort(out, cases, base, developer, backends, earlier_rows):
+    """Persist compatibility before dispatching or skipping a cell in a resumed run."""
+    path = out / "cohort.json"
+    if path.exists():
+        saved = json.loads(path.read_text())
+    elif earlier_rows:
+        raise ValueError(
+            "This ledger predates cohort fingerprints. Use a new --out to run; existing records can be rejudged."
+        )
+    else:
+        saved = {"instructions": {}, "backends": {}, "tasks": {}}
+    incoming = {
+        "instructions": {"base": digest(base), "developer": digest(developer)},
+        "backends": backends,
+        "tasks": {case["id"]: digest(case) for case in cases},
+    }
+    for group, values in incoming.items():
+        for name, value in values.items():
+            if name in saved[group] and saved[group][name] != value:
+                raise ValueError(f"Cannot resume: {group}.{name} changed. Choose a new --out.")
+            saved[group][name] = value
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
+    temporary.replace(path)
 
 
 @contextmanager
@@ -156,9 +199,17 @@ def run_one(options, case, model, backend_name, repeat, guide):
                 from ego_native_benchmark_adapter import open_backend
 
                 browser = open_backend(case, rid, stack)
+                browser.load_limit = (
+                    getattr(options, "public_headroom", None) if not case["fixture"] else None
+                )
                 developer = guided_instructions(guide)
                 row["guide_sha256"] = hashlib.sha256(guide).hexdigest()
             row["versions"] = browser.versions
+            row["base_instructions_sha256"] = hashlib.sha256(BASE.encode()).hexdigest()
+            row["developer_instructions_sha256"] = hashlib.sha256(developer.encode()).hexdigest()
+            row["task_sha256"] = hashlib.sha256(
+                json.dumps(case, ensure_ascii=False, sort_keys=True).encode()
+            ).hexdigest()
             trace["tools"] = browser.tools
             row["schema_sha256"] = hashlib.sha256(
                 json.dumps(browser.tools, sort_keys=True, ensure_ascii=False).encode()
@@ -166,13 +217,29 @@ def run_one(options, case, model, backend_name, repeat, guide):
             codex, tid = start_model(stack, model, browser.tools, row, BASE, developer)
             row["setup_s"] = round(time.monotonic() - started, 4)
             try:
-                model_turn(row, case, browser, codex, tid, trace)
+                on_result = None
+                if backend_name == "ego":
+                    # An independent reviewer can inspect only this run's prior evidence.
+                    context_path = options.out / "traces" / (rid + ".observations.jsonl")
+                    context_path.parent.mkdir(exist_ok=True)
+
+                    def on_result(outputs):
+                        with context_path.open("a") as f:
+                            print(
+                                json.dumps(
+                                    {"call": len(outputs), "text": outputs[-1]}, ensure_ascii=False
+                                ),
+                                file=f,
+                            )
+
+                model_turn(row, case, browser, codex, tid, trace, on_result)
             finally:
                 signal.alarm(30)
                 row["audit"] = browser.audit()
                 row["observed_block"] = getattr(browser, "blocked", None)
                 if row["observed_block"]:
                     row["status"] = "blocked"
+                row["observed_page_loads"] = getattr(browser, "public_document_visits", {})
                 if getattr(browser, "scope_error", None):
                     row["status"] = "out_of_scope"
                     row["error"] = browser.scope_error
@@ -190,21 +257,14 @@ def run_one(options, case, model, backend_name, repeat, guide):
             "results": [{"text": o} for o in trace["outputs"]],
         }
         row["page_loads"] = qa.page_loads(analysis)
+        for host, count in row.get("observed_page_loads", {}).items():
+            row["page_loads"][host] = max(count, row["page_loads"].get(host, 0))
+        row["budget_page_loads"] = budget_loads(row, case)
     row["finished_at"] = qa.utc_now()
     try:
         row["verdict"] = verdict(case, row, trace)
-        if row.get("observed_block"):
-            row["verdict"] = {
-                "status": "blocked",
-                "passed": False,
-                "grounded": True,
-                "reason": row["observed_block"],
-                "evidence_calls": row["verdict"].get("evidence_calls", []),
-            }
     except (KeyError, ValueError, TypeError, IndexError) as exc:
         row["verdict"] = {"status": "grader_error", "passed": False, "reason": str(exc)[:300]}
-    if row["status"] in ("call_limit", "timeout") and not row["verdict"].get("passed"):
-        row["verdict"]["status"] = row["status"]
     row["estimated_usd"] = standard_estimate(model, row["usage"])
     persist(options.out, row, trace)
     print(
@@ -250,6 +310,9 @@ def scored_records(out, regrade=False):
     if regrade:
         tasks = catalogue()
         for row in rows:
+            if not row.get("started_at"):
+                checked[row["run_id"]] = row["verdict"]
+                continue
             trace = json.loads((out / "traces" / (row["run_id"] + ".json")).read_text())
             case = tasks[row["task"]]
             if row.get("prompt_sha256") and (
@@ -257,10 +320,6 @@ def scored_records(out, regrade=False):
             ):
                 raise ValueError(f"Current task prompt differs from saved run {row['run_id']}")
             score = verdict(case, row, trace)
-            if row.get("observed_block"):
-                score.update(
-                    status="blocked", passed=False, grounded=True, reason=row["observed_block"]
-                )
             checked[row["run_id"]] = score
         replace_jsonl(
             out / "judgments.jsonl", ({"run_id": rid, "verdict": v} for rid, v in checked.items())
@@ -324,10 +383,35 @@ def write_summary(out, regrade=False):
     return summary
 
 
+def budget_loads(row, case):
+    """A reviewed JS program can navigate between samples; reserve the planned allocation."""
+    counts = dict(row["page_loads"])
+    approved = any(
+        c.get("review", {}).get("decision") == "approve" and c["review"].get("command_s", 0) > 0
+        for c in row["calls"]
+    )
+    if row["backend"] == "ego" and approved and case.get("load_budget"):
+        group = case["load_budget"]
+        used = sum(
+            n
+            for h, n in counts.items()
+            if any(h == target or h.endswith("." + target) for target in group["hosts"])
+        )
+        reserve = max(0, group["per_run"] - used)
+        if reserve:
+            host = urlsplit(case["start_url"]).hostname
+            counts[host] = counts.get(host, 0) + reserve
+    return counts
+
+
 def record_public_loads(row):
-    """Called before releasing the shared public lock, also for user-chosen output paths."""
+    """Persist the charge for custom output directories before releasing the public lock."""
     path = Path(qa.RESULTS_DIR) / ".workflow-public-loads.jsonl"
-    usage = {k: row[k] for k in ("run_id", "started_at", "page_loads")}
+    usage = {
+        "run_id": row["run_id"],
+        "started_at": row["started_at"],
+        "page_loads": row.get("budget_page_loads", row["page_loads"]),
+    }
     with path.open("a") as stream:
         print(json.dumps(usage, ensure_ascii=False), file=stream, flush=True)
         os.fsync(stream.fileno())
@@ -398,7 +482,6 @@ def main():
     if options.podman:
         options.image = qa.image_id(options.podman, options.image)
         options.target = qa.container_target(options.podman)
-    options.mount_cli = False
 
     def expire(*_):
         raise TimeoutError("evaluation deadline exceeded")
@@ -411,22 +494,24 @@ def main():
     with ExitStack() as stack:
         stack.enter_context(lock(options.out / ".runner.lock"))
         completed = read_rows(options.out / "runs.jsonl")
+        fingerprints = {"nodeul": options.image} if "nodeul" in backends else {}
+        need_ego = "ego" in backends and any(supported(c, "ego") for c in cases)
+        guide = installed_guide(options.out) if need_ego else None
+        if guide is not None:
+            fingerprints["ego"] = {
+                "guide": hashlib.sha256(guide).hexdigest(),
+                "instructions": digest(guided_instructions(guide)),
+            }
+        try:
+            pin_cohort(options.out, cases, BASE, DEVELOPER, fingerprints, completed)
+        except ValueError as exc:
+            parser.error(str(exc))
         seen = {key(r) for r in completed}
         blocked = {
             (r["surface"], r["backend"]) for r in completed if r["verdict"]["status"] == "blocked"
         }
         public_blocks = Path(qa.RESULTS_DIR) / ".workflow-public-blocks.jsonl"
-        if "ego" in backends:
-            review_dir = Path(
-                os.environ.get("NODEUL_EGO_REVIEW_DIR", options.out / "reviews")
-            ).resolve()
-            review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.environ["NODEUL_EGO_REVIEW_DIR"] = str(review_dir)
-            print("Ego approval directory", review_dir, flush=True)
-            guide = installed_guide(options.out)
-            benchmark_space(stack)
-        else:
-            guide = None
+        ego_ready = False
         for rep in range(options.rep_start, options.rep_start + (options.repeat or 3)):
             for case in cases:
                 if rep >= options.rep_start + (options.repeat or (3 if case["fixture"] else 1)):
@@ -463,6 +548,9 @@ def main():
                                     )
                                 else:
                                     allowed, used, limit = qa.load_budget_left(case)
+                                    options.public_headroom = (
+                                        None if limit is None else max(0, limit - used)
+                                    )
                                     if not allowed:
                                         status, reason = (
                                             "skipped_budget",
@@ -471,6 +559,15 @@ def main():
                             if status:
                                 row = skipped(case, model, backend, rep, status, reason, options.out)
                             else:
+                                if backend == "ego" and not ego_ready:
+                                    review_dir = Path(
+                                        os.environ.get("NODEUL_EGO_REVIEW_DIR", options.out / "reviews")
+                                    ).resolve()
+                                    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                                    os.environ["NODEUL_EGO_REVIEW_DIR"] = str(review_dir)
+                                    print("Ego approval directory", review_dir, flush=True)
+                                    benchmark_space(stack)
+                                    ego_ready = True
                                 stamp = Path(qa.RESULTS_DIR) / ".workflow-public-ended"
                                 if public and stamp.exists():
                                     time.sleep(max(0, stamp.stat().st_mtime + 5 - time.time()))

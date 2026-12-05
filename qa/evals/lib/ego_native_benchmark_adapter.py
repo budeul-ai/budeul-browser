@@ -106,9 +106,17 @@ def review(sha):
             signal.setitimer(signal.ITIMER_REAL, remaining, interval)
 
 
-def make_program(page_label, actual_url, code):
+def make_program(page_label, actual_url, code, *, record_page=False):
     # No model-written JavaScript runs while building or reviewing this string. The model's
     # code runs solely as the body of the function, with a console that collects its output.
+    # Only the active agent-owned tab is relevant; do not inspect other spaces or pages.
+    read_page = (
+        "const tab=(await task.tabs()).find(t=>t.active && t.label && t.openedBy==='agent');"
+        "if(tab){const visible=task.page(tab.label);emit({kind:'page',url:await visible.url(),"
+        "title:await visible.title()});}\n"
+        if record_page
+        else ""
+    )
     return (
         bounded.space_script()
         + "const page=task.page("
@@ -131,7 +139,9 @@ def make_program(page_label, actual_url, code):
         + "const value=await(async function(task,page,startUrl,console){return await (async()=>{\n"
         + code
         + "\n})();})(task,page,startUrl,printer);\n"
-        + "if(value!==undefined)write(fmt(value)); emit({kind:'complete'});"
+        + "if(value!==undefined)write(fmt(value));\n"
+        + read_page
+        + "emit({kind:'complete'});"
     )
 
 
@@ -144,7 +154,11 @@ def parse_frames(output, *, require_completion=True):
     if require_completion and not any(f.get("kind") == "complete" for f in frames):
         raise RuntimeError("ego did not complete the submitted function: " + output.strip()[-1000:])
     pieces = [f for f in frames if f.get("kind") == "text"]
-    return {"text": "".join(f["text"] for f in pieces), "cut": any(f["cut"] for f in pieces)}
+    result = {"text": "".join(f["text"] for f in pieces), "cut": any(f["cut"] for f in pieces)}
+    states = [f for f in frames if f.get("kind") == "page"]
+    if states:
+        result["page"] = {k: states[-1].get(k, "") for k in ("url", "title")}
+    return result
 
 
 def run_approved_program(program):
@@ -193,11 +207,21 @@ class Native:
         self.review_wait_s = 0.0
         self.last_call_review = {}
         self.blocked = None
+        self.scope_error = None
+        self.last_page_state = None
+        self.load_limit = None
+        self.public_document_visits = {}
+        self._previous_url = ""
         self.n = 0
         store()
 
     def call(self, name, args):
         self.last_call_review = {}
+        self.last_page_state = None
+        if self.scope_error:
+            return self.scope_error, True
+        if self.blocked:
+            return "공개 사이트 접근이 제한됐습니다. 이 과제를 종료하세요.", True
         code = args.get("code") if isinstance(args, dict) else None
         if (
             name != TOOL["name"]
@@ -224,7 +248,9 @@ class Native:
                 material = material.replace(quote + self.case["url"] + quote, quote + actual + quote)
             if material != code:
                 aliases[self.case["url"]] = actual
-        program = make_program("p1", actual, material)
+        if self.load_limit is not None and sum(self.public_document_visits.values()) >= self.load_limit:
+            return "이 사이트의 문서 조회 한도에 도달했습니다. 지금까지 읽은 근거로 답하세요.", True
+        program = make_program("p1", actual, material, record_page=not self.case["fixture"])
         req = {
             "version": 3,
             "result_decoder_version": 2,
@@ -273,8 +299,24 @@ class Native:
             if self.base.origin:
                 text = text.replace(self.base.origin, bounded.CANONICAL)
             else:
-                from workflow_browser import CHALLENGE
+                from workflow_browser import CHALLENGE, allowed_url, PERSONAL
+                from urllib.parse import urlsplit
 
+                state = result.get("page")
+                if not state:
+                    return "공개 결과 탭의 출처를 확인할 수 없습니다.", True
+                url = state["url"]
+                if url != "about:blank" and not allowed_url(url, self.case):
+                    self.scope_error = "페이지가 허용된 공개 도메인을 벗어나 조회를 중단했습니다."
+                    return self.scope_error, True
+                if PERSONAL.search(text):
+                    self.scope_error = "로그인된 계정 표시가 있어 이 공개 조회를 중단했습니다."
+                    return self.scope_error, True
+                self.last_page_state = state
+                if url != self._previous_url and url != "about:blank":
+                    host = urlsplit(url).hostname
+                    self.public_document_visits[host] = self.public_document_visits.get(host, 0) + 1
+                self._previous_url = url
                 match = CHALLENGE.search(text)
                 if match:
                     self.blocked = match[0]
