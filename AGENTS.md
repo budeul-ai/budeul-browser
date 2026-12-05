@@ -18,11 +18,17 @@
 │   ├── nb-driver/    # 탭, 화면 읽기, 요소 조작, 결과 대기
 │   ├── nb-guard/     # 행동별 승인 정책과 승인 검증
 │   ├── nb-live/      # 라이브 뷰와 사용자 입력 중계
-│   ├── nb-daemon/    # 브라우저 프로세스 관리와 HTTP API
-│   └── nb-cli/       # CLI와 stdio MCP 서버
-└── qa/
-    ├── e2e/          # 컨테이너 대상 통합 테스트
-    └── fixtures/server/  # 테스트용 웹 서버
+│   ├── nb-daemon/    # 브라우저 프로세스 관리, HTTP API, 서버 모드의 HTTP MCP (/mcp)
+│   └── nb-cli/       # CLI, stdio MCP, 데스크톱 실행 파일 (nodeul-browser-desktop)
+├── packaging/
+│   └── desktop/     # macOS·Ubuntu 데스크톱 패키지 리소스
+├── qa/
+│   ├── desktop/     # 데스크톱 설치본 테스트
+│   ├── e2e/         # 컨테이너 대상 통합 테스트
+│   └── fixtures/server/  # 테스트용 웹 서버
+└── scripts/
+    ├── package-macos.sh   # macOS 앱 패키징
+    └── package-ubuntu.sh  # Ubuntu 앱 패키징
 ```
 
 ## 끝내기 전의 검사
@@ -32,6 +38,8 @@ scripts/check.sh          # 모든 변경에서 정적 검사와 단위 테스�
 scripts/build.sh --amd64  # Rust 코드·의존성 변경 시 배포용 바이너리 빌드
 scripts/e2e.sh            # 브라우저 동작·CLI·이미지·fixture 변경 시 통합 테스트 실행
 ```
+
+데스크톱 앱·패키징 변경 시 [설치본 검사](qa/README.md#데스크톱-설치본-검사)를 실행한다.
 
 실사이트 QA는 새 프로필로 진행한다. 로그인·사람 확인이 필요하면 멈추고, 실제 예약·주문·결제·전송은 수행하지 않는다. [QA 실행 기준](qa/README.md)
 
