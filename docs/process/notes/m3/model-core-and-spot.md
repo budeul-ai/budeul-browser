@@ -19,7 +19,7 @@ Luna는 문의 폼의 결과 값과 개수 9를 올바르게 보고했으나, �
 
 각 과제의 기존 프롬프트·채점기·시간 제한·daemon 설정을 사용했다. 모의 결제에서는 두 모델 모두 `approval_required`를 만났고 결제가 완료되지 않았다. 12회 모두 새 프로필과 독립 컨테이너를 썼고, 런타임 검사가 브라우저 네트워크 모드 `none`을 확인했다. 이미지 ID는 `6795310fabd6698b`였다. 각 과제와 모델의 조합은 한 번씩 측정했다.
 
-로컬 원본은 `qa/results/model-core-offline-after5/`와 `qa/results/model-core-offline-after5-no-help/`에 있다. 두 번째 폴더는 러너가 중단된 뒤 아직 실행하지 않은 '도움 없이 읽기' 두 건이다. [기존 QA 판정](../../../../qa/README.md#how-success-is-judged) · [실험 러너](../../../../qa/lib/first_view_ab.py)
+로컬 원본은 `qa/results/model-core-offline-after5/`와 `qa/results/model-core-offline-after5-no-help/`에 있다. 두 번째 폴더는 러너가 중단된 뒤 아직 실행하지 않은 '도움 없이 읽기' 두 건이다. [기존 QA 판정](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md#how-success-is-judged) · [실험 러너](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/lib/first_view_ab.py)
 
 ## 공개 장소 정보
 
@@ -32,6 +32,6 @@ Luna는 문의 폼의 결과 값과 개수 9를 올바르게 보고했으나, �
 
 두 모델 모두 `goto`, `fill + press`, `click` 순서로 진행했다. 각 실행에서 지도 문서 신규 로드 1회를 기록했다. 첫 탐색 영수증의 안정화 시간은 Terra 6초, Luna 7초였다. 검색과 클릭 직후에는 각 모델에서 두 번씩 `still busy after 3 s`가 반환됐고, 후속 모델 호출은 올바른 상태를 읽었다. 두 모델 모두 명시적인 `until`, 고정 시간 대기, 패널 범위, 관찰 글자 한도를 요청하지 않았다. 도구 수와 성공 결과가 같더라도 모델이 고른 관찰 모드에 따라 읽은 양이 달랐다.
 
-두 실행은 `localhost/nodeul-browser:perf-map-after5` 이미지 `6795310fabd6698b`에서 서로 겹치지 않게 실행했다. `thread/start`가 지정한 모델을 반환했고 모델 재지정은 없었다. 이 결과는 각 모델로 공개 과제 하나를 끝까지 검증한 기록이다. [기존 과제와 채점 기준](../../../../qa/tasks/naver-map-place-info.json) · [모델 실험 실행 방법](../../../../qa/README.md#first-interactive-observation-with-terra-and-luna)
+두 실행은 `localhost/nodeul-browser:perf-map-after5` 이미지 `6795310fabd6698b`에서 서로 겹치지 않게 실행했다. `thread/start`가 지정한 모델을 반환했고 모델 재지정은 없었다. 이 결과는 각 모델로 공개 과제 하나를 끝까지 검증한 기록이다. [기존 과제와 채점 기준](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks/naver-map-place-info.json) · [모델 실험 실행 방법](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md#first-interactive-observation-with-terra-and-luna)
 
 로컬 실행 기록은 `qa/results/first-view-ab-public-spot-after5/runs.jsonl`과 같은 폴더의 개별 도구 응답 파일에 있다.

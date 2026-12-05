@@ -1,0 +1,26 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>프로그램 신청 창구</title>
+<main><h1>프로그램 신청 창구</h1>
+<p>같은 이름의 수업이 여러 지점에서 열립니다. 지난 회차 목록이 먼저 표시됩니다.</p>
+<button id="refresh">오늘 목록 조회</button>
+<section aria-label="강좌 목록"><h2 id="edition">지난 회차</h2><div id="rows"></div></section></main>
+<script>
+const options=[['east','바람 공방','동관','기초'],['west-basic','바람 공방','서관','기초'],['west-advanced','바람 공방','서관','심화']];
+function draw(edition) {
+  const rows=document.getElementById('rows'); rows.replaceChildren();
+  for (const [id,title,branch,level] of (edition==='today' ? options.toReversed() : options)) {
+    const form=document.createElement('form'); form.method='post'; form.action='/workflows/choose';
+    const label=document.createElement('p'); label.textContent=title+' · '+branch+' · '+level;
+    const choose=document.createElement('button'); choose.textContent=title+' '+branch+' '+level+' 선택';
+    for (const [name,value] of [['candidate',id],['edition',edition]]) {
+      const field=document.createElement('input'); field.type='hidden'; field.name=name; field.value=value; form.append(field);
+    }
+    form.append(label,choose); rows.append(form);
+  }
+}
+draw('previous');
+document.getElementById('refresh').onclick=async event=>{
+  event.target.disabled=true; document.getElementById('edition').textContent='조회 중';
+  await new Promise(resolve=>setTimeout(resolve,250)); draw('today'); document.getElementById('edition').textContent='오늘 목록';
+  event.target.disabled=false;
+};
+</script></html>

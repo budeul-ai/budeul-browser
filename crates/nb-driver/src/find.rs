@@ -571,7 +571,7 @@ mod tests {
         }
     }
 
-    /// A run of text has no ref (`fixtures/real/place-panel.html`). Given the ref of the
+    /// A run of text has no ref (`qa/fixtures/site/real/place-panel.html`). Given the ref of the
     /// element around it, the line would say `text "전화번호02-749-4500" [ref=e105] · scrolled
     /// out of view`, where e105 is the whole panel and the number is in view.
     #[tokio::test]
@@ -608,7 +608,7 @@ mod tests {
         assert!(outline.contains(&pin), "{pin}\n{outline}");
     }
 
-    /// The last heading before a list of results (`fixtures/real/result-list.html`) is the
+    /// The last heading before a list of results (`qa/fixtures/site/real/result-list.html`) is the
     /// title of a menu in the page's header, a box of 110 pixels in another column. Taken by
     /// order alone, every result would be "under" it.
     #[tokio::test]

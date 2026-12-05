@@ -83,7 +83,7 @@
 
 모델 비용은 저장된 입력·캐시 입력·출력 토큰에 2026-12-04 확인한 Standard 단가를 적용한 API 등가 추정이다. 실제 Codex 청구액과 별도 코드 검토자의 토큰 비용은 확인할 수 없다. 모델 과제 시간에서도 독립 코드 검토 대기는 뺐다. 사이트·작업당 표본이 작아 실서비스의 성능 분포를 추정하는 자료로 쓰기 어렵다.
 
-[실험 러너](../../../../qa/lib/default_wait_benchmark.py) · [재채점기](../../../../qa/lib/default_wait_results.py) · [검색 fixture](../../../../fixtures/nav/search-ready.html) · [이전 벤치마크와 단가](ego-nodeul-comparison.md) · [76개 실행의 수치](default-wait-model-metrics.jsonl)
+[실험 러너](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/lib/default_wait_benchmark.py) · [재채점기](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/lib/default_wait_results.py) · [검색 fixture](../../../../qa/fixtures/site/nav/search-ready.html) · [이전 벤치마크와 단가](ego-nodeul-comparison.md) · [76개 실행의 수치](default-wait-model-metrics.jsonl)
 
 로컬 원본은 `qa/results/defaultwait-20261205/` 아래의 `baseline`, `ego`, `candidate`와 `first-read/`, `generalization/`에 있다. 외부 사이트의 원문이나 계정 데이터 없이 과제를 다시 채점할 수 있다.
 

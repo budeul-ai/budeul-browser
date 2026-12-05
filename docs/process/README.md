@@ -9,6 +9,8 @@
 
 노트는 그때 쓴 그대로 두었다. 2026-12-04에 단계별 폴더로 옮기면서 바꾼 것은 경로뿐이다(옮긴 파일을 가리키는 경로, 그리고 이 컴퓨터의 home 경로를 workspace에서 본 경로로). 노트가 design.md나 코드와 어긋나면 design.md와 코드가 지금의 것이다. `design/decisions-after-m0.md`는 design.md와 어긋나면 자기가 이긴다고 적었지만, 2026-12-04에 design.md를 그 파일에 맞췄다.
 
+2026-12-05 QA 개편 전 보고서의 명령과 원본 경로는 당시 checkout을 기준으로 한다. 과거 실험을 같은 코드로 재현하려면 [개편 전 기준 커밋](https://github.com/nodeul-ai/nodeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab)을 사용한다. 현재 과제와 실행법은 [QA 안내](../../qa/README.md)에 있다.
+
 ## 차례
 
 ```
@@ -78,6 +80,7 @@
 - [네이버 검색·지도 실사이트에서의 첫 응답과 최종 정답](notes/m3/naver-live-default-wait.md)
 - [네이버 환율 위젯이 보인 뒤의 대기 시간](notes/m3/naver-fx-widget-lag.md)
 - [결과 영역·비활성 ARIA·다수 슬라이드의 기본 대기 검증](notes/m3/default-wait-language-aria-slides.md)
+- [웹 조작 중심 QA 개편과 모델별 기준선](notes/m3/action-workflow-evaluation.md)
 
 - [real-sites.md](notes/m3/real-sites.md): 실제 한국어 서비스 페이지에서 찾은 것(A, C, H, J, N, T1~T4)과 측정 실행에서 찾은 M1~M6.
 - [real-sites-fixes-reading.md](notes/m3/real-sites-fixes-reading.md): 읽는 쪽 fixer의 고침.

@@ -51,7 +51,7 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 | `nb-cli` | `nodeul-browser`: socket이나 TCP 위의 CLI와 MCP over stdio |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
 
-저장소의 나머지: `image/`(Containerfile, Chromium 관리 정책, openbox 설정), `scripts/`(정적 검사, 빌드, 이미지, 실행, fixture, e2e, 라이브 뷰 열기, manifest 점검 script), `deploy/k8s/`(예시 manifest와 seccomp 프로필), `fixtures/`(시험 페이지), `qa/`(모델 QA).
+저장소의 나머지: `image/`(Containerfile, Chromium 관리 정책, openbox 설정), `scripts/`(정적 검사, 빌드, 이미지, 실행, fixture, e2e, 라이브 뷰 열기, manifest 점검 script), `deploy/k8s/`(예시 manifest와 seccomp 프로필), `qa/fixtures/site/`(시험 페이지), `qa/evals/`(모델 평가), `qa/benchmarks/`(도구 성능 계측).
 
 도구 호출 하나의 길:
 
@@ -289,6 +289,6 @@ CLI는 이 변수를 읽는다: `NODEUL_BROWSER_SOCKET`, `NODEUL_BROWSER_RUN_DIR
 | [design.md](design.md) | 자세한 계약과 규칙, [결정] 기록과 근거: 도구 §4, driver §5, 제어와 라이브 뷰 §6, 승인 §7, daemon 인터페이스 §8, 이미지와 생명주기 §9, Kubernetes §10, trace §11, 성능 §12, 밖의 조각이 쓸 계약 §13, 검증과 QA §14, 열린 결정 §15, 위험 §16, 출처 §17 |
 | [browser-performance-proposal.md](browser-performance-proposal.md) | 행동을 일찍 끝내는 방법과 패널 단위 스냅샷의 제안, 그 근거 측정 |
 | [qa/README.md](../qa/README.md) | 모델 QA의 방법, 실제 사이트의 규칙, 판정 |
-| [fixtures/README.md](../fixtures/README.md) | 시험 페이지마다의 사실 |
+| [qa/fixtures/site/README.md](../qa/fixtures/site/README.md) | 시험 페이지마다의 사실 |
 | [AGENTS.md](../AGENTS.md) | 이 저장소에서 일할 때의 명령, 검증 목록, 규칙 |
 | [docs/process/](process/README.md) | 만든 과정: 계획, 잰 값 전체, 검토와 고친 기록, 작업 log, 떨어진 QA 실행의 원인 |

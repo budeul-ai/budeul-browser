@@ -1177,7 +1177,7 @@ Debian chromium의 사정:
 | `podman kill -s KILL`, 쿠키를 넣고 3초 뒤 | **잃음** | **잃음** | 손으로, n=1 |
 
 - 디스크에 닿은 쿠키는 두 종류 모두 재시작을 넘는다. 30초 쓰기 주기 안의 kill은 쿠키를 잃는다 [위험] (§16). Kubernetes에서는 사람이 로그인한 직후의 OOM kill이나 노드 유실이 이 경우다. 보통의 pod 정지는 깨끗한 길이다.
-- 끝에서 끝 시험의 restart 단계가 위 두 행을 매번 본다: fixture 페이지로 두 쿠키를 넣고, 깨끗한 정지 뒤와 35초 뒤의 kill 뒤에 두 쿠키와 탭이 돌아오는지(`crates/nb-e2e/tests/restart.rs`). 깨끗한 정지의 종료 코드가 0인지도 본다.
+- 끝에서 끝 시험의 restart 단계가 위 두 행을 매번 본다: fixture 페이지로 두 쿠키를 넣고, 깨끗한 정지 뒤와 35초 뒤의 kill 뒤에 두 쿠키와 탭이 돌아오는지(`qa/e2e/tests/restart.rs`). 깨끗한 정지의 종료 코드가 0인지도 본다.
 - 탭은 매번 모두 돌아왔다. 스크립트로는 깨끗한 정지, kill, daemon이 Chromium을 다시 띄운 뒤에 2개 중 2개(새 탭 페이지와 http 페이지)가 돌아왔다. 손으로는 셋째 탭을 열고 3초 만의 kill 뒤에도 3개 중 3개가 돌아왔다. 세션 파일은 쿠키보다 먼저 쓰인다.
 - 복원된 탭은 시작할 때 `Target.setAutoAttach`로 붙는다(§5.1).
 - 첫 시작과 kill 뒤 재시작의 VNC 스크린샷에서 창은 최대화돼 탭 줄과 주소창을 보이고, "Restore pages?" 거품과 infobar가 없다.
@@ -1353,12 +1353,15 @@ nodeul-browser/
     nb-live/        RFB relay and input filter, live tokens, built-in viewer
     nb-guard/       approval categories, classification, policy, approvals
     nb-cli/         binary nodeul-browser: CLI and MCP over stdio
-    nb-fixture/     test-only binary: serves the fixture site on two origins
-    nb-e2e/         end-to-end tests that drive a real container from the host
   image/            Containerfile, Chromium policy file, openbox configuration
   deploy/k8s/       example Kubernetes manifests (kustomize), Localhost seccomp profiles
-  fixtures/         the test site
-  qa/               task set and runner for model-driven QA
+  qa/
+    evals/          model-driven tasks, classifiers and browser adapters
+    benchmarks/     model-free default-wait and FX-widget measurements
+    fixtures/site/  offline pages shared by evaluations and integration tests
+    fixtures/server/  nb-fixture: serves the test site on two origins
+    e2e/            nb-e2e: tests the browser container from the host
+    results/        local execution records (gitignored)
   scripts/          static checks, build, image, run, fixture, e2e, live view and
                     manifest-check scripts
   docs/             architecture.md, design.md, process/ (how it was built)
@@ -1382,9 +1385,9 @@ nodeul-browser/
 - **viewer의 Node 시험.** `node --test crates/nb-live/tests/viewer/*.test.mjs`(Node 22.7 이상, 디렉터리 인자로는 돌지 않는다). 내장 viewer의 입력기(9개)와 붙여넣기(14개)를 Chrome이 내는 이벤트 차례로 시험한다(§6.5). cargo가 돌리지 않으므로 따로 돌린다(저장소 AGENTS.md의 검사 목록).
 - **manifest 점검.** `scripts/k8s-check.sh`는 `deploy/k8s/`를 오프라인으로 본다(§10). API schema 검증이 아니고 클러스터에 닿지 않는다.
 - **이미지의 기본 조건.** 끝에서 끝 시험이 본다. main 단계의 `image.rs`: Chromium이 daemon의 사용자(uid 1000)로 `--no-sandbox` 없이 돌고 renderer마다 seccomp-BPF와 자기 PID namespace가 있는지(`/proc`), TCP로 듣는 것이 daemon과 fixture 서버뿐인지, daemon의 RSS가 30 MiB 아래인지, `/v1/info`의 Chromium 버전, 페이지가 보는 언어, 시간대, WebGL, 화면 크기, 한국어와 emoji 글꼴. 정책의 효과는 `policy.rs`가, Chromium이 죽은 뒤의 재시작과 탭 복원은 `api.rs`가 본다. restart 단계는 깨끗하거나 깨끗하지 않은 정지를 넘는 쿠키와 탭, 정지의 종료 코드를 본다. 시험은 `POST /v1/dev/cdp`(§8.2)를 쓰지 않는다.
-- **끝에서 끝 시험.** host의 시험(`crates/nb-e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 컨테이너는 `nodeul-browser-e2e`(host 포트 17312, volume `nodeul-browser-e2e-data`)이고, `NODEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
-- **e2e case의 짜임.** case마다 `Session::open`이 탭 하나, 에이전트가 쥔 상태에서 시작하므로 앞 case가 남긴 것(도는 호출, 탭, 대화상자)이 다음 case를 떨어뜨리지 않는다. 탭을 연 case는 그래도 닫는다. 컨테이너 안에서 도는 probe는 `crates/nb-e2e/tests/e2e/probes/`의 Python script다(python3는 openbox 때문에 이미지에 있다).
-- **fixture 페이지.** 평범한 양식(text, radio, checkbox, select, 한국어 입력, 조합 이벤트를 듣는 입력란), 같은 origin과 다른 origin의 iframe, 열린·닫힌 shadow root, single-page navigation, click 뒤의 느린 navigation, 타이머로 시작하는 navigation, popup 창, JavaScript 대화상자 셋, 제자리에서 바뀌는 요소, 요소 12,000개 페이지, 버튼을 덮는 쿠키 배너, password와 일회용 코드 입력란, 결제 버튼이 있는 가짜 checkout, 다운로드 링크. 페이지마다의 사실은 `fixtures/README.md`에 있다. 그 README가 열어 둔 질문의 답은 §4.2(안쪽 scroll container, `aria-modal`), §4.3(hit test, 덮은 것의 이름, 기다리는 동안의 대화상자), §5.4(호환 role), §5.5(`disabled`와 `not_editable`, `beforeunload`와 `tab close`, 비밀 입력란, 조합 이벤트), §7.2(`press Enter`)에 있다(2026-12-04). `aria-modal` 시험은 두 결과를 모두 받아들이고 Chromium 156의 결과를 기록한다.
+- **끝에서 끝 시험.** host의 시험(`qa/e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 컨테이너는 `nodeul-browser-e2e`(host 포트 17312, volume `nodeul-browser-e2e-data`)이고, `NODEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
+- **e2e case의 짜임.** case마다 `Session::open`이 탭 하나, 에이전트가 쥔 상태에서 시작하므로 앞 case가 남긴 것(도는 호출, 탭, 대화상자)이 다음 case를 떨어뜨리지 않는다. 탭을 연 case는 그래도 닫는다. 컨테이너 안에서 도는 probe는 `qa/e2e/tests/e2e/probes/`의 Python script다(python3는 openbox 때문에 이미지에 있다).
+- **fixture 페이지.** 평범한 양식(text, radio, checkbox, select, 한국어 입력, 조합 이벤트를 듣는 입력란), 같은 origin과 다른 origin의 iframe, 열린·닫힌 shadow root, single-page navigation, click 뒤의 느린 navigation, 타이머로 시작하는 navigation, popup 창, JavaScript 대화상자 셋, 제자리에서 바뀌는 요소, 요소 12,000개 페이지, 버튼을 덮는 쿠키 배너, password와 일회용 코드 입력란, 결제 버튼이 있는 가짜 checkout, 다운로드 링크. 페이지마다의 사실은 `qa/fixtures/site/README.md`에 있다. 그 README가 열어 둔 질문의 답은 §4.2(안쪽 scroll container, `aria-modal`), §4.3(hit test, 덮은 것의 이름, 기다리는 동안의 대화상자), §5.4(호환 role), §5.5(`disabled`와 `not_editable`, `beforeunload`와 `tab close`, 비밀 입력란, 조합 이벤트), §7.2(`press Enter`)에 있다(2026-12-04). `aria-modal` 시험은 두 결과를 모두 받아들이고 Chromium 156의 결과를 기록한다.
 - **fixture origin.** **[결정, 2026-12-04]** ORIGIN_A는 `http://127.0.0.1:18080`, ORIGIN_B는 `http://localhost:18081`(`[::1]`에도 묶는다)이다. 컨테이너 안에서만 듣고 host에 내지 않는다. OOPIF를 시험하려면 두 origin이 다른 **사이트**여야 한다. Chromium은 사이트 단위로 프로세스를 나누므로, 포트만 다른 두 origin은 같은 프로세스에 남는다 [추론].
 - **[결정, 2026-12-04] 끝에서 끝 묶음.** `scripts/e2e.sh`는 세 단계로 돈다. main(165개), restart(5개. 재시작이 제어 상태, 승인, token을 잊고 쿠키와 탭은 남기는지 본다), settings(6개. 짧은 도움과 idle 한도, guard 정책 같은 설정으로 띄운다). 모두 176개다. 도구와 탭, 제어와 도움 요청, 승인과 preflight, 라이브 뷰(RFB 3.8 client로 controller와 viewer, 클립보드, token 운반, 연결 수, 만료와 취소), Chromium 정책, 실제 페이지에서 뽑은 fixture를 본다. fixture 서버의 `/challenge?status=403|429|503`은 Cloudflare가 확인하는 동안의 응답(`cf-mitigated: challenge`)을 흉내 낸다. e2e case는 `#[ignore]`라 `cargo test --workspace`에서는 컴파일만 된다. `scripts/e2e.sh --no-build NAME…`은 이름에 NAME이 든 case만 돌린다.
 - **돌리는 법.** 검사의 목록과 언제 무엇을 돌리는지는 저장소 AGENTS.md의 "끝내기 전의 검사"에 있다. `scripts/check.sh`(fmt, taplo, clippy `-D warnings`, `cargo test --workspace`, `cargo deny check`, `shellcheck`, `scripts/k8s-check.sh`, viewer의 Node 시험), amd64 musl 빌드(`scripts/build.sh --amd64`), `scripts/e2e.sh`(약 13분)다.
@@ -1393,6 +1396,10 @@ nodeul-browser/
 - 개발자 기계에서 부하 시험은 하지 않는다.
 
 ### 14.4 모델 QA
+
+현재 기본 평가는 로컬에서 후보 확정, 단일 제출, 승인·인계 뒤 작업 재개를 확인한다. 국내 주요 실사이트는 네이버 지도, 네이버 쇼핑·스마트스토어, 쿠팡이다. 과제와 판정은 [모델 평가 안내](../qa/README.md)를 따른다.
+
+#### 2026-12-04 측정 기록
 
 **[결정, 2026-12-04] QA는 실제 한국어 페이지로 판단한다**(소유자). 에이전트가 실제로 일할 곳이 거기이기 때문이다. 아래의 공개 과제 기준(`global`)은 비교로만 남는다. 정의와 규칙은 [`qa/README.md`](../qa/README.md)에 있다.
 
@@ -1435,7 +1442,7 @@ nodeul-browser/
 
 - 평소 QA는 Claude Code를 Haiku 5.5로 돌려 MCP로 도구를 몬다. OpenAI GPT-6 모델은 API 비용이 들어서 마지막 검증 한 번에만 쓴다(소유자, 2026-12-03).
 - **[해석]** Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> nodeul-browser mcp`를 MCP 서버 명령으로 쓴다. CLI는 Linux binary이기 때문이다. nobody로 돌리는 이유는 §8.4다.
-- 과제 정의는 `qa/tasks/`에 있다.
+- 당시 과제 정의는 [개편 전 과제 목록](https://github.com/nodeul-ai/nodeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks)에 있다.
 - 기준: 같은 과제의 agent-browser. **[해석]** agent-browser는 제품 이미지에 넣지 않으므로 기준 실행은 별도 이미지에서 한다.
 - 과제마다 성공, 모델 응답 수, 도구 호출 수, 도구 결과의 문자 수, 세션의 입력과 출력 토큰, wall time, 비용을 기록한다.
   - 모델 응답은 assistant 메시지 수다. 한 응답이 도구를 여러 번 부를 수 있어 도구 호출과 다른 열이다. CLI의 `num_turns`는 쓰지 않는다. 매번 도구 호출 수 더하기 1이라 모델 응답을 세지 못한다.

@@ -96,7 +96,7 @@ nodeul-browser extract form --ref e40
 
 ## QA
 
-`qa/`는 작은 모델(Claude Code의 Haiku 5.5)에게 MCP 서버 하나만 주고 실제 한국 서비스(Naver 지도, Naver 쇼핑, Naver 검색, Kakao 지도, Gmarket, Yes24)와 fixture에서 작업을 시킨다. 같은 작업을 agent-browser와 비교한다. 2026-12-04, Naver 쇼핑이 아닌 아홉 과제(n=3)에서 실행 하나의 중앙값은 모델 응답 4 대 9, 도구 호출 3 대 11, 세션 토큰 77,275 대 305,401, wall 24.3 대 26.2초였다. 수와 조건은 [아키텍처 §5](docs/architecture.md#5-성능과-효율), 방법은 [qa/README.md](qa/README.md)에 있다. 실행마다의 기록과 떨어진 실행의 원인은 위의 만든 과정 기록에 있다. 결과(`qa/results/`)는 git에 넣지 않는다.
+브라우저 검증은 `qa/`에 모여 있다. Terra 6.1과 Luna가 과제를 완수했는지는 `qa/run.sh eval`, Chromium 동작은 `scripts/e2e.sh`, 모델 없는 대기 시간은 `qa/run.sh bench`로 확인한다. 모델 평가의 기본 대상은 로컬 페이지다. 네이버 지도·네이버 쇼핑/스마트스토어·쿠팡은 공개 UI의 후보 선택·조건 변경·옵션 확인을 시험한다. [실행 방법과 판정 기준](qa/README.md)
 
 ## 라이선스
 

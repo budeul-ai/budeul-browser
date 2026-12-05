@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Serves the fixture site (fixtures/, crates/nb-fixture) inside a running nodeul-browser
+# Serves the fixture site (qa/fixtures/site/, qa/fixtures/server) inside a running nodeul-browser
 # container, as nobody, so the browser's user still runs nothing but the daemon and Chromium.
 # Inside the container ORIGIN_A is http://127.0.0.1:18080 and ORIGIN_B http://localhost:18081;
 # neither is published to the host. The daemon refuses loopback addresses unless the container
@@ -44,7 +44,7 @@ if [ "$mode" != restart ]; then
   fi
   podman exec --user root "$container" sh -c "rm -rf $dir && mkdir -p $dir"
   podman cp "$target_dir/$target/release/nodeul-browser-fixture" "$container:$dir/"
-  podman cp "$root/fixtures" "$container:$dir/site"
+  podman cp "$root/qa/fixtures/site" "$container:$dir/site"
 fi
 
 podman exec --detach --user "$agent_user" "$container" sh -c \

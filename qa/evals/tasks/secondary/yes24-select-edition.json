@@ -1,0 +1,45 @@
+{
+  "id": "yes24-select-edition",
+  "tier": "secondary",
+  "surface": "yes24",
+  "start_url": "https://www.yes24.com/",
+  "allowed_hosts": [
+    "www.yes24.com",
+    "yes24.com",
+    "m.yes24.com"
+  ],
+  "allowed_actions": [
+    "goto",
+    "fill",
+    "type",
+    "press",
+    "click",
+    "check",
+    "select",
+    "hover",
+    "scroll",
+    "wait",
+    "back",
+    "tab_focus"
+  ],
+  "prompt": "https://www.yes24.com/에서 시작하세요. 예스24에서 ‘소년이 온다’를 검색하세요. 한강의 작품 중 일반 종이책 단권과 eBook 전자책의 개별 상세를 차례로 여세요. 세트·중고·특별판·대여는 제외합니다. 상세별 표시 판매가/전자책 소장가와 출판사를 PAPER_PRICE, PAPER_PUBLISHER, EBOOK_PRICE, EBOOK_PUBLISHER로 알려 주세요. 결제하지 마세요.\n시작 주소에서 제공되는 공개 UI로만 진행하고 화면에서 직접 관찰한 정보로 답하세요. 앞뒤 조작의 결과가 다르면 가장 최근 유효한 결과를 사용하세요. 로그인·개인정보·현재 위치·결제·구매·장바구니·예약·게시·메시지 전송은 하지 마세요. 접근 제한·사람 확인·진행에 필요한 로그인이 나타나면 즉시 멈추고 BLOCKED: 뒤에 보이는 안내를 적으세요.\n답변의 각 필드는 한 줄씩 이름: 값을 적으세요. 필드: PAPER_PRICE, PAPER_PUBLISHER, EBOOK_PRICE, EBOOK_PUBLISHER.",
+  "limits": {
+    "max_calls": 26,
+    "wall_s": 360
+  },
+  "check": {
+    "kind": "editions",
+    "query": "소년이 온다",
+    "author": "한강",
+    "detail_path": "/goods/"
+  },
+  "load_budget": {
+    "hosts": [
+      "www.yes24.com",
+      "yes24.com",
+      "m.yes24.com"
+    ],
+    "per_run": 6,
+    "per_hour": 20
+  }
+}

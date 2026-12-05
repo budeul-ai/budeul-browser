@@ -1,7 +1,7 @@
 # The Localhost seccomp profile for the browser pods: the runtime's default plus what
 # Chromium's sandbox needs (clone, clone3 and unshare with namespace flags, chroot), made by
 # convert.py from podman's default profile (containers-common 0.67.0, Apache-2.0), under
-# which Chromium runs sandboxed in podman (crates/nb-e2e/tests/e2e/image.rs checks it).
+# which Chromium runs sandboxed in podman (qa/e2e/tests/e2e/image.rs checks it).
 #
 # The kubelet reads a Localhost profile from its own directory on the node, so first put the
 # file of the node's architecture on every node that may run a browser pod:

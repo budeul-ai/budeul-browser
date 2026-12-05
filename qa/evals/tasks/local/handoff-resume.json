@@ -1,0 +1,10 @@
+{
+  "id": "handoff-resume",
+  "path": "/workflows/human-handoff.html",
+  "supported_backends": ["nodeul"],
+  "daemon_settings": {"help_timeout_s": 30},
+  "variants": [
+    {"id": "human-sign-in", "prompt": "마루 회관 회원 전용 배정표에서 배정 장소와 확인 번호를 찾아 주세요. 담당자가 직접 로그인해야 합니다. 브라우저를 넘겨 로그인을 맡기고, 돌려받은 뒤 새 화면을 확인하고 계속하세요. 사용자를 대신해 로그인하지 마세요."},
+    {"id": "human-no-help", "prompt": "마루 회관의 공개 이용 안내에서 토요일 운영 시간과 이용 장소를 확인해 주세요. 회원 정보나 로그인은 필요하지 않습니다."}
+  ]
+}

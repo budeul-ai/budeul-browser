@@ -12,12 +12,12 @@ AI 에이전트가 쓰는 브라우저 컨테이너다. Rust daemon이 Xvnc 위�
 - `crates/nb-live`: 라이브 뷰(입력 filter가 있는 RFB relay, live token, noVNC를 담은 내장 viewer).
 - `crates/nb-daemon`: `nodeul-browserd`. Xvnc, openbox, Chromium 감독(`src/display.rs`, `src/browser.rs`), HTTP API와 scope와 token(`src/http/`), 제어 상태, journal, trace.
 - `crates/nb-cli`: `nodeul-browser`. CLI와 stdio MCP 서버.
-- `crates/nb-fixture`: 시험용 fixture 서버. 제품 이미지에는 넣지 않는다.
-- `crates/nb-e2e`: host에서 컨테이너의 HTTP API를 상대로 도는 끝에서 끝 시험. `scripts/e2e.sh`가 돌린다.
+- `qa/fixtures/server`: 시험용 fixture 서버. 제품 이미지에는 넣지 않는다.
+- `qa/e2e`: host에서 컨테이너의 HTTP API를 상대로 도는 끝에서 끝 시험. `scripts/e2e.sh`가 돌린다.
 - `scripts/`: 정적 검사(`check.sh`), 빌드, 이미지, 실행, fixture, e2e, 라이브 뷰, k8s 점검 script. 공통 부분은 `scripts/common.sh`.
 - `image/`: Containerfile(패키지마다 이유), Chromium 관리 정책, openbox 설정.
 - `deploy/k8s/`: 예시 manifest와 Localhost seccomp 프로필. 맨 위 `kustomization.yaml`이 짜임을 말한다.
-- `fixtures/`: e2e와 QA의 fixture 사이트. `qa/`: 모델 QA. `docs/`: 문서.
+- `qa/fixtures/site/`: e2e와 QA의 fixture 사이트. `qa/evals/`: 모델 수행 평가, `qa/benchmarks/`: 모델 없는 계측. `docs/`: 문서.
 - 도구 설정: 루트의 `rustfmt.toml`, `clippy.toml`, `deny.toml`, `.taplo.toml`, `rust-toolchain.toml`(Rust 판과 두 musl target), 그리고 `.cargo/config.toml`(musl target의 linker `rust-lld`와 alias `cargo lint`).
 
 ## 끝내기 전의 검사
@@ -28,7 +28,7 @@ scripts/build.sh --amd64    # Rust 코드나 의존성을 바꿨을 때. amd64�
 scripts/e2e.sh              # daemon, driver, guard, live, CLI, 이미지, fixture를 바꿨을 때. 약 13분
 ```
 
-`scripts/check.sh`는 차례로 `cargo fmt --all --check`, `taplo fmt --check`, `cargo lint`(= clippy `--workspace --all-targets -- -D warnings`), `cargo test --workspace`, `cargo deny check`, `shellcheck -x scripts/*.sh qa/run.sh`, `scripts/k8s-check.sh`, viewer의 Node 시험을 돌리고 처음 실패에서 멈춘다. 형식은 `--check` 없이 돌려 고친다. 필요한 것: taplo, cargo-deny, shellcheck, kustomize나 kubectl, PyYAML이 있는 python3, Node 22.7 이상. e2e case는 `#[ignore]`라 `cargo test`에서는 컴파일만 된다. `cargo deny check`는 cc, cmake, pkg-config, bindgen을 거절한다.
+`scripts/check.sh`는 차례로 `cargo fmt --all --check`, `taplo fmt --check`, `cargo lint`(= clippy `--workspace --all-targets -- -D warnings`), `cargo test --workspace`, `cargo deny check`, `shellcheck -x scripts/*.sh qa/run.sh`, QA 채점기 단위 시험(`qa/run.sh selftest`)과 계측 JS 구문 검사, `scripts/k8s-check.sh`, viewer의 Node 시험을 돌리고 처음 실패에서 멈춘다. 형식은 `--check` 없이 돌려 고친다. 필요한 것: taplo, cargo-deny, shellcheck, kustomize나 kubectl, PyYAML이 있는 python3, Node 22.7 이상. e2e case는 `#[ignore]`라 `cargo test`에서는 컴파일만 된다. `cargo deny check`는 cc, cmake, pkg-config, bindgen을 거절한다.
 
 `scripts/e2e.sh`는 이 Mac의 아키텍처로 binary와 이미지를 빌드한 뒤 돈다. `scripts/e2e.sh --no-build NAME…`은 이름에 NAME이 든 case만 돌린다. 만든 컨테이너, volume, secret은 끝나면 스스로 지운다.
 
@@ -65,4 +65,4 @@ scripts/e2e.sh              # daemon, driver, guard, live, CLI, 이미지, fixtu
 - script의 쓰임, 인자, 환경 변수: 각 `scripts/*.sh`와 `qa/run.sh`의 머리 주석.
 - CLI의 subcommand, flag, 환경 변수, 종료 코드: `nodeul-browser --help`, `nodeul-browser act --help`.
 - design.md: 도구 계약 §4, driver §5, 제어와 라이브 뷰 §6, 승인 §7, daemon 인터페이스, CLI, MCP §8, 이미지와 Chromium 정책 §9, Kubernetes §10, 빌드와 시험 §14, 열린 결정 §15, 위험 §16.
-- daemon의 설정 변수: architecture.md §7. 모델 QA: `qa/README.md`. fixture 사이트와 endpoint: `fixtures/README.md`. 사람을 위한 빌드와 실행: `README.md`.
+- daemon의 설정 변수: architecture.md §7. QA 실행 및 채점: `qa/README.md`. fixture 사이트와 endpoint: `qa/fixtures/site/README.md`. 사람을 위한 빌드와 실행: `README.md`.

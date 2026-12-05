@@ -12,5 +12,7 @@ cargo lint
 cargo test --workspace
 cargo deny check
 shellcheck -x scripts/*.sh qa/run.sh
+qa/run.sh selftest
+node --check qa/benchmarks/fx-widget/fx_widget_observer.js
 scripts/k8s-check.sh | grep -v '^ok '
 node --test crates/nb-live/tests/viewer/*.test.mjs

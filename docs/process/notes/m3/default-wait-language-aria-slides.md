@@ -6,7 +6,7 @@
 
 - 이름 있는 결과 영역에 `찾는 중`, `Chargement…`, 또는 임의 문구가 먼저 나타나고 1.65초 뒤 실제 재고가 표시된다. 새 문서와 클릭 후 갱신을 검사했다. 기존 문단의 글자만 바꾸는 경우와 노드를 교체하는 경우를 포함했다.
 - 가로 슬라이드의 첫 카드에는 재고가 곧바로 표시된다. 옆 카드가 완전히 잘린 동안에는 `aria-live="off"`, `aria-busy="false"` 또는 카드 수 때문에 상한까지 기다릴 이유가 없다. 마지막 카드를 열면 미리 있던 로딩 문구가 실제로 보이고 1.65초 뒤 최종 재고로 바뀐다. 카드를 여러 번에 나눠 추가하는 경우와 한 번에 추가하는 경우를 각각 검사했다.
-- 대조군은 본래부터 문단이 있는 정적 페이지, 한 번 표시되고 계속 남는 짧은 문구, 명시적으로 활성인 `aria-busy="true"`, 약 12,000개 요소가 있는 긴 문서다. [지연 결과 페이지](../../../../fixtures/nav/late-document.html) · [슬라이드 페이지](../../../../fixtures/nav/slide-list.html) · [Chromium 회귀 시험](../../../../crates/nb-e2e/tests/e2e/adaptive.rs)
+- 대조군은 본래부터 문단이 있는 정적 페이지, 한 번 표시되고 계속 남는 짧은 문구, 명시적으로 활성인 `aria-busy="true"`, 약 12,000개 요소가 있는 긴 문서다. [지연 결과 페이지](../../../../qa/fixtures/site/nav/late-document.html) · [슬라이드 페이지](../../../../qa/fixtures/site/nav/slide-list.html) · [Chromium 회귀 시험](../../../../qa/e2e/tests/e2e/adaptive.rs)
 
 ## 첫 응답에서 실제 결과를 읽었는가
 
@@ -53,6 +53,6 @@
 
 ## 재현
 
-로컬에서 `scripts/e2e.sh --no-build adaptive::`를 실행하면 현재 `:dev` 이미지로 지연 결과·클리핑·대기 상한을 다시 검증한다. 결과 수집 당시 fixture SHA와 로컬 자료는 `qa/results/wait-three-local-20261205/`, 실사이트의 계측기 SHA·프롬프트·실행 순서·숫자 캡처는 `qa/results/wait-three-fx-20261205/`에 있다. 네이버 환율 재측정에는 [QA 계측기](../../../../qa/lib/fx_widget_timing.py)의 `--image`, `--label`, `--trials`, `--out`으로 이미지와 새 출력 디렉터리를 지정한다.
+로컬에서 `scripts/e2e.sh --no-build adaptive::`를 실행하면 현재 `:dev` 이미지로 지연 결과·클리핑·대기 상한을 다시 검증한다. 결과 수집 당시 fixture SHA와 로컬 자료는 `qa/results/wait-three-local-20261205/`, 실사이트의 계측기 SHA·프롬프트·실행 순서·숫자 캡처는 `qa/results/wait-three-fx-20261205/`에 있다. 네이버 환율 재측정에는 [QA 계측기](../../../../qa/benchmarks/fx-widget/fx_widget_timing.py)의 `--image`, `--label`, `--trials`, `--out`으로 이미지와 새 출력 디렉터리를 지정한다.
 
 최종 이미지에서 브라우저 E2E 183개, 재시작 5개, 설정별 6개가 모두 통과했다. `scripts/check.sh`의 Rust 시험 586개·뷰어 시험 23개, amd64 정적 바이너리 빌드, 모델 QA 자체 검사 109개와 Python 단위 시험 13개도 통과했다. 로컬 `localhost/nodeul-browser:dev`는 `de91943dfb49`이고 측정 전 이미지는 `localhost/nodeul-browser:before-three-waits-617854ad`로 보존했다.

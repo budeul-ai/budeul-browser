@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The end-to-end tests (crates/nb-e2e). Runs the image as nodeul-browser-e2e on 127.0.0.1:17312
+# The end-to-end tests (qa/e2e). Runs the image as nodeul-browser-e2e on 127.0.0.1:17312
 # with the profile on the volume nodeul-browser-e2e-data and NODEUL_BROWSER_ALLOW_LOOPBACK=1,
 # serves the fixture site in it (fixture.sh), then runs the tests on the host against the
 # daemon's HTTP API, one at a time. Two phases, each on a fresh container and volume:
