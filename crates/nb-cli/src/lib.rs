@@ -4,5 +4,6 @@
 
 pub mod client;
 pub mod mcp;
+pub mod profiles;
 pub mod reply;
-pub mod shape;
+pub use nb_api::shape;

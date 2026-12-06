@@ -115,6 +115,21 @@ impl fmt::Display for CallId {
     }
 }
 
+/// A new call id such as `cli-1764781234567-4242-1`: the prefix, the time in milliseconds, the
+/// process id and a counter, so ids do not repeat across processes. Fails only for a prefix that
+/// is not valid in a call id.
+pub fn new_call_id(prefix: &str) -> Result<CallId, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+    CallId::try_from(format!("{prefix}-{millis}-{}-{count}", std::process::id()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

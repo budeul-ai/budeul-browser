@@ -28,6 +28,29 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// Desktop session endpoints and locale: still do not pass credentials from the
+/// daemon environment to Chromium, its renderers, or its crash handler.
+pub fn desktop_environment(command: &mut Command) {
+    let names = [
+        "DISPLAY",
+        "XAUTHORITY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "GTK_IM_MODULE",
+        "QT_IM_MODULE",
+        "XMODIFIERS",
+        "TZ",
+    ];
+    command.envs(
+        names
+            .into_iter()
+            .filter_map(|key| std::env::var_os(key).map(|v| (key, v))),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

@@ -1,0 +1,208 @@
+name: Release
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    if: github.event_name != 'push' || !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test the CLI, MCP protocol and daemon
+        run: cargo test --locked --target "$TARGET" -p nb-cli -p nb-api -p nb-daemon
+
+      - name: Build and package release binaries
+        run: |
+          cargo build --release --locked --target "$TARGET" -p nb-daemon -p nb-cli
+          binaries=(nodeul-browser)
+          if [[ "$PLATFORM" == linux-* ]]; then binaries+=(nodeul-browserd); fi
+          # The CLI archives contain executables only. Omit AppleDouble and host extended attributes.
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "nodeul-browser-$PLATFORM.tar.gz" -C "target/$TARGET/release" "${binaries[@]}"
+
+      - name: Run the packaged CLI
+        run: |
+          tar -xzf "nodeul-browser-$PLATFORM.tar.gz" -C "$RUNNER_TEMP"
+          cli="$RUNNER_TEMP/nodeul-browser"
+          version=$("$cli" --version)
+          echo "$version"
+          "$cli" mcp --help
+          if [[ "$GITHUB_EVENT_NAME" == push && "$version" != "nodeul-browser ${GITHUB_REF_NAME#v}" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match the built CLI ($version)" >&2
+            exit 1
+          fi
+
+      - name: Package and open the macOS desktop app
+        if: runner.os == 'macOS'
+        run: |
+          scripts/package-macos.sh "target/$TARGET/release" desktop-dist
+          ditto -x -k desktop-dist/nodeul-browser-desktop-macos-arm64.zip "$RUNNER_TEMP/nodeul-macos"
+          app="$RUNNER_TEMP/nodeul-macos/Nodeul Browser.app"
+          codesign --verify --deep --strict "$app"
+          # This hosted runner is disposable. Exercise Chromium's real credential store with
+          # an empty, unlocked keychain and no pre-existing user credentials or ACL prompts.
+          keychain="$RUNNER_TEMP/nodeul-desktop-qa.keychain-db"
+          security create-keychain -p '' "$keychain"
+          trap 'security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p '' "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          python3 qa/desktop/smoke.py --bin-dir "$app/Contents/MacOS"
+
+      - name: Install Ubuntu desktop packaging and test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils debian-archive-keyring patchelf \
+            xvfb xauth x11-utils dbus-x11 openbox xdotool desktop-file-utils weston
+
+      - name: Package, install and open the Ubuntu desktop app
+        if: runner.os == 'Linux'
+        run: |
+          arch="${PLATFORM#linux-}"
+          scripts/package-ubuntu.sh "$arch" "target/$TARGET/release" desktop-dist
+          sudo apt-get install -y "./desktop-dist/nodeul-browser-desktop-ubuntu-$arch.deb"
+          desktop-file-validate /usr/share/applications/ai.nodeul.Browser.desktop
+          xvfb-run -a bash -ec '
+            openbox >/dev/null 2>&1 &
+            python3 qa/desktop/smoke.py --bin-dir /usr/lib/nodeul-browser --native-input
+          '
+
+      - name: Open the installed app on a Wayland desktop
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=weston WAYLAND_DISPLAY=nodeul-qa
+          unset DISPLAY
+          dbus-run-session -- bash -e <<'WAYLAND'
+            WAYLAND_DEBUG=server weston --backend=headless-backend.so --width=1280 --height=800 \
+              --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$RUNNER_TEMP/weston.log" 2>&1 &
+            compositor=$!
+            trap "kill $compositor" EXIT
+            for attempt in {1..60}; do
+              test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break
+              sleep 0.2
+            done
+            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+            python3 qa/desktop/smoke.py --bin-dir /usr/lib/nodeul-browser
+            # The isolated compositor only hosts the manager and its Chromium windows.
+            awk '/xdg_toplevel[@#][0-9]+\.set_app_id\(/ {
+              if (!/set_app_id\("ai\.nodeul\.Browser"\)/) wrong=1
+              seen++
+            } END { exit (wrong || seen < 3) }' "$RUNNER_TEMP/weston.log"
+          WAYLAND
+
+      - name: Remove the installed package after a local configuration change
+        if: matrix.platform == 'linux-amd64'
+        run: |
+          sudo mv /etc/apparmor.d/nodeul-browser-chromium "$RUNNER_TEMP/nodeul-browser-chromium"
+          sudo apt-get purge -y nodeul-browser
+          test ! -e /usr/lib/nodeul-browser/chromium/chromium
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nodeul-browser-desktop-${{ matrix.platform }}
+          path: desktop-dist/nodeul-browser-desktop-*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nodeul-browser-${{ matrix.platform }}
+          path: nodeul-browser-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  verify_images:
+    if: github.event_name != 'push'
+    needs: build
+    uses: ./.github/workflows/image.yml
+    permissions:
+      contents: read
+
+  release_images:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: build
+    uses: ./.github/workflows/image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: release_images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: nodeul-browser-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish archives and checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          archives=(nodeul-browser-{linux-amd64,linux-arm64,macos-arm64}.tar.gz)
+          archives+=(nodeul-browser-desktop-macos-arm64.zip nodeul-browser-desktop-ubuntu-{amd64,arm64}.deb)
+          sha256sum "${archives[@]}" > SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          if release=$(gh release view "$tag" --json isDraft,assets); then
+            if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+              for asset in "${archives[@]}" SHA256SUMS; do
+                if ! jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .size > 0)' <<< "$release" >/dev/null; then
+                  echo "Published release $tag is missing $asset" >&2
+                  exit 1
+                fi
+              done
+              echo "Release $tag is already published"
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --title "$tag" --generate-notes
+          fi
+          gh release upload "$tag" "${archives[@]}" SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false

@@ -1,6 +1,6 @@
-//! `nodeul-browserd`: runs inside the browser container under a small init. It starts the
-//! virtual display, the window manager and Chromium, keeps Chromium running, and serves the
-//! browser over HTTP. Settings come from the environment; see [`config`].
+//! `nodeul-browserd` owns Chromium over its private DevTools pipe. In a container it
+//! supervises the virtual display and Chromium. On the native desktop it runs one
+//! profile until the app or its last window closes. Settings come from [`config`].
 //!
 //! The stop, from SIGTERM to exit, takes at most about 9 s, inside the 10 s the design gives it
 //! and `podman stop` waits by default, whatever clients are connected or stalled: every call is
@@ -103,7 +103,19 @@ fn init_logging() {
 
 async fn run(config: Config) -> Result<(), Error> {
     let started = Instant::now();
-    dirs::own(&config.run_dir, dirs::RUN)?;
+    // Take both leases before unlinking any stale Unix socket or touching the
+    // browser. Alternate run directories cannot attach to a profile twice.
+    let _leases = if config.desktop() {
+        dirs::own(&config.data_dir, dirs::PRIVATE)?;
+        dirs::own(&config.run_dir, dirs::PRIVATE)?;
+        Some((
+            dirs::lock_session(&config.data_dir)?,
+            dirs::lock_session(&config.run_dir)?,
+        ))
+    } else {
+        dirs::own(&config.run_dir, dirs::RUN)?;
+        None
+    };
     for dir in [
         config.profile_dir(),
         config.downloads_dir(),
@@ -126,24 +138,36 @@ async fn run(config: Config) -> Result<(), Error> {
     let (shutdown, shutting_down) = watch::channel(false);
     let (browser, browser_state) = watch::channel(BrowserState::default());
 
-    let listeners = Listeners::bind(&config).await?;
     let app = AppState::open(Arc::clone(&config), browser_state.clone(), started)?;
+    let listeners = Listeners::bind(&config).await?;
     tokio::spawn(events::watch_browser(app.events.clone(), browser_state));
     let servers = listeners.serve(&app, &shutting_down);
-    tracing::info!(listen = %config.listen, run_dir = %config.run_dir.display(), ms = started.elapsed().as_millis(), "serving");
+    tracing::info!(desktop = config.desktop(), run_dir = %config.run_dir.display(), ms = started.elapsed().as_millis(), "serving");
 
-    let mut display = Display::start(&config).await?;
-    let supervisor = tokio::spawn(browser::supervise(
+    let mut display = if config.desktop() {
+        None
+    } else {
+        Some(Display::start(&config).await?)
+    };
+    let supervisor = browser::supervise(
         Arc::clone(&config),
-        display.client(),
+        display.as_ref().map(Display::client),
         app.driver.clone(),
         browser,
         shutting_down,
-    ));
+    );
+    tokio::pin!(supervisor);
 
-    let outcome = tokio::select! {
-        () = stop_signal() => Ok(()),
-        exit = display.exited() => Err(Error::DisplayExited(exit)),
+    let (mut outcome, supervisor_done) = tokio::select! {
+        () = stop_signal() => (Ok(()), false),
+        () = app.desktop_quit.notified(), if config.desktop() => (Ok(()), false),
+        result = &mut supervisor => (result.map_err(Error::Io), true),
+        exit = async {
+            match &mut display {
+                Some(display) => display.exited().await,
+                None => std::future::pending().await,
+            }
+        } => (Err(Error::DisplayExited(exit)), false),
     };
     let stopping = Instant::now();
     // Calls first: a call that waits for its turn or for a browser must not wait for one that
@@ -153,11 +177,18 @@ async fn run(config: Config) -> Result<(), Error> {
     app.events.close();
     tracing::info!(cancelled, "shutting down");
     let _ = shutdown.send(true);
-    if let Err(error) = supervisor.await {
-        tracing::error!(%error, "the browser supervisor failed");
+    if !supervisor_done {
+        outcome = outcome.and(supervisor.await.map_err(Error::Io));
     }
-    display.stop().await;
+    if let Some(display) = display {
+        display.stop().await;
+    }
     servers.stop(DRAIN_GRACE).await;
+    if config.desktop() {
+        for path in [config.agent_socket(), config.control_socket()] {
+            std::fs::remove_file(path)?;
+        }
+    }
     tracing::info!(ms = stopping.elapsed().as_millis(), "stopped");
     outcome
 }

@@ -184,3 +184,41 @@ async fn cancelling_an_mcp_call_or_closing_stdin_stops_it_in_the_daemon() {
     tokio::time::sleep(Duration::from_secs(6)).await;
     s.lacks("추천 상품 15개 표시 중").await;
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn external_mcp_client_changes_the_tab_opened_by_the_in_container_cli() {
+    let _session = Session::open("/").await;
+    let opened = crate::exec(
+        Some(AGENT_USER),
+        &[
+            "nodeul-browser",
+            "act",
+            "goto",
+            &nb_e2e::a("/guard/search.html"),
+        ],
+    )
+    .await;
+    assert!(
+        opened.status.success(),
+        "in-container CLI could not open the fixture"
+    );
+    let probe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/e2e/probes/mcp_http.py");
+    let client = Command::new("python3")
+        .args(["-I", probe])
+        .output()
+        .await
+        .expect("Python MCP client");
+    assert!(
+        client.status.success(),
+        "{}",
+        String::from_utf8_lossy(&client.stderr)
+    );
+    let extracted = crate::exec(Some(AGENT_USER), &["nodeul-browser", "extract", "text"]).await;
+    assert!(
+        extracted.status.success()
+            && String::from_utf8_lossy(&extracted.stdout).contains("추천 상품 10개 표시 중"),
+        "CLI did not see the external MCP client's mutation: {}",
+        String::from_utf8_lossy(&extracted.stdout)
+    );
+}

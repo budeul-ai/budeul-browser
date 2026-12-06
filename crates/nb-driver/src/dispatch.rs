@@ -10,7 +10,9 @@
 //! microseconds per event and without awaiting; what the model keeps is capped (see
 //! `crate::model`).
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use nb_cdp::protocol::browser::GetWindowForTarget;
 
 use nb_api::ToolName;
 use nb_cdp::protocol::network;
@@ -31,6 +33,8 @@ pub(crate) const WORLD: &str = "nodeul-browser";
 /// Reports DOM changes, value changes and scrolling through the binding, at most ten times a
 /// second.
 const OBSERVER: &str = include_str!("page.js");
+static DESKTOP_OBSERVER: LazyLock<String> =
+    LazyLock::new(|| [OBSERVER, include_str!("desktop.js")].concat());
 
 pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generation: u64) {
     while let Some(event) = events.next().await {
@@ -106,6 +110,18 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
             resume(&cdp, &session).await;
         }
     };
+    if inner.options.desktop {
+        record_window(&inner, &cdp, &session, generation).await;
+    }
+    let observer = AddScriptToEvaluateOnNewDocument {
+        source: if inner.options.desktop {
+            &DESKTOP_OBSERVER
+        } else {
+            OBSERVER
+        },
+        world_name: WORLD,
+        run_immediately: true,
+    };
     // Sent together, in this order; the answers are awaited together.
     let (page, worlds, lifecycle, network, binding, script, chooser, frames, tree, ()) = tokio::join!(
         cdp.call(to, &page::Enable {}),
@@ -128,14 +144,7 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
                 execution_context_name: WORLD,
             }
         ),
-        cdp.call(
-            to,
-            &AddScriptToEvaluateOnNewDocument {
-                source: OBSERVER,
-                world_name: WORLD,
-                run_immediately: true,
-            }
-        ),
+        cdp.call(to, &observer),
         cdp.call(to, &SetInterceptFileChooserDialog { enabled: true }),
         // Frames of other sites run in their own processes and become sessions of their own.
         cdp.call(
@@ -184,6 +193,33 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
     inner.changed.notify_waiters();
 }
 
+/// Window identity is available on Chromium's browser process before a new
+/// renderer is resumed. A subframe does not own a browser window.
+async fn record_window(inner: &Inner, cdp: &Cdp, session: &SessionId, generation: u64) {
+    let target = {
+        let state = inner.lock();
+        state
+            .tab_of_session(session.as_str())
+            .and_then(|id| state.tabs.get(&id))
+            .filter(|tab| &tab.session == session)
+            .map(|tab| tab.target.clone())
+    };
+    if let Some(target) = target
+        && let Ok(window) = cdp
+            .call(None, &GetWindowForTarget { target_id: &target })
+            .await
+    {
+        let mut state = inner.lock();
+        if state.generation == generation
+            && let Some(tab) = state
+                .tab_of_target(&target)
+                .and_then(|id| state.tabs.get_mut(&id))
+        {
+            tab.window = Some(window.window_id);
+        }
+    }
+}
+
 async fn resume(cdp: &Cdp, session: &SessionId) {
     let resumed: Result<_, CdpError> = cdp.call(Some(session), &RunIfWaitingForDebugger {}).await;
     if let Err(error) = resumed {
@@ -194,6 +230,51 @@ async fn resume(cdp: &Cdp, session: &SessionId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_visible_background_window_cannot_take_the_selected_native_tab() {
+        use nb_cdp::CdpOptions;
+        use nb_cdp::fake::FakeBrowser;
+        use serde_json::json;
+
+        let (cdp, browser) = FakeBrowser::connect(&CdpOptions::default());
+        let mut events = cdp.subscribe_all();
+        let mut state = crate::model::State::new(1, 1, 1, false);
+        for (session, window) in [("left", 1), ("right", 2), ("right-new-tab", 2)] {
+            browser.emit(None, "Target.attachedToTarget", json!({
+                "sessionId": session, "waitingForDebugger": false,
+                "targetInfo": {"type":"page","targetId":session,"url":"about:blank","title":session}
+            }));
+            state.apply(&events.next().await.unwrap());
+            let id = state.tab_of_session(session).unwrap();
+            state.tabs.get_mut(&id).unwrap().window = Some(window);
+            browser.emit(
+                Some(session),
+                "Runtime.executionContextCreated",
+                json!({
+                    "context":{"id":71, "name":WORLD, "auxData":{"frameId":session}}
+                }),
+            );
+            state.apply(&events.next().await.unwrap());
+        }
+        for (session, signal, context, expected) in [
+            ("right", "focused", 71, "right"),
+            ("left", "visible", 71, "right"), // background document reloaded
+            ("right-new-tab", "visible", 71, "right-new-tab"), // caret in the omnibox
+            ("left", "focused", 42, "right-new-tab"), // other JS world
+            ("left", "focused", 71, "left"),  // genuine change of window
+        ] {
+            browser.emit(
+                Some(session),
+                "Runtime.bindingCalled",
+                json!({
+                    "name":BINDING, "executionContextId":context, "payload":signal
+                }),
+            );
+            state.apply(&events.next().await.unwrap());
+            assert_eq!(state.active, state.tab_of_session(expected));
+        }
+    }
 
     #[test]
     fn the_observer_reports_through_the_binding() {

@@ -18,7 +18,7 @@
 
 ## 1. 한눈에
 
-nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너와 그 안의 daemon, CLI다. Rust daemon `nodeul-browserd`가 headful Chromium을 띄우고 DevTools pipe로 혼자 조종한다. 모델은 다섯 도구로 페이지를 텍스트로 읽고, 여러 단계를 한 호출에 실행하고, 그 결과와 다음 관찰을 한 번에 받는다. 사람은 같은 화면을 라이브 뷰로 보고, 제어권을 넘겨받아 로그인, 2단계 인증, 결제 확인을 직접 한다.
+nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너와 그 안의 daemon, CLI로 구성된다. Rust daemon `nodeul-browserd`가 headful Chromium을 띄우고 DevTools pipe로 혼자 조종한다. 모델은 다섯 도구로 페이지를 텍스트로 읽고, 여러 단계를 한 호출에 실행하고, 그 결과와 다음 관찰을 한 번에 받는다. 사람은 같은 화면을 라이브 뷰로 보고, 제어권을 넘겨받아 로그인, 2단계 인증, 결제 확인을 직접 한다. 데스크톱 모드에서는 Nodeul 전용 Chromium 창을 호스트에서 직접 연다(§3.4).
 
 목표는 Agent Navigator의 에이전트가 Naver, Kakao, Instagram 로그인을 유지한 채 결제 버튼까지 사람처럼, 빠르게 쓰는 것이다. 빠르다는 것은 모델 턴이 먼저, 토큰이 다음, 밀리초가 마지막이라는 뜻이다.
 
@@ -33,7 +33,7 @@ nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 
 7. 제어권 상태 기계(AGENT, HELP_REQUESTED, HUMAN, PAUSED)가 에이전트 입력과 사람 입력을 가른다. 라이브 뷰는 X display 전체를 RFB로 보낸다. 이 라이브 뷰 방식은 소유자가 아직 확정하지 않았다. (§6)
 8. daemon은 페이지 사실을 내고, 정책은 밖에서 정한다. daemon은 승인 token이 그 페이지, 그 대상, 양식이 보내는 값과 맞을 때만 누른다. 에이전트는 비밀번호, 일회용 코드, 카드 입력란에 쓰지 못하고, 봇 확인과 차단 페이지에 입력하지 못한다. 그런 것은 사람이 라이브 뷰로 한다. (§4.2, §7)
 9. 권한 범위(scope)는 둘이다. agent scope는 다섯 도구만 부른다. 승인, 제어권 가져오기, 라이브 뷰, trace는 control scope만 한다. 사람 한 명의 라이브 뷰에는 control scope가 만드는 짧은 live token을 쓴다. (§6.4, §8)
-10. StoneTread와 Agent Navigator 서버 없이 완결된다. 지금은 CLI와 MCP(stdio)로 쓰고, StoneTread adapter는 나중에 얇게 붙는다. (§2, §13)
+10. 브라우저는 독립 실행할 수 있다. 서버 모드에서는 Pod 밖의 MCP 클라이언트가 인증 후 같은 브라우저를 사용할 수 있도록 Streamable HTTP를 제공한다. (§3.5, §8.8)
 
 ## 2. 목표, 범위, 범위 밖
 
@@ -45,14 +45,14 @@ nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 
 
 ### 2.2 이 저장소는 혼자 완결된다
 
-**[결정]** nodeul-browser는 daemon, 이미지, CLI, MCP endpoint를 갖춘 독립 제품이다. StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. StoneTread나 서버에 맞추는 부분은 얇은 adapter로 두고, 필요한 StoneTread 기능과 그 상태, 대안을 §13.1의 표 하나에 모은다.
+**[결정]** nodeul-browser는 daemon, 이미지, CLI, MCP endpoint를 갖춘 독립 제품이다. StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 외부 MCP 계약은 §3.5와 §8.8에, 소비자가 StoneTread를 선택할 때의 참고 사항은 §13.1에 있다.
 
 이유: 소유자가 2026-12-03에 StoneTread가 끝나지 않았으니 설계가 그것에 기대면 안 된다고 했다. 2026-12-04에는 StoneTread와 cloud 환경이 초기 단계이므로 nodeul-browser 설계를 제약하면 안 된다고 했다. 지금 상태도 같은 쪽을 가리킨다. 서버는 StoneTread에 기대지 않는 fixture mock이고, 운영 runtime은 2026-12-03에 내려갔다(§13.2).
 
-### 2.3 이번 빌드의 범위
+### 2.3 현재 컨테이너 구현의 범위
 
-- **들어간다.** `nodeul-browser` 저장소의 driver, daemon, CLI, MCP over stdio, 이미지, fixture 사이트, 테스트, 입력 filter가 있는 라이브 뷰 relay와 내장 viewer, 제어권 상태 기계, 도움 요청, guard와 승인 token, trace, 예시 Kubernetes manifest, 모델 QA 실행과 잰 수치.
-- **빠진다.** 각각이 쓸 계약은 §13.3에 있다. 서버의 browser gateway module, 웹의 라이브 뷰 패널과 승인 보강, StoneTread `BrowserToolset`과 앱 gate 규칙, MCP over HTTP, 인스턴스마다 pod를 만들고 재우는 controller, 파일 upload와 download 전달, 스크립트 모드, delta 관찰, computer use, 자격 증명 vault, 클러스터 변경.
+- **들어간다.** `nodeul-browser` 저장소의 driver, daemon, CLI, MCP over stdio와 Streamable HTTP, 이미지, fixture 사이트, 테스트, 입력 filter가 있는 라이브 뷰 relay와 내장 viewer, 제어권 상태 기계, 도움 요청, guard와 승인 token, trace, 예시 Kubernetes manifest, 모델 QA 실행과 잰 수치.
+- **빠진다.** 각각이 쓸 계약은 §13.3에 있다. 서버의 browser gateway module, 웹의 라이브 뷰 패널과 승인 보강, StoneTread `BrowserToolset`과 앱 gate 규칙, 인스턴스마다 pod를 만들고 재우는 controller, 파일 upload와 download 전달, 스크립트 모드, delta 관찰, computer use, 자격 증명 vault, 클러스터 변경.
 
 ### 2.4 하지 않는 것
 
@@ -67,6 +67,8 @@ nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 
 
 ### 3.1 구성 요소
 
+아래는 Agent Navigator가 서버 모드를 사용하는 예시다. 외부 클라이언트에 제공할 nodeul-browser의 인터페이스는 §3.5에 정의한다.
+
 ```
  person's browser                            cluster
 +-------------------------+   HTTPS/WSS   +-------------------------------------------+
@@ -74,8 +76,8 @@ nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 
 |  thread, approvals      |               |  browser gateway module:                  |
 |  live view panel        |               |   instance -> pod, live tokens,           |
 +-------------------------+               |   live view relay, preflight              |
-                                          |  (later) StoneTread Runtime               |
-                                          |          + BrowserToolset                 |
+                                          |  Agent N on StoneTread (example):         |
+                                          |          Bash tool + McpToolset (3.5)     |
                                           +---------------------+---------------------+
                                                                 | HTTP + WebSocket
                                                                 | per-pod token, :7310
@@ -90,7 +92,7 @@ nodeul-browser는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 
 | 저장소 | 맡는 것 |
 |---|---|
 | `nodeul-browser` (새, 이 저장소) | CDP 전송, page driver(스냅샷, ref, 행동, 대기), daemon `nodeul-browserd`, CLI `nodeul-browser`, 컨테이너 이미지, browser pod 하나의 예시 manifest, 테스트용 fixture 사이트, QA 과제 |
-| `agent-navigator` | browser gateway module. 서버가 StoneTread로 옮겨 가면 `BrowserToolset` adapter와 앱 gate 규칙 |
+| `agent-navigator` | 소비자 측 사용 예시. 실행 환경과 도구 등록은 플랫폼이 결정하며, 브라우저 도구는 §3.5의 외부 MCP 접점으로 호출할 수 있다 |
 | `agent-navigator-web` | 라이브 뷰 패널, 승인 카드의 추가 사실, 브라우저 상태 카드 |
 | `nodeul-devops` | browser pod manifest와 클러스터 변경 |
 
@@ -136,6 +138,37 @@ browser pod (one container)
 - pod 안이든 클러스터든 다른 어떤 것도 브라우저에 CDP로 말할 수 없다. probe에서는 loopback TCP의 CDP에 컨테이너 안 모든 프로세스가 닿았다(probe E절). 예외는 개발용 `POST /v1/dev/cdp`를 켰을 때다(§8.2). 배포하는 manifest에서는 꺼 둔다.
 - daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다([CR] `remote_debugging_server.cc:325-328`). 조종하는 쪽 없이 남는 브라우저가 없다.
 - daemon, Xvnc, openbox, Chromium은 한 비root 사용자로 돈다. 그 사용자로는 이것들과 control 호출 말고 돌리지 않는다. 에이전트 대신 도는 것(MCP 서버, CLI의 도구 subcommand)은 다른 비특권 사용자로 돈다(§9.1).
+
+### 3.4 데스크톱 앱
+
+**[결정, 2026-12-05]** macOS arm64에서는 `Nodeul Browser.app`을, Ubuntu Desktop amd64·arm64에서는 앱 메뉴의 Nodeul Browser를 열면 로그인한 사용자의 데스크톱 세션에 Nodeul 전용 Chromium 창이 뜬다. 이 실행 경로에서 `nodeul-browserd`는 Chromium을 호스트 프로세스로 시작하고 CDP pipe로 제어한다. 사람이 창에 직접 입력하며 데스크톱 앱은 컨테이너 없이 실행된다. Xvnc·Openbox·웹 라이브 뷰는 서버 모드의 화면 경로다(§3.1–3.3).
+
+- **Ubuntu 앱 식별.** 데스크톱의 GTK 프로필 창과 모든 Chromium 창은 같은 데스크톱 항목으로 묶인다. X11의 WM_CLASS와 Wayland의 app_id를 데스크톱 파일에 맞춘다.
+- **macOS Dock.** Nodeul 앱 하나가 Dock에 표시된다. 앱 실행 시 기본 브라우저 창을 열고 Dock 아이콘을 다시 클릭하면 선택한 프로필의 브라우저 창을 앞으로 가져온다. 아이콘의 보조 클릭 메뉴에서 프로필 관리 창과 각 프로필의 브라우저 창을 열 수 있다.
+- **프로필과 창.** 사람은 앱에서 개인용·회사용 등 여러 프로필을 만들고 선택한다. 프로필마다 Chromium 사용자 데이터 디렉터리, 다운로드, journal, trace를 분리한다. 서로 다른 프로필을 동시에 열 수 있고, 이미 열린 프로필을 선택하면 그 창을 앞으로 가져온다. 앱을 종료하면 로컬 daemon과 앱이 띄운 Chromium도 종료한다. 다시 열면 저장된 프로필을 사용한다.
+- **로컬 수명 주기.** 런처는 프로필별 데이터 경로와 소켓 경로, Chromium 실행 파일을 지정해 `NODEUL_BROWSER_DESKTOP=1`로 daemon을 실행한다. 프로필을 쓰는 동안 운영체제 파일 잠금을 보유한다. 소켓 디렉터리는 0700, 소켓은 0600이며 TCP를 열지 않는다. 소켓 경로에 일반 파일이나 심볼릭 링크가 있으면 시작을 중단하고 그 파일을 보존한다. 라이브 뷰 토큰 발급·폐기는 서버 모드에서만 제공한다. control 소켓에서 `POST /v1/desktop/focus`는 열린 창을 앞으로 가져오고 `POST /v1/desktop/quit`는 브라우저를 정상 종료한다. 같은 프로필에 창이 여러 개면 배경 창의 페이지 갱신으로 에이전트의 기본 탭을 바꾸지 않는다. 현재 창 안에서 탭을 고르거나 다른 창의 페이지에 포커스를 주면 그 선택을 따른다. 네이티브 입력은 RFB를 거치지 않으므로 사람이 제어권을 명시적으로 돌려줄 때까지 유지한다.
+- **실행과 선택.** 아이콘은 항상 `default` 프로필을 연다. 앱의 프로필 창에서 ID로 생성·선택하고 열기, 직접 제어, 에이전트에 반환, 창 닫기를 수행한다. 명시한 `--profile ID` 또는 `NODEUL_BROWSER_PROFILE`은 창의 포커스나 마지막 선택에 의존하지 않는다. ID는 소문자·숫자로 시작하는 1–40자의 소문자·숫자·하이픈·밑줄이다. 앱은 macOS에서 `~/Library/Application Support/Nodeul Browser/profiles/<id>`, Linux에서 `$XDG_DATA_HOME/nodeul-browser/profiles/<id>`(기본 `~/.local/share`)에 저장한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 에이전트 실행 환경에 프로필별 권한을 강제하려면 해당 agent 소켓만 노출한다.
+- **데스크톱 경로와 종료.** `NODEUL_BROWSER_DESKTOP_HOME`을 지정한 CLI는 그 경로의 기본 프로필에 연결한다. 경로가 잘못되면 오류를 반환한다. 프로필 상태 조회는 실행 파일이나 잠금 파일을 만들지 않는다. 앱 종료 시에는 다른 프로필의 오류가 있어도 각 세션의 종료를 시도하고 실패한 프로필을 알린다.
+- **에이전트 연결.** CLI와 stdio MCP 서버는 에이전트에게 허용된 프로필을 지정해 해당 브라우저 세션에 연결한다. 연결 대상은 프로필 ID로 정한다. 사용자가 다른 창을 앞으로 가져와도 에이전트의 대상은 그대로다. 사용자가 직접 조작을 요청하면 데몬은 §6.1의 제어권 전환을 적용하고, 해당 프로필에서 사람이 제어권을 가진 동안 에이전트의 도구 호출을 거절한다.
+- **검증 기준.** 컨테이너 런타임을 끈 Mac과 Ubuntu Desktop에서 각각 앱 아이콘으로 실행한다. 개인·회사 프로필에 서로 다른 fixture 페이지를 열고 개인 창으로 전환한 뒤에도 회사 프로필의 CLI와 MCP가 회사 페이지의 제목을 읽는지 확인한다. 사람이 회사 창을 넘겨받아 내용을 바꾸고 돌려준 뒤에는 에이전트가 바뀐 내용을 읽어야 한다.
+
+**설치본 검증(2026-12-05).** 동일 Mac에서 프로필 창을 관리하는 앱 하나가 Dock에 등록되고, 세 프로필의 브라우저가 각각 포커스를 받을 수 있는 accessory 프로세스로 실행되는 것을 확인했다. Ubuntu 24.04 arm64에서는 GNOME Shell의 WindowTracker가 X11과 Wayland 양쪽에서 GTK 창과 두 Chromium 창을 같은 `ai.nodeul.Browser.desktop`에 연결했다. Apple Silicon Mac에서 배포용 앱과 실제 로그인 키체인을 사용해 두 프로필의 CLI·stdio MCP 조회, 제어권 인계, 프로세스 종료와 쿠키 복원을 확인했다. 컨테이너 엔진이 없는 별도의 macOS 15.7.7 arm64 VM에서도 최종 ZIP으로 재현했다. VM 콘솔에서 회사 창에 Return 키를 입력하고 에이전트가 인계 뒤 변경된 제목을 읽는 것을 확인했다. Ubuntu 24.04 arm64와 amd64 VM에서는 각각 DEB를 설치해 같은 시나리오를 통과했다. X11에서는 회사 창에 키보드 이벤트를 보내 제목을 바꿨고, arm64에서는 Wayland 세션에서도 확인했다. amd64 검증은 x86-64 전체 시스템을 에뮬레이션한 VM에서 수행했다. [검사 재현](../qa/README.md#데스크톱-설치본-검사)
+
+### 3.5 Pod 외부 MCP 연결
+
+**[결정, 2026-12-05]** 서버 모드의 연동 목표는 Pod 밖에서 인증된 MCP 클라이언트가 `nodeul-browserd`의 `/mcp`에 Streamable HTTP로 연결해 브라우저 도구를 호출하는 것이다. 배포 환경이 허용한 네트워크 경로로 접속한다. Agent N과 StoneTread의 `McpToolset`은 가능한 클라이언트의 예다. Pod 생성·할당, 외부 플랫폼의 Bash 실행기와 도구 등록은 소비자 측 책임이다.
+
+```text
+Pod 밖의 MCP 클라이언트 ── Streamable HTTP + agent token ──> /mcp ──┐
+                                                                 ├─> nodeul-browserd ── CDP ──> Chromium
+Pod 안의 nodeul-browser CLI ──────────────── agent.sock ──────────┘
+```
+
+두 경로는 같은 브라우저 세션에서 다섯 도구와 제어권·승인 규칙을 공유한다. MCP에는 agent 범위의 도구만 제공한다(§8.8). 서버 프로필은 배포 시 연결한 볼륨에 보관하며 사람은 라이브 뷰로 해당 화면을 사용할 수 있다.
+
+**완료 기준.** Nodeul 서버를 Pod에 띄우고 Pod 밖의 독립 MCP 클라이언트로 인증, 도구 목록 조회, 도구 호출을 확인한다. CLI로 연 fixture 탭을 외부 MCP의 `snapshot`으로 읽고 MCP의 `act`로 바꾼 값을 CLI의 `extract`로 확인한다. 유효한 agent 자격이 없는 호출은 거절되어야 한다.
+
+`scripts/e2e.sh external_mcp_client`는 호스트의 독립 클라이언트로 인증 거부, 도구 목록, 같은 탭의 읽기·변경을 검증한다. 2026-12-05에는 로컬 kind Kubernetes v1.35.0 arm64 Pod에서도 검증했다. Mac의 Python MCP SDK 2.3.0을 포트 포워딩으로 연결해, Pod 안 CLI가 연 fixture의 버튼을 누르고 CLI의 `extract text`로 추천 상품 수가 10개로 바뀐 것을 확인했다.
 
 ## 4. 모델이 쓰는 도구
 
@@ -979,6 +1012,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | 메서드와 경로 | 하는 일 | 필요한 것 |
 |---|---|---|
 | `POST /v1/tools/snapshot` 외 도구 넷 | 다섯 도구 | agent 또는 control |
+| `POST /mcp` | Streamable HTTP의 다섯 도구(§8.8), TCP에서만 제공 | agent 또는 control bearer |
 | `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간 | control |
 | `POST /v1/control/take` | 사람이 제어를 가져간다(§6.1, §6.4) | control 또는 `controller` live token |
 | `POST /v1/control/release` | 제어를 돌려준다 | control 또는 쥔 `controller` live token |
@@ -1081,7 +1115,8 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **[결정, 2026-12-04]** 도구 결과는 daemon의 `text` 하나이고, `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
-- **나중.** daemon 위의 Streamable HTTP MCP. 이번 빌드 밖이다(§2.3). StoneTread의 `McpToolset`(Streamable HTTP)에 붙이는 데만 필요하다. `McpToolset`은 기본으로 꺼진 feature 뒤에 있고, 결과를 64 KiB에서 자르고 그림을 버린다([ST] `stonetread/Cargo.toml:13, 19`, `stonetread-mcp/src/render.rs:10-45`). 그래서 native adapter보다 먼저 StoneTread에 닿는 길이 될 수 있다.
+- **외부 MCP 연결.** daemon의 TCP 리스너는 `POST /mcp`에서 세션 ID 없이 JSON으로 답한다. 각 요청을 bearer token으로 인증한다. Accept 헤더가 JSON 응답을 허용하지 않으면 도구 실행 전에 406을 돌려준다. 독립 클라이언트는 Origin을 보내지 않는다. 브라우저 Origin이 있는 요청은 403으로 거절한다. 2026-07-28 판은 요청 본문과 버전·메서드·도구 이름 헤더의 일치를 검사한다. 2025-11-25와 2025-06-18 클라이언트는 initialize로 연결한다. 알림은 빈 202, 별도 SSE 연결을 위한 GET은 405로 응답한다. 이 주소는 agent 자격이 있는 MCP 클라이언트가 사용한다. `tools/list`와 `tools/call`은 stdio 버전의 도구 스키마와 결과 계약을 재사용하고, 호출은 CLI와 동일한 daemon 처리기로 보낸다. 제어권 전환과 승인 발급은 사람용 control API가 담당한다. 기존 `POST /v1/tools/{name}`은 일반 HTTP 도구 API다.
+- **호출 수명.** HTTP에서는 호출별 연결을 닫으면 해당 호출의 대기가 끝난다. 각 클라이언트가 같은 JSON-RPC ID를 써도 서로의 호출을 취소하지 않는다. stdio에서는 취소 알림, 입력 종료·오류, 출력 오류가 진행 중 작업을 정리한다. 두 전송 모두 유효한 JSON-RPC 2.0 요청만 실행한다. 연결이 끊겨 실행 결과가 불확실한 `act`를 Bash나 MCP로 자동 재전송하지 않는다. 재시도를 지원할 때에는 같은 논리 호출의 `call_id`를 daemon까지 보존해 §4.8의 journal을 사용한다. `request_help`는 사용자가 돌아올 때까지 기다릴 수 있으므로 HTTP 클라이언트의 호출 한도를 daemon의 도움 대기 한도에 맞춘다(§13.1).
 
 ## 9. 이미지와 프로세스 생명주기
 
@@ -1095,7 +1130,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | locale, 시간대 | `--lang=ko`, `LANG=ko_KR.UTF-8`, `TZ=Asia/Seoul` | UI locale은 `--lang`부터 찾는다([CR] `l10n_util.cc`). ICU는 `TZ`를 먼저 읽는다. 확인(2026-12-04): `navigator.language` `ko-KR`, `navigator.languages` `["ko-KR","ko","en-US","en"]`, 시간대 `Asia/Seoul`, `Date`는 "GMT+0900 (한국 표준시)" |
 | 사용자 | 비root 하나. daemon, Xvnc, openbox, Chromium과 control 호출이 그 사용자로 돌고, 그 사용자로 다른 것은 돌지 않는다. **[결정, 2026-12-04]** 에이전트 대신 도는 것(`nodeul-browser mcp`, CLI의 도구 subcommand)은 nobody(uid 65534)로 돈다(`podman exec --user 65534:65534`, §8.4) | Chromium sandbox는 켠 채로 둔다. probe 이미지는 podman에서 `--no-sandbox` 없이 비root로 Chromium을 돌렸다(probe A절). 확인(2026-12-04): uid 1000(`browser`), `--no-sandbox` 없음. chrome://sandbox가 "Layer 1 Sandbox: Namespace", PID와 network namespace, Seccomp-BPF, "adequately sandboxed"를 보였다. socket 권한은 §8.4 |
 | binary | 정적 `nodeul-browserd`, `nodeul-browser`를 복사해 넣는다 | §14. 크기는 [아키텍처](architecture.md) §5 |
-| 이름, 아키텍처 | `ghcr.io/nodeul-ai/nodeul-browser`, linux/amd64와 linux/arm64 | 운영 노드와 지금 공개 이미지는 amd64뿐이다([OPS]). 개발 Mac은 arm64다 |
+| 이름, 아키텍처 | `ghcr.io/nodeul-ai/nodeul-browser`, linux/amd64와 linux/arm64 | Agent Navigator의 운영 노드는 amd64이고 개발 Mac은 arm64다([OPS]) |
 | 크기 | 도구가 들기 전의 첫 이미지(linux/arm64, 2026-12-04) 1.26 GB. Debian trixie-slim 103 MB, apt 층 1.15 GB(그중 `/usr/lib/chromium` 495 MB, 글꼴 153 MB, python3.13 29 MB), binary 둘 2.5 MB | 이 문서는 이미지 크기 목표를 두지 않았다 |
 
 정하거나 확인한 것(2026-12-04):
@@ -1221,7 +1256,7 @@ deploy/k8s/
                        a kustomize Component that sets seccompProfile Localhost
 ```
 
-- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `nodeul-prod`(nodeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: nodeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/nodeul-browser/tokens`에 mode 0440(fsGroup 1000), `NODEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/nodeul-ai/nodeul-browser:0.1.0`이고 발행하지 않았다(§15 5번).
+- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `nodeul-prod`(nodeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: nodeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/nodeul-browser/tokens`에 mode 0440(fsGroup 1000), `NODEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/nodeul-ai/nodeul-browser:0.1.0`이고, 버전 태그에서 발행한다(§14.2).
 - **seccomp.** 예시는 프로필을 정하지 않고(kubelet이 `--seccomp-default` 없이 도는 K3s에서는 Unconfined), Localhost 프로필을 굳힌 component로 싣는다(위 표의 seccomp 행).
 - **프로필을 만든 법.** 원본은 이 Mac의 podman machine(podman 5.8.2)에 있는 containers-common 0.67.0-1.fc43의 `/usr/share/containers/seccomp.json`(Apache-2.0)이다. podman이 기본으로 쓰는 프로필이라 끝에서 끝 시험이 그 아래에서 돌고, renderer마다 seccomp-BPF와 자기 PID namespace가 있는지 `/proc`에서 본다. 2026-12-04에는 그 아래에서 `chrome://sandbox`가 "adequately sandboxed"를 보였다. `convert.py`가 Docker 형식의 규칙을 한 아키텍처와 capability 없는 컨테이너로 풀어 kubelet이 넘기는 OCI 형식으로 쓴다. `clone`, `clone3`, `unshare`는 두고, `chroot`를 더하고(원본은 CAP_SYS_CHROOT일 때만 허락한다), `mount`, `umount`, `umount2`, `pivot_root`, `setns`와 새 mount API를 뺀다. 같은 호출이 허락과 거절에 모두 들면 실패한다. 결과: amd64 규칙 24개(허락 362개, 거절 58개), arm64 23개(366개, 58개), 기본 동작 ERRNO 38(ENOSYS).
 - **돌려 본 것**(2026-12-04, n=1). arm64 프로필을 podman에서 한 번: 그날의 개발 이미지, `--cap-drop=all`, `--security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json`. daemon이 준비되었다. pid 1은 `Seccomp: 2`, `CapEff: 0`이었다. Chromium은 `--no-sandbox` 없이 떴고 `chrome://sandbox`가 Layer 1 Namespace, PID namespace와 network namespace Yes, Seccomp-BPF Yes, "You are adequately sandboxed."를 보였다. `act goto https://example.com`이 되었다. 시험 컨테이너, volume, secret은 지웠다. 돌려 보지 않은 것: amd64 프로필, kubelet과 containerd가 도는 노드(프로필은 같은 JSON이지만 runtime이 다르다).
@@ -1283,11 +1318,11 @@ driver 값은 2026-12-04에 잰 것이다. dev 컨테이너(소유자의 Mac, po
 
 ### 13.1 StoneTread에 기대는 것과 대안
 
-상태는 StoneTread HEAD `610235f`(2026-12-03)에서 확인한 것이다. "구현·시험"은 구현과 테스트가 있다는 뜻이다.
+Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용할 수 있다. 아래 표는 2026-12-03에 별도 네이티브 `BrowserToolset` adapter를 검토하면서 StoneTread HEAD `610235f`에서 확인한 내용이다. 표와 뒤의 행별 설명에서 “adapter”는 이 추가 통합을 가리킨다.
 
 | # | 브라우저 도구에 필요한 것 | StoneTread 기능 | 상태 | 대안 |
 |---|---|---|---|---|
-| 1 | 도구 등록 | `Toolset` trait(`list_tools`, `call`) | 구현·시험 | MCP endpoint를 `McpToolset`으로(MCP over HTTP가 필요하다. 이번 빌드 밖). 또는 StoneTread 없이(CLI, MCP stdio) |
+| 1 | 도구 등록 | `Toolset` trait(`list_tools`, `call`) | 구현·시험 | 예를 들어 `McpToolset`이 §8.8의 Streamable HTTP MCP를 호출할 수 있다. 독립 실행은 CLI와 MCP stdio다 |
 | 2 | 인자와 페이지로 분류 | Runtime 앱 gate. async이고 인자를 본다. gate가 실패하면 `PERMISSION_NOT_CHECKED`로 거절한다 | 구현·시험 | daemon 자신의 guard(§7). 늘 켜져 있다 |
 | 3 | 승인, 답, 아무 worker의 이어지는 run | 승인 interrupt와 continuation run | 구현·시험 | gateway를 거친 daemon 승인 token |
 | 4 | 승인 기억 | grant: key, 계정, 요청자, 범위, 만료 | 구현·시험 | v1에는 없다. 승인이 필요한 단계마다 묻는다 |
@@ -1324,17 +1359,17 @@ driver 값은 2026-12-04에 잰 것이다. dev 컨테이너(소유자의 Mac, po
 |---|---|
 | 서버의 browser gateway module | daemon control API(§8.2), TCP 7310과 pod별 control token. 인스턴스를 pod로 잇고, 사람을 인증한 뒤 live token을 만들고, `/v1/live`를 relay하고, preflight와 승인 token을 다룬다 |
 | 웹의 라이브 뷰 패널과 승인 보강 | gateway가 relay하는 live WebSocket(RFB, noVNC), preflight의 사실과 미리보기(§7.6). **[결정, 2026-12-04]** 웹 client가 지킬 것(§6.3~§6.5): live token은 noVNC의 `wsProtocols`로 `binary`, `live-token.<token>`을 보내고 주소에 싣지 않는다. 링크로 건넬 때는 fragment(`#token=`)에 싣고 읽자마자 지운다. controller token 하나에는 연결 하나다. 붙여넣기와 입력기는 내장 viewer처럼 한다(§6.5): 붙여넣기 단축키는 브라우저에 맡기고 `paste` 이벤트에서 글을 받아, `rfb.clipboardPasteFrom` 다음 맨 Ctrl+V를 다른 키와 순서대로 보내고, 63.5 KiB를 넘는 글은 거절하고, 건넨 뒤와 돌려줄 때 noVNC의 `_clipboardText`를 버린다. 입력기로 조합한 글은 Unicode keysym으로, key map 밖의 새 글자는 150 ms마다 16개까지 보낸다. 브라우저에서 나오는 클립보드는 없다. 연결은 1008 "the live token expired"나 "the live token was revoked"로 닫힐 수 있다. 상태는 `GET /v1/events`의 `control_changed`나 `GET /v1/live/state`로 본다 |
-| StoneTread `BrowserToolset`과 앱 gate 규칙 | `nb-api`의 타입. §13.1의 표. adapter는 `nb-api`에만 기댄다 |
-| MCP over HTTP | 같은 다섯 도구. `McpToolset`에만 필요하다 |
+| 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Nodeul의 `/mcp`에 Streamable HTTP로 연결해 같은 다섯 도구를 쓴다(§8.8) |
+| 추가 네이티브 `BrowserToolset` adapter와 앱 gate 규칙 | §13.1에서 검토한 확장. 기본 MCP 연결은 StoneTread의 기존 클라이언트를 쓴다 |
 | pod를 만들고 재우는 controller | §10의 StatefulSet 모양 |
 | 파일 upload와 download | `upload`, `download` 단계와 `file_transfer` 범주(§4.3, §7.1) |
 | 스크립트 모드, delta 관찰, computer use, 자격 증명 vault, 클러스터 변경 | 이번 계약 밖. 그때 이 문서에 더한다 |
 
-제품 단계(이번 빌드가 0~2단계다):
+브라우저 구현과 소비자 측 통합의 구분:
 
 - 0단계 저장소와 뼈대, 1단계 driver, 2단계 사람이 끼는 흐름. StoneTread와 서버가 필요 없다.
-- 3단계 제품 통합: 서버의 gateway, 웹의 라이브 뷰 패널과 승인 보강, nodeul-devops의 manifest와 클러스터 변경, amd64 노드에서 잰 용량.
-- 4단계 StoneTread adapter: 서버가 StoneTread에서 돌 때 `BrowserToolset`과 앱 gate 규칙.
+- 소비자 측 통합 예시: Agent Navigator의 gateway, 웹의 라이브 뷰 패널과 승인 보강, 운영 클러스터의 manifest와 용량 검증. 일정과 구현은 각 소비자 저장소가 맡는다.
+- 외부 MCP 지원은 §3.5의 Pod 외부 클라이언트 시험으로 검증한다.
 - 나중: 스크립트 모드(`browser__run`), delta 관찰, idle 때 잠드는 pod와 인스턴스마다 pod를 만드는 controller, computer use(StoneTread의 그림 입력이 필요), 자격 증명 vault.
 
 ## 14. 저장소 구성, 빌드, 검증
@@ -1349,7 +1384,7 @@ nodeul-browser/
     nb-cdp/         pipe transport, hand-written protocol types, fake transport for tests
     nb-driver/      tab model, snapshot, refs, actions, waits, find, extract
     nb-daemon/      binary nodeul-browserd: supervisor, HTTP API, control state,
-                    trace, wiring of nb-live and nb-guard (MCP over HTTP later)
+                    trace, wiring of nb-live and nb-guard and Streamable HTTP MCP
     nb-live/        RFB relay and input filter, live tokens, built-in viewer
     nb-guard/       approval categories, classification, policy, approvals
     nb-cli/         binary nodeul-browser: CLI and MCP over stdio
@@ -1369,14 +1404,17 @@ nodeul-browser/
 
 - 라이브 뷰(`nb-live`)와 승인(`nb-guard`)은 `nb-daemon`과 따로 crate로 두고, daemon이 둘을 잇는다.
 - toolchain은 agent-navigator와 같은 1.100.1이다(StoneTread는 1.100.0이다).
-- agent-navigator의 adapter는 `nb-api`에만 기댄다.
-- **[결정, 2026-12-04] 저장소.** 코드는 비공개 GitHub 저장소 `nodeul-ai/nodeul-browser`의 `main`에 있다. CI와 이미지 발행(`ghcr.io/nodeul-ai/nodeul-browser`)은 아직 없다(§15 5행).
+- 외부 클라이언트는 §8.8의 MCP 계약으로 접속한다. §13.1의 추가 네이티브 adapter를 구현하면 wire 타입은 `nb-api`에서 가져온다.
+- **저장소.** 코드는 비공개 GitHub 저장소 `nodeul-ai/nodeul-browser`의 `main`에 있다. 릴리스 빌드는 GitHub Actions에서 실행한다(§14.2).
 
 ### 14.2 빌드
 
 - **[결정]** v1에는 C 의존성이 없다. TLS도 없다. daemon은 pod 네트워크 안에서 평문 HTTP로 내주고, 스스로 바깥 요청을 하지 않는다.
-- 이유: Mac에서 toolchain에 딸린 linker로 정적 musl binary를 cross-compile한다. 개발용은 `aarch64-unknown-linux-musl`(arm64 Mac의 로컬 컨테이너), 운영용은 `x86_64-unknown-linux-musl`이다. 운영 노드와 공개 이미지는 amd64뿐이다([OPS]). 컨테이너 안에서 빌드하지 않기로 한 이유는 podman machine의 여유 디스크가 약 4.5 GB로 Rust toolchain과 빌드 캐시에 모자란다는 것이었다(2026-12-03 환경 확인). 2026-12-04에 본 VM root filesystem의 여유는 18 GB였다. 규칙은 그대로다(저장소 AGENTS.md).
+- 이유: Mac에서 toolchain에 딸린 linker로 정적 musl binary를 cross-compile한다. 개발용은 `aarch64-unknown-linux-musl`(arm64 Mac의 로컬 컨테이너), 운영용은 `x86_64-unknown-linux-musl`이다. Agent Navigator의 운영 노드는 amd64다([OPS]). 컨테이너 안에서 빌드하지 않기로 한 이유는 podman machine의 여유 디스크가 약 4.5 GB로 Rust toolchain과 빌드 캐시에 모자란다는 것이었다(2026-12-03 환경 확인). 2026-12-04에 본 VM root filesystem의 여유는 18 GB였다. 규칙은 그대로다(저장소 AGENTS.md).
 - 이미지는 빌드한 binary를 복사해 넣는다(§9.1).
+- **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 사용자는 앱과 CLI를 함께 설치하고 전용 Chromium을 실행한다. 서버용 Nodeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
+- **데스크톱 패키지.** macOS 앱 ZIP은 AppKit 실행 파일, 세 Rust 실행 파일, 해시로 고정한 Chromium 프로젝트의 arm64 앱을 포함한다. Ubuntu 24.04용 단일 DEB에는 GTK 런처와 세 Rust 실행 파일, Debian의 서명된 bookworm 저장소에서 받은 해당 아키텍처의 Chromium을 전용 경로에 넣는다. Debian과 Ubuntu 사이에 SONAME이 다른 JPEG·AV1 라이브러리도 이 경로에만 둔다. 사용자는 Ubuntu 기본 저장소의 라이브러리를 apt로 설치한다. 각 엔진은 Nodeul 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
+- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`nodeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/nodeul-ai/nodeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
 - 명령과 스크립트(`scripts/check.sh`, `scripts/build.sh`, `scripts/image.sh`, `scripts/run.sh`, `scripts/e2e.sh`)의 정확한 쓰임은 각 script의 머리 주석에, 끝내기 전의 검사 목록은 저장소의 AGENTS.md에 있다.
 
 ### 14.3 테스트
@@ -1441,7 +1479,7 @@ nodeul-browser/
 - **재지 않은 것.** agent-browser의 Naver 쇼핑, `fixture`, `global`(`global`의 가장 가까운 비교는 아래 기준 결과 15/15). OpenAI GPT-6의 마지막 실행. ego-browser(§12). 봇 자가 진단 페이지, Safe Browsing, 한국어 글리프, CLI 호출당 overhead, 공개 사이트의 스냅샷 지연(§16).
 
 - 평소 QA는 Claude Code를 Haiku 5.5로 돌려 MCP로 도구를 몬다. OpenAI GPT-6 모델은 API 비용이 들어서 마지막 검증 한 번에만 쓴다(소유자, 2026-12-03).
-- **[해석]** Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> nodeul-browser mcp`를 MCP 서버 명령으로 쓴다. CLI는 Linux binary이기 때문이다. nobody로 돌리는 이유는 §8.4다.
+- **[해석]** 이 평가에서 Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> nodeul-browser mcp`로 Linux CLI를 실행했다. nobody로 돌리는 이유는 §8.4다. macOS arm64에서는 일반 CLI 명령을 호스트에서 TCP로 실행할 수 있다. MCP 서버는 컨테이너 안에서 agent socket에 연결한다(§8.8).
 - 당시 과제 정의는 [개편 전 과제 목록](https://github.com/nodeul-ai/nodeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks)에 있다.
 - 기준: 같은 과제의 agent-browser. **[해석]** agent-browser는 제품 이미지에 넣지 않으므로 기준 실행은 별도 이미지에서 한다.
 - 과제마다 성공, 모델 응답 수, 도구 호출 수, 도구 결과의 문자 수, 세션의 입력과 출력 토큰, wall time, 비용을 기록한다.
@@ -1473,7 +1511,7 @@ nodeul-browser/
 | 2 | CDP 자동화 신호를 감추는 일을 할 것인가 | 하지 않는다. 소유자가 정하기 전까지 감추지 않고, 감추는 flag나 script를 만들거나 시험하지 않는다. 로그인, 2단계 인증, CAPTCHA 단계는 사람이 하고, CAPTCHA 풀이는 만들지 않는다. 이 driver가 보이는 신호: pipe로 몰면 `navigator.webdriver`가 true다. 같은 컨테이너, 같은 프로필 플래그로 `--remote-debugging-port`면 false였다(n=1씩, 2026-12-04). 그래서 B2와 §5.1의 전송이 주된 자동화 신호를 모든 페이지에 보인다. driver는 모든 session에 `Runtime.enable`을 켠다(관찰자의 binding 때문, §5.1). 이것도 페이지가 알아챌 수 있는 신호다. 둘 다 봇 자가 진단 페이지로 재지 않았다. probe에서 봇 자가 진단 페이지는 agent-browser가 붙어 있을 때만 봇으로 판정했다(`isAutomatedWithCDP`, probe F절). 실제 페이지에서 본 것은 8행이다. 새 탭의 이른 script가 바깥 창 크기 0x0을 보는 것도 이 질문 아래 둔다(§16) | 별도 작업으로 범위를 정한다. 사이트 약관과 계정 위험을 함께 따진다. 선택지: pod 안 loopback의 debugging port(CDP 포트를 열지 않는다는 §5.1의 결정을 깨고, 따로 격리해야 한다), `--disable-blink-features=AutomationControlled`(§9.2가 막은 감추는 flag다), binding 대신 driver가 묻거나(pull) promise로 받는 관찰자로 `Runtime.enable`을 없앤다 |
 | 3 | 에이전트가 password, 일회용 코드, 카드 입력란에 쓸 수 있는가 | 없다(`secret_field`) | `secret_field`를 승인 범주로 바꾸고, 값이 결과, journal, trace에 남지 않는 입력 경로를 더한다 |
 | 4 | 누가 제어를 가져가고 승인하는가 | 인스턴스 소유자만 | 서버의 live token 발급 규칙과 StoneTread의 `may_answer`를 바꾼다. 프로필 규칙(B7)과 함께 본다 |
-| 5 | CI와 이미지 발행 | 없다. 저장소는 비공개 `nodeul-ai/nodeul-browser`다(§14.1). 검사와 이미지 빌드는 개발자 기계에서 돌리고, 이미지는 발행하지 않는다 | CI와 이미지 발행(`ghcr.io/nodeul-ai/nodeul-browser`)을 더한다 |
+| 5 | CI와 이미지 발행 | 버전 태그로 플랫폼별 binary와 Linux 다중 아키텍처 이미지를 발행한다(§14.2) | 발행 주기나 태그 규칙을 바꾼다 |
 | 6 | 브라우저 빌드 | Debian chromium. Widevine이 없어 DRM 영상은 재생되지 않는다. 받아들인다 | Widevine을 손으로 넣거나 다른 빌드를 쓴다. Google Chrome은 약관이 배포를 금하고, Chrome for Testing은 라이선스가 없다(§9.1) |
 | 7 | 나중, 클러스터와 함께: `terraform destroy`를 넘어 프로필을 지키기, 노드 용량 | 이번 빌드에서 다루지 않는다 | VM 디스크 밖의 저장소나 백업, amd64 노드에서 잰 용량을 통합 작업에 넣는다 |
 | 8 | **(2026-12-04 더함)** 이 브라우저를 막는 사이트를 어떻게 할 것인가. Naver 쇼핑은 새 프로필의 이 브라우저에 "쇼핑 서비스 접속이 일시적으로 제한되었습니다"로 답했고 `shopping.naver.com/ns/home`은 영수증 CAPTCHA를 보였다(요청 둘). Gmarket은 Cloudflare 확인으로 답했다. 이 브라우저가 스스로 보이는 것: pipe로 몰아 `navigator.webdriver`가 true다. WebGL renderer가 SwiftShader다. user agent가 `X11; Linux x86_64`다. 실행마다 새 프로필이다. 모든 session에 `Runtime.enable`을 켠다(2행). 이 가운데 무엇이 막힘의 원인인지, 나가는 주소 때문인지는 모른다. 소유자가 라이브 뷰로 Naver에 로그인한 프로필에서는 Naver 쇼핑 홈, 검색, 앞서 막혔던 주소가 막힘 없이 열렸다(읽기 셋). `navigator.webdriver`는 그대로였다. 모델 QA의 측정 실행에서도 그 프로필의 복사본으로 Naver 쇼핑 네 과제가 막힘 없이 돌았다(문서 7번, §14.4). CAPTCHA를 거쳤는지, 시간과 부하에 따라 계속 열리는지는 모른다. Gmarket은 2026-12-04에 nodeul-browser에 세 번 모두 확인을 보였고, agent-browser의 Chrome 156은 같은 host에서 한 번 막히지 않았다(단서일 뿐이다). 그 차이를 시험하려고 브라우저를 바꾸지 않았다(2행) | 결정이 열려 있고 소유자의 몫이다. 이번 빌드는 감추지 않는다(2행). 결과는 막힘을 말하고(§4.2) 에이전트는 지나가지 않는다. 길은 사람이 라이브 뷰로 한 번 지나가거나 로그인하고 그 프로필을 두는 것이다. QA는 막힌 실행을 따로 센다(§14.4) | 2행의 선택지(신호 감추기)를 범위로 정하거나, 사이트와의 계약이나 공식 API를 찾거나, 그 사이트를 과제에서 뺀다 |
@@ -1537,7 +1575,7 @@ nodeul-browser/
 | 전체 화면 갱신 요청의 throttle, 실제 브라우저의 cache 절약 | 하지 않음, 재지 않음 | 부하 시험은 하지 않는다 |
 | 실제 MCP client(Claude Code 등)가 도움 한도 전에 도구 호출을 포기하는지 | 일부 봄 | §8.8, §13.1 8행. MCP 진행 알림은 보내지 않는다. QA의 로그인 과제(과제의 도움 한도 30초)에서 Claude Code는 30초를 다 기다리고 `[help] nobody took over within 30 s`를 받았다(2026-12-04). 기본 600초는 보지 않았다 |
 | 늦은 trace 그림, preflight 취소의 정지 쪽 절반 | unit test만 | 밖에서 만들 길이 없었다 |
-| amd64 | binary만 빌드함 | 2026-12-04의 모든 실행은 arm64 Mac이다. x86_64 binary는 빌드했고 돌리지 않았다. x86_64 이미지는 빌드하지도 돌리지도 않았다 |
+| amd64 | 이미지 빌드와 CLI 실행 확인 | 2026-12-05 arm64 Mac의 Podman VM에서 amd64 이미지를 빌드하고 QEMU로 CLI를 실행했다. 에뮬레이션에서 Chromium은 `No usable sandbox!`를 보고했다. 릴리스 CI는 네이티브 amd64 러너에서 Chromium 준비 상태와 첫 탭을 검사한다(§14.2) |
 | 실제 페이지에서 본 문제를 고친 것의 범위 | 일부만 봄 | 읽는 쪽 고침(§4.2, §4.3)은 기록한 페이지와 fixture로 시험했다. 실제 사이트에서는 Naver Map과 Kakao Map에서 일부를 다시 읽어 보았고(2026-12-04, 보내기와 검색은 하지 않음), 모델 QA의 측정 실행에서 다시 나오지 않은 것을 고쳐진 것으로 보았다. 실제 사이트에서 본 봇 확인은 Gmarket의 Cloudflare 페이지 하나다 |
 | 관찰 없는 `act`가 새 문서에서 봇 확인을 알려고 캡처를 한 번 치른다 | 받아들인 비용 | §4.3. fixture에서 10~30 ms, 긴 fixture 페이지 약 0.4초. 뒤따르는 스냅샷이 그 캡처를 다시 쓰므로 합은 같고, 아무것도 읽지 않는 호출이 뒤따르면 헛일이다. 프레임이 계속 읽히는 확인 페이지에서는 그 캡처가 관찰처럼 다시 찍어 오래 걸릴 수 있다(재지 않음). journal을 쓰지 못한 경로(`without_page`)의 봇 확인 줄은 코드로만 읽었다 |
 | 비밀 입력란 note가 로그인 과제가 아닌 페이지에도 붙는다 | 받아들임 | §4.2. DCInside 첫 페이지(로그인 상자가 `main` 안)에서 붙었다. landmark가 아닌 `div` 머리의 로그인 상자도 보이는 동안 붙는다. 잘린 개요는 입력란 줄이 아직 보이지 않은 부분에 있어도 note를 실을 수 있다. 실제 사이트에서 얼마나 자주 붙는지는 재지 않았다. 상관없는 fixture 과제의 헛부름은 3번 중 0번이었다 |

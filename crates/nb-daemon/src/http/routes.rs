@@ -43,6 +43,8 @@ pub struct AppState {
     pub browser: watch::Receiver<BrowserState>,
     pub driver: Driver,
     pub calls: Calls,
+    /// Wakes the native supervisor for a clean app quit.
+    pub desktop_quit: Arc<tokio::sync::Notify>,
     pub started: Instant,
     /// Who has the browser.
     pub control: Control,
@@ -74,7 +76,11 @@ impl AppState {
         })?;
         let events = Events::default();
         let trace = config.trace.then(|| Trace::open(config.trace_dir()));
-        let control = Control::new(config.control_idle, events.clone(), trace.clone());
+        let control = Control::new(
+            (!config.desktop()).then_some(config.control_idle),
+            events.clone(),
+            trace.clone(),
+        );
         let guard = Arc::new(Guard::new(config.guard.clone()).map_err(io::Error::other)?);
         let rules = Rules::new(control.clone(), Arc::clone(&guard), events.clone());
         let driver = Driver::new(
@@ -82,6 +88,7 @@ impl AppState {
                 step_timeout: config.step_timeout,
                 batch_timeout: config.batch_timeout,
                 tab_limit: config.tab_limit,
+                desktop: config.desktop(),
                 allow_loopback: config.allow_loopback,
                 downloads_dir: config.downloads_dir(),
                 pictures: config.trace.then_some(TRACE_PICTURES),
@@ -99,6 +106,7 @@ impl AppState {
             config,
             browser,
             driver,
+            desktop_quit: Arc::default(),
             calls,
             started,
             control,
@@ -116,10 +124,16 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .route("/v1/info", get(info))
         .merge(super::tools::routes())
-        .merge(super::help::routes())
         .merge(super::control::routes())
         .merge(super::review::routes())
         .merge(super::trace::routes());
+    if state.config.desktop() {
+        router = router
+            .route("/v1/desktop/focus", post(desktop_focus))
+            .route("/v1/desktop/quit", post(desktop_quit));
+    } else {
+        router = router.merge(super::control::live_token_routes());
+    }
     if state.config.dev_cdp {
         router = router.route("/v1/dev/cdp", post(dev_cdp));
     }
@@ -127,6 +141,18 @@ pub fn router(state: AppState) -> Router {
         .fallback(not_served)
         .method_not_allowed_fallback(wrong_method)
         .with_state(state)
+}
+
+async fn desktop_focus(State(app): State<AppState>) -> Response {
+    match app.driver.focus().await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => super::control::refused(error),
+    }
+}
+
+async fn desktop_quit(State(app): State<AppState>) -> StatusCode {
+    app.desktop_quit.notify_one();
+    StatusCode::NO_CONTENT
 }
 
 /// An HTTP error with the body every error of this API has.

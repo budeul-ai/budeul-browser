@@ -5,16 +5,46 @@
 ## 1. 목적과 의도
 
 - Agent Navigator의 에이전트 인스턴스는 저마다 상태를 가진 브라우저 환경을 하나씩 갖는다. 그 환경의 프로필에는 로그인, 쿠키, 열린 탭이 남는다. 에이전트는 Naver, Kakao, Instagram처럼 로그인한 서비스를 사람처럼 쓰고, 결제 버튼까지 간다.
-- 사람은 같은 화면을 라이브 뷰로 본다. 로그인, 일회용 코드, CAPTCHA, 결제 확인처럼 사람만 할 일은 사람이 브라우저를 넘겨받아 하고 돌려준다.
+- 서버 모드에서 사람은 같은 화면을 라이브 뷰로 본다. 로그인, 일회용 코드, CAPTCHA, 결제 확인처럼 사람만 할 일은 사람이 브라우저를 넘겨받아 하고 돌려준다.
 - 빠르기의 순서는 모델 턴, 토큰, 밀리초다. 그래서 호출 하나가 행동하고, 기다리고, 다음 관찰까지 돌려준다. 결과는 작은 평문이다.
 - 도구와 관찰의 복잡도를 판단하는 기준 모델은 Terra 6.1이다. 같은 과제를 Luna로도 성공시키는 것이 추가 목표다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
-- StoneTread와 Agent Navigator 서버 없이 혼자 빌드하고 검증한다. 지금은 CLI와 MCP(stdio)로 쓴다. 서버와 StoneTread에는 얇은 adapter로 붙는다(design.md §13).
+- 브라우저는 StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 서버 모드에서는 Pod 밖의 MCP 클라이언트를 위한 Streamable HTTP 접점을 제공한다.
 
 하지 않는 것: CAPTCHA와 봇 확인을 지나가기, 자동화 신호 감추기, 모델에게 스크린샷 주기, 자격 증명 보관, 사용자 자신의 브라우저 몰기, 파일 upload와 download 단계(아직 없음), 스크립트 모드, computer use(나중).
 
 ## 2. 구조
 
-에이전트 인스턴스마다 pod 하나, 그 안에 컨테이너 하나다. daemon이 X 서버, 창 관리자, Chromium을 띄우는 부모이고, DevTools pipe의 유일한 client다. CDP 포트는 없다.
+**데스크톱 앱.** macOS와 Ubuntu Desktop에서 앱 아이콘을 누르면 Nodeul 전용 Chromium이 호스트의 실제 창으로 열린다. macOS에서는 Nodeul이 Dock 항목을 소유하고, Ubuntu에서는 GTK와 Chromium 창이 같은 데스크톱 ID(`ai.nodeul.Browser`)를 사용한다. 사람은 앱에서 로그인 프로필을 고르고 그 창을 직접 사용한다. CLI와 MCP는 지정한 프로필의 같은 브라우저를 로컬 daemon을 통해 제어한다. [데스크톱 실행 계약](design.md#34-데스크톱-앱)
+
+```text
+macOS arm64 / Ubuntu Desktop (amd64, arm64)
+
+Nodeul Browser app -- open "work" --+
+nodeul-browser CLI -----------------+--> nodeul-browserd -- CDP pipe --> Chromium window [work]
+MCP client --> nodeul-browser mcp --+       (work profile)                       ^
+                 (stdio)                                                        |
+                                                                user types and clicks here
+```
+
+`personal`과 `work`는 별도 로그인 프로필이다. 두 창이 모두 열려 있을 때 사용자가 `personal` 창을 앞으로 가져와도 `work`에 연결된 에이전트는 회사 세션에서 계속 작업한다. 한 프로필 안에서도 배경 창의 새로고침은 기본 탭을 바꾸지 않는다.
+
+각 프로필의 데몬은 TCP 포트 없이 전용 Unix 소켓을 연다. 원격 라이브 뷰와 토큰 발급은 서버 모드에서 제공한다. AppKit과 GTK 프로필 창은 같은 `nodeul-browser-desktop` 실행 파일로 프로필을 만들고 창을 열거나 닫으며 제어권을 전환한다. 앱 종료 시 공통 Rust 런처가 열린 세션을 각각 정상 종료하고, 마지막 Chromium 창만 닫으면 해당 프로필의 데몬이 종료된다.
+
+**Pod 밖에서 MCP로 연결.** 외부 클라이언트는 agent token으로 인증해 `/mcp`에서 도구를 호출한다. 이 요청과 Pod 안의 CLI 요청은 같은 daemon과 브라우저 세션에 도달한다. HTTP 연결을 닫으면 해당 요청에 대한 대기가 끝난다. Agent N은 이 인터페이스를 쓸 수 있는 예시다. [외부 MCP 계약과 검증 기준](design.md#35-pod-외부-mcp-연결)
+
+```text
+Outside Pod                     | Nodeul Browser Pod (Linux amd64 / arm64)
+                                |
+MCP client -- Streamable HTTP --+--> /mcp ----------------+
+              + agent token     |                         |
+                                |  CLI --> agent.sock ----+--> nodeul-browserd
+                                |                                  |
+                                |                                  +-- CDP pipe --> Chromium
+                                |                                                    |
+                                |                                              profile volume
+```
+
+**서버 모드.** 에이전트 인스턴스마다 pod 하나, 그 안에 컨테이너 하나다. daemon이 X 서버, 창 관리자, Chromium을 띄우는 부모이고, DevTools pipe의 유일한 client다. CDP 포트는 없다.
 
 ```
 browser pod (one container, non-root uid 1000)
@@ -35,7 +65,7 @@ browser pod (one container, non-root uid 1000)
 +-----------------------------------------------------------------------+
          ^ HTTP + WebSocket, per-pod tokens
          |
-   app server (later: browser gateway, StoneTread BrowserToolset)
+   app server (planned browser gateway for live view and approvals)
 ```
 
 daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으면 daemon이 다시 띄운다. SIGTERM에는 `Browser.close`로 닫고 약 9초 안에 끝난다(design.md §9.3).
@@ -48,8 +78,10 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 | `nb-guard` | 승인 범주 분류, 엄격 origin 목록, 승인 token과 묶기 |
 | `nb-live` | 라이브 뷰: RFB relay, 입력 filter, live token, vendored noVNC와 내장 viewer(`ime.js`, `paste.js`) |
 | `nb-daemon` | `nodeul-browserd`: 자식 프로세스 감독, HTTP API, scope, 제어 상태 기계, call journal, trace, 이벤트 |
-| `nb-cli` | `nodeul-browser`: socket이나 TCP 위의 CLI와 MCP over stdio |
+| `nb-cli` | `nodeul-browser`: socket이나 TCP 위의 CLI와 MCP over stdio. macOS arm64와 Linux amd64·arm64용으로 배포한다 |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
+
+Linux amd64와 arm64용 GHCR 이미지는 같은 버전 태그를 쓴다. 컨테이너 엔진이 호스트에 맞는 이미지를 고른다. 데스크톱 CLI는 로컬 프로필 소켓에 연결한다. 서버를 사용할 때는 TCP 주소와 토큰을 지정할 수 있다. [릴리스 설치](../README.md#릴리스-설치)
 
 저장소의 나머지: `image/`(Containerfile, Chromium 관리 정책, openbox 설정), `scripts/`(정적 검사, 빌드, 이미지, 실행, fixture, e2e, 라이브 뷰 열기, manifest 점검 script), `deploy/k8s/`(예시 manifest와 seccomp 프로필), `qa/fixtures/site/`(시험 페이지), `qa/evals/`(모델 평가), `qa/benchmarks/`(도구 성능 계측).
 
@@ -60,7 +92,7 @@ model (Claude Code, later StoneTread)
   |  MCP over stdio
   v
 nodeul-browser mcp ............ in the container as uid 65534
-  |  HTTP over agent.sock (or TCP :7310 with the agent token)
+  |  HTTP over agent.sock
   v
 nodeul-browserd
   - scope: the agent scope reaches the five tools only
@@ -241,7 +273,7 @@ nodeul-browser act --approval-file /tmp/approval click e12
 - guard 분류는 best effort다. `preflight`는 ref의 요소를, `act`는 누름이 닿는 요소를 판단하므로 `preflight`가 `allowed`라도 `act`가 멈출 수 있다. 봇 확인 페이지의 거절도 `preflight`에는 없다.
 - 쿠키는 30초마다 디스크에 쓰인다. 그 안의 SIGKILL(OOM, 노드 유실)은 막 한 로그인을 잃을 수 있다.
 - Safe Browsing이 이 이미지에서 아무것도 막지 않는다. 원인은 모른다.
-- 모든 실행은 arm64 Mac이다. amd64는 binary만 빌드했다. manifest는 클러스터에서 돌려 보지 않았다.
+- 2026-12-05 arm64 Mac에서 amd64 이미지를 빌드하고 에뮬레이션으로 CLI를 실행했다. 이 환경에서 amd64 Chromium은 sandbox를 시작하지 못했다. 네이티브 amd64의 기동은 릴리스 CI에서 검사한다. manifest는 클러스터에서 돌려 보지 않았다.
 - 라이브 뷰와 API는 pod 네트워크 안에서 평문이다(위 TLS).
 - 비밀 입력란 note는 로그인과 상관없는 페이지에도 붙는다(로그인 상자가 본문에 있는 첫 페이지).
 - 라이브 뷰의 입력기와 붙여넣기는 소유자가 Mac에서 보통의 경우로 확인했다. 이름으로 Safari와 Firefox, Windows와 Linux, 일본어와 중국어 입력기, 휴대폰, 조합 중의 Cmd+V, 그림만 든 클립보드는 사람이 해 보지 않았다.

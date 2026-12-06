@@ -471,7 +471,7 @@ pub(crate) mod tests {
 
     fn rules(config: GuardConfig) -> (Rules, Events) {
         let events = Events::default();
-        let control = Control::new(Duration::from_secs(60), events.clone(), None);
+        let control = Control::new(Some(Duration::from_secs(60)), events.clone(), None);
         let guard = Arc::new(Guard::new(config).unwrap());
         (Rules::new(control, guard, events.clone()), events)
     }
@@ -482,7 +482,7 @@ pub(crate) mod tests {
     async fn the_driver_hears_of_people_through_the_policy() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let events = Events::default();
-        let control = Control::new(Duration::from_secs(60), events.clone(), None);
+        let control = Control::new(Some(Duration::from_secs(60)), events.clone(), None);
         let guard = Arc::new(Guard::new(GuardConfig::default()).unwrap());
         let rules = Rules::new(control.clone(), guard, events);
         let woken = Arc::new(AtomicBool::new(false));

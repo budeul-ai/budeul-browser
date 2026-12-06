@@ -1,10 +1,16 @@
 # nodeul-browser
 
-AI 에이전트가 쓰는 브라우저 컨테이너다. 가상 X display(Xvnc) 위의 Debian Chromium을 작은 Rust daemon이 Chrome DevTools Protocol(CDP)로 조종한다. 에이전트 인스턴스마다 컨테이너가 하나이고, 프로필(로그인, 쿠키, 열린 탭)은 volume에 남는다. 사람은 같은 화면을 라이브 뷰로 보고, 필요하면 브라우저를 넘겨받아 로그인하거나 결제를 확인한 뒤 돌려준다.
+Nodeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 앱 아이콘을 누르면 전용 Chromium 창이 열린다. 서버에서는 컨테이너 안에 Chromium을 띄우고 사람이 웹 라이브 뷰에서 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
-목적은 Agent Navigator의 에이전트가 로그인한 서비스를 사람처럼, 적은 모델 턴으로 쓰는 것이다. 모델은 다섯 도구로 페이지를 평문 개요로 읽고, 여러 단계를 한 호출에 하고, 그 결과 페이지를 같은 답에 받는다.
+데스크톱 앱을 열면 `default` 프로필이 시작된다. 프로필 창의 **New Profile…**에서 `work`를 만들면 회사 창이 따로 열린다. **Take Control**로 해당 프로필의 에이전트를 멈춘 뒤 브라우저에서 직접 입력하고, **Return to Agent**로 돌려준다. Mac에서는 Dock의 Nodeul 아이콘을 클릭하면 선택한 브라우저 창이 열린다. 아이콘을 우클릭해 **Show Profiles…**를 선택하면 프로필을 관리할 수 있다. Ubuntu에서는 프로필 관리 창과 브라우저 창이 Nodeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Nodeul Browser 항목을 다시 고정한다.
 
-첫 구현과 그 검증(unit test, 끝에서 끝 시험 176개)이 끝났다(2026-12-04). Kubernetes 예시는 클러스터에서 돌려 보지 않았다.
+```sh
+nodeul-browser snapshot                 # default 창
+nodeul-browser --profile work snapshot  # 회사 창
+nodeul-browser --profile work mcp       # 같은 회사 창에 연결하는 stdio MCP 서버
+```
+
+프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.nodeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod-외부-mcp-연결)
 
 - 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정: [아키텍처](docs/architecture.md)
 - 계약과 규칙, 결정의 기록: [설계](docs/design.md)
@@ -25,6 +31,48 @@ browser pod (one container)
 ```
 
 crate마다의 일과 도구 호출의 길은 [아키텍처 §2](docs/architecture.md#2-구조)에 있다.
+
+## 릴리스 설치
+
+[GitHub Releases](https://github.com/nodeul-ai/nodeul-browser/releases)에서 원하는 버전의 설치 파일과 `SHA256SUMS`를 받는다.
+
+| 사용하는 환경 | 설치 파일 | 포함된 것 |
+| --- | --- | --- |
+| macOS 13 이상 arm64 (Apple Silicon) | `nodeul-browser-desktop-macos-arm64.zip` | Nodeul Browser.app, Chromium, CLI, daemon |
+| Ubuntu Desktop 24.04 amd64 (x86-64) | `nodeul-browser-desktop-ubuntu-amd64.deb` | 앱 메뉴, Chromium, CLI, daemon |
+| Ubuntu Desktop 24.04 arm64 (AArch64) | `nodeul-browser-desktop-ubuntu-arm64.deb` | 앱 메뉴, Chromium, CLI, daemon |
+| 서버 접속용 CLI 또는 Linux daemon | `nodeul-browser-{macos-arm64,linux-amd64,linux-arm64}.tar.gz` | CLI와 stdio MCP, Linux에는 daemon도 포함 |
+
+**macOS.** 체크섬을 확인하고 Finder에서 ZIP을 연다. 나온 `Nodeul Browser.app`을 응용 프로그램 폴더로 옮긴다. 기존 버전을 갱신할 때는 앱을 종료하고 Finder에서 **대치**를 선택한다. 앱 안의 CLI를 터미널에서 쓰려면 아래 경로를 추가한다. 릴리스 빌드는 임시 서명(ad hoc)을 사용하므로 내려받은 앱은 첫 실행에 macOS의 개인정보 보호 및 보안에서 ‘그래도 열기’ 승인이 필요할 수 있다. Chromium이 로그인 쿠키를 암호화할 때 macOS가 `Chromium Safe Storage` 키체인 접근을 요청할 수 있다. 이때 브라우저의 첫 페이지 이동은 시스템 확인이 끝날 때까지 대기한다.
+
+```sh
+archive=nodeul-browser-desktop-macos-arm64.zip
+awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
+export PATH="/Applications/Nodeul Browser.app/Contents/MacOS:$PATH"
+```
+
+**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 Nodeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
+
+```sh
+archive="nodeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"
+awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
+  sudo apt install "./$archive"
+```
+
+앱을 열면 기본 프로필에서 `nodeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `nodeul-browser --profile work snapshot` 또는 `nodeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 Nodeul Browser 패키지를 설치한다.
+
+Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
+
+```sh
+version=0.1.0
+image="ghcr.io/nodeul-ai/nodeul-browser:$version"
+podman pull "$image"
+podman tag "$image" "localhost/nodeul-browser:$version"
+NODEUL_BROWSER_IMAGE_TAG="$version" scripts/run.sh
+curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:17310/readyz
+```
+
+`main` 대상 PR과 GitHub Actions의 수동 실행에서는 세 플랫폼의 빌드와 실행을 검증한다. `Cargo.toml`의 workspace 버전과 일치하는 `vMAJOR.MINOR.PATCH` 태그를 push하면 검증 후 GitHub Release에 데스크톱 ZIP·DEB 세 개, CLI 배포용 아카이브 세 개와 `SHA256SUMS`를 올리고, GHCR에는 앞의 `v`를 뺀 버전으로 이미지를 발행한다. [Release 워크플로](.github/workflows/release.yml)
 
 ## 빌드와 실행
 
@@ -52,6 +100,8 @@ sed -n 's/^NODEUL_BROWSER_CONTROL_TOKEN=/Authorization: Bearer /p' .dev-tokens.e
 podman exec nodeul-browser-dev nodeul-browser info                          # control: daemon 사용자
 podman exec --user 65534:65534 nodeul-browser-dev nodeul-browser snapshot   # 도구: nobody
 ```
+
+Pod 밖의 MCP 클라이언트에는 전송 방식 `Streamable HTTP`, URL `http://<브라우저 서비스>:7310/mcp`, 인증 헤더 `Authorization: Bearer <agent-token>`을 지정한다. 토큰은 클라이언트의 비밀 저장소에서 읽는다. 이 주소는 배포가 허용한 네트워크에서만 접근하며 TLS는 앞단에서 처리한다. MCP에서 `tools/list`를 호출하면 아래 다섯 도구를 받고, `tools/call`로 Pod 안의 CLI와 같은 탭을 조작한다.
 
 에이전트 대신 도는 것(MCP 서버, CLI의 도구 명령)은 컨테이너 안에서 nobody(65534)로 돌린다. 그 사용자는 도구만 받는 `agent.sock`을 열 수 있고, 모든 것을 받는 `control.sock`과 token 파일은 열지 못한다. Claude Code에서는 `.mcp.json`에 이렇게 둔다.
 

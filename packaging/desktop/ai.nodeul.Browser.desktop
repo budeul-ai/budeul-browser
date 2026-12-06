@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Nodeul Browser
+Comment=Open a browser profile and manage agent control
+Exec=/usr/lib/nodeul-browser/linux.py
+Icon=nodeul-browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=ai.nodeul.Browser
+StartupNotify=false

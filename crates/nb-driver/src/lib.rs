@@ -76,6 +76,8 @@ pub struct Options {
     pub batch_timeout: Duration,
     /// The most tabs the agent may have open; `tab new` fails at this many.
     pub tab_limit: usize,
+    /// Follow the selected native browser tab when the caller omits a tab id.
+    pub desktop: bool,
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
     /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
     pub allow_loopback: bool,
@@ -92,6 +94,7 @@ impl Default for Options {
             step_timeout: Duration::from_secs(10),
             batch_timeout: Duration::from_secs(30),
             tab_limit: 8,
+            desktop: false,
             allow_loopback: false,
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
@@ -212,6 +215,46 @@ impl Driver {
     pub fn detach(&self) {
         self.inner.lock().detach();
         self.inner.changed.notify_waiters();
+    }
+
+    /// Brings this profile's selected tab to the front on a native desktop.
+    pub async fn focus(&self) -> Result<(), ApiError> {
+        let (cdp, session) = {
+            let state = self.inner.lock();
+            let tab = state.pick_tab(None)?;
+            let cdp = state
+                .cdp
+                .clone()
+                .ok_or_else(|| ApiError::new(ErrorCode::BrowserRestarted, "browser is starting"))?;
+            let session = state
+                .tabs
+                .get(&tab)
+                .ok_or_else(|| snapshot::tab_gone(tab))?
+                .session
+                .clone();
+            (cdp, session)
+        };
+        cdp.call(Some(&session), &nb_cdp::protocol::page::BringToFront {})
+            .await
+            .map(|_| ())
+            .map_err(cdp_error)
+    }
+
+    /// Resolves after the last page in this native browser closes (including on
+    /// macOS, where the application process can outlive its last window).
+    pub async fn all_tabs_closed(&self, first_tab: u64) {
+        loop {
+            let changed = self.inner.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            {
+                let state = self.inner.lock();
+                if state.cdp.is_some() && state.next_tab > first_tab && state.tabs.is_empty() {
+                    return;
+                }
+            }
+            changed.await;
+        }
     }
 
     /// The numbers the next ref, snapshot and tab would get.

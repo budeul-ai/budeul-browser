@@ -21,11 +21,8 @@ use crate::child;
 use crate::config::Config;
 use crate::display::{Client, describe};
 
-/// Fixed flags. None of them hides automation.
-const CHROMIUM_FLAGS: &[&str] = &[
-    "--remote-debugging-pipe",
-    "--no-first-run",
-    "--no-default-browser-check",
+/// Flags for the virtual display and constrained container environment.
+const CONTAINER_FLAGS: &[&str] = &[
     // A kill or crash would otherwise ask "Restore pages?" on the next start.
     "--hide-crash-restore-bubble",
     // No keyring in the container: without this Chromium waits for one on D-Bus.
@@ -77,16 +74,28 @@ impl Default for BrowserState {
 /// Runs Chromium on `display` until `shutdown` turns true, then closes it.
 pub async fn supervise(
     config: Arc<Config>,
-    display: Client,
+    display: Option<Client>,
     driver: Driver,
     state: watch::Sender<BrowserState>,
     shutdown: watch::Receiver<bool>,
-) {
+) -> io::Result<()> {
+    let desktop = config.desktop();
     let launch = move || {
-        launch(&config, &display)
+        launch(&config, display.as_ref())
             .map_err(|error| format!("cannot start {}: {error}", config.chromium.display()))
     };
-    keep_running(launch, driver, state, shutdown).await;
+    if desktop {
+        let (child, cdp) = launch().map_err(io::Error::other)?;
+        let mut shutdown = shutdown;
+        let result = run_once(child, cdp, &driver, &state, &mut shutdown, true).await;
+        driver.detach();
+        if let Run::Exited(why) = result {
+            return Err(io::Error::other(why));
+        }
+    } else {
+        keep_running(launch, driver, state, shutdown).await;
+    }
+    Ok(())
 }
 
 /// Starts a browser with `launch` and starts it again whenever it is gone, until `shutdown`.
@@ -100,7 +109,7 @@ async fn keep_running(
     loop {
         let started = Instant::now();
         let run = match launch() {
-            Ok((child, cdp)) => run_once(child, cdp, &driver, &state, &mut shutdown).await,
+            Ok((child, cdp)) => run_once(child, cdp, &driver, &state, &mut shutdown, false).await,
             Err(why) => Run::Exited(why),
         };
         // Whatever ended it, this browser's tabs and refs are gone.
@@ -108,6 +117,7 @@ async fn keep_running(
         let exit = match run {
             Run::ShutDown => break,
             Run::Exited(exit) => exit,
+            Run::Closed => "Chromium exited normally".to_owned(),
         };
         let ran = started.elapsed();
         let delay = backoff.after(ran);
@@ -131,6 +141,7 @@ async fn keep_running(
 }
 
 enum Run {
+    Closed,
     ShutDown,
     /// Why the browser is gone.
     Exited(String),
@@ -144,7 +155,9 @@ async fn run_once(
     driver: &Driver,
     state: &watch::Sender<BrowserState>,
     shutdown: &mut watch::Receiver<bool>,
+    desktop: bool,
 ) -> Run {
+    let first_tab = driver.counters().next_tab;
     let pid = child.id();
     let answer = tokio::select! {
         answer = tokio::time::timeout(READY_TIMEOUT, ready(&cdp, driver)) => answer,
@@ -171,8 +184,17 @@ async fn run_once(
         state.ready_at = Some(Instant::now());
     });
     tokio::select! {
-        status = child.wait() => Run::Exited(describe(status)),
+        status = child.wait() => exited(status),
+        () = driver.all_tabs_closed(first_tab), if desktop => {
+            close(&cdp, &mut child).await;
+            Run::Closed
+        }
         () = connection_ended(&cdp) => {
+            // On desktop Chromium closes its pipe as part of quitting. Give it time
+            // to flush its profile and exit before considering it a stranded process.
+            if desktop && let Ok(status) = tokio::time::timeout(CLOSE_GRACE, child.wait()).await {
+                return exited(status);
+            }
             let why = "the DevTools connection ended while the browser ran; killed it";
             Run::Exited(gone(&mut child, why).await)
         }
@@ -180,6 +202,14 @@ async fn run_once(
             close(&cdp, &mut child).await;
             Run::ShutDown
         }
+    }
+}
+
+fn exited(status: io::Result<std::process::ExitStatus>) -> Run {
+    if status.as_ref().is_ok_and(std::process::ExitStatus::success) {
+        Run::Closed
+    } else {
+        Run::Exited(describe(status))
     }
 }
 
@@ -191,25 +221,44 @@ async fn ready(cdp: &Cdp, driver: &Driver) -> Result<Version, CdpError> {
     Ok(version)
 }
 
-fn launch(config: &Config, display: &Client) -> io::Result<(Child, Cdp)> {
+fn launch(config: &Config, display: Option<&Client>) -> io::Result<(Child, Cdp)> {
     let profile = config.profile_dir();
-    for lock in PROFILE_LOCKS {
-        match std::fs::remove_file(profile.join(lock)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-    }
     let mut command = child::command(&config.chromium);
     command
-        .args(CHROMIUM_FLAGS)
+        .args([
+            "--remote-debugging-pipe",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ])
         .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--lang={}", config.language))
-        .arg(format!(
-            "--window-size={},{}",
-            config.screen.width, config.screen.height
-        ))
-        .env("TZ", &config.time_zone);
-    display.grant(&mut command);
+        .arg(format!("--lang={}", config.language));
+    if let Some(display) = display {
+        // Only container restarts may recover Chromium locks from a different host.
+        for lock in PROFILE_LOCKS {
+            match std::fs::remove_file(profile.join(lock)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        command
+            .args(CONTAINER_FLAGS)
+            .arg(format!(
+                "--window-size={},{}",
+                config.screen.width, config.screen.height
+            ))
+            .env("TZ", &config.time_zone);
+        display.grant(&mut command);
+    } else {
+        // Native Chromium uses the user's WindowServer / Wayland / X11 and keychain.
+        // Snapshot and the person see the same selected tab when a profile reopens.
+        command.arg("--restore-last-session");
+        // Match the packaged GTK launcher on both X11 (WM_CLASS) and Wayland (app_id).
+        #[cfg(target_os = "linux")]
+        command
+            .arg("--class=ai.nodeul.Browser")
+            .env("CHROME_DESKTOP", "ai.nodeul.Browser.desktop");
+        child::desktop_environment(&mut command);
+    }
     let pipe = ChromiumPipe::attach(&mut command)?;
     let child = command.spawn()?;
     // The command holds the browser's ends of the pipe; while they are open here, the browser

@@ -225,13 +225,21 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
         };
         return Ok(Endpoint::tcp(address, token)?);
     }
-    let path = global.socket.clone().unwrap_or_else(|| {
-        global.run_dir.join(match socket {
-            Socket::Agent => "agent.sock",
-            Socket::Control => "control.sock",
-        })
-    });
-    Ok(Endpoint::Unix(path))
+    if let Some(path) = &global.socket {
+        return Ok(Endpoint::Unix(path.clone()));
+    }
+    let dir = match (&global.profile, &global.run_dir) {
+        (Some(id), _) => nb_cli::profiles::Profile::existing(id)
+            .and_then(|profile| profile.run_dir())
+            .map_err(|error| Failure::usage(error.to_string()))?,
+        (_, Some(dir)) => dir.clone(),
+        _ => nb_cli::profiles::default_run_dir()
+            .map_err(|error| Failure::usage(error.to_string()))?,
+    };
+    Ok(Endpoint::Unix(dir.join(match socket {
+        Socket::Agent => "agent.sock",
+        Socket::Control => "control.sock",
+    })))
 }
 
 async fn tool(

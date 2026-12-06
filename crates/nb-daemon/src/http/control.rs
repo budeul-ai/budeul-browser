@@ -41,6 +41,10 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/control/pause", post(pause))
         .route("/v1/control/resume", post(resume))
         .route("/v1/events", get(events))
+}
+
+pub fn live_token_routes() -> Router<AppState> {
+    Router::new()
         .route("/v1/live-tokens", post(live_token))
         .route("/v1/live-tokens/{id}", delete(revoke_live_token))
 }

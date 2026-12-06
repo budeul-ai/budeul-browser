@@ -1185,3 +1185,15 @@ async fn approvals_lists_what_waits_one_line_each() {
         run.stderr
     );
 }
+
+#[test]
+fn an_explicit_invalid_desktop_home_does_not_target_the_server() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nodeul-browser"))
+        .env_clear()
+        .env("NODEUL_BROWSER_DESKTOP_HOME", "relative")
+        .arg("snapshot")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("absolute desktop data directory"));
+}

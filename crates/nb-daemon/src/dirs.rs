@@ -35,6 +35,21 @@ pub fn private_by_default() {
     umask(Mode::S_IRWXG | Mode::S_IRWXO);
 }
 
+/// A kernel-held lease on a desktop session. The file is never unlinked: competing
+/// launchers always contend on the same inode, even after a crash.
+pub fn lock_session(dir: &Path) -> io::Result<fs::File> {
+    let file = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("daemon.lock"))?;
+    file.try_lock().map_err(|error| {
+        io::Error::other(format!("cannot lock session {}: {error}", dir.display()))
+    })?;
+    Ok(file)
+}
+
 /// Makes the files directly in `dir` that belong to this user 0600 where they allow more.
 pub fn tighten_files(dir: &Path) -> io::Result<()> {
     let user = getuid().as_raw();
@@ -60,7 +75,7 @@ pub fn own(path: &Path, mode: u32) -> io::Result<()> {
         Ok(()) => {}
         Err(error) => return Err(context("cannot create", error)),
     }
-    let found = fs::metadata(path).map_err(|error| context("cannot inspect", error))?;
+    let found = fs::symlink_metadata(path).map_err(|error| context("cannot inspect", error))?;
     if !found.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotADirectory,
@@ -89,6 +104,15 @@ pub fn own(path: &Path, mode: u32) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::journal::tests::Scratch;
+
+    #[test]
+    fn profile_lease_survives_second_opener_and_releases_on_drop() {
+        let scratch = Scratch::new();
+        let first = lock_session(&scratch.0).unwrap();
+        assert!(lock_session(&scratch.0).is_err());
+        drop(first);
+        assert!(lock_session(&scratch.0).is_ok());
+    }
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().mode() & 0o7777

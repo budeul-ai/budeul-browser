@@ -882,3 +882,55 @@ async fn an_expired_controller_link_hands_back_but_does_not_take() {
     drop(live);
     served.await.unwrap();
 }
+
+/// HTTP clients may reuse JSON-RPC ids across connections. Disconnecting the waiting client
+/// leaves its help request standing for the usual 30-second grace, then withdraws it.
+#[tokio::test]
+async fn an_external_mcp_disconnect_withdraws_its_help_request() {
+    let daemon = Daemon::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let served = tokio::spawn(super::serve::serve(
+        listener,
+        daemon.router(Listener::Tcp),
+        LIMITS,
+        shutdown,
+    ));
+
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"request_help","arguments":asking()
+    }})
+    .to_string();
+    let mut client = TcpStream::connect(address).await.unwrap();
+    let wire = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {CONTROL}\r\n\
+        Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n\
+        MCP-Protocol-Version: 2025-11-25\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    client.write_all(wire.as_bytes()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while daemon.state() != ControlState::HelpRequested {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the request reached the help handler");
+
+    // Advance well past the retry grace while the HTTP connection still owns its waiter.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(35)).await;
+    settle().await;
+    assert_eq!(daemon.state(), ControlState::HelpRequested);
+    drop(client);
+    // The peer close is delivered by the real socket. Drive the resulting grace timer in
+    // increments to let both the network event and the help worker run.
+    for _ in 0..35 {
+        settle().await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    assert_eq!(daemon.state(), ControlState::Agent);
+    stop.send_replace(true);
+    served.await.unwrap();
+}

@@ -12,11 +12,8 @@
 
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
 use axum::response::Response;
-use axum::routing::post;
 use nb_api::tools::{HelpData, RequestHelpArgs, ToolResponse};
 use nb_api::{ApiError, CallId, ErrorCode, ToolName};
 use nb_driver::Cancel;
@@ -34,11 +31,7 @@ const TOOL: &str = "request_help";
 /// `POST /v1/cancel` withdraws the request at once.
 const RETRY_GRACE: Duration = Duration::from_secs(30);
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/tools/request_help", post(request_help))
-}
-
-async fn request_help(State(app): State<AppState>, body: Bytes) -> Response {
+pub(super) async fn request_help(app: AppState, body: Bytes) -> Response {
     let request = match accepted::<RequestHelpArgs>(&app, &body, |_, _| Ok(())) {
         Ok(request) => request,
         Err(refusal) => return refusal,

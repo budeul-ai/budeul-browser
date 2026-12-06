@@ -53,7 +53,7 @@ fn state_of(code: u8) -> ControlState {
 pub struct Control {
     shared: Arc<Shared>,
     /// Ends the watch for a person who went away with the last clone.
-    _watch: Arc<Watch>,
+    _watch: Option<Arc<Watch>>,
 }
 
 struct Watch(AbortHandle);
@@ -187,7 +187,7 @@ fn person(by: Option<&str>) -> String {
 impl Control {
     /// Begins in AGENT. Needs a Tokio runtime for the watch on a person who went away.
     /// `trace` gets a line for every time a person had the browser.
-    pub fn new(idle: Duration, events: Events, trace: Option<Trace>) -> Self {
+    pub fn new(idle: Option<Duration>, events: Events, trace: Option<Trace>) -> Self {
         let born_ms = wall_ms();
         let shared = Arc::new(Shared {
             state: AtomicU8::new(AGENT),
@@ -198,7 +198,7 @@ impl Control {
             wakes: Mutex::new(Vec::new()),
             born: Instant::now(),
             born_ms,
-            idle,
+            idle: idle.unwrap_or_default(),
             detail: Mutex::new(Detail {
                 since_ms: born_ms,
                 ..Detail::default()
@@ -207,10 +207,15 @@ impl Control {
             events,
             trace,
         });
-        let watch = tokio::spawn(watch_for_idle(Arc::clone(&shared)));
+        // Native keyboard/mouse events do not pass through the RFB relay. Only
+        // explicit release can return a desktop session to the agent.
+        let watch = idle.map(|_| {
+            let task = tokio::spawn(watch_for_idle(Arc::clone(&shared)));
+            Arc::new(Watch(task.abort_handle()))
+        });
         Self {
             shared,
-            _watch: Arc::new(Watch(watch.abort_handle())),
+            _watch: watch,
         }
     }
 
@@ -712,7 +717,23 @@ mod tests {
     fn control() -> (Control, Receiver<Arc<DaemonEvent>>) {
         let events = Events::default();
         let heard = events.listen();
-        (Control::new(IDLE, events, None), heard)
+        (Control::new(Some(IDLE), events, None), heard)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_native_take_requires_explicit_release_even_without_input() {
+        let control = Control::new(None, Events::default(), None);
+        control.take(Some("desktop"), None).unwrap();
+        tokio::time::advance(Duration::from_hours(24)).await;
+        assert_eq!(control.state(), ControlState::Human);
+        assert_eq!(
+            control.admit(ToolName::Snapshot).unwrap_err().code,
+            ErrorCode::HumanInControl
+        );
+        control
+            .release(Releaser::Scope(Some("desktop")), None)
+            .unwrap();
+        assert_eq!(control.state(), ControlState::Agent);
     }
 
     /// The changes of state published so far, as (from, to, reason).

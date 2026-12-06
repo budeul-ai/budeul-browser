@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && command -v aa-enabled >/dev/null && aa-enabled --quiet &&
+    grep -q '^nodeul-browser-chromium ' /sys/kernel/security/apparmor/profiles; then
+    # dpkg allows the administrator to edit or remove a conffile. Remove the loaded
+    # profile by name so uninstall still works without the original file.
+    printf 'profile nodeul-browser-chromium { }\n' | apparmor_parser -R
+fi

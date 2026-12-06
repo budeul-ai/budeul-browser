@@ -1,0 +1,9 @@
+<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Nodeul Browser</title>
+  <rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="#fff" stroke="#dfe3e9"/>
+  <g transform="translate(3.4 3.4) scale(1.05)">
+    <rect x="3.9" y="5.6" width="4" height="12.8" rx="1.3" fill="#034a2e"/>
+    <rect x="16.1" y="5.6" width="4" height="12.8" rx="1.3" fill="#034a2e"/>
+    <path d="M5.4 2.9l9.5 7.2 3.7 11-9.5-7.2z" fill="#03c75a"/>
+  </g>
+</svg>

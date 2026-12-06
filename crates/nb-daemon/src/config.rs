@@ -2,6 +2,7 @@
 //!
 //! | Variable | Default | Meaning |
 //! | --- | --- | --- |
+//! | `NODEUL_BROWSER_DESKTOP` | off | Launch on the native desktop, using explicit data and run paths and Unix sockets only |
 //! | `NODEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `NODEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
 //! | `NODEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
@@ -65,7 +66,7 @@ const MAX_WAIT_FOR_PERSON_S: u64 = 86_400;
 
 #[derive(Debug)]
 pub struct Config {
-    pub listen: SocketAddr,
+    pub mode: Mode,
     pub run_dir: PathBuf,
     pub data_dir: PathBuf,
     pub tokens: Arc<Tokens>,
@@ -85,6 +86,44 @@ pub struct Config {
     /// Whether what `act` does is traced.
     pub trace: bool,
     pub guard: GuardConfig,
+}
+
+/// Server sessions have a TCP listener and their own X display. Desktop
+/// sessions share the host display and serve only private Unix sockets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Container(SocketAddr),
+    Desktop,
+}
+
+impl Mode {
+    fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        if switch(get, "NODEUL_BROWSER_DESKTOP", false)? {
+            return Ok(Self::Desktop);
+        }
+        let listen = get("NODEUL_BROWSER_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
+        listen.parse().map(Self::Container).map_err(|_| {
+            ConfigError::new(
+                "NODEUL_BROWSER_LISTEN",
+                format!("`{listen}` is not an address such as 0.0.0.0:7310"),
+            )
+        })
+    }
+
+    fn dir(
+        self,
+        name: &'static str,
+        given: Option<String>,
+        default: &str,
+    ) -> Result<PathBuf, ConfigError> {
+        match self {
+            Self::Desktop => given
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| ConfigError::new(name, "desktop mode requires an absolute path")),
+            Self::Container(_) => Ok(given.map_or_else(|| PathBuf::from(default), PathBuf::from)),
+        }
+    }
 }
 
 /// The bearer tokens of the TCP listener.
@@ -139,13 +178,8 @@ impl Config {
         let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
         let or = |name: &str, default: &str| get(name).unwrap_or_else(|| default.to_owned());
 
-        let listen = or("NODEUL_BROWSER_LISTEN", DEFAULT_LISTEN);
-        let listen = listen.parse().map_err(|_| {
-            ConfigError::new(
-                "NODEUL_BROWSER_LISTEN",
-                format!("`{listen}` is not an address such as 0.0.0.0:7310"),
-            )
-        })?;
+        let mode = Mode::read(&get)?;
+        let dir = |name, default| mode.dir(name, get(name), default);
         let screen = match get("NODEUL_BROWSER_SCREEN") {
             Some(screen) => screen
                 .parse()
@@ -216,9 +250,9 @@ impl Config {
             .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
         let tokens = tokens(&get)?;
         Ok(Self {
-            listen,
-            run_dir: or("NODEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR).into(),
-            data_dir: or("NODEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR).into(),
+            mode,
+            run_dir: dir("NODEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
+            data_dir: dir("NODEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR)?,
             tokens,
             screen,
             language,
@@ -234,6 +268,10 @@ impl Config {
             trace,
             guard,
         })
+    }
+
+    pub fn desktop(&self) -> bool {
+        self.mode == Mode::Desktop
     }
 
     pub fn agent_socket(&self) -> PathBuf {
@@ -398,9 +436,37 @@ mod tests {
     }
 
     #[test]
+    fn native_sessions_need_explicit_paths_and_have_no_tcp_listener() {
+        for bad in ["", "relative"] {
+            assert!(
+                problem(&[
+                    ("NODEUL_BROWSER_DESKTOP", "1"),
+                    ("NODEUL_BROWSER_RUN_DIR", bad)
+                ])
+                .contains("absolute path")
+            );
+        }
+        let settings = config(&[
+            ("NODEUL_BROWSER_DESKTOP", "1"),
+            ("NODEUL_BROWSER_RUN_DIR", "/tmp/native"),
+            ("NODEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
+            ("NODEUL_BROWSER_LISTEN", "cannot-enable-tcp"),
+        ])
+        .unwrap();
+        assert_eq!(settings.mode, Mode::Desktop);
+        assert_eq!(
+            settings.profile_dir(),
+            Path::new("/tmp/native-profile/profile")
+        );
+    }
+
+    #[test]
     fn defaults_fit_the_image() {
         let config = config(&[]).unwrap();
-        assert_eq!(config.listen, "0.0.0.0:7310".parse().unwrap());
+        assert_eq!(
+            config.mode,
+            Mode::Container("0.0.0.0:7310".parse().unwrap())
+        );
         assert_eq!(
             config.agent_socket(),
             Path::new("/run/nodeul-browser/agent.sock")
@@ -487,7 +553,7 @@ mod tests {
             ("NODEUL_BROWSER_CONTROL_TOKEN", CONTROL),
         ])
         .unwrap();
-        assert_eq!(config.listen.port(), 9000);
+        assert!(matches!(config.mode, Mode::Container(addr) if addr.port() == 9000));
         assert_eq!(config.vnc_socket(), Path::new("/tmp/run/vnc.sock"));
         assert_eq!(config.downloads_dir(), Path::new("/tmp/data/downloads"));
         assert_eq!(config.screen.to_string(), "1920x1080");

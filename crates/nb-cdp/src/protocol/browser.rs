@@ -21,6 +21,21 @@ pub struct Version {
 }
 protocol!(command GetVersion = "Browser.getVersion" => Version);
 
+/// The native window containing this target, from the browser process even if
+/// the renderer is paused during auto-attach.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetWindowForTarget<'a> {
+    pub target_id: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetWindow {
+    pub window_id: i64,
+}
+protocol!(command GetWindowForTarget<'_> = "Browser.getWindowForTarget" => TargetWindow);
+
 /// Closes the browser the way a person quitting it would: profile data is written out first.
 #[derive(Debug, Default, Serialize)]
 pub struct Close {}

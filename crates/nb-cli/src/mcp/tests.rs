@@ -557,3 +557,25 @@ async fn closing_stdin_cancels_the_calls_in_flight_and_stops_at_once() {
     client.from_server.read_to_string(&mut rest).await.unwrap();
     assert_eq!(rest, "", "nothing is answered for a cancelled call");
 }
+
+#[tokio::test]
+async fn losing_stdout_cancels_running_calls_without_waiting_for_stdin() {
+    let (fake, started, dropped) = Fake::hanging();
+    let mut client = Client::start(fake);
+    client
+        .send(json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"snapshot"}}))
+        .await;
+    started.await.unwrap();
+    drop(client.from_server);
+    client
+        .to_server
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), client.server)
+        .await
+        .expect("no reader remains")
+        .unwrap();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert!(dropped.await.is_err());
+}

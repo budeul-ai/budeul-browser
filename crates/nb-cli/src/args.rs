@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "nodeul-browser",
     version,
-    about = "Drive and inspect the browser of a nodeul-browser container",
+    about = "Drive a Nodeul Browser desktop profile or server",
     after_help = "Exit codes: 0 ok; 1 the daemon answered and it did not happen: the tool ran and \
                   failed (ok: false), health --ready says not ready, the control state does not \
                   allow the call (HTTP 409), the approval or trace asked for is not there (HTTP \
@@ -27,6 +27,9 @@ pub struct Cli {
 
 #[derive(Args)]
 pub struct Global {
+    /// Connect to this named desktop profile, independent of window focus.
+    #[arg(long, global = true, env = "NODEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
+    pub profile: Option<String>,
     /// The daemon's Unix socket. Default: agent.sock in the run directory for the tools and
     /// health, control.sock for the control commands.
     #[arg(
@@ -41,10 +44,9 @@ pub struct Global {
         long,
         global = true,
         env = "NODEUL_BROWSER_RUN_DIR",
-        value_name = "DIR",
-        default_value = "/run/nodeul-browser"
+        value_name = "DIR"
     )]
-    pub run_dir: PathBuf,
+    pub run_dir: Option<PathBuf>,
     /// Talk to the daemon over TCP instead, such as 127.0.0.1:17310. The bearer token comes
     /// from --token-file or the `NODEUL_BROWSER_TOKEN` variable; its scope decides what works.
     #[arg(

@@ -640,6 +640,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "nb-api",
+ "nix",
  "serde",
  "serde_json",
  "thiserror",
@@ -651,6 +652,7 @@ name = "nb-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "command-fds",
  "futures-util",
  "http-body-util",

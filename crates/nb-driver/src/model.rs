@@ -389,6 +389,8 @@ pub(crate) struct Blocked {
 pub(crate) struct Tab {
     pub id: TabId,
     pub target: Box<str>,
+    /// Chromium window id for a native desktop tab.
+    pub window: Option<i64>,
     pub session: SessionId,
     pub opener: Option<TabId>,
     /// The origin of the page that opened the tab, as it was then.
@@ -1259,6 +1261,7 @@ impl State {
                     Tab {
                         id,
                         target: info.target_id.into(),
+                        window: None,
                         session: session.clone(),
                         opener,
                         opened_by,
@@ -1805,6 +1808,27 @@ impl State {
                 };
                 if called.name != BINDING {
                     return false;
+                }
+                if matches!(called.payload.as_ref(), "focused" | "visible") {
+                    // A selection comes only from the isolated world of the top frame.
+                    let active_window = self.active.and_then(|id| self.tabs.get(&id)?.window);
+                    let selected = self.tabs.get(&tab_id).is_some_and(|tab| {
+                        (called.payload == "focused"
+                            || tab.window.is_some() && tab.window == active_window)
+                            && tab.session.as_str() == session
+                            && tab
+                                .frames
+                                .get(&tab.main)
+                                .and_then(|frame| frame.observer)
+                                .is_some_and(|observer| {
+                                    Some(observer.context) == called.execution_context_id
+                                })
+                    });
+                    if selected {
+                        self.active = Some(tab_id);
+                        self.front = Some(tab_id);
+                    }
+                    return selected;
                 }
                 // `bits,age`: what changed, and how many milliseconds before the report. The
                 // script holds a report back while the page keeps changing; the wait for quiet

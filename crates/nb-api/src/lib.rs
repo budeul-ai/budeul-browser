@@ -10,12 +10,14 @@ pub mod control;
 mod error;
 mod ids;
 pub mod info;
+pub mod mcp;
 mod schema;
+pub mod shape;
 mod text;
 pub mod tools;
 
 pub use error::{ApiError, ErrorCode, ErrorResponse};
-pub use ids::{ApprovalId, CallId, Ref, SnapshotId, TabId};
+pub use ids::{ApprovalId, CallId, Ref, SnapshotId, TabId, new_call_id};
 pub use schema::{ToolSpec, tool_specs};
 pub use text::{Elapsed, NotShown, PageChar, PageText, Quoted, Utc, page_char, write_page_char};
 pub use tools::{ToolName, ToolRequest, ToolResponse};

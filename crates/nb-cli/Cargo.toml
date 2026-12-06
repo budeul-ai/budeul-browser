@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "nodeul-browser"
 path = "src/main.rs"
 
+[[bin]]
+name = "nodeul-browser-desktop"
+path = "src/desktop/main.rs"
+
 [dependencies]
 bytes.workspace = true
 clap.workspace = true
@@ -23,14 +27,23 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 nb-api.workspace = true
+nix = { workspace = true, features = ["user"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = [
+  "io-std",
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
 
 [dev-dependencies]
 axum.workspace = true
-tokio = { workspace = true, features = ["macros", "process", "time"] }
 
 [lints]
 workspace = true

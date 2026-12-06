@@ -1,0 +1,326 @@
+//! The MCP messages this server speaks, for both eras of the protocol (checked against the
+//! specification on 2026-12-04):
+//!
+//! - modern, revision `2026-07-28`: stateless; every request names its version and the client's
+//!   capabilities in `_meta`, `server/discover` describes the server, results carry
+//!   `resultType`, and list results carry `ttlMs` and `cacheScope`;
+//! - legacy, revisions `2025-11-25`, `2025-06-18` and `2024-11-05`: an `initialize` handshake,
+//!   then `ping`, `tools/list` and `tools/call`. `2025-03-26` is left out: it requires JSON-RPC
+//!   batches, which this server does not take (a client asking for it is offered `2025-11-25`).
+
+use crate::{ToolName, tool_specs};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// Versions served statelessly, from per-request `_meta`.
+pub const MODERN_VERSIONS: &[&str] = &["2026-07-28"];
+/// Versions served after `initialize`, newest first.
+pub const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
+
+pub const PARSE_ERROR: i64 = -32700;
+pub const INVALID_REQUEST: i64 = -32600;
+pub const METHOD_NOT_FOUND: i64 = -32601;
+pub const INVALID_PARAMS: i64 = -32602;
+pub const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+
+const META: &str = "_meta";
+pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+/// The tool list never changes while this binary runs.
+const LIST_TTL_MS: u64 = 3_600_000;
+
+/// A JSON-RPC error to send back.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl RpcError {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+}
+
+/// A validated JSON-RPC envelope. A missing id names a notification and may never
+/// dispatch a tool. MCP uses string or integral ids and object-valued parameters.
+pub enum Incoming<'a> {
+    Method {
+        id: Option<&'a Value>,
+        method: &'a str,
+        params: Option<&'a Value>,
+    },
+    Response,
+}
+
+/// The id to echo for a decodable message; reserved null for an unidentifiable id.
+#[must_use]
+pub fn error_id(message: &Value) -> &Value {
+    message
+        .get("id")
+        .filter(|v| valid_id(v))
+        .unwrap_or(&Value::Null)
+}
+
+fn valid_id(v: &Value) -> bool {
+    v.is_string() || v.is_i64() || v.is_u64()
+}
+
+impl<'a> Incoming<'a> {
+    pub fn read(message: &'a Value) -> Result<Self, RpcError> {
+        let invalid = || RpcError::new(INVALID_REQUEST, "Expected a JSON-RPC 2.0 message");
+        let id = message.get("id");
+        if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || id.is_some_and(|v| !valid_id(v))
+        {
+            return Err(invalid());
+        }
+        let result = message.get("result");
+        let error = message.get("error");
+        match message.get("method") {
+            Some(Value::String(method)) if result.is_none() && error.is_none() => {
+                let params = message.get("params");
+                if params.is_some_and(|v| !v.is_object()) {
+                    return Err(RpcError::new(
+                        INVALID_PARAMS,
+                        "MCP params must be an object",
+                    ));
+                }
+                Ok(Self::Method { id, method, params })
+            }
+            None if id.is_some() && (result.is_some() ^ error.is_some()) => Ok(Self::Response),
+            _ => Err(invalid()),
+        }
+    }
+}
+
+/// The protocol revisions available on the transport that refused this version.
+#[must_use]
+pub fn unsupported(version: &Value, legacy_versions: &[&str]) -> RpcError {
+    let supported: Vec<_> = MODERN_VERSIONS
+        .iter()
+        .chain(legacy_versions)
+        .copied()
+        .collect();
+    RpcError {
+        code: UNSUPPORTED_PROTOCOL_VERSION,
+        message: "Unsupported protocol version".to_owned(),
+        data: Some(json!({"supported": supported, "requested": version})),
+    }
+}
+
+/// Which protocol a request speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Era {
+    /// No version in `_meta`: the client did, or will do, `initialize`.
+    Legacy,
+    Modern,
+}
+
+impl Era {
+    /// Reads the request's `_meta`: a supported version with the client's capabilities is
+    /// modern, no version is legacy, anything else is refused.
+    pub fn of(params: Option<&Value>, legacy_versions: &[&str]) -> Result<Self, RpcError> {
+        let meta = params.and_then(|params| params.get(META));
+        let Some(version) = meta.and_then(|meta| meta.get(PROTOCOL_VERSION)) else {
+            return Ok(Era::Legacy);
+        };
+        if !version
+            .as_str()
+            .is_some_and(|version| MODERN_VERSIONS.contains(&version))
+        {
+            return Err(unsupported(version, legacy_versions));
+        }
+        if !meta
+            .and_then(|meta| meta.get(CLIENT_CAPABILITIES))
+            .is_some_and(Value::is_object)
+        {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                format!("_meta needs {CLIENT_CAPABILITIES}"),
+            ));
+        }
+        Ok(Era::Modern)
+    }
+
+    /// Completes a result for this era: modern results name their type and the server.
+    fn result(self, mut result: Value) -> Value {
+        if self == Era::Modern {
+            result["resultType"] = json!("complete");
+            result[META] = json!({ SERVER_INFO: server_info() });
+        }
+        result
+    }
+
+    /// A list result, which in the modern era also says how long it may be cached.
+    fn cacheable(self, mut result: Value) -> Value {
+        if self == Era::Modern {
+            result["ttlMs"] = json!(LIST_TTL_MS);
+            result["cacheScope"] = json!("public");
+        }
+        self.result(result)
+    }
+}
+
+fn server_info() -> Value {
+    json!({"name": "nodeul-browser", "version": env!("CARGO_PKG_VERSION")})
+}
+
+fn capabilities() -> Value {
+    json!({"tools": {}})
+}
+
+/// `initialize`: the requested legacy version if this server has it, else its newest.
+fn initialize(params: Option<&Value>, versions: &[&str]) -> Value {
+    let requested = params
+        .and_then(|params| params.get("protocolVersion"))
+        .and_then(Value::as_str);
+    let version = requested
+        .filter(|version| versions.contains(version))
+        .unwrap_or(LEGACY_VERSIONS[0]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": capabilities(),
+        "serverInfo": server_info()
+    })
+}
+
+/// `server/discover`, answered in the modern form whatever the request's era.
+fn discover() -> Value {
+    Era::Modern.cacheable(json!({
+        "supportedVersions": MODERN_VERSIONS,
+        "capabilities": capabilities()
+    }))
+}
+
+/// `tools/list`: the five tools as `nb_api` describes them, in its order, under their bare names.
+fn tools_list(era: Era) -> Value {
+    let tools: Vec<Value> = tool_specs()
+        .into_iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name.as_str(),
+                "description": spec.description,
+                "inputSchema": spec.input_schema
+            })
+        })
+        .collect();
+    era.cacheable(json!({ "tools": tools }))
+}
+
+/// The tool and arguments of `tools/call`.
+fn tool_call(params: Option<&Value>) -> Result<(ToolName, Value), RpcError> {
+    let name = params
+        .and_then(|params| params.get("name"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs the tool's name"))?;
+    let tool = ToolName::ALL
+        .into_iter()
+        .find(|tool| tool.as_str() == name)
+        .ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
+    let arguments = match params.and_then(|params| params.get("arguments")) {
+        None | Some(Value::Null) => json!({}),
+        Some(arguments @ Value::Object(_)) => arguments.clone(),
+        Some(_) => {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                "tools/call arguments must be an object",
+            ));
+        }
+    };
+    Ok((tool, arguments))
+}
+
+/// The request methods common to stdio and HTTP, after the transport checks its envelope.
+pub enum Reply {
+    Result(Value),
+    Call { tool: ToolName, arguments: Value },
+}
+
+pub fn request(
+    era: Era,
+    method: &str,
+    params: Option<&Value>,
+    legacy_versions: &[&str],
+) -> Result<Reply, RpcError> {
+    if method == "initialize" && era == Era::Legacy {
+        return Ok(Reply::Result(initialize(params, legacy_versions)));
+    }
+    let result = match method {
+        "ping" => era.result(json!({})),
+        "server/discover" => discover(),
+        "tools/list" => tools_list(era),
+        "tools/call" => {
+            let (tool, arguments) = tool_call(params)?;
+            return Ok(Reply::Call { tool, arguments });
+        }
+        _ => {
+            return Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("Method not found: {method}"),
+            ));
+        }
+    };
+    Ok(Reply::Result(result))
+}
+
+/// A tool result: the daemon's `text` as the one content item.
+#[must_use]
+pub fn tool_result(era: Era, text: &str, is_error: bool) -> Value {
+    era.result(json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": is_error
+    }))
+}
+
+#[must_use]
+pub fn success(id: &Value, result: &Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string()
+}
+
+#[must_use]
+pub fn failure(id: &Value, error: &RpcError) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "error": error}).to_string()
+}
+
+/// The part of a tool result that clients print. Other fields are ignored, so a code this build
+/// does not know yet still reads.
+#[derive(Debug, serde::Deserialize)]
+pub struct ToolReply {
+    pub ok: bool,
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_valid_json_rpc_methods_reach_dispatch() {
+        for message in [
+            json!({"id":1,"method":"tools/call"}),
+            json!({"jsonrpc":"1.0","id":3,"method":"tools/call"}),
+            json!({"jsonrpc":"2.0","id":2.5,"method":"tools/call"}),
+            json!({"jsonrpc":"2.0","id":"x","method":"ping","result":{}}),
+            json!({"jsonrpc":"2.0","id":"x","error":{},"result":{}}),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":[]}),
+        ] {
+            assert!(Incoming::read(&message).is_err(), "{message}");
+        }
+        assert!(matches!(
+            Incoming::read(&json!({"jsonrpc":"2.0","id":"x","result":{}})),
+            Ok(Incoming::Response)
+        ));
+        assert!(matches!(
+            Incoming::read(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})),
+            Ok(Incoming::Method { id: None, .. })
+        ));
+    }
+}

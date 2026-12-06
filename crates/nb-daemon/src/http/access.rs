@@ -2,7 +2,7 @@
 //!
 //! Each listener has a scope of its own: the agent socket gives the agent scope, the control
 //! socket the control scope, and on TCP the bearer token decides. The agent scope may call the
-//! five tools (`/v1/tools/*`) and nothing else; the control scope may call everything.
+//! five tools (`/v1/tools/*` and, on TCP, `/mcp`) and nothing else; the control scope may call everything.
 //! `/healthz` and `/readyz` need nothing.
 //!
 //! A person who watches through the live view has a live token and no other. A `controller`
@@ -133,7 +133,9 @@ impl Access {
                 None => return may_take(person().ok_or(Refusal::Unauthorized)?),
             },
         };
-        let needed = if path.starts_with(AGENT_PATHS) {
+        let needed = if path.starts_with(AGENT_PATHS)
+            || (path == "/mcp" && self.listener == Listener::Tcp)
+        {
             Scope::Agent
         } else {
             Scope::Control
@@ -181,6 +183,13 @@ fn bearer(value: &HeaderValue) -> Option<&[u8]> {
 }
 
 pub async fn authorize(State(access): State<Access>, mut request: Request, next: Next) -> Response {
+    if request.uri().path() == "/mcp" && request.headers().contains_key(header::ORIGIN) {
+        return refusal(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Forbidden,
+            "browser origins are not allowed on the agent MCP endpoint",
+        );
+    }
     match access.check(request.uri().path(), request.headers()) {
         Ok(Caller::Other) => next.run(request).await,
         Ok(Caller::Person(person)) => {
@@ -210,7 +219,7 @@ pub async fn authorize(State(access): State<Access>, mut request: Request, next:
         Err(Refusal::Forbidden(_)) => refusal(
             StatusCode::FORBIDDEN,
             ErrorCode::Forbidden,
-            "the agent scope may only call /v1/tools/",
+            "the agent scope may only call the browser tools",
         ),
         Err(Refusal::Viewer) => refusal(
             StatusCode::FORBIDDEN,

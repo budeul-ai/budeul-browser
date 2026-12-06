@@ -41,39 +41,48 @@ use crate::marks;
 use crate::trace::ActTrace;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/v1/tools/snapshot", post(snapshot))
-        .route("/v1/tools/act", post(act))
-        .route("/v1/tools/find", post(find))
-        .route("/v1/tools/extract", post(extract))
-        .route("/v1/cancel", post(cancel))
+    let mut router = Router::new().route("/v1/cancel", post(cancel));
+    for tool in ToolName::ALL {
+        router = router.route(
+            &format!("/v1/tools/{}", tool.as_str()),
+            post(move |State(app), body: Bytes| dispatch(app, tool, body)),
+        );
+    }
+    router
 }
 
-async fn snapshot(State(app): State<AppState>, body: Bytes) -> Response {
-    read(
-        app,
-        &body,
-        |driver, args: SnapshotArgs, cancel| async move { driver.snapshot(&args, &cancel).await },
-    )
-    .await
-}
-
-async fn find(State(app): State<AppState>, body: Bytes) -> Response {
-    read(app, &body, |driver, args: FindArgs, cancel| async move {
-        driver.find(&args, &cancel).await
-    })
-    .await
-}
-
-async fn extract(State(app): State<AppState>, body: Bytes) -> Response {
-    read(app, &body, |driver, args: ExtractArgs, cancel| async move {
-        driver.extract(&args, &cancel).await
-    })
-    .await
+/// The five agent operations, shared by REST, the local sockets and HTTP MCP.
+pub(super) async fn dispatch(app: AppState, tool: ToolName, body: Bytes) -> Response {
+    match tool {
+        ToolName::Snapshot => {
+            read(
+                app,
+                &body,
+                |driver, args: SnapshotArgs, cancel| async move {
+                    driver.snapshot(&args, &cancel).await
+                },
+            )
+            .await
+        }
+        ToolName::Find => {
+            read(app, &body, |driver, args: FindArgs, cancel| async move {
+                driver.find(&args, &cancel).await
+            })
+            .await
+        }
+        ToolName::Extract => {
+            read(app, &body, |driver, args: ExtractArgs, cancel| async move {
+                driver.extract(&args, &cancel).await
+            })
+            .await
+        }
+        ToolName::Act => act(app, body).await,
+        ToolName::RequestHelp => super::help::request_help(app, body).await,
+    }
 }
 
 /// `act`: run once per `call_id`, and answered from the journal after that.
-async fn act(State(app): State<AppState>, body: Bytes) -> Response {
+async fn act(app: AppState, body: Bytes) -> Response {
     let request = match accepted::<ActArgs>(&app, &body, Driver::validate) {
         Ok(request) => request,
         Err(refusal) => return refusal,

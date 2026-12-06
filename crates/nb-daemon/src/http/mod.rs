@@ -3,6 +3,7 @@
 mod access;
 mod control;
 mod help;
+mod mcp;
 #[cfg(test)]
 mod people;
 mod review;
@@ -14,7 +15,7 @@ mod tools;
 mod trace;
 
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +37,7 @@ const CONTROL_SOCKET_MODE: u32 = 0o600;
 
 /// The bound listeners, so the daemon answers before the browser is up.
 pub struct Listeners {
-    tcp: TcpListener,
+    tcp: Option<TcpListener>,
     agent: UnixListener,
     control: UnixListener,
 }
@@ -46,11 +47,24 @@ pub struct Servers(JoinSet<()>);
 
 impl Listeners {
     pub async fn bind(config: &Config) -> io::Result<Self> {
-        let tcp = TcpListener::bind(config.listen)
-            .await
-            .map_err(|error| context(&error, &format!("cannot listen on {}", config.listen)))?;
-        let agent = bind_socket(&config.agent_socket(), AGENT_SOCKET_MODE)?;
-        let control = bind_socket(&config.control_socket(), CONTROL_SOCKET_MODE)?;
+        let tcp = match config.mode {
+            crate::config::Mode::Desktop => None,
+            crate::config::Mode::Container(addr) => Some(
+                TcpListener::bind(addr)
+                    .await
+                    .map_err(|error| context(&error, &format!("cannot listen on {addr}")))?,
+            ),
+        };
+        let agent_mode = if config.desktop() {
+            CONTROL_SOCKET_MODE
+        } else {
+            AGENT_SOCKET_MODE
+        };
+        let agent = bind_socket(&config.agent_socket(), agent_mode)?;
+        let control =
+            bind_socket(&config.control_socket(), CONTROL_SOCKET_MODE).inspect_err(|_| {
+                let _ = std::fs::remove_file(config.agent_socket());
+            })?;
         Ok(Self {
             tcp,
             agent,
@@ -63,12 +77,14 @@ impl Listeners {
     pub fn serve(self, state: &AppState, shutdown: &watch::Receiver<bool>) -> Servers {
         let app = |listener| app(state, listener, LIMITS);
         let mut servers = JoinSet::new();
-        servers.spawn(serve::serve(
-            self.tcp,
-            app(Listener::Tcp),
-            LIMITS,
-            shutdown.clone(),
-        ));
+        if let Some(tcp) = self.tcp {
+            servers.spawn(serve::serve(
+                tcp,
+                app(Listener::Tcp),
+                LIMITS,
+                shutdown.clone(),
+            ));
+        }
         servers.spawn(serve::serve(
             self.agent,
             app(Listener::AgentSocket),
@@ -120,9 +136,16 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
         Arc::clone(&state.config.tokens),
         Arc::clone(state.live.tokens()),
     );
-    let served = routes::router(state.clone())
+    let mut served = routes::router(state.clone());
+    if listener == Listener::Tcp {
+        served = served.merge(mcp::router(state.clone()));
+    }
+    let served = served
         .layer(from_fn_with_state(limits, serve::limit_body))
         .layer(from_fn_with_state(access, access::authorize));
+    if state.config.desktop() {
+        return served;
+    }
     match listener {
         Listener::AgentSocket => served,
         // The live view's paths answer a wrong method with an error body like the rest.
@@ -135,11 +158,16 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
 /// Binds a Unix socket in place of one a previous run left behind.
 fn bind_socket(path: &Path, mode: u32) -> io::Result<UnixListener> {
     let shown = path.display();
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(context(&error, &format!("cannot remove {shown}")));
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{shown} is not a socket"),
+            ));
         }
-        _ => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     let listener = UnixListener::bind(path)
         .map_err(|error| context(&error, &format!("cannot listen on {shown}")))?;

@@ -11,7 +11,7 @@
 //! refused. When stdin ends, the client is gone and answers have nowhere to go: the calls still
 //! running are dropped the same way, which cancels them, and the server stops at once.
 
-mod protocol;
+use nb_api::mcp as protocol;
 #[cfg(test)]
 mod tests;
 
@@ -78,16 +78,23 @@ where
         calls: Arc::default(),
     };
     let mut line = Vec::new();
-    loop {
+    let input_result = loop {
         line.clear();
-        if input.read_until(b'\n', &mut line).await? == 0 {
-            break;
+        let read = tokio::select! {
+            () = session.out.closed() => break Ok(()),
+            read = input.read_until(b'\n', &mut line) => read,
+        };
+        match read {
+            Ok(0) => break Ok(()),
+            Err(error) => break Err(error),
+            Ok(_) => {
+                let message = line.trim_ascii();
+                if !message.is_empty() {
+                    session.receive(message);
+                }
+            }
         }
-        let message = line.trim_ascii();
-        if !message.is_empty() {
-            session.receive(message);
-        }
-    }
+    };
     let running: Vec<_> = session.lock().drain().map(|(_, call)| call).collect();
     for call in &running {
         call.abort();
@@ -100,7 +107,8 @@ where
     drop(session);
     writer
         .await
-        .map_err(|error| io::Error::other(format!("the output task failed: {error}")))?
+        .map_err(|error| io::Error::other(format!("the output task failed: {error}")))??;
+    input_result
 }
 
 type Calls = Arc<Mutex<HashMap<String, JoinHandle<()>>>>;
@@ -128,24 +136,24 @@ impl<D: Daemon> Session<D> {
             Err(error) => {
                 return self.send(protocol::failure(
                     &Value::Null,
-                    RpcError::new(protocol::PARSE_ERROR, format!("Parse error: {error}")),
+                    &RpcError::new(protocol::PARSE_ERROR, format!("Parse error: {error}")),
                 ));
             }
         };
-        let method = message.get("method").and_then(Value::as_str);
-        let params = message.get("params");
-        match (message.get("id"), method) {
-            (Some(id @ (Value::String(_) | Value::Number(_))), Some(method)) => {
-                self.request(id, method, params);
-            }
-            (None, Some(method)) => self.notification(method, params),
-            // A response: this server sends no requests, so there is nothing to match it to.
-            (Some(_), None)
-                if message.get("result").is_some() || message.get("error").is_some() => {}
-            (id, _) => self.send(protocol::failure(
-                id.unwrap_or(&Value::Null),
-                RpcError::new(protocol::INVALID_REQUEST, "Invalid Request"),
-            )),
+        match protocol::Incoming::read(&message) {
+            Ok(protocol::Incoming::Method {
+                id: Some(id),
+                method,
+                params,
+            }) => self.request(id, method, params),
+            Ok(protocol::Incoming::Method {
+                id: None,
+                method,
+                params,
+            }) => self.notification(method, params),
+            // This server sends no requests for a legacy response to match.
+            Ok(protocol::Incoming::Response) => {}
+            Err(error) => self.send(protocol::failure(protocol::error_id(&message), &error)),
         }
     }
 
@@ -160,35 +168,22 @@ impl<D: Daemon> Session<D> {
     }
 
     fn request(&self, id: &Value, method: &str, params: Option<&Value>) {
-        let era = match Era::of(params) {
+        let era = match Era::of(params, protocol::LEGACY_VERSIONS) {
             Ok(era) => era,
-            Err(error) if method != "initialize" => {
-                return self.send(protocol::failure(id, error));
+            // Legacy peers can still negotiate an older revision by initialize.
+            Err(_) if method == "initialize" => Era::Legacy,
+            Err(err) => return self.send(protocol::failure(id, &err)),
+        };
+        match protocol::request(era, method, params, protocol::LEGACY_VERSIONS) {
+            Ok(protocol::Reply::Result(result)) => self.send(protocol::success(id, &result)),
+            Ok(protocol::Reply::Call { tool, arguments }) => {
+                self.tool_call(id, era, tool, arguments);
             }
-            Err(_) => Era::Legacy,
-        };
-        let result = match method {
-            "initialize" => Ok(protocol::initialize(params)),
-            "ping" => Ok(era.result(serde_json::Map::new())),
-            "server/discover" => Ok(protocol::discover()),
-            "tools/list" => Ok(protocol::tools_list(era)),
-            "tools/call" => return self.tool_call(id, era, params),
-            _ => Err(RpcError::new(
-                protocol::METHOD_NOT_FOUND,
-                format!("Method not found: {method}"),
-            )),
-        };
-        self.send(match result {
-            Ok(result) => protocol::success(id, &result),
-            Err(error) => protocol::failure(id, error),
-        });
+            Err(error) => self.send(protocol::failure(id, &error)),
+        }
     }
 
-    fn tool_call(&self, id: &Value, era: Era, params: Option<&Value>) {
-        let (tool, arguments) = match protocol::tool_call(params) {
-            Ok(call) => call,
-            Err(error) => return self.send(protocol::failure(id, error)),
-        };
+    fn tool_call(&self, id: &Value, era: Era, tool: ToolName, arguments: Value) {
         let key = id.to_string();
         // Held while spawning, so the task cannot remove its entry before it is inserted.
         let mut running = self.lock();
@@ -196,7 +191,7 @@ impl<D: Daemon> Session<D> {
             drop(running);
             return self.send(protocol::failure(
                 id,
-                RpcError::new(
+                &RpcError::new(
                     protocol::INVALID_REQUEST,
                     format!("Invalid Request: a tools/call with id {key} is still running"),
                 ),
@@ -212,14 +207,17 @@ impl<D: Daemon> Session<D> {
                 Ok(call_id) => run(&*daemon, tool, call_id, arguments).await,
                 Err(error) => (error, true),
             };
-            calls
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&task_key);
-            let _ = out.send(protocol::success(
-                &id,
-                &protocol::tool_result(era, &text, is_error),
-            ));
+            // An abort racing with completion may already have released this JSON-RPC
+            // id for another call. Only its current owner can send and retire an answer.
+            let answer = protocol::success(&id, &protocol::tool_result(era, &text, is_error));
+            let mut running = calls.lock().unwrap_or_else(PoisonError::into_inner);
+            if running
+                .get(&task_key)
+                .is_some_and(|task| task.id() == tokio::task::id())
+            {
+                running.remove(&task_key);
+                let _ = out.send(answer);
+            }
         });
         running.insert(key, task);
     }

@@ -1,22 +1,15 @@
 //! Reading the daemon's answers without rendering any text of our own: a tool result is shown by
 //! its `text`, a refusal by the error the daemon sent.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+pub use nb_api::new_call_id;
 
 use hyper::StatusCode;
-use nb_api::{CallId, ErrorResponse, PageText};
+use nb_api::{ErrorResponse, PageText};
 use serde::Deserialize;
 
 use crate::client::Answer;
 
-/// The part of a tool result that clients print. Other fields are ignored, so a code this build
-/// does not know yet still reads.
-#[derive(Debug, Deserialize)]
-pub struct ToolReply {
-    pub ok: bool,
-    pub text: String,
-}
+pub use nb_api::mcp::ToolReply;
 
 /// How a call ended, as the CLI's exit code and the MCP result need it.
 #[derive(Debug)]
@@ -74,18 +67,6 @@ pub fn refusal(answer: &Answer, path: &str) -> String {
         );
     }
     format!("the daemon answered {} to {path}", answer.status)
-}
-
-/// A new call id such as `cli-1764781234567-4242-1`: the prefix, the time in milliseconds, the
-/// process id and a counter, so ids do not repeat across processes. Fails only for a prefix that
-/// is not valid in a call id.
-pub fn new_call_id(prefix: &str) -> Result<CallId, String> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-    let count = COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
-    CallId::try_from(format!("{prefix}-{millis}-{}-{count}", std::process::id()))
 }
 
 #[cfg(test)]

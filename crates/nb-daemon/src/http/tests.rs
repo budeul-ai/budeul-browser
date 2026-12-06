@@ -754,3 +754,20 @@ async fn a_caller_longer_than_a_name_is_refused() {
         (StatusCode::BAD_REQUEST, "caller is at most 128 characters")
     );
 }
+
+#[tokio::test]
+async fn desktop_start_preserves_a_non_socket_and_rolls_back_the_first_bind() {
+    let scratch = Scratch::new();
+    let path = scratch.0.to_str().unwrap();
+    let config = Config::from_lookup(|name| match name {
+        "NODEUL_BROWSER_DESKTOP" => Some("1".to_owned()),
+        "NODEUL_BROWSER_DATA_DIR" | "NODEUL_BROWSER_RUN_DIR" => Some(path.to_owned()),
+        _ => None,
+    })
+    .unwrap();
+    std::fs::write(config.control_socket(), "keep").unwrap();
+    let result = super::Listeners::bind(&config).await;
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
+    assert_eq!(std::fs::read(config.control_socket()).unwrap(), b"keep");
+    assert!(!config.agent_socket().exists());
+}

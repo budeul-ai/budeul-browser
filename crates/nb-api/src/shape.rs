@@ -5,10 +5,10 @@
 //! position and an act's says which step. Act and find also use the argument checks shared
 //! with the daemon; settings that depend on the running browser are checked there.
 
-use nb_api::tools::{
+use crate::tools::{
     ActArgs, Arguments, ExtractArgs, FindArgs, RequestHelpArgs, SnapshotArgs, Step, Until,
 };
-use nb_api::{ApiError, ToolName};
+use crate::{ApiError, ToolName};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -69,7 +69,7 @@ pub fn typed<T: DeserializeOwned>(value: &Value) -> Result<(), ApiError> {
 
 #[cfg(test)]
 mod tests {
-    use nb_api::control::ApprovalRequest;
+    use crate::control::ApprovalRequest;
     use serde_json::json;
 
     use super::*;

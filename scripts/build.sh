@@ -3,6 +3,7 @@
 #
 #   scripts/build.sh              nodeul-browserd and nodeul-browser for the local podman machine
 #   scripts/build.sh --amd64      the same for linux/amd64 (production nodes)
+#   scripts/build.sh --arm64      the same for linux/arm64 without querying podman
 #   scripts/build.sh --fixture    also nodeul-browser-fixture, the test-only fixture server; the
 #                                 product image never contains it (image.sh copies only the two)
 set -euo pipefail
@@ -14,7 +15,7 @@ binaries=(nodeul-browserd nodeul-browser)
 packages=(-p nb-daemon -p nb-cli)
 for arg in "$@"; do
   case "$arg" in
-    --amd64) arch=amd64 ;;
+    --amd64 | --arm64) arch="${arg#--}" ;;
     --fixture)
       binaries+=(nodeul-browser-fixture)
       packages+=(-p nb-fixture)

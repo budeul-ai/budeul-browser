@@ -1,0 +1,117 @@
+name: Linux runtime image
+
+on: workflow_call
+
+# The caller grants packages: write only for release tag pushes.
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and test linux/${{ matrix.arch }} image
+    outputs:
+      amd64: ${{ steps.stage.outputs.amd64 }}
+      arm64: ${{ steps.stage.outputs.arm64 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      NODEUL_BROWSER_IMAGE_TAG: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: nodeul-browser-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+
+      - name: Enable Chromium user namespaces on the disposable runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build from release binaries
+        run: |
+          source scripts/common.sh
+          [[ $(local_arch) == "$ARCH" ]]
+          bin="$target_dir/$(musl_target "$ARCH")/release"
+          mkdir -p "$bin"
+          tar -xzf "$RUNNER_TEMP/nodeul-browser-linux-$ARCH.tar.gz" -C "$bin"
+          scripts/image.sh --no-build
+
+      - name: Start Chromium and read the first tab
+        run: |
+          container=nodeul-browser-ci
+          trap 'podman rm -fv "$container" >/dev/null' EXIT
+          podman run --detach --name "$container" --cap-drop=all \
+            --security-opt "seccomp=$PWD/deploy/k8s/seccomp/nodeul-browser-$ARCH.json" \
+            --publish 127.0.0.1:17312:7310 "localhost/nodeul-browser:$ARCH"
+          if ! curl -fsS --max-time 5 --retry 60 --retry-delay 1 --retry-max-time 60 --retry-all-errors http://127.0.0.1:17312/readyz; then
+            podman logs --tail 50 "$container" >&2
+            exit 1
+          fi
+          podman exec --user 65534:65534 "$container" nodeul-browser snapshot
+
+      - name: Push the tested image by digest
+        id: stage
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          layout="oci:$RUNNER_TEMP/image"
+          podman push --digestfile "$RUNNER_TEMP/digest" "localhost/nodeul-browser:$ARCH" "$layout"
+          digest=$(cat "$RUNNER_TEMP/digest")
+          skopeo copy --preserve-digests "$layout" "docker://ghcr.io/${GITHUB_REPOSITORY,,}@$digest"
+          echo "$ARCH=$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish multi-platform image
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish both platforms under the release version
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          AMD64_DIGEST: ${{ needs.build.outputs.amd64 }}
+          ARM64_DIGEST: ${{ needs.build.outputs.arm64 }}
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="$repo:${GITHUB_REF_NAME#v}"
+          printf '%s' "$REGISTRY_TOKEN" | podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+          # A retry after a successful push must keep the original release digest.
+          if remote=$(skopeo inspect --raw "docker://$image" 2>"$RUNNER_TEMP/lookup.log"); then
+            jq -e --arg sha "$GITHUB_SHA" '
+              ([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"] and
+              all(.manifests[]; .annotations["org.opencontainers.image.revision"] == $sha)
+            ' <<< "$remote" >/dev/null
+            echo "$image already exists for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif ! grep -Eiq 'manifest unknown|name unknown|not found' "$RUNNER_TEMP/lookup.log"; then
+            cat "$RUNNER_TEMP/lookup.log" >&2
+            exit 1
+          fi
+
+          index=localhost/nodeul-browser:release
+          podman manifest create "$index"
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+            podman manifest add --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+              "$index" "docker://$repo@$digest"
+          done
+          podman manifest inspect "$index" | jq -e '
+            [.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]
+          '
+          podman manifest push --all=false --format oci --digestfile "$RUNNER_TEMP/digest" "$index" "docker://$image"
+          echo "Published $image at $(cat "$RUNNER_TEMP/digest")" >> "$GITHUB_STEP_SUMMARY"
