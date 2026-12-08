@@ -1130,7 +1130,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | locale, 시간대 | `--lang=ko`, `LANG=ko_KR.UTF-8`, `TZ=Asia/Seoul` | UI locale은 `--lang`부터 찾는다([CR] `l10n_util.cc`). ICU는 `TZ`를 먼저 읽는다. 확인(2026-12-04): `navigator.language` `ko-KR`, `navigator.languages` `["ko-KR","ko","en-US","en"]`, 시간대 `Asia/Seoul`, `Date`는 "GMT+0900 (한국 표준시)" |
 | 사용자 | 비root 하나. daemon, Xvnc, openbox, Chromium과 control 호출이 그 사용자로 돌고, 그 사용자로 다른 것은 돌지 않는다. **[결정, 2026-12-04]** 에이전트 대신 도는 것(`nodeul-browser mcp`, CLI의 도구 subcommand)은 nobody(uid 65534)로 돈다(`podman exec --user 65534:65534`, §8.4) | Chromium sandbox는 켠 채로 둔다. probe 이미지는 podman에서 `--no-sandbox` 없이 비root로 Chromium을 돌렸다(probe A절). 확인(2026-12-04): uid 1000(`browser`), `--no-sandbox` 없음. chrome://sandbox가 "Layer 1 Sandbox: Namespace", PID와 network namespace, Seccomp-BPF, "adequately sandboxed"를 보였다. socket 권한은 §8.4 |
 | binary | 정적 `nodeul-browserd`, `nodeul-browser`를 복사해 넣는다 | §14. 크기는 [아키텍처](architecture.md) §5 |
-| 이름, 아키텍처 | `ghcr.io/nodeul-ai/nodeul-browser`, linux/amd64와 linux/arm64 | Agent Navigator의 운영 노드는 amd64이고 개발 Mac은 arm64다([OPS]) |
+| 이름, 아키텍처 | `ghcr.io/budeul-ai/nodeul-browser`, linux/amd64와 linux/arm64 | Agent Navigator의 운영 노드는 amd64이고 개발 Mac은 arm64다([OPS]) |
 | 크기 | 도구가 들기 전의 첫 이미지(linux/arm64, 2026-12-04) 1.26 GB. Debian trixie-slim 103 MB, apt 층 1.15 GB(그중 `/usr/lib/chromium` 495 MB, 글꼴 153 MB, python3.13 29 MB), binary 둘 2.5 MB | 이 문서는 이미지 크기 목표를 두지 않았다 |
 
 정하거나 확인한 것(2026-12-04):
@@ -1256,7 +1256,7 @@ deploy/k8s/
                        a kustomize Component that sets seccompProfile Localhost
 ```
 
-- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `nodeul-prod`(nodeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: nodeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/nodeul-browser/tokens`에 mode 0440(fsGroup 1000), `NODEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/nodeul-ai/nodeul-browser:0.1.0`이고, 버전 태그에서 발행한다(§14.2).
+- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `nodeul-prod`(nodeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: nodeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/nodeul-browser/tokens`에 mode 0440(fsGroup 1000), `NODEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/budeul-ai/nodeul-browser:0.1.0`이고, 버전 태그에서 발행한다(§14.2).
 - **seccomp.** 예시는 프로필을 정하지 않고(kubelet이 `--seccomp-default` 없이 도는 K3s에서는 Unconfined), Localhost 프로필을 굳힌 component로 싣는다(위 표의 seccomp 행).
 - **프로필을 만든 법.** 원본은 이 Mac의 podman machine(podman 5.8.2)에 있는 containers-common 0.67.0-1.fc43의 `/usr/share/containers/seccomp.json`(Apache-2.0)이다. podman이 기본으로 쓰는 프로필이라 끝에서 끝 시험이 그 아래에서 돌고, renderer마다 seccomp-BPF와 자기 PID namespace가 있는지 `/proc`에서 본다. 2026-12-04에는 그 아래에서 `chrome://sandbox`가 "adequately sandboxed"를 보였다. `convert.py`가 Docker 형식의 규칙을 한 아키텍처와 capability 없는 컨테이너로 풀어 kubelet이 넘기는 OCI 형식으로 쓴다. `clone`, `clone3`, `unshare`는 두고, `chroot`를 더하고(원본은 CAP_SYS_CHROOT일 때만 허락한다), `mount`, `umount`, `umount2`, `pivot_root`, `setns`와 새 mount API를 뺀다. 같은 호출이 허락과 거절에 모두 들면 실패한다. 결과: amd64 규칙 24개(허락 362개, 거절 58개), arm64 23개(366개, 58개), 기본 동작 ERRNO 38(ENOSYS).
 - **돌려 본 것**(2026-12-04, n=1). arm64 프로필을 podman에서 한 번: 그날의 개발 이미지, `--cap-drop=all`, `--security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json`. daemon이 준비되었다. pid 1은 `Seccomp: 2`, `CapEff: 0`이었다. Chromium은 `--no-sandbox` 없이 떴고 `chrome://sandbox`가 Layer 1 Namespace, PID namespace와 network namespace Yes, Seccomp-BPF Yes, "You are adequately sandboxed."를 보였다. `act goto https://example.com`이 되었다. 시험 컨테이너, volume, secret은 지웠다. 돌려 보지 않은 것: amd64 프로필, kubelet과 containerd가 도는 노드(프로필은 같은 JSON이지만 runtime이 다르다).
@@ -1405,7 +1405,7 @@ nodeul-browser/
 - 라이브 뷰(`nb-live`)와 승인(`nb-guard`)은 `nb-daemon`과 따로 crate로 두고, daemon이 둘을 잇는다.
 - toolchain은 agent-navigator와 같은 1.100.1이다(StoneTread는 1.100.0이다).
 - 외부 클라이언트는 §8.8의 MCP 계약으로 접속한다. §13.1의 추가 네이티브 adapter를 구현하면 wire 타입은 `nb-api`에서 가져온다.
-- **저장소.** 코드는 비공개 GitHub 저장소 `nodeul-ai/nodeul-browser`의 `main`에 있다. 릴리스 빌드는 GitHub Actions에서 실행한다(§14.2).
+- **저장소.** 코드는 비공개 GitHub 저장소 `budeul-ai/budeul-browser`의 `main`에 있다. 릴리스 빌드는 GitHub Actions에서 실행한다(§14.2).
 
 ### 14.2 빌드
 
@@ -1414,7 +1414,7 @@ nodeul-browser/
 - 이미지는 빌드한 binary를 복사해 넣는다(§9.1).
 - **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 사용자는 앱과 CLI를 함께 설치하고 전용 Chromium을 실행한다. 서버용 Nodeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
 - **데스크톱 패키지.** macOS 앱 ZIP은 AppKit 실행 파일, 세 Rust 실행 파일, 해시로 고정한 Chromium 프로젝트의 arm64 앱을 포함한다. Ubuntu 24.04용 단일 DEB에는 GTK 런처와 세 Rust 실행 파일, Debian의 서명된 bookworm 저장소에서 받은 해당 아키텍처의 Chromium을 전용 경로에 넣는다. Debian과 Ubuntu 사이에 SONAME이 다른 JPEG·AV1 라이브러리도 이 경로에만 둔다. 사용자는 Ubuntu 기본 저장소의 라이브러리를 apt로 설치한다. 각 엔진은 Nodeul 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
-- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`nodeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/nodeul-ai/nodeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
+- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`nodeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/nodeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
 - 명령과 스크립트(`scripts/check.sh`, `scripts/build.sh`, `scripts/image.sh`, `scripts/run.sh`, `scripts/e2e.sh`)의 정확한 쓰임은 각 script의 머리 주석에, 끝내기 전의 검사 목록은 저장소의 AGENTS.md에 있다.
 
 ### 14.3 테스트
@@ -1480,7 +1480,7 @@ nodeul-browser/
 
 - 평소 QA는 Claude Code를 Haiku 5.5로 돌려 MCP로 도구를 몬다. OpenAI GPT-6 모델은 API 비용이 들어서 마지막 검증 한 번에만 쓴다(소유자, 2026-12-03).
 - **[해석]** 이 평가에서 Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> nodeul-browser mcp`로 Linux CLI를 실행했다. nobody로 돌리는 이유는 §8.4다. macOS arm64에서는 일반 CLI 명령을 호스트에서 TCP로 실행할 수 있다. MCP 서버는 컨테이너 안에서 agent socket에 연결한다(§8.8).
-- 당시 과제 정의는 [개편 전 과제 목록](https://github.com/nodeul-ai/nodeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks)에 있다.
+- 당시 과제 정의는 [개편 전 과제 목록](https://github.com/budeul-ai/budeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks)에 있다.
 - 기준: 같은 과제의 agent-browser. **[해석]** agent-browser는 제품 이미지에 넣지 않으므로 기준 실행은 별도 이미지에서 한다.
 - 과제마다 성공, 모델 응답 수, 도구 호출 수, 도구 결과의 문자 수, 세션의 입력과 출력 토큰, wall time, 비용을 기록한다.
   - 모델 응답은 assistant 메시지 수다. 한 응답이 도구를 여러 번 부를 수 있어 도구 호출과 다른 열이다. CLI의 `num_turns`는 쓰지 않는다. 매번 도구 호출 수 더하기 1이라 모델 응답을 세지 못한다.

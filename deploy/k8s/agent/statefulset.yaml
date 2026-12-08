@@ -43,7 +43,7 @@ spec:
         # profile of seccomp/ (add the component in agents/<name>/kustomization.yaml).
       containers:
         - name: browser
-          image: ghcr.io/nodeul-ai/nodeul-browser:0.1.0
+          image: ghcr.io/budeul-ai/nodeul-browser:0.1.0
           ports:
             - name: http
               containerPort: 7310

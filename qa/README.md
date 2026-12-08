@@ -123,4 +123,4 @@ qa/run.sh bench default-wait --image localhost/nodeul-browser:dev --case silent4
 qa/run.sh bench fx-widget --image localhost/nodeul-browser:dev --label local --out qa/results/fx-calibration
 ```
 
-모델 없이 동일 동작을 반복해 시간과 결과 정확도를 함께 측정한다. 공개 환율을 비교할 때는 같은 계측 파일로 불변 이미지 두 개를 각각 `--label baseline`, `--label candidate`로 실행한다. 서로 다른 시각에 사이트가 로드되는 영향도 별도로 기록한다. [이전 실험 결과](../docs/process/README.md)와 [개편 전 QA 안내](https://github.com/nodeul-ai/nodeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md)에 과거 버전의 조건과 명령이 있다.
+모델 없이 동일 동작을 반복해 시간과 결과 정확도를 함께 측정한다. 공개 환율을 비교할 때는 같은 계측 파일로 불변 이미지 두 개를 각각 `--label baseline`, `--label candidate`로 실행한다. 서로 다른 시각에 사이트가 로드되는 영향도 별도로 기록한다. [이전 실험 결과](../docs/process/README.md)와 [개편 전 QA 안내](https://github.com/budeul-ai/budeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md)에 과거 버전의 조건과 명령이 있다.

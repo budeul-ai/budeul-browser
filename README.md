@@ -34,7 +34,7 @@ crate마다의 일과 도구 호출의 길은 [아키텍처 §2](docs/architectu
 
 ## 릴리스 설치
 
-[GitHub Releases](https://github.com/nodeul-ai/nodeul-browser/releases)에서 원하는 버전의 설치 파일과 `SHA256SUMS`를 받는다.
+[GitHub Releases](https://github.com/budeul-ai/budeul-browser/releases)에서 원하는 버전의 설치 파일과 `SHA256SUMS`를 받는다.
 
 | 사용하는 환경 | 설치 파일 | 포함된 것 |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명�
 
 ```sh
 version=0.1.0
-image="ghcr.io/nodeul-ai/nodeul-browser:$version"
+image="ghcr.io/budeul-ai/nodeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/nodeul-browser:$version"
 NODEUL_BROWSER_IMAGE_TAG="$version" scripts/run.sh
