@@ -27,6 +27,8 @@ enum Action {
     List,
     /// Read the current workspace of every local profile without opening a browser.
     Workspaces,
+    /// Request one set of eligible page previews when the user opens the overview.
+    Overview,
     /// Serve the native window's frame and input messages on a private pipe.
     Bridge(Target),
     Create(Target),
@@ -83,7 +85,8 @@ fn check(answer: &Answer) -> Result<()> {
 async fn run(action: Action) -> Result<Value> {
     match action {
         Action::List => Ok(json!(profiles::list()?)),
-        Action::Workspaces => workspaces::list().await,
+        Action::Workspaces => Ok(serde_json::to_value(workspaces::list().await?)?),
+        Action::Overview => workspaces::overview().await,
         Action::Bridge(target) => {
             bridge::serve(&target.endpoint()?).await?;
             Ok(Value::Null)

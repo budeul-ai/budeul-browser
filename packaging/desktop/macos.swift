@@ -18,6 +18,13 @@ private struct Workspace: Decodable, Equatable, Identifiable {
     let error: String?
 
     var id: String { profile }
+    var activeTab: Tab? { tabs.first(where: { $0.active }) }
+    var previewKey: PreviewKey? {
+        guard open, error == nil, let control, control != "human", let tab = activeTab else { return nil }
+        return PreviewKey(tab: tab, control: control)
+    }
+    var attention: Bool { control == "help_requested" }
+    var tabCount: String { tabs.count == 1 ? "1 tab" : "\(tabs.count) tabs" }
     var command: String { "budeul-browser --profile \(profile) mcp" }
     var status: (text: String, symbol: String, color: Color) {
         if error != nil { return ("Unavailable", "exclamationmark.triangle.fill", .red) }
@@ -65,6 +72,9 @@ private struct Frame: Decodable {
     let height: Double?
     let token: String?
     let dialog: SiteDialog?
+    let start: Bool?
+    var isStartPage: Bool { start == true }
+    var address: String { isStartPage ? "" : url }
 }
 
 private struct SiteDialog: Decodable, Equatable {
@@ -346,7 +356,10 @@ private struct AddressBar: NSViewRepresentable {
         let field = NSTextField()
         field.placeholderString = "Enter a web address"
         field.setAccessibilityLabel("Address")
-        field.bezelStyle = .roundedBezel
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13)
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -357,7 +370,10 @@ private struct AddressBar: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
-        field.isEnabled = enabled
+        // Reapplying these AppKit flags can interrupt the field editor when a
+        // viewport resize causes the next frame to arrive during typing.
+        if field.isEditable != enabled { field.isEditable = enabled }
+        if !field.isSelectable { field.isSelectable = true }
         if field.currentEditor() == nil, field.stringValue != url { field.stringValue = url }
         if enabled { desktop.focusNewTabAddress(field) }
     }
@@ -416,237 +432,517 @@ private struct SiteDialogView: View {
     }
 }
 
+// MARK: - Browser and workspace overview
+
+private enum Palette {
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+                return NSColor(
+                    srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            })
+    }
+    static let green = adaptive(0x087652, 0x6DE8B6)
+    static let action = adaptive(0x087652, 0x107651)
+    static let chrome = adaptive(0xE8F1ED, 0x1C2825)
+    static let board = adaptive(0xF2F7F5, 0x141D1B)
+    static let surface = adaptive(0xFFFFFF, 0x2D3835)
+    static let border = adaptive(0xCFDED8, 0x475A53)
+}
+
+private struct PreviewKey: Equatable {
+    let tab: Workspace.Tab
+    let control: String
+}
+
+private struct Thumbnail: Decodable {
+    let id: String
+    let title: String
+    let jpeg: Data
+}
+
+private struct ChromeButton: ButtonStyle {
+    var prominent = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundColor(prominent ? .white : .primary)
+            .padding(.horizontal, prominent ? 13 : 0)
+            .frame(height: 30)
+            .background(prominent ? Palette.action : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.70 : 1)
+    }
+}
+
+private struct ProfileStatus: View {
+    let workspace: Workspace
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: workspace.status.symbol)
+                .foregroundColor(workspace.attention ? .orange : workspace.open ? Palette.green : .secondary)
+                .accessibilityHidden(true)
+            Text(workspace.status.text).font(.system(size: 12, weight: .medium))
+        }
+        .fixedSize()
+        .padding(.horizontal, workspace.attention ? 9 : 0)
+        .padding(.vertical, workspace.attention ? 5 : 0)
+        .background(workspace.attention ? Color.orange.opacity(0.14) : .clear, in: Capsule())
+    }
+}
+
+private struct CardBackdrop: View {
+    var body: some View {
+        GeometryReader { size in
+            let side = size.size.height * 1.55
+            ZStack {
+                Palette.board
+                ForEach([false, true], id: \.self) { right in
+                    Circle().fill(Palette.green.opacity(0.055))
+                        .frame(width: side, height: side)
+                        .overlay(Circle().stroke(Palette.green.opacity(0.065)).scaleEffect(1.18))
+                        .position(x: right ? size.size.width : 0, y: right ? 0 : size.size.height)
+                }
+            }
+            .clipped()
+        }
+    }
+}
+
+private struct WorkspaceCard: View {
+    let workspace: Workspace
+    let preview: NSImage?
+    let loading: Bool
+    let selected: Bool
+
+    private var fallback: (icon: String, text: String) {
+        if let error = workspace.error { return ("exclamationmark.triangle", error) }
+        if !workspace.open { return ("rectangle.on.rectangle", "Browser closed") }
+        if workspace.control == "human" { return ("eye.slash", "Private while you’re in control") }
+        if workspace.attention { return ("bubble.left", "Help requested") }
+        if workspace.activeTab == nil || workspace.activeTab?.title == "Untitled tab"
+            || workspace.activeTab?.title == "New tab"
+        {
+            return ("plus.square", "New tab")
+        }
+        return ("globe", loading ? "Loading preview…" : "Preview unavailable")
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let preview, workspace.previewKey != nil {
+            GeometryReader { size in
+                Image(nsImage: preview).resizable().scaledToFill()
+                    .frame(width: size.size.width, height: size.size.height, alignment: .top)
+                    .clipped()
+            }
+        } else {
+            ZStack {
+                CardBackdrop()
+                VStack(spacing: 13) {
+                    Image(systemName: fallback.icon).font(.system(size: 26, weight: .medium)).foregroundColor(
+                        Palette.green
+                    )
+                    .frame(width: 54, height: 54).background(Palette.surface, in: RoundedRectangle(cornerRadius: 15))
+                    Text(fallback.text).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).lineLimit(
+                        2)
+                }
+                .padding(18)
+            }
+            .clipped()
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.aspectRatio(16.0 / 9, contentMode: .fit)
+                .overlay(thumbnail)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding([.top, .horizontal], 6)
+            HStack(spacing: 12) {
+                Text(workspace.id.prefix(1).uppercased())
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .frame(width: 36, height: 36)
+                    .foregroundColor(selected ? .white : Palette.green)
+                    .background(selected ? Palette.action : Palette.green.opacity(0.10), in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(workspace.id).font(.system(size: 15, weight: .semibold)).truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        if workspace.open {
+                            Text(workspace.tabCount).fixedSize()
+                            if let tab = workspace.activeTab {
+                                Text("·")
+                                Text(tab.title)
+                            }
+                        } else {
+                            Text(workspace.error ?? "Open browser")
+                        }
+                    }.font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ProfileStatus(workspace: workspace)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 60)
+        }
+        .background(Palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(
+                    selected ? Palette.green : workspace.attention ? .orange : Palette.border,
+                    lineWidth: selected || workspace.attention ? 2 : 1)
+        )
+        .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+        .contentShape(RoundedRectangle(cornerRadius: 15))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct Overview: View {
+    @ObservedObject var desktop: Desktop
+    var body: some View {
+        GeometryReader { area in
+            // Fit the 2 × 2 overview at the default window size. Larger collections
+            // can use extra columns as the window gets wider.
+            let twoColumns = max(864, (area.size.height - 250) * 16 / 9 + 102)
+            board
+                .frame(maxWidth: desktop.workspaces.count > 3 ? .infinity : twoColumns)
+                .frame(maxWidth: .infinity)
+        }
+        .background(Palette.board)
+        .disabled(desktop.busy)
+    }
+
+    private var board: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+                Text("Budeul").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundColor(Palette.green)
+                Divider().frame(height: 25)
+                Text("Workspaces").font(.system(size: 23, weight: .semibold, design: .rounded))
+                Text("\(desktop.workspaces.count)").font(.headline)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .foregroundColor(Palette.green)
+                    .background(Palette.green.opacity(0.11), in: Capsule())
+                Spacer()
+                Button(action: desktop.leaveOverview) {
+                    HStack(spacing: 9) {
+                        Text("Back to browser")
+                        Text("esc").font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, 38).padding(.top, 20).padding(.bottom, 14)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 365, maximum: 610), spacing: 22)], spacing: 22) {
+                    ForEach(desktop.workspaces) { workspace in
+                        Button {
+                            desktop.selectProfile(workspace.id)
+                        } label: {
+                            WorkspaceCard(
+                                workspace: workspace, preview: desktop.previews[workspace.id],
+                                loading: desktop.loadingPreviews, selected: desktop.selection == workspace.id)
+                        }
+                        .buttonStyle(.plain)
+                        .help(workspace.error ?? workspace.help ?? workspace.activeTab?.title ?? workspace.id)
+                    }
+                    Button(action: desktop.createProfile) {
+                        VStack(spacing: 0) {
+                            Color.clear.aspectRatio(16.0 / 9, contentMode: .fit).padding([.horizontal, .top], 6)
+                            Color.clear.frame(height: 60)
+                        }
+                        .background(CardBackdrop())
+                        .background(Palette.green.opacity(0.035))
+                        .clipShape(RoundedRectangle(cornerRadius: 15))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15).strokeBorder(
+                                Palette.green.opacity(0.85),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                        )
+                        .overlay {
+                            VStack(spacing: 12) {
+                                Image(systemName: "plus").font(.system(size: 24, weight: .medium))
+                                    .frame(width: 54, height: 54)
+                                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 15))
+                                Text("New Profile").font(.system(size: 15, weight: .semibold))
+                            }.foregroundColor(Palette.green)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("New Profile")
+                }
+                .padding(.horizontal, 40).padding(.top, 9).padding(.bottom, 18)
+            }
+        }
+    }
+}
+
+private struct StartPage: View {
+    @ObservedObject var desktop: Desktop
+    let workspace: Workspace
+
+    var body: some View {
+        ZStack {
+            CardBackdrop()
+            VStack(spacing: 28) {
+                HStack(spacing: 13) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().frame(width: 80, height: 80).accessibilityHidden(true)
+                    Text("Budeul").font(.system(size: 54, weight: .bold, design: .rounded))
+                        .tracking(-1.6).foregroundColor(Palette.green)
+                }
+                Button {
+                    if desktop.canInteract {
+                        desktop.browserCommand("address")
+                    } else {
+                        desktop.execute("take", workspace.id)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: desktop.canInteract ? "globe" : "hand.raised.fill")
+                        Text(desktop.canInteract ? "Enter a web address" : "Take Control")
+                            .fontWeight(.semibold)
+                        if desktop.canInteract {
+                            Text("⌘L").font(.callout)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+                        }
+                    }
+                    .font(.system(size: 15))
+                    .foregroundColor(.white)
+                    .frame(width: 268, height: 46)
+                    .background(Palette.action, in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                HStack(spacing: 20) {
+                    Button(action: desktop.showWorkspaces) {
+                        Label("Workspaces", systemImage: "square.grid.2x2")
+                    }
+                    Divider().frame(height: 16)
+                    Button {
+                        desktop.copyCommand(workspace)
+                    } label: {
+                        Label(
+                            desktop.copied == workspace.id ? "Copied" : "Copy MCP Command",
+                            systemImage: desktop.copied == workspace.id ? "checkmark" : "doc.on.doc")
+                    }.help(workspace.command)
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.primary.opacity(0.74))
+            }
+            .disabled(desktop.busy)
+        }
+    }
+}
+
 private struct WorkspacesView: View {
     @ObservedObject var desktop: Desktop
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 208).background(.bar)
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                if let workspace = desktop.current {
-                    details(workspace)
-                } else {
-                    Text(desktop.failure ?? desktop.activity ?? "Create a profile to open a workspace.")
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 864, minHeight: 540)
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Profiles").font(.headline).foregroundStyle(.secondary)
-                Spacer()
-                Button("⌥S", action: desktop.nextProfile)
-                    .font(.callout.monospaced()).buttonStyle(.borderless)
-                    .disabled(desktop.busy || desktop.nextOpen == nil)
-                    .help("Switch to the next open profile (⌥S)")
-                    .accessibilityLabel("Next Open Profile")
-            }
-            .padding(.horizontal, 18).padding(.vertical, 14)
-            ScrollViewReader { scroll in
-                List(desktop.workspaces, selection: desktop.profileSelection) { workspace in
-                    let status = workspace.status
-                    HStack(spacing: 10) {
-                        Image(systemName: status.symbol)
-                            .font(.title3).foregroundStyle(status.color)
-                            .frame(width: 20).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(workspace.id).fontWeight(.medium)
-                                .lineLimit(1).truncationMode(.middle)
-                            Text(status.text).font(.caption)
-                                .fontWeight(workspace.control == "help_requested" ? .bold : .regular)
-                                .foregroundStyle(workspace.control == "help_requested" ? .primary : .secondary)
+        Group {
+            if desktop.showingOverview {
+                Overview(desktop: desktop)
+            } else if let workspace = desktop.current {
+                VStack(spacing: 0) {
+                    chrome(workspace)
+                    Divider()
+                    if let message = workspace.error ?? workspace.help ?? desktop.pageError {
+                        HStack(spacing: 10) {
+                            Image(
+                                systemName: workspace.help == nil ? "exclamationmark.triangle.fill" : "bubble.left.fill"
+                            )
+                            .foregroundColor(.orange)
+                            ScrollView {
+                                Text(message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(maxHeight: 36).id(message)
                         }
+                        .padding(.horizontal, 18).padding(.vertical, 8)
+                        .background(Color.orange.opacity(0.09))
                     }
-                    .padding(.vertical, 5)
-                    .help(workspace.id)
-                    .accessibilityElement(children: .combine)
-                    .tag(workspace.id)
+                    browser(workspace)
                 }
-                .listStyle(.sidebar)
-                .scrollContentBackground(.hidden)
-                .accessibilityLabel("Profiles")
-                .disabled(desktop.busy)
-                .onChange(of: desktop.selection) { id in
-                    if let id { scroll.scrollTo(id) }
+            } else {
+                VStack(spacing: 14) {
+                    if desktop.failure == nil { ProgressView() }
+                    Text(desktop.failure ?? desktop.activity ?? "Opening browser…")
+                    Button("Workspaces", action: desktop.showWorkspaces).disabled(desktop.busy)
                 }
             }
-            Divider()
-            Button(action: desktop.createProfile) {
-                Label("New Profile…", systemImage: "plus")
-                    .frame(maxWidth: .infinity)
-            }
-            .disabled(desktop.busy || desktop.failure != nil)
-            .padding(14)
         }
+        .frame(minWidth: 864, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
+        .tint(Palette.green)
     }
 
-    @ViewBuilder private func details(_ workspace: Workspace) -> some View {
-        let human = workspace.control == "human"
-        HStack(spacing: 12) {
-            Text(workspace.id).font(.title2.weight(.semibold))
-                .lineLimit(1).truncationMode(.middle).help(workspace.id)
-            HStack(spacing: 5) {
+    private func chrome(_ workspace: Workspace) -> some View {
+        let requests = desktop.otherHelpCount
+        let help = requests == 0 ? "" : ", \(requests) other \(requests == 1 ? "profile needs" : "profiles need") help"
+        return VStack(spacing: 3) {
+            HStack(spacing: 12) {
+                Button(action: desktop.showWorkspaces) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "square.grid.2x2.fill").foregroundColor(Palette.green)
+                        Text(workspace.id).lineLimit(1).truncationMode(.middle).fontWeight(.semibold)
+                        if requests > 0 {
+                            Text("\(requests)").font(.system(size: 11, weight: .bold)).monospacedDigit()
+                                .fixedSize().foregroundColor(.white)
+                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                .background(Color(red: 0.78, green: 0.30, blue: 0.025), in: Capsule())
+                        }
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .padding(.horizontal, 9).frame(maxWidth: 150, minHeight: 30)
+                    .background(Palette.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .accessibilityLabel("Workspaces").accessibilityValue(workspace.id + help)
+                .help("Workspaces (⌘1)\(help) · Next open profile (⌥S)")
+                Divider().frame(height: 20)
+                if workspace.open {
+                    tabBar(workspace)
+                }
+                Spacer(minLength: 0)
                 if desktop.busy {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: workspace.status.symbol)
-                        .foregroundStyle(workspace.status.color).accessibilityHidden(true)
+                    ProfileStatus(workspace: workspace)
                 }
-                Text(desktop.activity ?? workspace.status.text)
-                    .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-            }
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(workspace.status.color.opacity(0.11), in: Capsule())
-            Spacer(minLength: 0)
-            if workspace.open {
-                Button(human ? "Return to Agent" : "Take Control") {
-                    desktop.execute(human ? "release" : "take", workspace.id)
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Close Browser") { desktop.execute("quit", workspace.id) }
-            } else {
-                Button("Open Browser") { desktop.execute("open", workspace.id) }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .disabled(desktop.busy || workspace.error != nil)
-        if let message = workspace.error ?? workspace.help {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: workspace.error == nil ? "bubble.left.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(workspace.error == nil ? Color.orange : Color.red)
-                ScrollView {
-                    Text(message).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 48).id(message)
-            }
-            .padding(10)
-            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-        }
-        if workspace.open {
-            tabBar(workspace)
-            HStack(spacing: 12) {
-                navigationButton("Back", "chevron.left", "back")
-                navigationButton("Forward", "chevron.right", "forward")
-                navigationButton("Reload", "arrow.clockwise", "reload")
-                AddressBar(desktop: desktop, url: desktop.frame?.url ?? "", enabled: desktop.canInteract)
-                    .id(workspace.id)
-                    .frame(maxWidth: .infinity)
-                Button("Go", action: desktop.navigate)
-            }
-            .disabled(!desktop.canInteract)
-            ZStack {
-                if let frame = desktop.frame, let dialog = frame.dialog {
-                    SiteDialogView(
-                        desktop: desktop, profile: workspace.id, tab: frame.tab,
-                        document: frame.document, dialog: dialog
-                    )
-                    .id("\(workspace.id)/\(frame.tab)/\(frame.document)/\(dialog.id)")
-                } else if let frame = desktop.frame {
-                    PageView(desktop: desktop, frame: frame, enabled: desktop.canInteract)
-                        .id("\(workspace.id)/\(frame.tab)/\(frame.document)")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel(human ? "Interactive browser page" : "Browser preview")
+                if workspace.open {
+                    let human = workspace.control == "human"
+                    Button(human ? "Return to Agent" : "Take Control") {
+                        desktop.execute(human ? "release" : "take", workspace.id)
+                    }.buttonStyle(ChromeButton(prominent: true))
                 } else {
-                    Text(desktop.pageError ?? "Loading page…").foregroundStyle(.secondary)
+                    Button("Open Browser") { desktop.execute("open", workspace.id) }
+                        .buttonStyle(ChromeButton(prominent: true)).disabled(workspace.error != nil)
                 }
+                Menu {
+                    Button("New Profile…", action: desktop.createProfile)
+                    Button("Copy MCP Command") { desktop.copyCommand(workspace) }.disabled(workspace.error != nil)
+                    Divider()
+                    Button("Close Browser") { desktop.execute("quit", workspace.id) }.disabled(!workspace.open)
+                } label: {
+                    Image(systemName: desktop.copied == workspace.id ? "checkmark" : "ellipsis")
+                        .frame(width: 26, height: 30)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Workspace menu")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .underPageBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
-            if desktop.frame?.dialog == nil {
-                Text(
-                    desktop.pageError
-                        ?? (human
-                            ? "Click the page to type, or enter an address above."
-                            : "Take control to type, navigate, or switch tabs.")
+            .frame(height: 34)
+            if workspace.open {
+                HStack(spacing: 6) {
+                    navigationButton("Back", "chevron.left", "back")
+                    navigationButton("Forward", "chevron.right", "forward")
+                    navigationButton("Reload", "arrow.clockwise", "reload")
+                    HStack(spacing: 9) {
+                        Image(systemName: "globe").foregroundStyle(.secondary)
+                        AddressBar(desktop: desktop, url: desktop.frame?.address ?? "", enabled: desktop.canInteract)
+                            .id(workspace.id).frame(maxWidth: .infinity)
+                        navigationButton("Go", "arrow.right", "navigate")
+                    }
+                    .padding(.leading, 12).padding(.trailing, 3)
+                    .frame(height: 32)
+                    .background(Palette.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Palette.border))
+                }.frame(height: 36)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .buttonStyle(ChromeButton()).disabled(desktop.busy)
+        .background(Palette.chrome)
+    }
+
+    @ViewBuilder private func browser(_ workspace: Workspace) -> some View {
+        ZStack {
+            if !workspace.open {
+                Button("Workspaces", action: desktop.showWorkspaces)
+            } else if let frame = desktop.frame, let dialog = frame.dialog {
+                SiteDialogView(
+                    desktop: desktop, profile: workspace.id, tab: frame.tab, document: frame.document, dialog: dialog
                 )
-                .font(.callout).foregroundColor(desktop.pageError == nil ? .secondary : .red)
-                .lineLimit(2)
+                .id("\(workspace.id)/\(frame.tab)/\(frame.document)/\(dialog.id)")
+            } else if desktop.frame?.isStartPage == true {
+                StartPage(desktop: desktop, workspace: workspace)
+            } else if let frame = desktop.frame {
+                PageView(desktop: desktop, frame: frame, enabled: desktop.canInteract)
+                    .id("\(workspace.id)/\(frame.tab)/\(frame.document)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel(desktop.canInteract ? "Interactive browser page" : "Browser preview")
+            } else if desktop.pageError == nil {
+                ProgressView().controlSize(.small)
             }
-        } else {
-            Text(workspace.error == nil ? "Open Browser to start this workspace." : "Workspace unavailable")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        Divider()
-        HStack(spacing: 10) {
-            Text(workspace.command).font(.system(.caption, design: .monospaced))
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .help(workspace.command)
-            Spacer(minLength: 0)
-            let copied = desktop.copied == workspace.id
-            Button {
-                desktop.copyCommand(workspace)
-            } label: {
-                Label("Copy MCP Command", systemImage: copied ? "checkmark" : "doc.on.doc")
-            }
-            .accessibilityValue(copied ? "Copied" : "")
-            .fixedSize()
-            .disabled(desktop.busy || workspace.error != nil)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.board)
     }
 
     private func navigationButton(_ title: String, _ symbol: String, _ op: String) -> some View {
         Button {
-            desktop.send(op)
+            if op == "navigate" { desktop.navigate() } else { desktop.send(op) }
         } label: {
-            Image(systemName: symbol).frame(width: 18, height: 20)
-        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                .frame(width: 28, height: 28)
+        }
+        .help(desktop.canInteract ? title : "Take control to use \(title)")
+        .accessibilityLabel(title)
+        .disabled(!desktop.canInteract)
+        .opacity(desktop.canInteract ? 1 : 0.5)
     }
 
     private func tabBar(_ workspace: Workspace) -> some View {
-        let active = desktop.frame?.tab ?? workspace.tabs.first(where: { $0.active })?.id
-        return HStack {
+        let active = desktop.frame?.tab ?? workspace.activeTab?.id
+        return HStack(spacing: 3) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         ForEach(workspace.tabs) { tab in
-                            HStack(spacing: 6) {
+                            HStack(spacing: 5) {
                                 Button {
                                     desktop.send("focus", ["target": tab.id])
                                 } label: {
-                                    Text(tab.title).fontWeight(tab.id == active ? .semibold : .regular)
+                                    HStack(spacing: 7) {
+                                        Image(systemName: "globe").foregroundColor(
+                                            tab.id == active ? Palette.green : .secondary)
+                                        Text(tab.title).font(
+                                            .system(size: 12, weight: tab.id == active ? .semibold : .regular)
+                                        )
                                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
+                                    }
                                 }.help(tab.title)
                                 Button {
                                     desktop.send("close", ["target": tab.id])
                                 } label: {
-                                    Image(systemName: "xmark").font(.caption)
+                                    Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).frame(width: 18)
+                                        .opacity(desktop.canInteract ? 1 : 0.5)
                                 }.accessibilityLabel("Close \(tab.title)")
                             }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, 10)
-                            .frame(width: 168, height: 30)
+                            .disabled(!desktop.canInteract)
+                            .padding(.horizontal, 9)
+                            .frame(width: 198, height: 31)
                             .background(
-                                tab.id == active ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.07),
-                                in: RoundedRectangle(cornerRadius: 7)
+                                tab.id == active ? Palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 9)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .strokeBorder(tab.id == active ? Color.accentColor.opacity(0.55) : .clear)
+                                RoundedRectangle(cornerRadius: 9).strokeBorder(
+                                    tab.id == active ? Palette.border : .clear)
                             )
                             .accessibilityAddTraits(tab.id == active ? .isSelected : [])
                             .id(tab.id)
                         }
                     }
                 }
+                .frame(maxWidth: CGFloat(workspace.tabs.count * 202))
                 .onChange(of: active) { tab in if let tab { reader.scrollTo(tab) } }
+                .onAppear { if let active { reader.scrollTo(active) } }
             }
             navigationButton("New Tab", "plus", "new")
         }
-        .frame(height: 31)
-        .disabled(!desktop.canInteract)
+        .frame(height: 32)
     }
 }
 
@@ -659,6 +955,14 @@ private final class WorkspaceWindow: NSWindow {
             let desktop = delegate as? Desktop
         else { return false }
         let flags = event.modifierFlags.intersection([.option, .shift, .command, .control, .function])
+        if flags.isEmpty && event.keyCode == 53 && desktop.showingOverview {
+            desktop.leaveOverview()
+            return true
+        }
+        if flags == .command && event.keyCode == 18 {
+            if !event.isARepeat { desktop.toggleOverview() }
+            return true
+        }
         if flags == .option && event.keyCode == 1 {
             if !event.isARepeat { desktop.nextProfile() }
             return true
@@ -700,8 +1004,16 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     @Published private(set) var failure: String?
     @Published private(set) var copied: String?
     @Published private(set) var selection: String? = "default"
+    @Published private(set) var showingOverview = false
+    @Published private(set) var loadingPreviews = false
+    @Published private(set) var previews: [String: NSImage] = [:]
+    private var eligible: [String: PreviewKey] = [:]
+    private var overviewGeneration = 0
 
     var current: Workspace? { workspaces.first { $0.id == selection } }
+    var otherHelpCount: Int {
+        workspaces.lazy.filter { $0.id != self.selection && $0.attention && $0.open && $0.error == nil }.count
+    }
     var busy: Bool { activity != nil }
 
     @Published private(set) var frame: Frame?
@@ -711,6 +1023,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private(set) var image: NSImage?
     private var bridge: Bridge?
     private var lastFrame = -Double.infinity
+    private var frameMissingSince: TimeInterval?
     private var epoch = 0
     private var moving = false
     private var nextMove: [String: Any]?
@@ -767,7 +1080,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(140), execute: work)
     }
 
-    private func clearPage() {
+    private func clearPage(keepAddress: Bool = false) {
         cancelResize()
         sentSize = nil
         pageView = nil
@@ -778,9 +1091,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         frame = nil
         promptResponse = ""
         pageError = nil
-        if let editor = addressField?.currentEditor(), editor === window.firstResponder {
+        if !keepAddress, let editor = addressField?.currentEditor(), editor === window.firstResponder {
             window.makeFirstResponder(nil)
         }
+        frameMissingSince = nil
         lastFrame = -Double.infinity
     }
 
@@ -792,7 +1106,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func syncBridge() {
-        guard visible, let workspace = current, workspace.open, workspace.error == nil, !busy else {
+        guard visible, !showingOverview, let workspace = current, workspace.open, workspace.error == nil, !busy else {
             if bridge != nil { disconnect() }
             return
         }
@@ -807,7 +1121,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func requestFrame(afterInput: Bool = false) {
         guard visible, !busy, let bridge, !bridge.fetching,
             afterInput
-                || ProcessInfo.processInfo.systemUptime - lastFrame >= (current?.control == "human" ? 0.08 : 0.48)
+                || ProcessInfo.processInfo.systemUptime - lastFrame >= (current?.control == "human" && frame?.isStartPage != true ? 0.08 : 0.48)
         else { return }
         bridge.fetching = true
         lastFrame = ProcessInfo.processInfo.systemUptime
@@ -825,7 +1139,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 return
             }
             let reply = try? JSONDecoder().decode(FrameReply.self, from: data)
-            if case .unchanged = reply, previous != nil { return }
+            if case .unchanged = reply, previous != nil {
+                self.frameMissingSince = nil
+                return
+            }
             if case .updated(let page) = reply, let dialog = page.dialog {
                 if self.frame?.dialog != dialog || self.frame?.tab != page.tab || self.frame?.document != page.document
                 {
@@ -834,17 +1151,34 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 }
                 return
             }
+            if case .updated(let page) = reply, page.isStartPage {
+                self.frameMissingSince = nil
+                if self.frame?.isStartPage != true || self.frame?.tab != page.tab || self.frame?.document != page.document {
+                    self.clearPage(keepAddress: self.frame?.tab == page.tab)
+                    self.frame = page
+                }
+                return
+            }
             guard case .updated(let page) = reply, let jpeg = page.jpeg,
                 let image = NSImage(data: jpeg), (page.width ?? 0) > 0, (page.height ?? 0) > 0
             else {
-                self.clearPage()
-                self.pageError = "Waiting for a browser frame…"
-                self.lastFrame = ProcessInfo.processInfo.systemUptime
+                // A tab can commit or resize while a frame is being captured.
+                // Preserve the field editor for transient misses. Profile and tab
+                // switches have already discarded the previous page.
+                let now = ProcessInfo.processInfo.systemUptime
+                let since = self.frameMissingSince ?? now
+                if now - since >= 1.25 && (self.frame != nil || self.pageError == nil) {
+                    let message = self.pageError ?? "The browser is not sending frames. Retrying…"
+                    self.clearPage()
+                    self.pageError = message
+                }
+                self.frameMissingSince = since
+                self.lastFrame = now
                 return
             }
-            if self.pageError == "Waiting for a browser frame…" { self.pageError = nil }
+            self.frameMissingSince = nil
             if self.frame?.tab != page.tab || self.frame?.document != page.document || self.frame?.dialog != nil {
-                self.clearPage()
+                self.clearPage(keepAddress: self.frame?.tab == page.tab && self.frame?.dialog == nil)
                 self.lastFrame = ProcessInfo.processInfo.systemUptime
             }
             self.image = image
@@ -867,12 +1201,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func focusNewTabAddress(_ field: NSTextField) {
         guard let old = newTabFrom, let tab = frame?.tab, old != tab, canInteract else { return }
-        newTabFrom = nil
-        DispatchQueue.main.async { [weak self, weak field, epoch] in
-            guard let self, let field, self.epoch == epoch, self.addressField === field,
+        DispatchQueue.main.async { [weak self, weak field] in
+            guard let self, let field, self.newTabFrom == old, self.frame?.tab == tab, self.addressField === field,
                 self.canInteract, self.window.isKeyWindow
             else { return }
             field.selectText(nil)
+            self.newTabFrom = nil
         }
     }
 
@@ -927,17 +1261,62 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
-    // Ignore transient deselection when the list updates or the user clicks its empty area.
-    var profileSelection: Binding<String?> {
-        Binding(
-            get: { self.selection },
-            set: { id in
-                if !self.busy, let id, self.workspaces.contains(where: { $0.id == id }) {
-                    if self.selection != id { self.disconnect() }
-                    self.selection = id
-                    self.syncBridge()
+    // The card grid is immediately usable. Only this explicit transition asks for
+    // pictures. A slow or missing preview never delays a profile action.
+    @objc func showWorkspaces() {
+        guard !busy else { return }
+        bringWindowForward()
+        guard !showingOverview else { return }
+        disconnect()
+        showingOverview = true
+        overviewGeneration += 1
+        for workspace in workspaces { eligible[workspace.id] = workspace.previewKey }
+        guard !eligible.isEmpty else { return }
+        loadingPreviews = true
+        let generation = overviewGeneration
+        DispatchQueue.global(qos: .userInitiated).async {
+            let shots = try? JSONDecoder().decode([String: Thumbnail].self, from: invoke(["overview"]))
+            let live = try? readWorkspaces()
+            DispatchQueue.main.async {
+                guard self.showingOverview, self.overviewGeneration == generation else { return }
+                self.loadingPreviews = false
+                guard let shots, let live else { return }
+                var images: [String: NSImage] = [:]
+                for workspace in live {
+                    guard let key = self.eligible[workspace.id], key == workspace.previewKey,
+                        let shot = shots[workspace.id], key.tab.id == shot.id, key.tab.title == shot.title
+                    else { continue }
+                    images[workspace.id] = NSImage(data: shot.jpeg)
                 }
-            })
+                self.previews = images
+            }
+        }
+    }
+
+    private func clearOverview() {
+        guard showingOverview else { return }
+        showingOverview = false
+        loadingPreviews = false
+        overviewGeneration += 1
+        eligible.removeAll()
+        previews.removeAll()
+    }
+
+    func leaveOverview() {
+        clearOverview()
+        syncBridge()
+    }
+
+    @objc func toggleOverview() {
+        if showingOverview { leaveOverview() } else { showWorkspaces() }
+    }
+
+    func selectProfile(_ id: String) {
+        guard !busy, let row = workspaces.first(where: { $0.id == id }) else { return }
+        clearOverview()
+        if selection != id { disconnect() }
+        selection = id
+        if !row.open && row.error == nil { execute("open", id) } else { syncBridge() }
     }
 
     var nextOpen: String? {
@@ -947,7 +1326,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @objc func nextProfile() {
         guard !busy, let id = nextOpen else { return }
-        profileSelection.wrappedValue = id
+        selectProfile(id)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -993,7 +1372,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         menu.addItem(item)
         let appMenu = NSMenu()
         item.submenu = appMenu
-        appMenu.addItem(withTitle: "Show Workspaces", action: #selector(showWorkspaces), keyEquivalent: "1").target =
+        appMenu.addItem(withTitle: "Show Workspaces", action: #selector(toggleOverview), keyEquivalent: "1").target =
             self
         appMenu.addItem(.separator())
         appMenu.addItem(
@@ -1024,15 +1403,21 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
-    @objc private func showWorkspaces() {
+    private func bringWindowForward() {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         refresh()
     }
 
-    func windowWillClose(_ notification: Notification) { disconnect() }
-    func windowWillMiniaturize(_ notification: Notification) { cancelResize() }
+    func windowWillClose(_ notification: Notification) {
+        clearOverview()
+        disconnect()
+    }
+    func windowWillMiniaturize(_ notification: Notification) {
+        clearOverview()
+        cancelResize()
+    }
     func windowDidResignKey(_ notification: Notification) { cancelResize() }
     func windowDidBecomeKey(_ notification: Notification) {
         if let pageView { fitPage(pageView) }
@@ -1040,7 +1425,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func windowDidDeminiaturize(_ notification: Notification) { refresh() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWorkspaces()
+        bringWindowForward()
         return false
     }
 
@@ -1061,10 +1446,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     @objc private func openFromDock(_ sender: NSMenuItem) {
-        showWorkspaces()
+        bringWindowForward()
         if let profile = sender.representedObject as? String {
-            profileSelection.wrappedValue = profile
-            if current?.open == false { execute("open", profile) }
+            selectProfile(profile)
         }
     }
 
@@ -1086,11 +1470,21 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         defer { syncBridge() }
         switch result {
         case .failure(let error):
+            eligible.removeAll()
+            previews.removeAll()
             workspaces = []
             failure = error.localizedDescription
         case .success(let rows):
             if failure != nil { failure = nil }
             let held = current?.control == "human"
+            if showingOverview {
+                // Drop the image permanently on ownership or active-tab changes,
+                // even if the profile comes back before the helper answers.
+                for (id, key) in eligible where rows.first(where: { $0.id == id })?.previewKey != key {
+                    eligible[id] = nil
+                    previews[id] = nil
+                }
+            }
             if workspaces != rows { workspaces = rows }
             let target = rows.contains { $0.id == preferred } ? preferred : rows.first?.id
             if selection != target { selection = target }
@@ -1101,6 +1495,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func execute(_ action: String, _ profile: String, create: Bool = false) {
         guard !busy else { return }
         if !create && workspaces.contains(where: { $0.id == profile && $0.error != nil }) { return }
+        clearOverview()
         let outgoing = action == "release" ? bridge : nil
         if outgoing != nil {
             if let page = window.firstResponder as? Page, page.hasMarkedText() { page.unmarkText() }
@@ -1124,7 +1519,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 self.activity = nil
                 self.update(result, preferred: selection)
                 if let failure {
-                    self.showWorkspaces()
+                    self.bringWindowForward()
                     self.alert(failure)
                 }
             }
@@ -1140,9 +1535,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func createProfile() {
         let dialog = NSAlert()
-        dialog.messageText = "Create a browser profile"
+        dialog.messageText = "New Profile"
         dialog.informativeText =
-            "Use 1–40 lowercase letters, numbers, dashes or underscores. Start with a letter or number."
+            "Start with a lowercase letter or digit. Use up to 40 letters, digits, dashes or underscores."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 270, height: 24))
         field.placeholderString = "Profile ID, e.g. work"
         field.setAccessibilityLabel("Profile ID")
@@ -1166,6 +1561,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting { return .terminateLater }
         quitting = true
+        clearOverview()
         disconnect()
         activity = "Closing browser windows…"
         queue.async {
@@ -1178,7 +1574,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     self.quitting = false
                     self.activity = nil
                     sender.reply(toApplicationShouldTerminate: false)
-                    self.showWorkspaces()
+                    self.bringWindowForward()
                     self.alert(error.localizedDescription)
                 }
             }

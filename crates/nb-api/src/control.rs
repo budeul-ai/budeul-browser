@@ -79,6 +79,18 @@ pub struct TabSummary {
     pub active: bool,
 }
 
+impl TabSummary {
+    /// Bundled Chromium builds use different internal new-tab documents. A site or
+    /// an about:blank popup can have the same title and must remain interactive.
+    #[must_use]
+    pub fn is_new_tab_page(&self) -> bool {
+        matches!(
+            self.url.strip_suffix('/').unwrap_or(&self.url),
+            "chrome://newtab" | "chrome://new-tab-page" | "chrome://new-tab-page-third-party"
+        )
+    }
+}
+
 /// A stretch of time in which the agent did not have the browser: a person held it, or had
 /// paused the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -730,6 +742,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn only_chromium_new_tab_documents_use_the_native_start_page() {
+        let mut tab = TabSummary {
+            id: TabId(1),
+            url: String::new(),
+            title: "New tab".into(),
+            active: true,
+        };
+        for url in [
+            "chrome://newtab",
+            "chrome://new-tab-page/",
+            "chrome://new-tab-page-third-party/",
+        ] {
+            url.clone_into(&mut tab.url);
+            assert!(tab.is_new_tab_page(), "{url}");
+        }
+        for url in [
+            "about:blank",
+            "chrome://newtab/example",
+            "chrome://new-tab-page.third.party/",
+            "https://example.org/",
+        ] {
+            url.clone_into(&mut tab.url);
+            assert!(!tab.is_new_tab_page(), "{url}");
+        }
+    }
 
     #[test]
     fn control_requests_round_trip_and_refuse_unknown_fields() {

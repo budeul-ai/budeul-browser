@@ -50,6 +50,26 @@ impl Frame {
     }
 }
 
+/// A single, non-interactive tile. A handoff during capture invalidates it even
+/// if control was already returned by the time Chromium produced the image.
+pub(super) async fn preview(State(app): State<AppState>) -> Response {
+    let before = app.control.people();
+    let Some(target) = app.driver.desktop_preview_target() else {
+        return axum::http::StatusCode::NO_CONTENT.into_response();
+    };
+    let Ok(jpeg) = app.driver.screenshot(Some(target.0), 50).await else {
+        return axum::http::StatusCode::NO_CONTENT.into_response();
+    };
+    if app.driver.desktop_preview_target() != Some(target) || app.control.people() != before {
+        return axum::http::StatusCode::NO_CONTENT.into_response();
+    }
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"id": target.0, "jpeg": jpeg})),
+    )
+        .into_response()
+}
+
 pub(super) async fn frame(State(app): State<AppState>, uri: Uri) -> Response {
     let active = || app.driver.tabs().into_iter().find(|tab| tab.active);
     let Some(tab) = active() else {
@@ -70,6 +90,13 @@ pub(super) async fn frame(State(app): State<AppState>, uri: Uri) -> Response {
     };
     if let Some(dialog) = app.driver.desktop_dialog(tab.id) {
         return prompt(dialog);
+    }
+    if tab.is_new_tab_page() {
+        return (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({"tab":tab.id,"document":document,"url":tab.url,"start":true})),
+        )
+            .into_response();
     }
     let result = tokio::select! {
         biased;

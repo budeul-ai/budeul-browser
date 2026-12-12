@@ -16,6 +16,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
+from workspace_ui import Overview, Start, label, preview_key, styled, symbol, theme
+
 HELPER = Path(__file__).resolve().with_name("budeul-browser-desktop")
 STATES = {
     "agent": ("system-run-symbolic", "Agent in control"),
@@ -40,14 +42,26 @@ def status(state):
     return STATES.get(state["control"], ("dialog-question-symbolic", "Unknown control state"))
 
 
-def label(text="", *styles, clipped=False):
-    widget = Gtk.Label(label=text, xalign=0)
-    for style in styles:
-        widget.get_style_context().add_class(style)
-    if clipped:
-        widget.set_single_line_mode(True)
-        widget.set_ellipsize(Pango.EllipsizeMode.END)
-    return widget
+def decode_jpeg(data):
+    loader = GdkPixbuf.PixbufLoader.new_with_type("jpeg")
+    loader.write(base64.b64decode(data))
+    loader.close()
+    return loader.get_pixbuf()
+
+
+def load_previews():
+    captures = invoke("overview")
+    # A different profile's slow capture may outlive this one's active tab or owner.
+    current = {item["profile"]: preview_key(item) for item in invoke("workspaces")}
+    images = {}
+    for name, image in captures.items():
+        try:
+            key = current.get(name)
+            if key and key[:2] == (image["id"], image["title"]):
+                images[name] = key, decode_jpeg(image["jpeg"])
+        except (GLib.Error, KeyError, ValueError, TypeError):
+            continue
+    return images
 
 
 def button(text, callback):
@@ -61,37 +75,6 @@ def scrolled(child):
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     scroll.add(child)
     return scroll
-
-
-class ProfileRow(Gtk.ListBoxRow):
-    def __init__(self, profile):
-        super().__init__()
-        self.profile = profile
-        row = Gtk.Box(spacing=10)
-        row.set_border_width(10)
-        self.add(row)
-        self.icon = Gtk.Image()
-        row.add(self.icon)
-        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        row.pack_start(info, True, True, 0)
-        name = label(profile, "heading", clipped=True)
-        name.set_max_width_chars(17)
-        name.set_tooltip_text(profile)
-        info.add(name)
-        self.detail = label("", "small")
-        info.add(self.detail)
-        self.show_all()
-
-    def update(self, state):
-        icon, text = status(state)
-        self.icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        style = self.detail.get_style_context()
-        if state.get("error") or state.get("control") == "help_requested":
-            style.add_class("heading")
-        else:
-            style.remove_class("heading")
-        self.detail.set_text(text)
-        self.get_accessible().set_name(f"{self.profile}, {text}")
 
 
 def icon_button(icon, title, clicked):
@@ -154,10 +137,7 @@ class Bridge:
             self.process.stdin.flush()
             result = json.loads(self.process.stdout.readline())
             if "jpeg" in result:
-                loader = GdkPixbuf.PixbufLoader.new_with_type("jpeg")
-                loader.write(base64.b64decode(result.pop("jpeg")))
-                loader.close()
-                result["picture"] = loader.get_pixbuf()
+                result["picture"] = decode_jpeg(result.pop("jpeg"))
             return result
 
         def complete(future):
@@ -293,7 +273,7 @@ class Page(Gtk.DrawingArea):
     def draw_page(self, _, cr):
         Gtk.render_background(self.get_style_context(), cr, 0, 0,
                               self.get_allocated_width(), self.get_allocated_height())
-        if self.frame:
+        if self.frame and "picture" in self.frame:
             x, y, w, h = self.bounds()
             picture = self.frame["picture"]
             cr.translate(x, y)
@@ -303,7 +283,7 @@ class Page(Gtk.DrawingArea):
         return False
 
     def point(self, event, release=False):
-        if not self.frame:
+        if not self.frame or "picture" not in self.frame:
             return None
         x, y, w, h = self.bounds()
         if w <= 0 or h <= 0:
@@ -380,7 +360,9 @@ class Workspaces(Gtk.Application):
         self.revision = 0
         self.selected = "default"
         self.states = {}
-        self.rows = {}
+        self.overview = None
+        self.preview_worker = ThreadPoolExecutor(max_workers=1)
+        self.preview_job = None
         self.copy_timer = None
         self.viewport_sizes = {}
         self.resize_pending = None
@@ -401,68 +383,137 @@ class Workspaces(Gtk.Application):
         self.next_frame = 0
         self.human = False
         self.opened = False
-        styles = Gtk.CssProvider()
-        styles.load_from_data(b"""
-            .workspace-title { font-weight: bold; font-size: 1.35em; }
-            .heading { font-weight: bold; }
-            .small { font-size: 0.9em; }
-            .mono { font-family: monospace; font-size: 0.9em; }
-            .active-tab { font-weight: bold; box-shadow: inset 0 -3px @theme_selected_bg_color; }
-            .active-tab:disabled { color: @theme_fg_color; }
-            .control-state { border-radius: 12px; padding: 5px 10px; }
-            .control-state.human { background-color: alpha(@success_color, 0.16); }
-            .control-state.help_requested { background-color: alpha(@warning_color, 0.2); }
-        """)
-        Gtk.StyleContext.add_provider_for_screen(
-            self.window.get_screen(), styles, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        layout = Gtk.Box()
-        self.window.add(layout)
-        layout.add(self.sidebar())
-        layout.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        layout.pack_start(self.workspace(), True, True, 0)
+        theme(self.window)
+        self.layout = Gtk.Stack(homogeneous=False)
+        self.window.add(self.layout)
+        self.layout.add_named(self.workspace(), "browser")
         self.window.show_all()
         self.apply([{"profile": "default"}], "default")
         self.action("open")
         GLib.timeout_add(1000, self.refresh)
         GLib.timeout_add(50, self.tick)
 
-    def sidebar(self):
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        column.set_size_request(200, -1)
-        heading = label("Profiles", "heading")
-        heading.set_tooltip_text("Switch open profiles (Alt+S)")
-        heading.set_margin_start(16)
-        heading.set_margin_top(18)
-        heading.set_margin_bottom(12)
-        column.add(heading)
-        self.profiles = Gtk.ListBox()
-        self.profiles.get_style_context().add_class("sidebar")
-        self.profiles.get_accessible().set_name("Profiles")
-        self.profiles.set_selection_mode(Gtk.SelectionMode.BROWSE)
-        self.on_select = self.profiles.connect("row-selected", self.selection_changed)
-        column.pack_start(scrolled(self.profiles), True, True, 0)
-        self.create = button("New Profile…", self.on_create)
-        footer = Gtk.Box()
-        footer.set_border_width(12)
-        footer.pack_start(self.create, True, True, 0)
-        column.add(footer)
-        return column
+    def toggle_overview(self, *_):
+        if self.busy:
+            return
+        if self.overview:
+            self.choose(self.selected, reopen=False)
+            return
+        self.disconnect_page()
+        self.overview = Overview(self.choose, self.toggle_overview)
+        self.overview.update(self.states, self.selected, status)
+        self.overview.expected = self.overview.keys.copy()
+        self.layout.add_named(self.overview, "overview")
+        self.layout.set_visible_child_name("overview")
+
+        # A slow preview must never block switching, opening a profile or quitting.
+        def complete(job):
+            if job is self.preview_job and self.overview:
+                self.preview_job = None
+                if not job.exception():
+                    self.overview.accept(job.result())
+            return False
+
+        self.preview_job = self.preview_worker.submit(load_previews)
+        self.preview_job.add_done_callback(lambda job: GLib.idle_add(complete, job))
+
+    def hide_overview(self):
+        if self.overview:
+            if self.preview_job:
+                self.preview_job.cancel()
+                self.preview_job = None
+            self.layout.set_visible_child_name("browser")
+            self.overview.discard()
+            self.overview = None
+
+    def choose(self, name, reopen=True):
+        if self.busy:
+            return
+        if name is None and reopen:
+            self.on_create(None)
+            return
+        self.hide_overview()
+        self.show_profile(name)
+        if reopen and name and not self.opened:
+            self.action("open")
 
     def workspace(self):
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        column.set_border_width(12)
-        header = Gtk.Box(spacing=12)
-        self.title = label("", "workspace-title", clipped=True)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        header = styled(Gtk.Box(spacing=8), "top")
+        tools = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=8, margin_bottom=6)
+        header.pack_start(tools, True, True, 0)
+        self.spaces = styled(Gtk.Button(), "spaces")
+        self.spaces.set_tooltip_text("Workspaces (Ctrl+1) · Switch profile (Alt+S)")
+        self.spaces.get_accessible().set_name("Workspaces")
+        self.spaces.connect("clicked", self.toggle_overview)
+        profile = Gtk.Box(spacing=8)
+        profile.add(symbol("view-grid", 18))
+        self.title = label("", "heading", clipped=True)
+        self.title.set_max_width_chars(16)
         self.title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        header.pack_start(self.title, True, True, 0)
-        self.status_line = Gtk.Box(spacing=6)
-        self.status_line.get_style_context().add_class("control-state")
+        profile.add(self.title)
+        self.requests = label("", "requests")
+        self.requests.set_xalign(0.5)
+        self.requests.set_valign(Gtk.Align.CENTER)
+        profile.add(self.requests)
+        self.spaces.add(profile)
+        tools.add(self.spaces)
+        self.tabs = Gtk.Box(spacing=5)
+        self.tab_scroll = Gtk.ScrolledWindow()
+        self.tab_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        self.tab_scroll.set_propagate_natural_width(True)
+        self.tab_scroll.add(self.tabs)
+        self.tab_data = None
+        self.bar = Gtk.Box(spacing=4)
+        self.bar.pack_start(self.tab_scroll, False, True, 0)
+        self.bar.add(icon_button("list-add-symbolic", "New tab (Ctrl+T)", lambda _: self.send("new")))
+        tools.pack_start(self.bar, True, True, 0)
+        self.status_line = styled(Gtk.Box(spacing=6), "control-state")
         self.icon = Gtk.Image()
-        self.status = label("", clipped=True)
+        self.status = label("", "small", clipped=True)
+        self.status.set_max_width_chars(22)
         self.status_line.add(self.icon)
-        self.status_line.pack_start(self.status, True, True, 0)
-        header.add(self.status_line)
+        self.status_line.add(self.status)
+        tools.add(self.status_line)
+        self.open = styled(button("Open Browser", lambda _: self.action("open")), "primary")
+        self.take = styled(button("Take Control", lambda _: self.action("release" if self.human else "take")), "primary")
+        tools.add(self.open)
+        tools.add(self.take)
+        self.more = Gtk.MenuButton()
+        self.more.set_image(symbol("view-more-horizontal", 20))
+        self.more.get_accessible().set_name("Workspace menu")
+        self.more.set_tooltip_text("Workspace menu")
+        menu = Gtk.Menu()
+        self.create = Gtk.MenuItem(label="New Profile…")
+        self.create.connect("activate", self.on_create)
+        menu.add(self.create)
+        self.copy = Gtk.MenuItem(label="Copy MCP Command")
+        self.copy.connect("activate", self.on_copy)
+        menu.add(self.copy)
+        menu.add(Gtk.SeparatorMenuItem())
+        self.close = Gtk.MenuItem(label="Close Browser")
+        self.close.connect("activate", lambda _: self.action("quit"))
+        menu.add(self.close)
+        menu.show_all()
+        self.more.set_popup(menu)
+        tools.add(self.more)
         column.add(header)
+
+        nav_row = styled(Gtk.Box(), "top", "nav")
+        self.nav = Gtk.Box(spacing=3, margin_start=12, margin_end=12,
+                           margin_top=2, margin_bottom=8)
+        for name, tip, op in (("go-previous", "Back", "back"), ("go-next", "Forward", "forward"),
+                              ("view-refresh", "Reload (Ctrl+R)", "reload")):
+            self.nav.add(icon_button(name + "-symbolic", tip, lambda _, op=op: self.send(op)))
+        self.address = Gtk.Entry()
+        self.address.set_margin_start(5)
+        self.address.get_accessible().set_name("Address")
+        self.address.set_tooltip_text("Enter a web address (Ctrl+L)")
+        self.address.set_placeholder_text("Enter a web address")
+        self.address.connect("activate", self.navigate)
+        self.nav.pack_start(self.address, True, True, 0)
+        nav_row.pack_start(self.nav, True, True, 0)
+        column.add(nav_row)
 
         # A long help request must remain readable without resizing the window.
         self.message = label()
@@ -478,34 +529,6 @@ class Workspaces(Gtk.Application):
         self.notice.get_content_area().pack_start(self.message_scroll, True, True, 0)
         column.add(self.notice)
 
-        self.open = button("Open Browser", lambda _: self.action("open"))
-        self.take = button("Take Control", lambda _: self.action("release" if self.human else "take"))
-        self.close = button("Close Browser", lambda _: self.action("quit"))
-        header.add(self.open)
-        header.add(self.take)
-        header.add(self.close)
-
-        self.tabs = Gtk.Box(spacing=4)
-        self.tab_scroll = Gtk.ScrolledWindow()
-        self.tab_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        self.tab_scroll.add(self.tabs)
-        self.tab_data = None
-        self.bar = Gtk.Box(spacing=6)
-        self.bar.pack_start(self.tab_scroll, True, True, 0)
-        self.bar.add(icon_button("list-add-symbolic", "New tab (Ctrl+T)", lambda _: self.send("new")))
-        column.add(self.bar)
-        self.nav = Gtk.Box(spacing=4)
-        for name, tip, op in (("go-previous", "Back", "back"), ("go-next", "Forward", "forward"),
-                              ("view-refresh", "Reload (Ctrl+R)", "reload")):
-            self.nav.add(icon_button(name + "-symbolic", tip, lambda _, op=op: self.send(op)))
-        self.address = Gtk.Entry()
-        self.address.get_accessible().set_name("Address")
-        self.address.set_tooltip_text("Enter a web address (Ctrl+L)")
-        self.address.set_placeholder_text("Enter a web address")
-        self.address.connect("activate", self.navigate)
-        self.nav.pack_start(self.address, True, True, 0)
-        column.add(self.nav)
-
         viewport = Gtk.Overlay()
         self.page = Page(self.send)
         viewport.add(self.page)
@@ -514,17 +537,11 @@ class Workspaces(Gtk.Application):
         viewport.add_overlay(self.empty)
         self.content = Gtk.Stack()
         self.content.add_named(viewport, "page")
+        self.start = Start(self)
+        self.content.add_named(self.start, "start")
         self.site = SiteDialog(self.reply)
         self.content.add_named(self.site, "dialog")
         column.pack_start(self.content, True, True, 0)
-        footer = Gtk.Box(spacing=10)
-        self.command = label("", "mono", clipped=True)
-        self.command.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        self.command.set_selectable(True)
-        self.copy = button("Copy MCP Command", self.on_copy)
-        footer.pack_start(self.command, True, True, 0)
-        footer.add(self.copy)
-        column.add(footer)
         return column
 
     def submit(self, work, done):
@@ -564,26 +581,13 @@ class Workspaces(Gtk.Application):
                      for tab in item.get("tabs", [])}
         for key in self.viewport_sizes.keys() - live_tabs:
             del self.viewport_sizes[key]
-        # Reuse rows so a background refresh preserves keyboard focus and scroll.
-        self.profiles.handler_block(self.on_select)
-        for name in self.rows.keys() - self.states.keys():
-            self.profiles.remove(self.rows.pop(name))
-        for index, (name, state) in enumerate(self.states.items()):
-            if name not in self.rows:
-                self.rows[name] = ProfileRow(name)
-                self.profiles.insert(self.rows[name], index)
-            self.rows[name].update(state)
         if selected not in self.states:
             selected = "default" if "default" in self.states else next(iter(self.states), None)
-        row = self.rows.get(selected)
-        if row and self.profiles.get_selected_row() != row:
-            self.profiles.select_row(row)
-        self.profiles.handler_unblock(self.on_select)
-        self.show_profile(selected)
-
-    def selection_changed(self, _, row):
-        if row and not self.busy:
-            self.show_profile(row.profile)
+        if self.overview:
+            self.selected = selected
+            self.overview.update(self.states, selected, status)
+        else:
+            self.show_profile(selected)
 
     def show_profile(self, profile):
         if self.selected != profile:
@@ -600,11 +604,17 @@ class Workspaces(Gtk.Application):
         if not self.opened or self.human != human:
             self.disconnect_page()
         self.human = human
-        self.title.set_text(f"Workspace · {profile}" if profile else "No profiles")
-        self.title.set_tooltip_text(profile)
+        self.title.set_text(profile or "Workspaces")
+        requests = sum(name != profile and row.get("control") == "help_requested"
+                       for name, row in self.states.items())
+        self.requests.set_visible(requests > 0)
+        self.requests.set_text(str(requests))
+        hint = f", {requests} other profile{'s need' if requests != 1 else ' needs'} help" if requests else ""
+        self.spaces.get_accessible().set_name(f"Workspaces, {profile or 'none'}{hint}")
+        self.spaces.set_tooltip_text(f"Workspaces (Ctrl+1){hint} · Switch profile (Alt+S)")
         icon, description = status(state)
         self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
-        self.status.set_text(description if profile else "Create a profile to get started.")
+        self.status.set_text(description if profile else "No profile selected")
         style = self.status_line.get_style_context()
         for control in ("human", "help_requested"):
             if state.get("control") == control:
@@ -617,7 +627,8 @@ class Workspaces(Gtk.Application):
             self.message_scroll.get_vadjustment().set_value(0)
         self.notice.set_message_type(Gtk.MessageType.ERROR if error else Gtk.MessageType.WARNING)
         self.notice.set_visible(bool(message))
-        self.profiles.set_sensitive(True)
+        self.spaces.set_sensitive(True)
+        self.more.set_sensitive(True)
         self.create.set_sensitive(True)
         usable = bool(profile and not error)
         self.open.set_visible(not self.opened)
@@ -627,21 +638,14 @@ class Workspaces(Gtk.Application):
         self.take.set_visible(self.opened)
         self.take.set_label("Return to Agent" if self.human else "Take Control")
         self.take.set_sensitive(self.opened and state.get("control") in STATES)
-        self.open.get_style_context().add_class("suggested-action")
-        self.take.get_style_context().add_class("suggested-action")
 
         self.show_tabs(state.get("tabs", []))
-        self.bar.set_visible(self.opened)
         self.nav.set_visible(self.opened)
         if not self.page.frame and not self.site.current:
             self.empty.set_text("Page unavailable" if error else
                                 "Loading page…" if self.opened else "Open the browser to view this workspace.")
             self.empty.show()
         self.tick()
-        command = f"budeul-browser --profile {profile} mcp" if profile else ""
-        if self.command.get_text() != command:
-            self.command.set_text(command)
-            self.command.set_tooltip_text(command)
         self.copy.set_sensitive(usable)
 
     def show_tabs(self, tabs):
@@ -652,18 +656,20 @@ class Workspaces(Gtk.Application):
             self.tabs.remove(child)
         for tab in tabs:
             target = tab["id"]
-            box = Gtk.Box()
-            box.get_style_context().add_class("linked")
+            box = styled(Gtk.Box(), "tab")
             title = tab["title"].strip() or "Untitled tab"
             tab_button = Gtk.Button()
             name = label(title, clipped=True)
             name.set_max_width_chars(24)
+            name.set_width_chars(18)
+            name.set_margin_start(8)
             tab_button.add(name)
             tab_button.get_accessible().set_name(f"Active tab, {title}" if tab["active"] else title)
             tab_button.set_tooltip_text(title)
             tab_button.connect("clicked", lambda _, target=target: self.send("focus", target=target))
             if tab["active"]:
-                tab_button.get_style_context().add_class("active-tab")
+                styled(box, "active-tab")
+                box.connect("size-allocate", self.reveal_active_tab)
             box.add(tab_button)
             tip = "Close tab (Ctrl+W)" if tab["active"] else "Close tab"
             box.add(icon_button("window-close-symbolic", tip,
@@ -671,11 +677,22 @@ class Workspaces(Gtk.Application):
             self.tabs.add(box)
         self.tabs.show_all()
 
+    def reveal_active_tab(self, box, _):
+        # The viewport's adjustment is updated after its children have been laid out.
+        def reveal():
+            if box.get_mapped():
+                bounds = box.get_allocation()
+                self.tab_scroll.get_hadjustment().clamp_page(bounds.x, bounds.x + bounds.width)
+            return False
+        GLib.idle_add(reveal)
+
     def disconnect_page(self):
         if self.bridge:
             self.bridge.close()
             self.bridge = None
         self.clear_dialog()
+        self.content.set_visible_child_name("page")
+        self.frame_retries = 0
         self.page.display(None)
         self.address.set_text("")
         self.next_frame = 0
@@ -728,7 +745,7 @@ class Workspaces(Gtk.Application):
             self.send("resize", width=width, height=height)
 
     def tick(self):
-        if (self.busy or not self.opened or self.switching
+        if (self.overview or self.busy or not self.opened or self.switching
                 or not self.window.get_mapped()
                 or self.window.get_window().get_state() & Gdk.WindowState.ICONIFIED):
             self.resize_pending = None
@@ -746,7 +763,8 @@ class Workspaces(Gtk.Application):
                 self.next_frame = time.monotonic() + 1
                 return True
         if not self.bridge.fetching:
-            self.next_frame = time.monotonic() + (0.1 if self.human else 0.5)
+            on_start = self.page.frame and self.page.frame.get("start")
+            self.next_frame = time.monotonic() + (0.1 if self.human and not on_start else 0.5)
             request = {"op": "frame"}
             if self.page.frame and self.page.frame.get("token"):
                 request["previous"] = self.page.frame["token"]
@@ -758,6 +776,12 @@ class Workspaces(Gtk.Application):
             return
         if not result or "error" in result:
             message = result.get("error") if result else "Connection interrupted"
+            if (request["op"] == "frame" and result and self.frame_retries < 3
+                    and (result.get("code") == "busy" or message in ("the active page changed", "no active tab"))):
+                # A navigation raced the capture. Wait for its first frame on the same pipe.
+                self.frame_retries += 1
+                self.next_frame = time.monotonic() + 0.05 * self.frame_retries
+                return
             self.disconnect_page()
             self.empty.set_text(message)
             self.empty.show()
@@ -775,6 +799,7 @@ class Workspaces(Gtk.Application):
                 self.focus_new_address = request["op"] == "new"
                 self.resize_pending = None
                 self.clear_dialog()
+                self.content.set_visible_child_name("page")
                 self.page.display(None)
                 self.address.set_text("")
                 self.interactive(False)
@@ -785,6 +810,7 @@ class Workspaces(Gtk.Application):
                 self.next_frame = 0
                 self.tick()
             return
+        self.frame_retries = 0
         if self.switching or result.get("unchanged"):
             return
         if "dialog" in result:
@@ -798,17 +824,24 @@ class Workspaces(Gtk.Application):
             self.site.present(result, self.human)
             return
         self.clear_dialog()
-        first = not self.page.frame
-        changed = first or self.page.frame["tab"] != result["tab"]
+        start = result.get("start", False)
+        if start and self.page.frame == result:
+            return
+        changed = (not self.page.frame or self.page.frame["tab"] != result["tab"]
+                   or start != (self.content.get_visible_child_name() == "start"))
+        self.content.set_visible_child_name("start" if start else "page")
+        if start:
+            self.start.update(self.human)
         self.page.display(result)
         self.empty.hide()
         self.interactive(self.human and not self.switching)
         if changed or not self.address.has_focus():
-            if self.address.get_text() != result["url"]:
-                self.address.set_text(result["url"])
+            address = "" if start else result["url"]
+            if self.address.get_text() != address:
+                self.address.set_text(address)
                 self.address.set_position(0)
         if changed and self.human:
-            if self.focus_new_address:
+            if self.focus_new_address or start:
                 self.focus_address()
             else:
                 self.page.grab_focus()
@@ -833,6 +866,12 @@ class Workspaces(Gtk.Application):
     def shortcut(self, _, event):
         mods = event.state & Gtk.accelerator_get_default_mod_mask()
         key = Gdk.keyval_to_lower(event.keyval)
+        if mods == Gdk.ModifierType.CONTROL_MASK and key in (Gdk.KEY_1, Gdk.KEY_KP_1):
+            self.toggle_overview()
+            return True
+        if self.overview and key == Gdk.KEY_Escape:
+            self.toggle_overview()
+            return True
         if mods == Gdk.ModifierType.MOD1_MASK:
             # A non-Latin input group can give the S key a different symbol.
             keymap = Gdk.Keymap.get_for_display(self.window.get_display())
@@ -843,9 +882,7 @@ class Workspaces(Gtk.Application):
                       if item.get("open") and not item.get("error")]
             if opened and not self.busy:
                 index = opened.index(self.selected) + 1 if self.selected in opened else 0
-                row = self.rows[opened[index % len(opened)]]
-                self.profiles.select_row(row)
-                row.grab_focus()
+                self.choose(opened[index % len(opened)])
             return True
         if mods != Gdk.ModifierType.CONTROL_MASK or not self.page.is_sensitive():
             return False
@@ -880,19 +917,22 @@ class Workspaces(Gtk.Application):
 
     def on_copy(self, _):
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        clipboard.set_text(self.command.get_text(), -1)
+        clipboard.set_text(f"budeul-browser --profile {self.selected} mcp", -1)
         clipboard.store()
         self.copy.set_label("Copied")
+        self.start.copy.set_label("Copied")
         if self.copy_timer:
             GLib.source_remove(self.copy_timer)
         self.copy_timer = GLib.timeout_add(1600, self.restore_copy)
 
     def restore_copy(self):
         self.copy.set_label("Copy MCP Command")
+        self.start.copy.set_label("Copy MCP Command")
         self.copy_timer = None
         return False
 
     def begin(self, message, drain=False):
+        self.hide_overview()
         self.revision += 1
         self.polling = False
         self.busy = True
@@ -900,7 +940,7 @@ class Workspaces(Gtk.Application):
             self.interactive(False)
         else:
             self.disconnect_page()
-        for widget in (self.profiles, self.create, self.open, self.take, self.close, self.copy):
+        for widget in (self.spaces, self.more, self.create, self.open, self.take, self.close, self.copy):
             widget.set_sensitive(False)
         self.icon.set_from_icon_name("content-loading-symbolic", Gtk.IconSize.MENU)
         self.status.set_text(message)

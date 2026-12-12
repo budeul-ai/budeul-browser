@@ -35,10 +35,10 @@ pub(super) async fn serve(endpoint: &Endpoint) -> Result<()> {
             } else {
                 let error = serde_json::from_slice::<nb_api::ErrorResponse>(&answer.body)
                     .map_or_else(
-                        |_| "Workspace unavailable".to_owned(),
-                        |body| body.error.message,
+                        |_| json!({"error":"Workspace unavailable"}),
+                        |body| json!({"error":body.error.message, "code":body.error.code}),
                     );
-                write!(output, "{}", json!({"error":error}))?;
+                write!(output, "{error}")?;
             }
         } else {
             output.write_all(br#"{"error":"Workspace unavailable"}"#)?;

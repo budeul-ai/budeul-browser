@@ -329,15 +329,25 @@ def installed_test(args, root, origin):
         send("forward", frame)
         return wait_frame(send, tab=tab, url=origin + "/second")
 
+    def start_page(send):
+        frame = send("frame")
+        return frame if frame.get("start") else None
+
     try:
-        assert not workspaces() and not Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]).exists()
+        assert not workspaces() and not desktop("overview")
+        assert not Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]).exists()
         launch()
-        print("OS application entry opened the default workspace", flush=True)
+        with bridge("default") as send:
+            initial = wait(lambda: start_page(send), "the initial native start page", seconds=15)
+            assert "jpeg" not in initial and initial["url"].startswith("chrome://")
+            assert active_title("default") == "New tab"
+        print("OS application entry opened the native start page without a screenshot", flush=True)
         call(None, "act", "goto", origin + "/personal")
         assert "Personal fixture" in call(None, "snapshot").stdout
         desktop("create", "work")
         closed = workspaces()["work"]
         assert not closed["open"] and closed["tabs"] == [] and not closed["error"]
+        assert "work" not in desktop("overview")
         assert run(helper, "create", "work", check=False).returncode
         assert call("Work", "health", check=False).returncode
         with ThreadPoolExecutor(max_workers=2) as opens:
@@ -353,6 +363,17 @@ def installed_test(args, root, origin):
         call("work", "act", "tab", "close")
         wait(lambda: active_title("work") == "Work fixture", "previous tab in the workspace")
         desktop("open", "default")
+
+        def both_previews():
+            previews = desktop("overview")
+            return previews if set(previews) == {"default", "work"} else None
+
+        previews = wait(both_previews, "workspace thumbnails", seconds=15)
+        for name, preview in previews.items():
+            active = next(tab for tab in workspaces()[name]["tabs"] if tab["active"])
+            assert set(preview) == {"id", "title", "jpeg"}
+            assert (preview["id"], preview["title"]) == (active["id"], active["title"])
+            assert base64.b64decode(preview["jpeg"]).startswith(b"\xff\xd8")
         print("Workspaces tracked separate tabs and the active tab without switching profiles", flush=True)
         if MAC and "BUDEUL_BROWSER_CHROMIUM" not in env:
             pids = [str(json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"])
@@ -367,6 +388,7 @@ def installed_test(args, root, origin):
             send("new", original, reject=True)
             desktop("take", "work")
             try:
+                assert "work" not in desktop("overview")
                 send("new", original)
                 new = wait_frame(send, other_than=original["tab"])
                 send("text", original, text="stale tab", reject=True)
@@ -401,6 +423,7 @@ def installed_test(args, root, origin):
                     send("key", frame, key="Enter", modifiers=0)
                 wait(Fixture.observed.is_set, "company fixture to acknowledge the human edit", seconds=20)
                 desktop("release", "work")
+                assert "work" not in desktop("overview")
                 reply, err = help_call.communicate(timeout=10)
                 assert help_call.returncode == 0 and "handed" in reply, (reply, err)
             finally:

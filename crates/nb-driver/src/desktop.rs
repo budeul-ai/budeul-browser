@@ -156,6 +156,29 @@ impl Driver {
         Some(state.tabs.get(&tab)?.main_frame()?.doc)
     }
 
+    /// A user-requested overview can only show the active page of a profile.
+    /// Omit private, unready, and non-web content even when tracing is turned off.
+    #[must_use]
+    pub fn desktop_preview_target(&self) -> Option<(TabId, u64)> {
+        if !self.inner.options.desktop || self.inner.policy.control() == ControlState::Human {
+            return None;
+        }
+        let state = self.inner.lock();
+        let tab = state.tabs.get(&state.active?)?;
+        let url = tab.url();
+        if !(url.starts_with("http://") || url.starts_with("https://"))
+            || tab.dialog.is_some()
+            || tab.person_typed
+            || tab
+                .frames
+                .values()
+                .any(|frame| self.inner.policy.no_pictures_of(&frame.url))
+        {
+            return None;
+        }
+        Some((tab.id, tab.main_frame()?.doc))
+    }
+
     fn desktop_session(
         &self,
         tab: TabId,
@@ -320,6 +343,17 @@ impl Driver {
         let tab = input.tab();
         let (cdp, session) = self.desktop_session(tab, Some(document))?;
         self.check_human(people)?;
+        // A workspace overview can be requested immediately after hand-back,
+        // before the next agent call has marked this document as private.
+        if matches!(
+            &input,
+            DesktopInput::Text { .. }
+                | DesktopInput::Key { .. }
+                | DesktopInput::Dialog { text: Some(_), .. }
+        ) && let Some(page) = self.inner.lock().tabs.get_mut(&tab)
+        {
+            page.person_typed = true;
+        }
         if let DesktopInput::Dialog {
             id, accept, text, ..
         } = input

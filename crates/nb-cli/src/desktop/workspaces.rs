@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use super::{Result, Target};
 
 #[derive(Serialize)]
-struct Workspace {
+pub(super) struct Workspace {
     profile: String,
     open: bool,
     control: Option<ControlState>,
@@ -48,7 +48,9 @@ impl Workspace {
                 .into_iter()
                 .map(|tab| Tab {
                     id: tab.id,
-                    title: if tab.title == tab.url || tab.title.trim().is_empty() {
+                    title: if tab.is_new_tab_page() {
+                        "New tab".to_owned()
+                    } else if tab.title == tab.url || tab.title.trim().is_empty() {
                         "Untitled tab".to_owned()
                     } else {
                         PageText(&tab.title).to_string()
@@ -70,7 +72,7 @@ impl Workspace {
     }
 }
 
-pub(super) async fn list() -> Result<Value> {
+pub(super) async fn list() -> Result<Vec<Workspace>> {
     // Bound simultaneous socket use. One stalled daemon should not delay every other read.
     let mut pending = JoinSet::new();
     let mut rows = Vec::new();
@@ -86,7 +88,56 @@ pub(super) async fn list() -> Result<Value> {
         rows.push(row?);
     }
     rows.sort_unstable_by(|a, b| a.profile.cmp(&b.profile));
-    Ok(serde_json::to_value(rows)?)
+    Ok(rows)
+}
+
+async fn preview(profile: String, tab: Tab) -> Option<(String, Value)> {
+    let target = Target { profile };
+    let endpoint = target.endpoint().ok()?;
+    let answer = timeout(
+        Duration::from_millis(1200),
+        endpoint.get("/v1/desktop/preview"),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !answer.status.is_success() || answer.body.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut image: Value = serde_json::from_slice(&answer.body).ok()?;
+    if image["id"] != tab.id.to_string() || !image["jpeg"].is_string() {
+        return None;
+    }
+    image["title"] = Value::String(tab.title);
+    Some((target.profile, image))
+}
+
+/// Only the explicit overview request reads images. Keep the profile state poll
+/// independent of slow renderers and cap concurrent captures and aggregate output.
+pub(super) async fn overview() -> Result<Value> {
+    let mut pictures = serde_json::Map::new();
+    let mut pending = JoinSet::new();
+    let active = list().await?.into_iter().filter_map(|row| {
+        if row.control == Some(ControlState::Human) {
+            return None;
+        }
+        let tab = row.tabs.into_iter().find(|tab| tab.active)?;
+        Some((row.profile, tab))
+    });
+    for (profile, tab) in active.take(12) {
+        pending.spawn(preview(profile, tab));
+        if pending.len() == 4
+            && let Some(Ok(Some((id, picture)))) = pending.join_next().await
+        {
+            pictures.insert(id, picture);
+        }
+    }
+    while let Some(row) = pending.join_next().await {
+        if let Ok(Some((id, picture))) = row {
+            pictures.insert(id, picture);
+        }
+    }
+    Ok(Value::Object(pictures))
 }
 
 #[cfg(test)]
@@ -101,7 +152,8 @@ mod tests {
             "help": {"reason":"other", "message":"Review\nthis", "requested_at_ms":0},
             "tabs": [
                 {"id":"t1", "title":"A\nB", "url":"https://example.com/private"},
-                {"id":"t2", "title":"https://example.com/secret", "url":"https://example.com/secret", "active":true}
+                {"id":"t2", "title":"https://example.com/secret", "url":"https://example.com/secret", "active":true},
+                {"id":"t3", "title":"새 탭", "url":"chrome://new-tab-page/"}
             ]
         })).unwrap();
         let row = Workspace::new("work".into(), Some(state), None);
@@ -112,7 +164,8 @@ mod tests {
                 "help":"Review this", "error":null,
                 "tabs":[
                     {"id":"t1", "title":"A B", "active":false},
-                    {"id":"t2", "title":"Untitled tab", "active":true}
+                    {"id":"t2", "title":"Untitled tab", "active":true},
+                    {"id":"t3", "title":"New tab", "active":false}
                 ]
             })
         );

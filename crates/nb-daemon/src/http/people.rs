@@ -972,7 +972,11 @@ async fn desktop_frames_and_input_are_local_control_only() {
         ],
     );
     let input = "/v1/desktop/input";
-    for (method, path) in [("GET", "/v1/desktop/frame"), ("POST", input)] {
+    for (method, path) in [
+        ("GET", "/v1/desktop/frame"),
+        ("GET", "/v1/desktop/preview"),
+        ("POST", input),
+    ] {
         assert_eq!(
             server.control(method, path, &Value::Null).await.0,
             StatusCode::NOT_FOUND
