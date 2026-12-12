@@ -4,11 +4,11 @@ budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하�
 
 ## 데스크톱에서 작업하기
 
-앱을 열면 `default` 프로필의 작업 공간이 보인다. 왼쪽 위의 격자 버튼을 눌러 **Workspaces**를 연다. **New Profile**에서 `work`를 만들면 회사에 쓰는 로그인과 쿠키를 따로 보관할 수 있다. 프로필마다 작업 공간은 하나다.
+앱을 열면 `default` 프로필의 작업 공간이 보인다. 프로필마다 작업 공간이 하나씩 있고 로그인 정보·탭·제어권이 분리된다. **새 프로필**에서 `work`를 만들어 회사 계정을 별도로 사용할 수 있다. 한국어 환경에서는 메뉴와 안내가 한국어로 표시된다.
 
-1. 카드에서 프로필 이름과 열린 탭, 제어 상태를 확인하고 작업 공간을 고른다. 다른 프로필에 도움이 필요하면 격자 버튼에 요청 수가 표시된다. 직접 제어 중인 프로필은 미리보기를 숨긴다.
-2. **Take Control**을 누른다. 주소를 입력하거나, 탭을 열고 닫거나, 페이지 안에서 클릭·스크롤·한글 입력을 할 수 있다. 사이트의 확인창도 앱 안에서 처리한다.
-3. **Return to Agent**를 누른다. 해당 프로필에 연결한 에이전트가 바뀐 페이지를 확인하고 작업을 이어간다.
+1. 사이드바에서 탭을 검색하거나 다른 프로필을 고른다. 왼쪽 위 격자 버튼으로 **작업 공간**을 열면 모든 프로필과 도움 요청을 볼 수 있다. 직접 제어 중인 화면은 카드에서 숨긴다.
+2. **직접 제어**를 누른다. 주소 입력, 탭 전환, 클릭·스크롤·한글 입력, 사이트의 대화상자에 답하기를 앱에서 처리한다. 새 탭이 열리는 동안에도 주소를 입력할 수 있다. 주소 편집 중 Esc를 누르면 원래 주소로 돌아간다.
+3. **에이전트에 반환**을 누른다. 에이전트는 같은 탭에서 새로 `snapshot`을 읽고 변경된 상태에서 이어간다.
 
 | 작업 공간 전환 | 도움 요청을 받은 탭 |
 | --- | --- |
@@ -20,12 +20,16 @@ Ubuntu 설치본에서 테스트 페이지를 연 화면이다.
 | --- | --- | --- |
 | 작업 공간 모두 보기 / 돌아가기 | ⌘1 / Esc | Ctrl+1 / Esc |
 | 열린 프로필 순환 | ⌥S | Alt+S |
+| 사이드바 접기 / 펼치기 | ⌘⇧S | Ctrl+Shift+S |
+| 현재 프로필의 탭 검색 | ⌘⇧A | Ctrl+Shift+A |
+| 다음 탭 / 이전 탭 | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | 주소 입력 | ⌘L | Ctrl+L |
 | 새 탭 / 현재 탭 닫기 | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
+| 뒤로 / 앞으로 | ⌘[ / ⌘] | Alt+← / Alt+→ |
 | 새로고침 | ⌘R | Ctrl+R |
 | 평문 붙여넣기 | ⌘V | Ctrl+V |
 
-오른쪽 위 **⋯** 메뉴에서 **Copy MCP Command**를 누르면 선택한 프로필에 연결할 명령을 복사한다. **Close Browser**는 그 프로필의 브라우저만 닫는다. 작업 공간을 전환해도 실행 중인 CLI와 MCP의 대상은 바뀌지 않는다.
+오른쪽 위 **⋯** 메뉴의 **MCP 명령 복사**는 설치된 CLI의 경로와 선택한 프로필을 포함하는 셸 명령을 복사한다. **브라우저 닫기**는 그 프로필의 세션만 종료한다. 작업 공간을 전환해도 실행 중인 CLI와 MCP의 대상은 바뀌지 않는다.
 
 ```sh
 budeul-browser snapshot                 # default 작업 공간
@@ -35,13 +39,37 @@ budeul-browser --profile work mcp       # 같은 회사 세션에 연결하는 s
 
 데스크톱 앱은 프로필별로 번들 Chromium을 창 없이 실행한다. 선택한 탭의 화면을 로컬 소켓으로 받아 그리고 사용자의 입력을 같은 탭으로 전달한다. 화면 전송 방식이므로 시스템 파일 선택창, 브라우저 확장 메뉴, 동영상 재생과 같은 기능은 일반 Chromium과 동작이 다를 수 있다.
 
-프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod-외부-mcp-연결)
+프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod와-vm-외부-mcp-연결)
 
 - 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정: [아키텍처](docs/architecture.md)
 - 계약과 규칙, 결정의 기록: [설계](docs/design.md)
 - 모델 QA: [qa/](qa/README.md)
 - 만든 과정(계획, 검토, 고친 기록): [docs/process/](docs/process/README.md)
 - 이 저장소에서 일하는 사람과 에이전트를 위한 명령과 검증: [AGENTS.md](AGENTS.md)
+
+## Ubuntu VM의 앱과 외부 에이전트 연결
+
+기본 실행에서는 TCP 포트가 열리지 않는다. VM 안의 CLI와 밖에 있는 StoneTread `McpToolset`이 같은 작업 공간을 사용하려면 데스크톱을 실행한 계정으로 공유할 프로필을 연다. 아래 예제는 새 `agent` 프로필을 만든다. 이미 만든 프로필은 `create`를 생략한다. 열려 있는 프로필은 진행 중인 작업을 마치고 앱에서 먼저 닫는다.
+
+```sh
+# Ubuntu VM 안
+desktop=/usr/lib/budeul-browser/budeul-browser-desktop
+key=$(mktemp)
+openssl rand -hex 32 > "$key"
+"$desktop" create agent
+"$desktop" open agent --mcp-port 7310 --mcp-token-file "$key"
+budeul-browser --profile agent snapshot
+```
+
+토큰 파일은 실행 계정만 읽을 수 있는 일반 파일이어야 한다. 절대 경로를 사용하고 토큰은 공백 없는 인쇄 가능 ASCII 32자 이상으로 만든다. 외부 클라이언트에는 이 토큰을 비밀 저장소로 전달한다. 아래 `user@vm`을 실제 SSH 대상으로 바꿔 에이전트 쪽에서 터널을 연다.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17310:127.0.0.1:7310 user@vm
+```
+
+클라이언트에서 **Streamable HTTP**를 선택하고 `http://127.0.0.1:17310/mcp`와 Bearer 토큰을 설정한다. 이 주소에는 `snapshot`, `find`, `act`, `extract`, `request_help`만 있다. 앱에 표시된 MCP 포트는 공유가 켜졌다는 뜻이다. 사용자가 직접 제어하는 동안에는 에이전트 호출이 거절된다.
+
+공유를 끝낼 때는 VM에서 `"$desktop" quit agent`를 실행하고 터널을 종료한다. 토큰 파일은 시작할 때 한 번 읽으므로 파일만 지워도 기존 세션의 권한은 유지된다. 프로필을 닫은 후 임시 키 파일을 폐기한다. 다음 일반 실행에서는 공유가 꺼져 있다.
 
 ## 구조
 

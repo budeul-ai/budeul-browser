@@ -20,7 +20,7 @@ Agent N 같은 플랫폼은 VM·Pod 안의 Bash 도구로 CLI를 실행하거나
 │   ├── nb-driver/    # 탭, 화면 읽기, 요소 조작, 결과 대기
 │   ├── nb-guard/     # 행동별 승인 정책과 승인 검증
 │   ├── nb-live/      # 라이브 뷰와 사용자 입력 중계
-│   ├── nb-daemon/    # 브라우저 프로세스 관리, HTTP API, 서버 모드의 HTTP MCP (/mcp)
+│   ├── nb-daemon/    # 브라우저 프로세스 관리, HTTP API, 서버와 선택한 데스크톱 세션의 HTTP MCP (/mcp)
 │   └── nb-cli/       # CLI, stdio MCP, 데스크톱 실행 파일 (budeul-browser-desktop)
 ├── packaging/
 │   └── desktop/     # macOS·Ubuntu 데스크톱 패키지 리소스
