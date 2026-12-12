@@ -32,7 +32,7 @@ fn secs(seconds: u64) -> Duration {
 /// The fixture's pay button as the control side would describe it.
 fn pay() -> Spec {
     button("결제하기")
-        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 부들마켓")
+        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 버들마켓")
         .document("doc-1")
         .node("n-41")
         .input_type("submit")
@@ -150,7 +150,7 @@ fn a_changed_page_or_target_is_page_changed_and_uses_nothing() {
         (
             "address",
             pay()
-                .page(ORIGIN_A, CHECKOUT_COUPON, "주문/결제 - 부들마켓")
+                .page(ORIGIN_A, CHECKOUT_COUPON, "주문/결제 - 버들마켓")
                 .document("doc-2"),
             vec![Bound::Address, Bound::Document],
         ),
@@ -314,8 +314,8 @@ fn look_alike_rows_need_their_own_approval() {
     let guard = guard();
     let t0 = Instant::now();
     let c1 = call("c1");
-    let music = row("부들 뮤직 프리미엄 · 월 10,900원", "n-1");
-    let cloud = row("부들 클라우드 100GB · 월 2,400원", "n-2");
+    let music = row("버들 뮤직 프리미엄 · 월 10,900원", "n-1");
+    let cloud = row("버들 클라우드 100GB · 월 2,400원", "n-2");
     let ids = (
         asked(&guard.check(&music.site(&c1, 1, None), t0)),
         asked(&guard.check(&cloud.site(&c1, 1, None), t0)),
@@ -593,7 +593,7 @@ fn waiting_approvals_are_listed_as_they_were_asked() {
     let list = guard.waiting(t0 + secs(8));
     let ids: Vec<ApprovalId> = list.iter().map(|w| w.approval_id).collect();
     assert_eq!(ids, [first, second]);
-    assert_eq!(list[0].facts.title, "주문/결제 - 부들마켓");
+    assert_eq!(list[0].facts.title, "주문/결제 - 버들마켓");
     assert_eq!(list[0].made_at, t0);
     assert_eq!(list[0].expires_at, t0 + secs(24 * 3600));
     assert!(list[0].approved && !list[1].approved);
@@ -637,10 +637,10 @@ fn the_facts_of_a_waiting_approval_do_not_change() {
     let second = guard.check(&retitled.site(&call("c2"), 4, None), t0 + secs(5));
     assert_eq!(asked(&second), id);
     let shown = guard.pending(id, t0 + secs(5)).expect("waits");
-    assert_eq!(shown.title, "주문/결제 - 부들마켓");
+    assert_eq!(shown.title, "주문/결제 - 버들마켓");
     assert_eq!(
         second.facts().map(|f| f.title.as_str()),
-        Some("주문/결제 - 부들마켓")
+        Some("주문/결제 - 버들마켓")
     );
     assert_eq!(shown.call_id, c1);
 }
@@ -651,7 +651,7 @@ fn an_approved_click_covers_the_question_after_it_once() {
     let t0 = Instant::now();
     let c2 = call("c2");
     let question = dialog(Confirm, "116,100원을 결제하시겠습니까?", true)
-        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 부들마켓")
+        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 버들마켓")
         .document("doc-1");
     let guard = guard();
     let issued = approve(&guard, &pay(), t0);
@@ -683,7 +683,7 @@ fn an_approved_click_covers_the_question_after_it_once() {
         .page(ORIGIN_A, CHECKOUT_COUPON, "주문/결제")
         .document("doc-2");
     let other_category = dialog(Confirm, "정말 삭제하시겠습니까?", true)
-        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 부들마켓")
+        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 버들마켓")
         .document("doc-1");
     let c3 = call("c3");
     for (what, spec, call, step, at) in [
@@ -709,7 +709,7 @@ fn an_approved_click_covers_the_question_after_it_once() {
     let guard = self::guard();
     let ok = button("확인")
         .context("116,100원을 결제하시겠습니까?")
-        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 부들마켓")
+        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 버들마켓")
         .document("doc-1");
     let issued = approve(&guard, &pay(), t0);
     assert!(approved(
@@ -1117,7 +1117,7 @@ fn an_approval_opens_only_what_was_approved() {
     let t0 = Instant::now();
     let c1 = call("c1");
     let cancel = button("주문 취소")
-        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 부들마켓")
+        .page(ORIGIN_A, CHECKOUT, "주문/결제 - 버들마켓")
         .document("doc-1");
     let issued = approve(&guard, &cancel, t0);
     let verdict = guard.check(&pay().site(&c1, 1, Some(&issued.token)), t0);

@@ -210,10 +210,10 @@ selection).
   preflight step are a `GuardedStep`: `{step, origin, url, title, target? {role, name,
   text?}, category?, approval_id?, reason?, context?}`. `reason` is the clause with the rule
   (`"결제하기" in the target's name (rule payment/final-ko)`), `context` what stands around
-  the target (`부들 뮤직 프리미엄 · 월 10,900원해지`; for a dialog, its message). A denied step
+  the target (`버들 뮤직 프리미엄 · 월 10,900원해지`; for a dialog, its message). A denied step
   has the same without `approval_id`, and no event. The text line:
   `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page
-  "주문/결제 - 부들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name
+  "주문/결제 - 버들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name
   (rule payment/final-ko)`, with ` · around it "…"` before `because` when there is context.
 - `POST /v1/approvals {approval_id, approved_by}` gives a token (`nbt_` and 64 hex) once;
   with `call_id` and `step` it works only for that step of that call. It goes into the

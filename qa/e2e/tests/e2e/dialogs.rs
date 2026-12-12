@@ -44,10 +44,10 @@ async fn alert_confirm_and_prompt_are_answered_by_dialog_steps() {
         ),
         (
             "입력 열기",
-            json!({"do": "dialog", "op": "accept", "text": "김부들"}),
+            json!({"do": "dialog", "op": "accept", "text": "김버들"}),
             DialogKind::Prompt,
             "받는 분 이름을 입력하세요.",
-            "prompt 결과: \"김부들\"",
+            "prompt 결과: \"김버들\"",
         ),
         (
             "입력 열기",

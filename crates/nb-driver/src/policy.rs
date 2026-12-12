@@ -243,18 +243,17 @@ pub trait Policy: Send + Sync {
     /// and stands first among the step's own.
     fn before_step(&self, site: &StepSite) -> Result<Option<Receipt>, Refused>;
 
-    /// Asked once a call was admitted and has its turn: the time a person had the browser,
-    /// or had paused the agent, since the last call that was told. The driver then forgets
-    /// every ref, every kept outline and every page event of that time, and the call's
-    /// result begins with a line that says from when to when. `Some` once per such time.
+    /// The time a person held the browser or paused the agent, once per unreported
+    /// span. An interrupted call can report this before the next browser turn begins.
     fn handed_back(&self) -> Option<HumanSpan> {
         None
     }
 
-    /// The last hand-back already reported by a help request, once per browser turn
-    /// that has work to do. Its refs still need to be discarded and the last input
-    /// given time to arrive, but its message belongs only to that request.
-    fn take_help_return(&self) -> Option<tokio::time::Instant> {
+    /// When a person last gave up input, taken once at the start of a browser turn.
+    /// Keep this separate from [`Policy::handed_back`]: the next turn must discard
+    /// old refs and let the last input land even if another call reported the span.
+    /// Pausing and resuming the agent leaves this time unchanged.
+    fn take_release_time(&self) -> Option<tokio::time::Instant> {
         None
     }
 

@@ -99,7 +99,7 @@ async fn approve_and_pay(s: &Session) -> CallId {
     let verdict = stdout(&preflight);
     assert!(
         verdict.starts_with("1 approval_required ")
-            && verdict.contains(" · payment · button \"결제하기\" · page \"주문/결제 - 부들마켓\""),
+            && verdict.contains(" · payment · button \"결제하기\" · page \"주문/결제 - 버들마켓\""),
         "{}",
         shown(&preflight)
     );

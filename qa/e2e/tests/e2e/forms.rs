@@ -114,13 +114,13 @@ async fn a_post_form_is_filled_checked_selected_and_sent() {
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_get_form_sends_its_fields_in_the_query() {
     let s = Session::open("/forms/form-get.html").await;
-    s.fill("textbox", "이름", "김부들").await;
+    s.fill("textbox", "이름", "김버들").await;
     s.fill("textbox", "문의 내용", "배송 문의").await;
     let sent = s.click("button", "제출").await;
     let (url, within_document) = navigation(&sent.steps[0]).expect("a navigation");
     assert!(url.starts_with(&a("/echo?name=")), "{url}");
     assert!(!within_document);
-    for shown in ["방식: GET", "항목 수: 6", "김부들", "배송 문의"] {
+    for shown in ["방식: GET", "항목 수: 6", "김버들", "배송 문의"] {
         s.sees(shown).await;
     }
 }

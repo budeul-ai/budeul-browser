@@ -157,7 +157,7 @@ ref는 그것을 낸 문서에만 묶이고, 문서가 바뀌면 `stale_ref`로 
 
 ## 4. 사람과 안전
 
-**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받으면 기존 ref가 무효가 된다. `[control]` 줄은 해당 도움 요청의 결과에, 도움 요청이 없으면 첫 결과에 한 번만 나온다. 연속 인계도 요청별로 응답을 보관한다. 첫 브라우저 읽기나 조작은 반환 후 200 ms 중 남은 시간을 기다린다. 쥔 사람이 입력 없이 10분을 두거나 링크가 거두어지면 에이전트에게 돌아간다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
+**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받으면 기존 ref가 무효가 된다. `[control]` 줄은 해당 도움 요청의 결과에, 도움 요청이 없으면 첫 결과에 한 번만 나온다. 연속 인계도 요청별로 응답을 보관한다. 제어권을 돌려받은 시각은 따로 보관한다. 중단된 호출이 인계를 알렸어도 다음 브라우저 읽기나 조작은 반환 후 200 ms 중 남은 시간을 기다린다. 쥔 사람이 입력 없이 10분을 두거나 링크가 거두어지면 에이전트에게 돌아간다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
 
 **라이브 뷰.** Xvnc의 X display 전체를 RFB로, daemon의 WebSocket(`GET /v1/live`)을 거쳐 보낸다. 사람은 주소창, popup, 대화상자까지 본다. daemon이 vendored noVNC로 된 viewer 페이지를 `/live/`에 낸다.
 
