@@ -1121,7 +1121,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func requestFrame(afterInput: Bool = false) {
         guard visible, !busy, let bridge, !bridge.fetching,
             afterInput
-                || ProcessInfo.processInfo.systemUptime - lastFrame >= (current?.control == "human" && frame?.isStartPage != true ? 0.08 : 0.48)
+                || ProcessInfo.processInfo.systemUptime - lastFrame
+                    >= (current?.control == "human" && frame?.isStartPage != true ? 0.08 : 0.48)
         else { return }
         bridge.fetching = true
         lastFrame = ProcessInfo.processInfo.systemUptime
@@ -1153,7 +1154,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             if case .updated(let page) = reply, page.isStartPage {
                 self.frameMissingSince = nil
-                if self.frame?.isStartPage != true || self.frame?.tab != page.tab || self.frame?.document != page.document {
+                if self.frame?.isStartPage != true || self.frame?.tab != page.tab
+                    || self.frame?.document != page.document
+                {
                     self.clearPage(keepAddress: self.frame?.tab == page.tab)
                     self.frame = page
                 }
@@ -1420,6 +1423,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     func windowDidResignKey(_ notification: Notification) { cancelResize() }
     func windowDidBecomeKey(_ notification: Notification) {
+        // The first frame of a new tab can arrive while another window has focus.
+        // An unchanged frame won't cause SwiftUI to update the address field again.
+        if let addressField { focusNewTabAddress(addressField) }
         if let pageView { fitPage(pageView) }
     }
     func windowDidDeminiaturize(_ notification: Notification) { refresh() }
