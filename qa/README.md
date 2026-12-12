@@ -15,7 +15,9 @@ Budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 
 ## 데스크톱 설치본 검사
 
-macOS 설치본에서는 AppKit이 바깥 Budeul 앱을 `regular`, 각 브라우저를 `accessory`로 분류하는지 검사한다. Ubuntu X11에서는 프로필 관리 창과 두 프로필의 브라우저 창에서 `WM_CLASS`를 읽고, Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
+두 플랫폼의 **Workspaces** 창에서 프로필별로 열린 탭과 제어 상태를 확인한다. 설치본 검사는 창을 열기 전의 빈 목록, 닫힌 프로필, 새 탭을 열고 닫을 때의 기본 탭, 회사 프로필에만 표시되는 도움 요청, 한 프로필이 읽히지 않을 때 다른 프로필의 상태를 확인한다. `workspaces` 응답에는 탭 ID·제목·기본 탭 표시만 있고 URL 필드는 없다.
+
+macOS 설치본에서는 AppKit이 바깥 Budeul 앱을 `regular`, 각 브라우저를 `accessory`로 분류하는지 검사한다. Ubuntu X11에서는 Workspaces 창과 두 프로필의 브라우저 창에서 `WM_CLASS`를 읽고, Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
 
 macOS에서는 임시 디렉터리에 패키지 ZIP을 풀고, Ubuntu에서는 DEB를 설치한 뒤 로그인한 그래픽 세션에서 실행한다.
 

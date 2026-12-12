@@ -2,7 +2,13 @@
 
 Budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 앱 아이콘을 누르면 전용 Chromium 창이 열린다. 서버에서는 컨테이너 안에 Chromium을 띄우고 사람이 웹 라이브 뷰에서 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
-데스크톱 앱을 열면 `default` 프로필이 시작된다. 프로필 창의 **New Profile…**에서 `work`를 만들면 회사 창이 따로 열린다. **Take Control**로 해당 프로필의 에이전트를 멈춘 뒤 브라우저에서 직접 입력하고, **Return to Agent**로 돌려준다. Mac에서는 Dock의 Budeul 아이콘을 클릭하면 선택한 브라우저 창이 열린다. 아이콘을 우클릭해 **Show Profiles…**를 선택하면 프로필을 관리할 수 있다. Ubuntu에서는 프로필 관리 창과 브라우저 창이 Budeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Budeul Browser 항목을 다시 고정한다.
+데스크톱 앱을 열면 `default` 프로필로 시작한다. **Workspaces** 창에서 **New Profile…**을 눌러 `work`를 만들면 회사용 브라우저가 별도로 열린다. 각 프로필은 로그인과 쿠키를 따로 저장한다. 작업 공간에는 해당 프로필의 열린 탭과 에이전트가 기본으로 사용할 탭, 제어 상태가 보인다.
+
+- 왼쪽에서 프로필을 고르면 작업 공간을 확인할 수 있다. **Show Browser**를 눌러 해당 창으로 전환한다.
+- 도움이 필요한 프로필을 고르고 **Take Control**을 누르면 에이전트가 멈추고 브라우저가 앞으로 온다. 직접 입력을 마친 뒤 **Return to Agent**를 누른다.
+- **Copy MCP Command**로 선택한 프로필에 연결할 명령을 복사한다. 다른 프로필을 선택해도 연결된 에이전트가 작업하는 브라우저는 바뀌지 않는다.
+
+Mac에서는 Dock의 Budeul 아이콘을 클릭하면 선택한 브라우저가 열린다. 아이콘을 우클릭해 **Show Workspaces…**를 선택하거나 앱에서 ⌘1을 누르면 관리 창이 열린다. Ubuntu에서는 Workspaces 창과 브라우저 창이 Budeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Budeul Browser 항목을 다시 고정한다.
 
 ```sh
 budeul-browser snapshot                 # default 창

@@ -110,6 +110,17 @@ def installed_test(args, root, origin):
     def desktop(*params):
         return json.loads(run(helper, *params).stdout)
 
+    def workspaces():
+        rows = desktop("workspaces")
+        profiles = [row["profile"] for row in rows]
+        assert profiles == sorted(set(profiles))
+        for row in rows:
+            assert all(set(tab) == {"id", "title", "active"} for tab in row["tabs"])
+        return {row["profile"]: row for row in rows}
+
+    def active_title(profile):
+        return next((tab["title"] for tab in workspaces()[profile]["tabs"] if tab["active"]), None)
+
     def call(profile, *params, check=True):
         options = ["--profile", profile] if profile else []
         return run(cli, *options, *params, check=check)
@@ -149,25 +160,37 @@ def installed_test(args, root, origin):
              "application shutdown")
 
     try:
+        assert not workspaces() and not Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]).exists()
         launch()
         print("OS application entry opened the default Chromium", flush=True)
         call(None, "act", "goto", origin + "/personal")
         assert "Personal fixture" in call(None, "snapshot").stdout
         desktop("create", "work")
+        closed = workspaces()["work"]
+        assert not closed["open"] and closed["tabs"] == [] and not closed["error"]
         assert run(helper, "create", "work", check=False).returncode
         assert call("Work", "health", check=False).returncode
         with ThreadPoolExecutor(max_workers=2) as opens:
             for result in opens.map(lambda _: desktop("open", "work"), range(2)):
                 assert result["open"]
         call("work", "act", "goto", origin + "/company")
+        wait(lambda: active_title("work") == "Work fixture", "work tab in the workspace")
+        call("work", "act", "tab", "new", origin + "/second")
+        wait(lambda: active_title("work") == "Fixture", "new tab in the workspace")
+        rows = workspaces()
+        assert len(rows["work"]["tabs"]) == 2 and len(rows["default"]["tabs"]) == 1
+        assert sum(tab["active"] for tab in rows["work"]["tabs"]) == 1
+        call("work", "act", "tab", "close")
+        wait(lambda: active_title("work") == "Work fixture", "previous tab in the workspace")
         desktop("open", "default")
+        print("Workspaces tracked separate tabs and the active tab without switching profiles", flush=True)
         if MAC and "BUDEUL_BROWSER_CHROMIUM" not in env:
             pids = [str(json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"])
                     for profile in ("default", "work")]
             run("swift", mac_app, "dock", binaries.parent.parent, app_pid, *pids)
             print("Both browser windows share the single Budeul Dock entry", flush=True)
         elif not MAC and args.native_input:
-            for title in ("Budeul Browser — Profiles", "Personal fixture", "Work fixture"):
+            for title in ("Budeul Browser — Workspaces", "Personal fixture", "Work fixture"):
                 windows = run("xdotool", "search", "--onlyvisible", "--name", title).stdout.splitlines()
                 assert windows, title
                 for window in windows:
@@ -180,7 +203,12 @@ def installed_test(args, root, origin):
         with subprocess.Popen(help_args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as help_call:
             try:
                 wait(lambda: desktop("state", "work").get("control") == "help_requested", "help request")
+                rows = workspaces()
+                assert rows["work"]["help"] == "Review the work fixture"
+                assert rows["work"]["control"] == "help_requested"
+                assert rows["default"]["control"] == "agent" and not rows["default"]["help"]
                 desktop("take", "work")
+                assert workspaces()["work"]["control"] == "human"
                 desktop("focus", "work")
                 denied = call("work", "snapshot", check=False)
                 assert denied.returncode and "human_in_control" in (denied.stdout + denied.stderr)
@@ -207,6 +235,7 @@ for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, ke
             finally:
                 if help_call.poll() is None:
                     help_call.kill()
+        assert workspaces()["work"]["control"] == "agent" and not workspaces()["work"]["help"]
         assert "Work changed" in call("work", "snapshot").stdout
         assert "Work changed" in mcp_snapshot(cli, env, "work")["content"][0]["text"]
         print("Human takeover blocked the work agent, then resumed on the changed tab", flush=True)
@@ -221,6 +250,9 @@ for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, ke
         broken = Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]) / "profiles" / "aaa-unavailable"
         broken.chmod(0o755)
         try:
+            rows = workspaces()
+            assert rows["aaa-unavailable"]["error"] and not rows["aaa-unavailable"]["open"]
+            assert rows["default"]["open"] and rows["work"]["open"]
             failed = run(helper, "quit-all", check=False)
             assert failed.returncode and "aaa-unavailable" in failed.stderr
             assert not desktop("state", "default")["open"] and not desktop("state", "work")["open"]
