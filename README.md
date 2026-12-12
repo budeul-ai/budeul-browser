@@ -1,6 +1,6 @@
 # budeul-browser
 
-Budeul Browser(버들 브라우저)는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
+budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
 ## 데스크톱에서 작업하기
 
@@ -76,7 +76,7 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
 export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
-**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 Budeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
+**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
 
 ```sh
 archive="budeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"
@@ -84,7 +84,7 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
   sudo apt install "./$archive"
 ```
 
-앱을 열면 기본 프로필에서 `budeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `budeul-browser --profile work snapshot` 또는 `budeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 Budeul Browser 패키지를 설치한다.
+앱을 열면 기본 프로필에서 `budeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `budeul-browser --profile work snapshot` 또는 `budeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 budeul Browser 패키지를 설치한다.
 
 기존 데스크톱 프로필을 계속 쓰려면 두 버전의 앱을 종료한 뒤, 처음 실행하기 전에 기존 데이터 폴더를 새 경로로 옮긴다. 기본 경로는 macOS에서 `~/Library/Application Support/Budeul Browser`, Linux에서 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다.
 

@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "budeul-browser",
     version,
-    about = "Drive a Budeul Browser desktop profile or server",
+    about = "Drive a budeul Browser desktop profile or server",
     after_help = "Exit codes: 0 ok; 1 the daemon answered and it did not happen: the tool ran and \
                   failed (ok: false), health --ready says not ready, the control state does not \
                   allow the call (HTTP 409), the approval or trace asked for is not there (HTTP \

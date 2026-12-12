@@ -83,6 +83,23 @@ async fn the_control_commands_work_against_the_daemon() {
     exec(None, &["rm", "-rf", DIR]).await;
 }
 
+async fn payment_approval_id(pay: &str) -> String {
+    let preflight = cli(0, &["preflight", "click", pay]).await;
+    let verdict = stdout(&preflight);
+    assert!(
+        verdict.starts_with("1 approval_required ")
+            && verdict
+                .contains(" · payment · button \"결제하기\" · page \"주문/결제 - budeul 마켓\""),
+        "{}",
+        shown(&preflight)
+    );
+    verdict
+        .split(' ')
+        .nth(2)
+        .expect("an approval id")
+        .to_owned()
+}
+
 /// preflight gives the id; approve writes the token to a new private file; act takes it from
 /// there. Returns the act's call id.
 async fn approve_and_pay(s: &Session) -> CallId {
@@ -95,19 +112,7 @@ async fn approve_and_pay(s: &Session) -> CallId {
     s.run(serde_json::json!([{"do": "check", "ref": agree}]))
         .await;
     let pay = s.ref_of("button", "결제하기").await.to_string();
-    let preflight = cli(0, &["preflight", "click", &pay]).await;
-    let verdict = stdout(&preflight);
-    assert!(
-        verdict.starts_with("1 approval_required ")
-            && verdict.contains(" · payment · button \"결제하기\" · page \"주문/결제 - 버들마켓\""),
-        "{}",
-        shown(&preflight)
-    );
-    let id = verdict
-        .split(' ')
-        .nth(2)
-        .expect("an approval id")
-        .to_owned();
+    let id = payment_approval_id(&pay).await;
     // `approvals` lists it, one line, as waiting.
     let listed = |state: &str| {
         let (id, state) = (id.clone(), state.to_owned());

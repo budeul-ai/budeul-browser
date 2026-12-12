@@ -70,8 +70,8 @@ fn pool() -> Vec<Spec> {
             "주문/결제",
         ),
         base.name("Place order"),
-        button("해지").context("버들 뮤직").node("n7"),
-        button("해지").context("버들 클라우드").node("n8"),
+        button("해지").context("budeul 뮤직").node("n7"),
+        button("해지").context("budeul 클라우드").node("n8"),
         button("게시")
             .node("n9")
             .form(common::form(common::TEXTAREA, "게시")),

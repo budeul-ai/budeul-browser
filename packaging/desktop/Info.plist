@@ -3,7 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>ai.budeul.browser</string>
-    <key>CFBundleName</key><string>Budeul Browser</string>
+    <key>CFBundleName</key><string>budeul Browser</string>
+    <key>CFBundleDisplayName</key><string>budeul Browser</string>
     <key>CFBundleExecutable</key><string>BudeulBrowser</string>
     <key>CFBundleIconFile</key><string>BudeulBrowser.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>

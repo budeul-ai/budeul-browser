@@ -621,7 +621,7 @@ private struct Overview: View {
             HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
                     .accessibilityHidden(true)
-                Text("Budeul").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundColor(Palette.green)
+                Text("budeul").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundColor(Palette.green)
                 Divider().frame(height: 25)
                 Text("Workspaces").font(.system(size: 23, weight: .semibold, design: .rounded))
                 Text("\(desktop.workspaces.count)").font(.headline)
@@ -694,7 +694,7 @@ private struct StartPage: View {
                 HStack(spacing: 13) {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable().frame(width: 80, height: 80).accessibilityHidden(true)
-                    Text("Budeul").font(.system(size: 54, weight: .bold, design: .rounded))
+                    Text("budeul").font(.system(size: 54, weight: .bold, design: .rounded))
                         .tracking(-1.6).foregroundColor(Palette.green)
                 }
                 Button {
@@ -1379,7 +1379,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             self
         appMenu.addItem(.separator())
         appMenu.addItem(
-            withTitle: "Quit Budeul Browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            withTitle: "Quit budeul Browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "Edit")
         menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -1388,7 +1388,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(withTitle: "Browser", action: nil, keyEquivalent: "").submenu = browserMenu()
         NSApp.mainMenu = menu
-        window.title = "Budeul Browser — Workspaces"
+        window.title = "budeul Browser — Workspaces"
         window.delegate = self
         window.isReleasedWhenClosed = false
         let content = NSHostingView(rootView: WorkspacesView(desktop: self))
@@ -1534,7 +1534,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private func alert(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "Budeul Browser"
+        alert.messageText = "budeul Browser"
         alert.informativeText = message
         alert.runModal()
     }

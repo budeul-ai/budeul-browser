@@ -141,8 +141,9 @@ browser pod (one container)
 
 ### 3.4 데스크톱 앱
 
-**[결정, 2026-12-13] 앱 안에서 사용하는 브라우저.** macOS arm64와 Ubuntu Desktop amd64·arm64에서 Budeul의 Workspaces 창이 주소 표시줄, 탭, 페이지, 제어권을 함께 표시한다. 프로필마다 번들 Chromium을 창 없이 실행한다. 화면을 따로 띄우지 않고 데몬이 현재 탭의 뷰포트를 앱에 전달한다. 사용자가 보는 탭과 CLI·MCP가 기본으로 사용하는 탭은 같다.
+**[결정, 2026-12-13] 앱 안에서 사용하는 브라우저.** macOS arm64와 Ubuntu Desktop amd64·arm64에서 `budeul Browser`의 Workspaces 창이 주소 표시줄, 탭, 페이지, 제어권을 함께 표시한다. 프로필마다 번들 Chromium을 창 없이 실행한다. 화면을 따로 띄우지 않고 데몬이 현재 탭의 뷰포트를 앱에 전달한다. 사용자가 보는 탭과 CLI·MCP가 기본으로 사용하는 탭은 같다.
 
+- **앱 표기.** 화면의 브랜드는 `budeul`로 쓴다. 창 제목과 앱 메뉴에서 제품 전체 이름은 `budeul Browser`로 표시한다. 기존 프로필 경로와 실행 파일 이름은 유지한다.
 - **프로필과 워크스페이스.** 프로필은 로그인 정보와 저장소를 구분한다. 프로필마다 하나의 작업 공간이 있고 탭, 다운로드, journal, trace, 제어권이 분리된다. 앱을 실행하면 `default`를 연다. 왼쪽 위의 `Workspaces`에서 프로필을 선택하면 같은 창에 그 페이지가 열린다. 닫힌 프로필은 해당 카드를 눌러 연다. `Close Browser`는 해당 세션만 종료하고 저장소는 보존한다. 다른 프로필을 선택해도 실행 중인 CLI·MCP의 대상이 바뀌지 않는다.
 - **작업 공간 전환 화면.** `Workspaces` 버튼이나 ⌘1(Mac)·Ctrl+1(Ubuntu)로 모든 프로필을 한눈에 확인한다. 각 카드에는 프로필 이름과 제어 상태, 열린 탭 수, 현재 페이지 제목을 표시한다. 새 프로필 카드는 기존 프로필과 같은 화면에 둔다. 현재 프로필을 강조하고 오류와 도움 요청은 글로도 표시한다. 카드를 고르거나 Esc를 누르면 탐색 화면으로 돌아온다. 제어권은 전환하지 않는다.
 - **미리보기.** 사용자가 전환 화면을 열 때에만 조회한다. 일반 스크린샷의 사람 제어 제한을 적용한다. 직접 제어 중이거나 닫힌 프로필, 엄격한 출처, 빈 탭, 열린 대화상자, 응답하지 않는 페이지는 사진 대신 상태를 표시한다. 사람이 글자를 입력한 문서는 제어권을 돌려준 뒤에도 새 문서를 불러오기 전까지 미리보기에서 제외한다. 사진은 디스크에 저장하지 않는다. 탭 또는 제어 상태가 바뀌거나 전환 화면을 닫으면 이전 사진을 버린다.
@@ -991,7 +992,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - 사실은 `GuardedStep {step, origin, url, title, target? {role, name, text?}, category?, approval_id?, reason?, context?}`와 묶은 사실(`BoundFacts`)이다. `BoundFacts`: 대상이 든 프레임들의 origin(8개까지 보인다), 링크 주소(`href`), form의 이름과 보내는 곳과 method, origin 없는 페이지(`about:blank`, `blob:`)를 연 페이지의 origin, modal의 질문, `dialog` 단계면 대화상자를 연 요소 둘레의 글, 고른 항목, 보내는 값(30개까지, 각 200자에서 자름, 비밀은 `<hidden>`). 주소에서 userinfo는 뺀다.
   - `reason`은 맞은 규칙을 말한다(`"결제하기" in the target's name (rule payment/final-ko)`).
   - `context`는 대상 둘레의 글이고, 대화상자면 그 메시지다.
-- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - 버들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
+- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - budeul 마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
 - 같은 사실이 단계의 `data.steps[].approval`, `approval_needed` 이벤트의 `facts`, preflight의 단계마다, `GET /v1/approvals`에 실린다. `deny`로 멈춘 단계도 같은 사실을 싣고 approval id와 이벤트가 없다.
 - **지금 화면.** 미리보기는 아직 call id로 두지 않는다. 지금 있는 것은 `GET /v1/screenshot[?tab=tN]`(control scope)이다. 지금 화면을 JPEG(quality 80)로 준다. 엄격 origin에서도 답한다. 사람이 청하는 것이고 저장하지 않기 때문이다. 사람이 쥔 동안은 409로 거절한다. trace는 엄격 origin의 그림을 찍지 않는다(§11).
 
