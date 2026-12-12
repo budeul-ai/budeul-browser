@@ -1,4 +1,4 @@
-[extract] text of main [ref=e1] · 609 chars
+[extract] text of main [ref=e1] · 613 chars
 # budeul-browser fixture 사이트
 브라우저 daemon 시험용 페이지 모음입니다. Test pages for the budeul-browser daemon. 모든 페이지는 오프라인에서 동작합니다.
 ORIGIN_A: http://127.0.0.1:18080 · ORIGIN_B: http://localhost:18081

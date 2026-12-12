@@ -1,4 +1,4 @@
-[extract] links of main [ref=e32] · 2,392 chars
+[extract] links of main [ref=e32] · 2,396 chars
 - link "문의 양식 (POST)" [ref=e1] -> http://127.0.0.1:18080/forms/form-post.html
 - link "문의 양식 (GET)" [ref=e2] -> http://127.0.0.1:18080/forms/form-get.html
 - link "글자 입력과 조합 이벤트" [ref=e3] -> http://127.0.0.1:18080/forms/text-input.html
