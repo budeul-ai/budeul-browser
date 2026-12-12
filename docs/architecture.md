@@ -199,6 +199,8 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 ## 5. 성능과 효율
 
+데스크톱 설치본의 관찰 대기와 정적인 화면 전송량은 [워크스페이스 벤치마크](../qa/README.md#워크스페이스-벤치마크)로 재현한다.
+
 연속된 `act`의 탭과 화면이 같으면 이전 호출의 마지막 trace 캡처가 아직 진행 중이어도 그 결과를 공유한다. 다음 호출의 대기 한도는 150 ms로 유지한다.
 
 모두 2026-12-04에 소유자의 Mac(Apple M4 Pro, podman machine, linux/arm64)에서 잰 값이다. 부하 시험이 아니다. 운영 용량은 amd64 노드에서 따로 잰다.

@@ -9,13 +9,14 @@ Budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | `qa/run.sh selftest` | 로컬 채점, 브라우저 어댑터, 실행기 검사 |
 | `qa/run.sh build` | Podman 아키텍처에 맞춰 호스트에서 시험용 CLI와 fixture 서버 빌드 |
 | `qa/run.sh e2e` 또는 `scripts/e2e.sh` | 실제 Chromium 컨테이너에 대한 드라이버, 승인, 인계와 재시작 검사 |
+| `qa/run.sh bench workspace --help` | 데스크톱 설치본의 동작 대기와 반복 화면 전송량 |
 | `qa/run.sh bench default-wait --help` | 로컬 페이지에서 행동과 첫 관찰까지의 소요 시간 |
 | `qa/run.sh bench fx-widget --help` | 공개 네이버 환율이 실제 화면에 보인 시점과 도구 응답 사이의 시간 |
 
 
 ## 데스크톱 설치본 검사
 
-두 플랫폼의 **Workspaces** 창에서 프로필별로 열린 탭과 제어 상태를 확인한다. 설치본 검사는 창을 열기 전의 빈 목록, 닫힌 프로필, 새 탭을 열고 닫을 때의 기본 탭, 회사 프로필에만 표시되는 도움 요청, 한 프로필이 읽히지 않을 때 다른 프로필의 상태를 확인한다. `workspaces` 응답에는 탭 ID·제목·기본 탭 표시만 있고 URL 필드는 없다.
+두 플랫폼의 **Workspaces** 창에서 프로필별로 열린 탭과 제어 상태를 확인한다. 설치본 검사는 창을 열기 전의 빈 목록, 닫힌 프로필, 새 탭을 열고 닫을 때의 기본 탭, 회사 프로필에만 표시되는 도움 요청, 한 프로필이 읽히지 않을 때 다른 프로필의 상태를 확인한다. 전환 화면에서는 실제 탭 미리보기와 직접 조작하는 동안의 미리보기 차단을 검사한다. `workspaces` 응답에는 탭 ID·제목·기본 탭 표시만 있고 URL 필드는 없다.
 
 macOS에서는 Budeul 앱의 창이 보이고 별도 Chromium 창이 없는지 확인한다. Ubuntu X11에서는 Workspaces 창의 `WM_CLASS`와 Chromium 창이 따로 표시되지 않는지 검사한다. Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
 
@@ -29,7 +30,7 @@ python3 qa/desktop/smoke.py --bin-dir "/Applications/Budeul Browser.app/Contents
 python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
 ```
 
-검사는 OS에서 앱을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 화면을 확인하고 탭을 전환한 다음 직접 페이지에 글을 넣는다. 사용자가 제어하는 동안에는 에이전트의 도구 호출을 거절하고, 반환 뒤에는 CLI와 stdio MCP가 같은 결과를 읽어야 한다. 앱을 닫고 다시 연 뒤에는 프로필별 쿠키를 확인한다. X11은 `--native-input`으로 테스트 앱에 키 이벤트를 추가로 보낸다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
+검사는 OS에서 앱을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 같은 화면의 전송 생략, 창 크기 반영, 한글 입력, 기본 선택 상자, 사이트 대화상자, 탭과 방문 기록 전환을 확인한다. 이전 탭·문서·대화상자를 대상으로 보낸 입력은 거절돼야 한다. 사용자가 제어하는 동안에는 에이전트의 도구 호출을 거절하고, 반환 뒤에는 CLI와 stdio MCP가 같은 결과를 읽어야 한다. 앱을 닫고 다시 연 뒤에는 프로필별 쿠키를 확인한다. X11은 `--native-input`으로 테스트 앱에 키 이벤트를 추가로 보낸다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
 
 ### 네이버 예약 로그인 환경 비교 (2026-12-05)
 
@@ -60,7 +61,7 @@ qa/
 ├── fixtures/
 │   ├── site/                  시험용 웹페이지
 │   └── server/                nb-fixture
-├── benchmarks/{default-wait,fx-widget}/
+├── benchmarks/                대기, 환율 위젯, 데스크톱 작업 공간 측정
 └── results/                   실행별 로컬 원본, Git 제외
 ```
 
@@ -126,3 +127,27 @@ qa/run.sh bench fx-widget --image localhost/budeul-browser:dev --label local --o
 ```
 
 모델 없이 동일 동작을 반복해 시간과 결과 정확도를 함께 측정한다. 공개 환율을 비교할 때는 같은 계측 파일로 불변 이미지 두 개를 각각 `--label baseline`, `--label candidate`로 실행한다. 서로 다른 시각에 사이트가 로드되는 영향도 별도로 기록한다. [이전 실험 결과](../docs/process/README.md)와 [개편 전 QA 안내](https://github.com/budeul-ai/budeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md)에 과거 버전의 조건과 명령이 있다.
+
+### 워크스페이스 벤치마크
+
+새 임시 프로필에서 실제 설치본의 데몬과 CLI를 실행한다. fixture와 Chromium은 같은 호스트에서 실행하며 외부 계정과 모델은 사용하지 않는다.
+
+```sh
+cargo build --locked -p nb-fixture
+qa/run.sh bench workspace --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
+# Ubuntu에서는 --bin-dir /usr/lib/budeul-browser
+```
+
+**클릭 후 결과 확인.** `nav/busy.html`은 200ms마다 장식을 바꾼다. 이동한 뒤 ‘눌러 보기’ 버튼을 찾고, 클릭한 뒤 관찰에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 실행 순서를 번갈아 가며 기본 대기와 `--until-text`를 비교한다. 명시한 문구는 첫 호출에서 ‘눌러 보기’, 두 번째 호출에서 ‘버튼을 눌렀습니다’다.
+
+2026-12-13, macOS arm64 로컬 설치본에서 각 조건을 7회 측정한 중앙값이다. 이미 실행 중인 브라우저에 요청했다. 전체 중앙값은 회차별 합계에서 구했다.
+
+| 경로 | 이동과 버튼 확인 | 클릭과 결과 확인 | 전체 |
+| --- | ---: | ---: | ---: |
+| Budeul CLI 기본 대기 | 557 ms | 200 ms | 755 ms |
+| Budeul CLI 명시적 문구 대기 | 73 ms | 64 ms | 127 ms |
+| Ego Lite 0.6.4.31, 명시적 문구 대기 | 185 ms | 66 ms | 250 ms |
+
+Budeul은 두 번의 CLI 실행과 관찰 반환을 포함한다. Ego Lite는 한 Node.js 세션에서 `goto`, `snapshot`, 버튼 `click`, `waitForSelector`, `snapshot`을 호출했다. 같은 로컬 페이지에서 결과까지 확인했지만 두 제품의 호출 방식과 브라우저 실행 환경은 다르다. 한 페이지의 관찰값을 전체 사이트 성능으로 해석하지 않는다. 결과를 확실히 알 때는 명시적 조건을 사용하고, 모르면 기본 대기로 변화를 확인한다.
+
+**같은 프레임 재요청.** `real/result-list.html`에서 첫 한 쌍을 제외하고 전체 프레임 요청과 직전 토큰을 보낸 요청을 각각 20회 측정했다. 앱과 로컬 헬퍼 사이에서 응답 한 줄의 크기 중앙값은 68,619바이트와 19바이트였다. 왕복 시간 중앙값은 각각 47.51 ms와 50.37 ms였다. 같은 화면이면 이미지 전송과 앱의 JPEG 디코딩을 생략하지만 변경을 판단하는 Chromium 캡처 비용은 남는다. 기본 시작 화면은 이 캡처도 생략한다.

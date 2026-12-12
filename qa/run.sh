@@ -9,6 +9,7 @@ usage() {
 qa/run.sh eval [options]                      Run model tasks (local by default)
 qa/run.sh list                               List registered tasks and variants
 qa/run.sh e2e [--no-build] [NAME ...]         Run Chromium integration tests
+qa/run.sh bench workspace --bin-dir DIR      Measure desktop actions and repeated frames locally
 qa/run.sh bench default-wait [options]        Measure default action readiness on local pages
 qa/run.sh bench fx-widget [options]           Measure visible FX widget to first response
 qa/run.sh build                              Build the CLI and offline fixture server for QA
@@ -25,6 +26,7 @@ case "$command" in
   e2e) exec "$repo/scripts/e2e.sh" "$@" ;;
   bench)
     case "${1:-}" in
+      workspace) shift; exec python3 -I -B "$here/benchmarks/workspace.py" "$@" ;;
       default-wait) shift; exec python3 -I -B "$here/benchmarks/default-wait/adaptive_wait_probe.py" "$@" ;;
       fx-widget) shift; exec python3 -I -B "$here/benchmarks/fx-widget/fx_widget_timing.py" "$@" ;;
       *) usage >&2; exit 2 ;;
