@@ -1,20 +1,32 @@
 # budeul-browser
 
-Budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 앱 아이콘을 누르면 전용 Chromium 창이 열린다. 서버에서는 컨테이너 안에 Chromium을 띄우고 사람이 웹 라이브 뷰에서 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
+Budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
-데스크톱 앱을 열면 `default` 프로필로 시작한다. **Workspaces** 창에서 **New Profile…**을 눌러 `work`를 만들면 회사용 브라우저가 별도로 열린다. 각 프로필은 로그인과 쿠키를 따로 저장한다. 작업 공간에는 해당 프로필의 열린 탭과 에이전트가 기본으로 사용할 탭, 제어 상태가 보인다.
+## 데스크톱에서 작업하기
 
-- 왼쪽에서 프로필을 고르면 작업 공간을 확인할 수 있다. **Show Browser**를 눌러 해당 창으로 전환한다.
-- 도움이 필요한 프로필을 고르고 **Take Control**을 누르면 에이전트가 멈추고 브라우저가 앞으로 온다. 직접 입력을 마친 뒤 **Return to Agent**를 누른다.
-- **Copy MCP Command**로 선택한 프로필에 연결할 명령을 복사한다. 다른 프로필을 선택해도 연결된 에이전트가 작업하는 브라우저는 바뀌지 않는다.
+앱을 열면 `default` 프로필의 작업 공간이 보인다. **New Profile…**에서 `work`를 만들면 별도 로그인과 쿠키를 가진 회사 작업 공간을 같은 창에서 사용할 수 있다. 한 프로필에는 현재 작업 공간 하나가 있다.
 
-Mac에서는 Dock의 Budeul 아이콘을 클릭하면 선택한 브라우저가 열린다. 아이콘을 우클릭해 **Show Workspaces…**를 선택하거나 앱에서 ⌘1을 누르면 관리 창이 열린다. Ubuntu에서는 Workspaces 창과 브라우저 창이 Budeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Budeul Browser 항목을 다시 고정한다.
+1. 왼쪽에서 프로필을 고른다. 열린 탭, 현재 페이지, 제어 상태와 도움 요청이 표시된다.
+2. **Take Control**을 누른다. 주소를 입력하거나, 탭을 열고 닫거나, 페이지 안에서 클릭·스크롤·한글 입력을 할 수 있다. 사이트의 확인창도 앱 안에서 처리한다.
+3. **Return to Agent**를 누른다. 해당 프로필에 연결한 에이전트가 바뀐 페이지를 확인하고 작업을 이어간다.
+
+| 동작 | macOS | Ubuntu |
+| --- | --- | --- |
+| 열린 프로필 순환 | ⌥S | Alt+S |
+| 주소 입력 | ⌘L | Ctrl+L |
+| 새 탭 / 현재 탭 닫기 | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
+| 새로고침 | ⌘R | Ctrl+R |
+| 평문 붙여넣기 | ⌘V | Ctrl+V |
+
+Mac에서는 Dock 아이콘을 누르거나 앱에서 ⌘1을 누르면 Workspaces 창으로 돌아온다. **Copy MCP Command**는 선택한 프로필에 연결할 명령을 복사한다. 왼쪽에서 다른 프로필을 선택해도 실행 중인 CLI와 MCP의 대상은 바뀌지 않는다.
 
 ```sh
-budeul-browser snapshot                 # default 창
-budeul-browser --profile work snapshot  # 회사 창
-budeul-browser --profile work mcp       # 같은 회사 창에 연결하는 stdio MCP 서버
+budeul-browser snapshot                 # default 작업 공간
+budeul-browser --profile work snapshot  # 회사 작업 공간
+budeul-browser --profile work mcp       # 같은 회사 세션에 연결하는 stdio MCP 서버
 ```
+
+데스크톱 앱은 프로필별로 번들 Chromium을 창 없이 실행한다. 선택한 탭의 화면을 로컬 소켓으로 받아 그리고 사용자의 입력을 같은 탭으로 전달한다. 화면 전송 방식이므로 시스템 파일 선택창, 브라우저 확장 메뉴, 동영상 재생과 같은 기능은 일반 Chromium과 동작이 다를 수 있다.
 
 프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod-외부-mcp-연결)
 

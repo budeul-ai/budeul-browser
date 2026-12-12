@@ -89,7 +89,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils debian-archive-keyring patchelf \
-            xvfb xauth x11-utils dbus-x11 openbox xdotool desktop-file-utils weston
+            xvfb xauth x11-utils dbus-x11 libglib2.0-bin openbox xdotool desktop-file-utils weston
 
       - name: Package, install and open the Ubuntu desktop app
         if: runner.os == 'Linux'
@@ -121,11 +121,11 @@ jobs:
             done
             test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
             python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser
-            # The isolated compositor only hosts the manager and its Chromium windows.
+            # Only the native workspace is visible. Chromium runs offscreen.
             awk '/xdg_toplevel[@#][0-9]+\.set_app_id\(/ {
               if (!/set_app_id\("ai\.budeul\.Browser"\)/) wrong=1
               seen++
-            } END { exit (wrong || seen < 3) }' "$RUNNER_TEMP/weston.log"
+            } END { exit (wrong || seen < 1) }' "$RUNNER_TEMP/weston.log"
           WAYLAND
 
       - name: Remove the installed package after a local configuration change

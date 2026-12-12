@@ -3,10 +3,13 @@
 Uses only a temporary data home and a loopback fixture served by this process.
 """
 import argparse
+import base64
 import contextlib
 import json
 import os
 import platform
+import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -22,14 +25,14 @@ MAC = platform.system() == "Darwin"
 def wait(check, description, seconds=60):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if check():
-            return
+        if result := check():
+            return result
         time.sleep(.15)
     raise RuntimeError("timed out waiting for " + description)
 
 
 class Fixture(BaseHTTPRequestHandler):
-    changed = threading.Event()
+    personal = threading.Event()
     observed = threading.Event()
 
     def log_message(self, *_):
@@ -44,26 +47,25 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        if path == "changed":
-            self.observed.set()
+        if path in ("changed", "personal-edited"):
+            (self.observed if path == "changed" else self.personal).set()
             body = "ok"
-        elif path == "update":
-            body = "1" if self.changed.is_set() else "0"
+        elif path == "editor":
+            body = """<title>Editor</title>
+            <input style="position:fixed;left:40px;top:40px;width:260px;height:52px"
+             onkeydown="if(event.key==='Enter') document.title = this.value">
+            <button style="position:fixed;left:40px;top:120px;width:150px;height:52px"
+             onclick="document.title = prompt('Workspace name') ?? 'Cancelled'">Rename</button>"""
         else:
             title = {"personal": "Personal fixture", "company": "Work fixture",
+                     "native": "Address bar fixture",
                      "cookie": "Restored " + cookie}.get(path, "Fixture")
-            # Site-owned update while the company profile is held; the agent cannot change the
-            # page until hand-back. The native-input case additionally exercises a physical key.
             script = """
-            function change() {
-                if (document.title === "Work changed") return;
+            document.querySelector("button").onclick = () => {
+                if (location.pathname === "/personal") { void fetch("/personal-edited"); return; }
                 document.title = "Work changed"; document.querySelector("h1").textContent = document.title;
                 void fetch("/changed");
-            }
-            document.querySelector("button").onclick = change;
-            if (location.pathname === "/company") setInterval(async () => {
-                if ((await (await fetch("/update")).text()) === "1") change();
-            }, 180);
+            };
             """
             body = f"<title>{title}</title><h1>{title}</h1><button autofocus>Update</button><script>{script}</script>"
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
@@ -88,6 +90,50 @@ def mcp_snapshot(cli, env, profile):
         proc.stdin.close()
         proc.wait(timeout=10)
         return result
+
+
+def wait_frame(send, *, url=None, tab=None, other_than=None, dialog=False):
+    """Use the matching frame itself. A transition can invalidate an in-flight capture."""
+    def matches():
+        frame = send("frame")
+        if not frame.get("tab") or frame["tab"] == other_than:
+            return None
+        if (url and frame["url"] != url) or (tab and frame["tab"] != tab):
+            return None
+        if ("dialog" in frame) != dialog:
+            return None
+        assert isinstance(frame["document"], int)
+        if dialog:
+            assert not {"jpeg", "width", "height", "token"}.intersection(frame)
+        else:
+            assert frame["width"] > 0 and frame["height"] > 0
+            assert base64.b64decode(frame["jpeg"]).startswith(b"\xff\xd8")
+            assert re.fullmatch("[0-9a-f]{16}", frame["token"])
+        return frame
+
+    return wait(matches, f"workspace {'dialog' if dialog else 'frame'} for {tab or 'active tab'} at {url}")
+
+
+def check_reuse(send, frame):
+    # Initial paint and font loading can change the first frame of a static page.
+    def unchanged():
+        nonlocal frame
+        next_frame = send("frame", previous=frame["token"])
+        if "error" in next_frame:
+            return False
+        if next_frame == {"unchanged": True}:
+            return True
+        assert next_frame["token"] != frame["token"]
+        assert next_frame["tab"] == frame["tab"] and next_frame["document"] == frame["document"]
+        frame = next_frame
+        return False
+
+    wait(unchanged, "an unchanged frame without a second image", seconds=15)
+
+
+def click(send, frame, x, y):
+    for kind, buttons in [("down", 1), ("up", 0)]:
+        send("mouse", frame, kind=kind, x=x, y=y, buttons=buttons, count=1)
 
 
 def installed_test(args, root, origin):
@@ -120,6 +166,32 @@ def installed_test(args, root, origin):
 
     def active_title(profile):
         return next((tab["title"] for tab in workspaces()[profile]["tabs"] if tab["active"]), None)
+
+    @contextlib.contextmanager
+    def bridge(profile):
+        with subprocess.Popen([helper, "bridge", profile], env=env, text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as child:
+            def exchange(op, frame=None, *, reject=False, **fields):
+                if op != "frame":
+                    fields.update(tab=frame["tab"], document=frame["document"])
+                child.stdin.write(json.dumps(dict(op=op, **fields)) + "\n")
+                child.stdin.flush()
+                if not select.select([child.stdout], [], [], 35)[0]:
+                    child.kill()
+                    raise RuntimeError(f"the workspace did not answer {op}")
+                response = json.loads(child.stdout.readline())
+                if op != "frame":
+                    if reject:
+                        assert "error" in response, op
+                    else:
+                        assert response.get("ok"), (op, response.get("error"))
+                return response
+
+            try:
+                yield exchange
+            finally:
+                child.stdin.close()
+                child.wait(timeout=8)
 
     def call(profile, *params, check=True):
         options = ["--profile", profile] if profile else []
@@ -159,10 +231,92 @@ def installed_test(args, root, origin):
         wait(lambda: not desktop("state", "default")["open"] and not desktop("state", "work")["open"],
              "application shutdown")
 
+    def native_input():
+        # Identify the instance on our private bus. Another desktop session can have a
+        # Workspaces window of the same name on the shared X display.
+        reply = run("gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+                    "--object-path", "/org/freedesktop/DBus",
+                    "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", "ai.budeul.Browser")
+        pid = re.fullmatch(r"\(uint32 (\d+),\)", reply.stdout.strip())
+        assert pid, reply.stdout
+        windows = run("xdotool", "search", "--onlyvisible", "--all", "--pid", pid[1],
+                      "--name", "Budeul Browser — Workspaces").stdout.splitlines()
+        assert len(windows) == 1, windows
+        window = windows[0]
+        assert run("xprop", "-id", window, "WM_CLASS").stdout.strip().endswith('"ai.budeul.Browser"')
+        for profile in ("default", "work"):
+            browser = json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"]
+            visible = run("xdotool", "search", "--onlyvisible", "--pid", str(browser), check=False)
+            assert visible.returncode == 1 and not visible.stdout, "a standalone Chromium window is visible"
+        run("xdotool", "windowactivate", "--sync", window)
+
+        def input_to_app(command, *values):
+            if run("xdotool", "getactivewindow").stdout.strip() != window:
+                raise RuntimeError("the test workspace lost focus")
+            run("xdotool", command, "--window", window, *values)
+
+        desktop("take", "default")
+        try:
+            # The GUI notices ownership on its next poll. The fixture's button only
+            # acknowledges the key, so a repeat while waiting is harmless.
+            for _ in range(12):
+                if Fixture.personal.wait(.4):
+                    break
+                input_to_app("key", "Return")
+            assert Fixture.personal.wait(1), "the GTK view did not relay Return"
+            input_to_app("key", "ctrl+l")
+            input_to_app("type", "--delay", "10", origin + "/native")
+            input_to_app("key", "Return")
+            wait(lambda: active_title("default") == "Address bar fixture", "GTK address bar navigation")
+        finally:
+            desktop("release", "default")
+        assert "Address bar fixture" in call(None, "snapshot").stdout
+        call(None, "act", "goto", origin + "/personal")
+        print("X11 input reached the page and the address bar in the test workspace", flush=True)
+
+    def edit_work_tab(send, new):
+        tab = new["tab"]
+        send("navigate", new, url=origin + "/editor")
+        wait(lambda: active_title("work") == "Editor", "editor navigation")
+        editor = wait_frame(send, tab=tab, url=origin + "/editor")
+        assert editor["document"] != new["document"]
+        send("text", new, text="stale document", reject=True)
+        click(send, editor, 85, 65)
+        send("text", editor, text="작업 공간")
+        send("key", editor, key="Enter", modifiers=0)
+        wait(lambda: active_title("work") == "작업 공간", "Korean text in the workspace")
+
+        def prompt():
+            click(send, editor, 85, 145)
+            shown = wait_frame(send, tab=tab, url=editor["url"], dialog=True)
+            dialog = shown["dialog"]
+            assert dialog["kind"] == "prompt" and dialog["message"] == "Workspace name"
+            return shown
+
+        first = prompt()
+        old_id = first["dialog"]["id"]
+        send("dialog", first, id=old_id, accept=False)
+        wait(lambda: active_title("work") == "Cancelled", "dismissed prompt")
+        editor = wait_frame(send, tab=tab, url=editor["url"])
+        second = prompt()
+        identifier = second["dialog"]["id"]
+        assert identifier != old_id
+        send("dialog", first, id=old_id, accept=False, reject=True)
+        send("dialog", second, id=identifier, accept=True, text="Reviewed")
+        wait(lambda: active_title("work") == "Reviewed", "accepted prompt")
+
+        frame = wait_frame(send, tab=tab, url=editor["url"])
+        send("navigate", frame, url=origin + "/second")
+        frame = wait_frame(send, tab=tab, url=origin + "/second")
+        send("back", frame)
+        frame = wait_frame(send, tab=tab, url=editor["url"])
+        send("forward", frame)
+        return wait_frame(send, tab=tab, url=origin + "/second")
+
     try:
         assert not workspaces() and not Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]).exists()
         launch()
-        print("OS application entry opened the default Chromium", flush=True)
+        print("OS application entry opened the default workspace", flush=True)
         call(None, "act", "goto", origin + "/personal")
         assert "Personal fixture" in call(None, "snapshot").stdout
         desktop("create", "work")
@@ -188,17 +342,30 @@ def installed_test(args, root, origin):
             pids = [str(json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"])
                     for profile in ("default", "work")]
             run("swift", mac_app, "dock", binaries.parent.parent, app_pid, *pids)
-            print("Both browser windows share the single Budeul Dock entry", flush=True)
+            print("No standalone Chromium window is visible", flush=True)
         elif not MAC and args.native_input:
-            for title in ("Budeul Browser — Workspaces", "Personal fixture", "Work fixture"):
-                windows = run("xdotool", "search", "--onlyvisible", "--name", title).stdout.splitlines()
-                assert windows, title
-                for window in windows:
-                    wm_class = run("xprop", "-id", window, "WM_CLASS").stdout.strip()
-                    assert wm_class.endswith('"ai.budeul.Browser"'), wm_class
+            native_input()
+        with bridge("work") as send:
+            original = wait_frame(send, url=origin + "/company")
+            check_reuse(send, original)
+            send("new", original, reject=True)
+            desktop("take", "work")
+            try:
+                send("new", original)
+                new = wait_frame(send, other_than=original["tab"])
+                send("text", original, text="stale tab", reject=True)
+                edited = edit_work_tab(send, new)
+                send("focus", edited, target=original["tab"])
+                restored = wait_frame(send, tab=original["tab"], url=original["url"])
+                send("close", restored, target=edited["tab"])
+                wait(lambda: len(workspaces()["work"]["tabs"]) == 1, "editor closed")
+            finally:
+                desktop("release", "work")
+            send("new", restored, reject=True)
+        print("The workspace reused a frame, navigated history, typed Korean and handled prompts", flush=True)
         assert "Work fixture" in call("work", "snapshot").stdout
         assert "Work fixture" in mcp_snapshot(cli, env, "work")["content"][0]["text"]
-        print("CLI and MCP stayed on the company profile with the personal window in front", flush=True)
+        print("CLI and MCP stayed on the company profile while the app showed the personal workspace", flush=True)
         help_args = [cli, "--profile", "work", "request-help", "other", "Review the work fixture"]
         with subprocess.Popen(help_args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as help_call:
             try:
@@ -209,25 +376,13 @@ def installed_test(args, root, origin):
                 assert rows["default"]["control"] == "agent" and not rows["default"]["help"]
                 desktop("take", "work")
                 assert workspaces()["work"]["control"] == "human"
-                desktop("focus", "work")
                 denied = call("work", "snapshot", check=False)
                 assert denied.returncode and "human_in_control" in (denied.stdout + denied.stderr)
                 assert mcp_snapshot(cli, env, "work")["isError"]
                 assert "Personal fixture" in call(None, "snapshot").stdout
-                if args.native_input:
-                    if MAC:
-                        pid = json.loads(call("work", "--json", "info").stdout)["browser"]["pid"]
-                        script = """import CoreGraphics
-let pid = pid_t(CommandLine.arguments[1])!
-for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.postToPid(pid) }
-"""
-                        run("swift", "-e", script, str(pid))
-                    else:
-                        active = run("xdotool", "getactivewindow", "getwindowname").stdout
-                        assert "Work fixture" in active, active
-                        run("xdotool", "key", "Return")
-                else:
-                    Fixture.changed.set()
+                with bridge("work") as send:
+                    frame = wait_frame(send, url=origin + "/company")
+                    send("key", frame, key="Enter", modifiers=0)
                 wait(Fixture.observed.is_set, "company fixture to acknowledge the human edit", seconds=20)
                 desktop("release", "work")
                 reply, err = help_call.communicate(timeout=10)

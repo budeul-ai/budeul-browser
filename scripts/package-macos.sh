@@ -30,11 +30,11 @@ app="$tmp/Budeul Browser.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Helpers,Resources}
 mv "$tmp/engine/chrome-mac/Chromium.app" "$contents/Helpers/"
-# Chromium owns the browser windows; Budeul owns the Dock entry for all profiles.
+# Budeul owns the window and Dock entry. The Chromium engine renders offscreen.
 engine="$contents/Helpers/Chromium.app/Contents"
 framework="$engine/Frameworks/Chromium Framework.framework/Versions/Current"
 # LSUIElement is reserved by Chromium for its renderer/utility helper layout.
-# Start without a Dock tile, then allow normal windows as an AppKit accessory.
+# Keep the engine out of the Dock throughout startup.
 plutil -replace LSBackgroundOnly -bool true "$engine/Info.plist"
 clang -arch arm64 -mmacosx-version-min=13.0 -Os -fobjc-arc "$assets/chromium_main.m" \
   "$framework/Libraries/libaperitif.dylib" "$framework/Chromium Framework" \

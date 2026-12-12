@@ -81,7 +81,7 @@ Architecture: $arch
 Maintainer: Budeul AI <budeul-ai@users.noreply.github.com>
 Section: web
 Priority: optional
-Depends: python3-gi, gir1.2-gtk-3.0, apparmor, ca-certificates, xdg-utils, fonts-liberation,
+Depends: python3-gi, python3-gi-cairo, gir1.2-gdkpixbuf-2.0, gir1.2-gtk-3.0, librsvg2-common, apparmor, ca-certificates, xdg-utils, fonts-liberation,
  libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatspi2.0-0t64, libc6, libcairo2,
  libcups2t64, libdbus-1-3, libdouble-conversion3, libexpat1, libflac12t64, libfontconfig1,
  libfreetype6, libgbm1, libgcc-s1, libglib2.0-0t64, libharfbuzz-subset0, libharfbuzz0b,
@@ -90,7 +90,7 @@ Depends: python3-gi, gir1.2-gtk-3.0, apparmor, ca-certificates, xdg-utils, fonts
  libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxnvctrl0, libxrandr2, libzstd1, zlib1g
 Recommends: fonts-noto-cjk, fonts-noto-color-emoji
 Description: Budeul Browser desktop application and local agent CLI
- Open dedicated Chromium windows and control a selected browser profile over a Unix socket.
+ Browse in a single workspace window with separate profiles and local agent control.
 CONTROL
 # gzip keeps this stage short on release runners and apt can install it directly.
 dpkg-deb -Zgzip -z2 --root-owner-group --build "$stage" "$tmp/budeul-browser.deb"

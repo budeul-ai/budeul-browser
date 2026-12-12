@@ -17,7 +17,7 @@ Budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 
 두 플랫폼의 **Workspaces** 창에서 프로필별로 열린 탭과 제어 상태를 확인한다. 설치본 검사는 창을 열기 전의 빈 목록, 닫힌 프로필, 새 탭을 열고 닫을 때의 기본 탭, 회사 프로필에만 표시되는 도움 요청, 한 프로필이 읽히지 않을 때 다른 프로필의 상태를 확인한다. `workspaces` 응답에는 탭 ID·제목·기본 탭 표시만 있고 URL 필드는 없다.
 
-macOS 설치본에서는 AppKit이 바깥 Budeul 앱을 `regular`, 각 브라우저를 `accessory`로 분류하는지 검사한다. Ubuntu X11에서는 Workspaces 창과 두 프로필의 브라우저 창에서 `WM_CLASS`를 읽고, Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
+macOS에서는 Budeul 앱의 창이 보이고 별도 Chromium 창이 없는지 확인한다. Ubuntu X11에서는 Workspaces 창의 `WM_CLASS`와 Chromium 창이 따로 표시되지 않는지 검사한다. Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
 
 macOS에서는 임시 디렉터리에 패키지 ZIP을 풀고, Ubuntu에서는 DEB를 설치한 뒤 로그인한 그래픽 세션에서 실행한다.
 
@@ -29,7 +29,7 @@ python3 qa/desktop/smoke.py --bin-dir "/Applications/Budeul Browser.app/Contents
 python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
 ```
 
-검사는 OS 앱 실행 경로를 통해 새 Chromium 창을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 포커스 변경 뒤 CLI와 stdio MCP가 같은 회사 탭을 읽는지, 사람이 넘겨받는 동안 도구를 거절하는지, 앱을 종료하고 다시 열었을 때 프로필별 쿠키가 유지되는지 확인한다. X11의 `--native-input`은 xdotool을 사용한다. 이 옵션을 생략하면 사람이 제어권을 보유한 동안 fixture 페이지가 자기 제목을 변경한다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
+검사는 OS에서 앱을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 화면을 확인하고 탭을 전환한 다음 직접 페이지에 글을 넣는다. 사용자가 제어하는 동안에는 에이전트의 도구 호출을 거절하고, 반환 뒤에는 CLI와 stdio MCP가 같은 결과를 읽어야 한다. 앱을 닫고 다시 연 뒤에는 프로필별 쿠키를 확인한다. X11은 `--native-input`으로 테스트 앱에 키 이벤트를 추가로 보낸다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
 
 ### 네이버 예약 로그인 환경 비교 (2026-12-05)
 
