@@ -14,23 +14,17 @@
 
 ## 2. 구조
 
-**데스크톱 앱.** macOS와 Ubuntu Desktop에서 앱 아이콘을 누르면 Budeul 전용 Chromium이 호스트의 실제 창으로 열린다. macOS에서는 Budeul이 Dock 항목을 소유하고, Ubuntu에서는 GTK와 Chromium 창이 같은 데스크톱 ID(`ai.budeul.Browser`)를 사용한다. 사람은 앱에서 로그인 프로필을 고르고 그 창을 직접 사용한다. CLI와 MCP는 지정한 프로필의 같은 브라우저를 로컬 daemon을 통해 제어한다. [데스크톱 실행 계약](design.md#34-데스크톱-앱)
+**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 앱 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
 
 ```text
-macOS arm64 / Ubuntu Desktop (amd64, arm64)
-
-Budeul Browser app -- open "work" --+
-budeul-browser CLI -----------------+--> budeul-browserd -- CDP pipe --> Chromium window [work]
-MCP client --> budeul-browser mcp --+       (work profile)                       ^
-                 (stdio)                                                        |
-                                                                user types and clicks here
+Budeul Workspaces ── bridge work ── control.sock ─┐
+budeul-browser --profile work ─────── agent.sock ─┼─ budeul-browserd ── CDP pipe ── Chromium (headless)
+MCP client ── stdio MCP ───────────── agent.sock ─┘
 ```
 
-`personal`과 `work`는 별도 로그인 프로필이다. 두 창이 모두 열려 있을 때 사용자가 `personal` 창을 앞으로 가져와도 `work`에 연결된 에이전트는 회사 세션에서 계속 작업한다. 한 프로필 안에서도 배경 창의 새로고침은 기본 탭을 바꾸지 않는다.
+**워크스페이스.** AppKit과 GTK가 한 창에 프로필 목록과 주소창, 탭, 페이지를 표시한다. 프로필마다 Chromium 한 인스턴스를 headless로 실행한다. `budeul-browser-desktop workspaces`는 기존 소켓에서 목록만 읽는다. 선택한 프로필에만 `bridge ID`를 연결한다. 앱은 이 연결로 활성 탭의 JPEG를 받아 화면에 그리고 직접 조작 이벤트를 보낸다. 데몬이 control 소켓에서 허용한 동작을 검사하고 동일한 CDP pipe에 전달한다. 입력은 사람 제어 상태와 프레임이 가리키는 활성 탭 및 문서 번호를 확인한 뒤 처리한다. 붙여넣기는 사람이 단축키로 요청한 평문만 전달한다. 앱과 브라우저 사이에 네트워크 포트를 열지 않는다.
 
-각 프로필의 데몬은 TCP 포트 없이 전용 Unix 소켓을 연다. 원격 라이브 뷰와 토큰 발급은 서버 모드에서 제공한다. AppKit과 GTK 프로필 창은 같은 `budeul-browser-desktop` 실행 파일로 프로필을 만들고 창을 열거나 닫으며 제어권을 전환한다. 앱 종료 시 공통 Rust 런처가 열린 세션을 각각 정상 종료하고, 마지막 Chromium 창만 닫으면 해당 프로필의 데몬이 종료된다.
-
-**워크스페이스.** 프로필은 로그인과 데이터의 경계다. 앱의 워크스페이스에는 열려 있는 탭과 도구가 기본으로 사용할 탭, 제어 상태, 도움 요청을 표시한다. 하나의 활성 세션이 프로필의 현재 워크스페이스다. AppKit과 GTK는 `budeul-browser-desktop workspaces`가 프로필별 control 소켓에서 읽은 상태를 쓴다. 조회만으로 창이나 프로필이 만들어지지 않는다. 각 조회에는 시간 제한을 두고 결과에는 전체 URL을 넣지 않는다. 목록 선택과 브라우저 포커스 전환은 별도 동작이다.
+`GET /v1/desktop/frame`은 화면 크기와 JPEG를 병렬로 요청한다. 이전 프레임과 같은 경우 이미지 전송과 디코딩을 생략한다. `POST /v1/desktop/input`은 허용된 탭·탐색·마우스·키보드 조작을 받는다. 대화상자가 떠 있으면 프레임 대신 탭·주소·대화상자 정보를 보내고, 사용자의 답을 해당 탭의 원래 대화상자에만 전달한다. 두 경로는 데스크톱 모드에서만 열린다. 빠른 전환(⌥S 또는 Alt+S)은 열린 프로필 목록에서 다음 프로필의 화면에만 연결한다. 원격 라이브 뷰와 토큰 발급은 서버 모드에서만 제공한다.
 
 **Pod 밖에서 MCP로 연결.** 외부 클라이언트는 agent token으로 인증해 `/mcp`에서 도구를 호출한다. 이 요청과 Pod 안의 CLI 요청은 같은 daemon과 브라우저 세션에 도달한다. HTTP 연결을 닫으면 해당 요청에 대한 대기가 끝난다. Agent N은 이 인터페이스를 쓸 수 있는 예시다. [외부 MCP 계약과 검증 기준](design.md#35-pod-외부-mcp-연결)
 
