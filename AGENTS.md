@@ -1,8 +1,8 @@
-# nodeul-browser: 코딩 에이전트를 위한 안내
+# budeul-browser: 코딩 에이전트를 위한 안내
 
 ## 제품 목표
 
-**nodeul-browser는 실제 웹 화면을 조작해 과제를 끝내고, 그 결과를 화면에서 확인하는 일에 특화한다.**
+**budeul-browser는 실제 웹 화면을 조작해 과제를 끝내고, 그 결과를 화면에서 확인하는 일에 특화한다.**
 
 웹 검색(`websearch`)과 페이지 조회(`webfetch`)만으로 끝낼 수 없는 업무가 대상이다. 예를 들어 네이버 지도에서 식당과 시간을 골라 예약 양식을 제출하고 예약 내역을 확인하거나, 쇼핑몰에서 상품 옵션과 수량을 선택해 주문하고 주문번호를 확인한다.
 
@@ -19,7 +19,7 @@
 │   ├── nb-guard/     # 행동별 승인 정책과 승인 검증
 │   ├── nb-live/      # 라이브 뷰와 사용자 입력 중계
 │   ├── nb-daemon/    # 브라우저 프로세스 관리, HTTP API, 서버 모드의 HTTP MCP (/mcp)
-│   └── nb-cli/       # CLI, stdio MCP, 데스크톱 실행 파일 (nodeul-browser-desktop)
+│   └── nb-cli/       # CLI, stdio MCP, 데스크톱 실행 파일 (budeul-browser-desktop)
 ├── packaging/
 │   └── desktop/     # macOS·Ubuntu 데스크톱 패키지 리소스
 ├── qa/
@@ -45,9 +45,9 @@ scripts/e2e.sh            # 브라우저 동작·CLI·이미지·fixture 변경 
 
 ## 주요 환경변수
 
-- `NODEUL_BROWSER_IMAGE_TAG` — 개발·테스트 이미지 태그 (기본 `dev`)
-- `NODEUL_BROWSER_E2E_NAME`, `NODEUL_BROWSER_E2E_PORT` — 통합 테스트 컨테이너 이름과 호스트 포트
-- `NODEUL_BROWSER_DATA_DIR` — 브라우저 프로필과 실행 기록을 저장할 경로 (기본 `/data`)
-- `NODEUL_BROWSER_AGENT_TOKEN_FILE`, `NODEUL_BROWSER_CONTROL_TOKEN_FILE` — 도구 호출용·제어용 인증 토큰 파일 경로
+- `BUDEUL_BROWSER_IMAGE_TAG` — 개발·테스트 이미지 태그 (기본 `dev`)
+- `BUDEUL_BROWSER_E2E_NAME`, `BUDEUL_BROWSER_E2E_PORT` — 통합 테스트 컨테이너 이름과 호스트 포트
+- `BUDEUL_BROWSER_DATA_DIR` — 브라우저 프로필과 실행 기록을 저장할 경로 (기본 `/data`)
+- `BUDEUL_BROWSER_AGENT_TOKEN_FILE`, `BUDEUL_BROWSER_CONTROL_TOKEN_FILE` — 도구 호출용·제어용 인증 토큰 파일 경로
 
 [전체 설정](docs/architecture.md#7-설정) · [빌드와 실행](README.md)

@@ -1,7 +1,7 @@
 //! Who may do what inside the container. The agent's stand-in runs as nobody: it reaches the
 //! tools through `agent.sock`, but not `control.sock`, the display or the VNC socket, and finds
 //! no token, neither in its environment nor in the daemon's token files. The daemon's children
-//! get none of its `NODEUL_BROWSER_*` variables, and its files and sockets have the modes that
+//! get none of its `BUDEUL_BROWSER_*` variables, and its files and sockets have the modes that
 //! say so. Only names, modes and "readable" are ever printed here, never a token or a cookie.
 
 use nb_e2e::Session;
@@ -23,7 +23,7 @@ async fn nobody_reaches_the_tools_but_not_control_or_the_tokens() {
     let _s = Session::open("/index.html").await;
     let shot = exec(
         Some(AGENT_USER),
-        &["nodeul-browser", "snapshot", "--max-chars", "1000"],
+        &["budeul-browser", "snapshot", "--max-chars", "1000"],
     )
     .await;
     assert!(shot.status.success(), "{}", out(&shot));
@@ -34,12 +34,12 @@ async fn nobody_reaches_the_tools_but_not_control_or_the_tokens() {
     );
 
     for args in [
-        &["nodeul-browser", "info"][..],
-        &["nodeul-browser", "cancel"],
+        &["budeul-browser", "info"][..],
+        &["budeul-browser", "cancel"],
         &[
-            "nodeul-browser",
+            "budeul-browser",
             "--socket",
-            "/run/nodeul-browser/control.sock",
+            "/run/budeul-browser/control.sock",
             "snapshot",
         ],
     ] {
@@ -58,13 +58,13 @@ async fn nobody_reaches_the_tools_but_not_control_or_the_tokens() {
         );
     }
     // Control calls keep the daemon's user.
-    let info = exec(None, &["nodeul-browser", "info"]).await;
+    let info = exec(None, &["budeul-browser", "info"]).await;
     assert!(info.status.success(), "{}", out(&info));
 
     let names = exec(Some(AGENT_USER), &["sh", "-c", "env | sed 's/=.*//'"]).await;
     let names = String::from_utf8_lossy(&names.stdout);
     let names: Vec<&str> = names.lines().collect();
-    for variable in ["NODEUL_BROWSER_AGENT_TOKEN", "NODEUL_BROWSER_CONTROL_TOKEN"] {
+    for variable in ["BUDEUL_BROWSER_AGENT_TOKEN", "BUDEUL_BROWSER_CONTROL_TOKEN"] {
         assert!(!names.contains(&variable), "{variable} is set: {names:?}");
         let file = format!("{variable}_FILE");
         assert!(
@@ -161,11 +161,11 @@ async fn the_volume_and_the_run_directory_are_the_daemons_alone() {
         ("/data/journal", "700 browser"),
         // The session's own acts were traced: the directory is there.
         ("/data/trace", "700 browser"),
-        ("/run/nodeul-browser", "755 browser"),
-        ("/run/nodeul-browser/xauthority", "600 browser"),
-        ("/run/nodeul-browser/agent.sock", "666 browser"),
-        ("/run/nodeul-browser/control.sock", "600 browser"),
-        ("/run/nodeul-browser/vnc.sock", "600 browser"),
+        ("/run/budeul-browser", "755 browser"),
+        ("/run/budeul-browser/xauthority", "600 browser"),
+        ("/run/budeul-browser/agent.sock", "666 browser"),
+        ("/run/budeul-browser/control.sock", "600 browser"),
+        ("/run/budeul-browser/vnc.sock", "600 browser"),
     ];
     let mut args = vec!["stat", "-c", "%n %a %U"];
     args.extend(expected.iter().map(|(path, _)| *path));
@@ -204,7 +204,7 @@ async fn the_volume_and_the_run_directory_are_the_daemons_alone() {
 }
 
 /// The daemon starts Xvnc, openbox and Chromium (and Chromium its crash handler)
-/// with none of its `NODEUL_BROWSER_*` variables. Read as the daemon's user, names only; the
+/// with none of its `BUDEUL_BROWSER_*` variables. Read as the daemon's user, names only; the
 /// daemon's own environment, which has them, shows that the probe reads what is there.
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
@@ -214,11 +214,11 @@ async fn the_daemons_children_get_none_of_its_variables() {
         for p in /proc/[0-9]*; do
           comm="$(cat "$p/comm" 2>/dev/null)" || continue
           case "$comm" in
-            nodeul-browserd | Xvnc | openbox | chromium | chrome_crashpad) ;;
+            budeul-browserd | Xvnc | openbox | chromium | chrome_crashpad) ;;
             *) continue ;;
           esac
           if names="$(tr '\0' '\n' <"$p/environ" 2>/dev/null)"; then
-            echo "$comm readable $(printf '%s\n' "$names" | sed -n 's/^\(NODEUL_BROWSER_[A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
+            echo "$comm readable $(printf '%s\n' "$names" | sed -n 's/^\(BUDEUL_BROWSER_[A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
           else
             echo "$comm unreadable"
           fi
@@ -233,10 +233,10 @@ async fn the_daemons_children_get_none_of_its_variables() {
             .filter_map(|line| line.strip_prefix(&format!("{comm} readable")))
             .collect()
     };
-    let daemon = read("nodeul-browserd");
+    let daemon = read("budeul-browserd");
     assert_eq!(daemon.len(), 1, "{lines}");
     assert!(
-        daemon[0].contains("NODEUL_BROWSER_ALLOW_LOOPBACK"),
+        daemon[0].contains("BUDEUL_BROWSER_ALLOW_LOOPBACK"),
         "the daemon's own variables are not seen:\n{lines}"
     );
     for comm in ["Xvnc", "openbox", "chromium", "chrome_crashpad"] {

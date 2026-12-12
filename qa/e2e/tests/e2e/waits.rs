@@ -82,7 +82,7 @@ async fn a_batch_stops_at_its_limit() {
     let took = started.elapsed().as_millis();
     assert!(
         (29_000..36_000).contains(&took),
-        "{took} ms; the batch limit is 30 s unless NODEUL_BROWSER_BATCH_TIMEOUT says otherwise"
+        "{took} ms; the batch limit is 30 s unless BUDEUL_BROWSER_BATCH_TIMEOUT says otherwise"
     );
     let data: &ActData = stopped.data();
     let status: Vec<StepStatus> = data.steps.iter().map(|step| step.status).collect();

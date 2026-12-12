@@ -96,7 +96,7 @@ async fn nothing_listens_on_tcp_but_the_daemon_and_the_fixture_server() {
 /// The daemon's resident memory after the cases before this one, as /proc says it.
 const DAEMON_RSS: &str = r#"
     for p in /proc/[0-9]*; do
-      [ "$(cat "$p/comm" 2>/dev/null)" = nodeul-browserd ] &&
+      [ "$(cat "$p/comm" 2>/dev/null)" = budeul-browserd ] &&
         sed -n 's/^VmRSS:[[:space:]]*\([0-9]*\) kB/\1/p' "$p/status"
     done; true
 "#;

@@ -23,7 +23,7 @@ pub fn b(path: &str) -> String {
 }
 
 const HOW_TO_RUN: &str = "the end-to-end tests run under scripts/e2e.sh, which starts the daemon \
-                          and sets NODEUL_BROWSER_E2E_URL and NODEUL_BROWSER_E2E_TOKENS";
+                          and sets BUDEUL_BROWSER_E2E_URL and BUDEUL_BROWSER_E2E_TOKENS";
 
 /// The daemon's TCP listener, reached with the agent token, the control token, or none.
 pub struct Env {
@@ -44,8 +44,8 @@ pub fn env() -> &'static Env {
 
 impl Env {
     fn from_variables() -> Self {
-        let address = std::env::var("NODEUL_BROWSER_E2E_URL").expect(HOW_TO_RUN);
-        let tokens = std::env::var_os("NODEUL_BROWSER_E2E_TOKENS").expect(HOW_TO_RUN);
+        let address = std::env::var("BUDEUL_BROWSER_E2E_URL").expect(HOW_TO_RUN);
+        let tokens = std::env::var_os("BUDEUL_BROWSER_E2E_TOKENS").expect(HOW_TO_RUN);
         let tokens = std::fs::read_to_string(&tokens)
             .unwrap_or_else(|error| panic!("cannot read the token file: {error}"));
         let token = |name: &str| {
@@ -57,13 +57,13 @@ impl Env {
         };
         let endpoint = |token| {
             Endpoint::tcp(&address, token)
-                .unwrap_or_else(|error| panic!("NODEUL_BROWSER_E2E_URL: {error}"))
+                .unwrap_or_else(|error| panic!("BUDEUL_BROWSER_E2E_URL: {error}"))
         };
         Self {
-            agent: endpoint(Some(token("NODEUL_BROWSER_AGENT_TOKEN"))),
-            control: endpoint(Some(token("NODEUL_BROWSER_CONTROL_TOKEN"))),
+            agent: endpoint(Some(token("BUDEUL_BROWSER_AGENT_TOKEN"))),
+            control: endpoint(Some(token("BUDEUL_BROWSER_CONTROL_TOKEN"))),
             anonymous: endpoint(None),
-            container: std::env::var("NODEUL_BROWSER_E2E_CONTAINER").ok(),
+            container: std::env::var("BUDEUL_BROWSER_E2E_CONTAINER").ok(),
             address,
         }
     }

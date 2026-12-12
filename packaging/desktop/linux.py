@@ -11,7 +11,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-HELPER = Path(__file__).resolve().with_name("nodeul-browser-desktop")
+HELPER = Path(__file__).resolve().with_name("budeul-browser-desktop")
 
 
 def invoke(*args):
@@ -23,7 +23,7 @@ def invoke(*args):
 
 class Profiles(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="ai.nodeul.Browser", flags=Gio.ApplicationFlags.FLAGS_NONE)
+        super().__init__(application_id="ai.budeul.Browser", flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.window = None
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.busy = False
@@ -38,7 +38,7 @@ class Profiles(Gtk.Application):
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.on_close())
         self.add_action(quit_action)
-        self.window = Gtk.ApplicationWindow(application=self, title="Nodeul Browser — Profiles")
+        self.window = Gtk.ApplicationWindow(application=self, title="Budeul Browser — Profiles")
         self.window.connect("delete-event", self.on_close)
         self.window.set_border_width(18)
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -89,7 +89,7 @@ class Profiles(Gtk.Application):
 
     def alert(self, message):
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.ERROR,
-                                   buttons=Gtk.ButtonsType.CLOSE, text="Nodeul Browser")
+                                   buttons=Gtk.ButtonsType.CLOSE, text="Budeul Browser")
         dialog.format_secondary_text(message)
         dialog.run()
         dialog.destroy()
@@ -208,6 +208,6 @@ class Profiles(Gtk.Application):
 
 
 if __name__ == "__main__":
-    GLib.set_prgname("ai.nodeul.Browser")
-    Gdk.set_program_class("ai.nodeul.Browser")
+    GLib.set_prgname("ai.budeul.Browser")
+    Gdk.set_program_class("ai.budeul.Browser")
     raise SystemExit(Profiles().run())

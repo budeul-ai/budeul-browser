@@ -10,8 +10,8 @@ goes against a decision stated there, it says so.
 
 No source file was edited. Unit tests ran in `target/review`: nb-api 34 and nb-daemon 33
 pass. One
-container, `nodeul-browser-review-daemon` (image `localhost/nodeul-browser:dev` 43e1589c8733,
-tokens from a generated `--env-file`, `NODEUL_BROWSER_ALLOW_LOOPBACK=1`, 127.0.0.1:17330), was
+container, `budeul-browser-review-daemon` (image `localhost/budeul-browser:dev` 43e1589c8733,
+tokens from a generated `--env-file`, `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`, 127.0.0.1:17330), was
 used for the checks marked "run", then removed with its anonymous volume; the token files
 were deleted. Host port 9222 and the e2e and smoke containers were not touched. Probe
 scripts: `/private/tmp/claude-501/s/554881358648/scratchpad/review-daemon/`.
@@ -152,7 +152,7 @@ for nothing; **cleanup** = small inconsistency.
   (children inherit the daemon's whole environment).
 - Severity: risk.
 - Scenario: §8.4 allows tokens from variables, the usual way a Kubernetes Secret arrives. With
-  `NODEUL_BROWSER_AGENT_TOKEN` and `NODEUL_BROWSER_CONTROL_TOKEN` set, `/proc/<pid>/environ`
+  `BUDEUL_BROWSER_AGENT_TOKEN` and `BUDEUL_BROWSER_CONTROL_TOKEN` set, `/proc/<pid>/environ`
   of the Chromium browser process, both `chrome_crashpad_handler` processes, Xvnc and openbox
   held both (run, names only were printed). The zygotes' environ area reads blank because
   Chromium overwrites it for its process title, so whether renderers keep a copy in memory was
@@ -276,7 +276,7 @@ for nothing; **cleanup** = small inconsistency.
 
 - Where: `crates/nb-daemon/src/main.rs:91-103`, `crates/nb-daemon/src/http/mod.rs:85-98`.
 - Severity: risk (low).
-- Scenario: the image makes `/run/nodeul-browser` 0755 for `browser`, and with umask 022 a new
+- Scenario: the image makes `/run/budeul-browser` 0755 for `browser`, and with umask 022 a new
   socket is 0755 until `set_permissions`, so nobody else can connect in that window. But the
   daemon never checks the directory: mounted as a Kubernetes `emptyDir` (0777, the usual way to
   keep `/run` writable under `readOnlyRootFilesystem`) or set to a directory another user
@@ -300,9 +300,9 @@ for nothing; **cleanup** = small inconsistency.
 ## 15. `wait.ms` in the schema is fixed at 10,000 while the step limit is a setting
 
 - Where: `crates/nb-api/src/schema.rs:302`; `crates/nb-driver/src/act.rs` `validate`
-  (`wait` longer than `NODEUL_BROWSER_STEP_TIMEOUT` is a 400).
+  (`wait` longer than `BUDEUL_BROWSER_STEP_TIMEOUT` is a 400).
 - Severity: cleanup.
-- Scenario: with `NODEUL_BROWSER_STEP_TIMEOUT=5` the schema accepts `ms: 8000` and the daemon
+- Scenario: with `BUDEUL_BROWSER_STEP_TIMEOUT=5` the schema accepts `ms: 8000` and the daemon
   answers 400; with 30 the schema forbids what the daemon allows.
 - Smallest fix: `tool_specs` takes the step limit, or the schema says no maximum and the
   description says "at most the step limit".
@@ -315,14 +315,14 @@ for nothing; **cleanup** = small inconsistency.
 - Scopes: `/v1/tools/` is the only agent path; `/v1/cancel`, `/v1/info` and `/v1/dev/cdp` need
   control; tokens compared with `subtle` (length leaks only); path tricks with the agent token
   (`/v1/tools/../info`, `%2e%2e`, `//`, `act/../../info`) all 404 (run). `/v1/dev/cdp` is only
-  routed for `NODEUL_BROWSER_DEV_CDP` exactly `1` or `true`; anything else stops the daemon.
+  routed for `BUDEUL_BROWSER_DEV_CDP` exactly `1` or `true`; anything else stops the daemon.
 - `call_id` is limited to `[A-Za-z0-9._:-]{1,128}`, so the hand-written journal lines cannot be
   broken by an id. Torn lines, a missing final line break, results in a later hour than their
   start, a clock that goes back: handled as m1-driver.md says. The start record is fdatasynced
   (and the directory on a new file); counters are written to a temp file, synced, renamed, and
   the directory synced before a response leaves.
 - The profile's `Default/` is 0700 (Chromium), unreadable as nobody (run).
-- Tool list size: `tools/list` from `nodeul-browser mcp` is 11,144 bytes of compact JSON for the
+- Tool list size: `tools/list` from `budeul-browser mcp` is 11,144 bytes of compact JSON for the
   five tools (act 6,464, snapshot 1,647, extract 1,224, find 1,037, request_help 772), roughly
   3k tokens; within the unit test's 16 KiB.
 - No log line of the daemon carries a token, a typed value or page text; `failed()` logs only

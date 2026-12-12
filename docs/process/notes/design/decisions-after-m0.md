@@ -11,10 +11,10 @@ file and docs/design.md disagree, this file wins (it is newer).
 - The tool response is `{ok, text, data, error}`. `text` is the model-facing result and is
   produced by the daemon only. CLI, MCP and any adapter print `text` unchanged; none of them
   renders its own text.
-- Dev-only `POST /v1/dev/cdp` (control scope, `NODEUL_BROWSER_DEV_CDP=1`) stays; it is off
+- Dev-only `POST /v1/dev/cdp` (control scope, `BUDEUL_BROWSER_DEV_CDP=1`) stays; it is off
   by default and must be off in any shipped manifest.
 - Loopback and private addresses in `goto`/`tab new`: refused with `blocked_url` unless
-  `NODEUL_BROWSER_ALLOW_PRIVATE=1`. The e2e harness sets it.
+  `BUDEUL_BROWSER_ALLOW_PRIVATE=1`. The e2e harness sets it.
 
 ## Answers to the questions fixtures/README.md leaves open
 
@@ -80,9 +80,9 @@ file and docs/design.md disagree, this file wins (it is newer).
   (harness implementer). Each keeps there: progress by stage, decisions made, anything the
   other side must know (API changes, how to run the fixture server), measurements with
   method and n. Read the other side's file when something of theirs surprises you.
-- Containers: driver implementer uses `nodeul-browser-dev` (host port 17310, volume
-  `nodeul-browser-dev-data`); harness implementer uses `nodeul-browser-e2e` (17312,
-  `nodeul-browser-e2e-data`); `dev/smoke.sh` keeps `nodeul-browser-smoke` (17311).
+- Containers: driver implementer uses `budeul-browser-dev` (host port 17310, volume
+  `budeul-browser-dev-data`); harness implementer uses `budeul-browser-e2e` (17312,
+  `budeul-browser-e2e-data`); `dev/smoke.sh` keeps `budeul-browser-smoke` (17311).
 - Fixture origins inside the container: ORIGIN_A `http://127.0.0.1:18080`, ORIGIN_B
   `http://localhost:18081` (also bound on `[::1]`). They are never published to the host.
 - The product image and what `dev/image.sh` builds by default must not gain the fixture
@@ -102,7 +102,7 @@ file and docs/design.md disagree, this file wins (it is newer).
 
 ## Added 2026-12-04, after the review of the harness code (R1, harness part)
 
-- URL rule: `NODEUL_BROWSER_ALLOW_PRIVATE` is replaced by `NODEUL_BROWSER_ALLOW_LOOPBACK=1`,
+- URL rule: `BUDEUL_BROWSER_ALLOW_PRIVATE` is replaced by `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`,
   which opens only the container's own loopback (127.0.0.0/8, ::1, `localhost`,
   `*.localhost`). Private, link-local, CGNAT, unique-local and unspecified addresses, and
   their IPv4-mapped forms, are always refused in `goto` and `tab new`; no setting opens
@@ -112,7 +112,7 @@ file and docs/design.md disagree, this file wins (it is newer).
   the Mac's loopback through `host.containers.internal`.
 - Open, to settle after M1: whether the driver also refuses page-initiated document
   navigations to those addresses (Fetch interception on Document requests only).
-- Whatever stands in for the agent inside the container (`nodeul-browser mcp`, tool
+- Whatever stands in for the agent inside the container (`budeul-browser mcp`, tool
   subcommands through `podman exec`) runs as an unprivileged user (65534), so it cannot
   open `control.sock`. The daemon gets its tokens as files only its own user can read.
 - The MCP server aborts running calls and exits promptly when stdin closes.

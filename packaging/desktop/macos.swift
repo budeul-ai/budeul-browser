@@ -15,7 +15,7 @@ private struct HelperError: LocalizedError {
 @discardableResult
 private func invoke(_ args: [String]) throws -> Data {
     let process = Process()
-    process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/nodeul-browser-desktop")
+    process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/budeul-browser-desktop")
     process.arguments = args
     let pipe = Pipe()
     process.standardOutput = pipe
@@ -34,7 +34,7 @@ private final class Desktop: NSObject, NSApplicationDelegate {
                                   styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     private let selector = NSPopUpButton()
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let queue = DispatchQueue(label: "ai.nodeul.browser.profiles")
+    private let queue = DispatchQueue(label: "ai.budeul.browser.profiles")
     private var working = false
     private var polling = false
     private var quitting = false
@@ -57,9 +57,9 @@ private final class Desktop: NSObject, NSApplicationDelegate {
         item.submenu = appMenu
         appMenu.addItem(withTitle: "Show Profiles", action: #selector(showProfiles), keyEquivalent: "1").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Nodeul Browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Budeul Browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = menu
-        window.title = "Nodeul Browser — Profiles"
+        window.title = "Budeul Browser — Profiles"
         window.isReleasedWhenClosed = false
         selector.target = self
         selector.action = #selector(selectionChanged)
@@ -192,7 +192,7 @@ private final class Desktop: NSObject, NSApplicationDelegate {
 
     private func alert(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "Nodeul Browser"
+        alert.messageText = "Budeul Browser"
         alert.informativeText = message
         alert.runModal()
     }

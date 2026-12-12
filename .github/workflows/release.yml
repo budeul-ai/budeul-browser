@@ -50,19 +50,19 @@ jobs:
       - name: Build and package release binaries
         run: |
           cargo build --release --locked --target "$TARGET" -p nb-daemon -p nb-cli
-          binaries=(nodeul-browser)
-          if [[ "$PLATFORM" == linux-* ]]; then binaries+=(nodeul-browserd); fi
+          binaries=(budeul-browser)
+          if [[ "$PLATFORM" == linux-* ]]; then binaries+=(budeul-browserd); fi
           # The CLI archives contain executables only. Omit AppleDouble and host extended attributes.
-          COPYFILE_DISABLE=1 tar --format=ustar -czf "nodeul-browser-$PLATFORM.tar.gz" -C "target/$TARGET/release" "${binaries[@]}"
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "budeul-browser-$PLATFORM.tar.gz" -C "target/$TARGET/release" "${binaries[@]}"
 
       - name: Run the packaged CLI
         run: |
-          tar -xzf "nodeul-browser-$PLATFORM.tar.gz" -C "$RUNNER_TEMP"
-          cli="$RUNNER_TEMP/nodeul-browser"
+          tar -xzf "budeul-browser-$PLATFORM.tar.gz" -C "$RUNNER_TEMP"
+          cli="$RUNNER_TEMP/budeul-browser"
           version=$("$cli" --version)
           echo "$version"
           "$cli" mcp --help
-          if [[ "$GITHUB_EVENT_NAME" == push && "$version" != "nodeul-browser ${GITHUB_REF_NAME#v}" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$version" != "budeul-browser ${GITHUB_REF_NAME#v}" ]]; then
             echo "Tag $GITHUB_REF_NAME does not match the built CLI ($version)" >&2
             exit 1
           fi
@@ -71,12 +71,12 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/package-macos.sh "target/$TARGET/release" desktop-dist
-          ditto -x -k desktop-dist/nodeul-browser-desktop-macos-arm64.zip "$RUNNER_TEMP/nodeul-macos"
-          app="$RUNNER_TEMP/nodeul-macos/Nodeul Browser.app"
+          ditto -x -k desktop-dist/budeul-browser-desktop-macos-arm64.zip "$RUNNER_TEMP/budeul-macos"
+          app="$RUNNER_TEMP/budeul-macos/Budeul Browser.app"
           codesign --verify --deep --strict "$app"
           # This hosted runner is disposable. Exercise Chromium's real credential store with
           # an empty, unlocked keychain and no pre-existing user credentials or ACL prompts.
-          keychain="$RUNNER_TEMP/nodeul-desktop-qa.keychain-db"
+          keychain="$RUNNER_TEMP/budeul-desktop-qa.keychain-db"
           security create-keychain -p '' "$keychain"
           trap 'security delete-keychain "$keychain"' EXIT
           security unlock-keychain -p '' "$keychain"
@@ -96,11 +96,11 @@ jobs:
         run: |
           arch="${PLATFORM#linux-}"
           scripts/package-ubuntu.sh "$arch" "target/$TARGET/release" desktop-dist
-          sudo apt-get install -y "./desktop-dist/nodeul-browser-desktop-ubuntu-$arch.deb"
-          desktop-file-validate /usr/share/applications/ai.nodeul.Browser.desktop
+          sudo apt-get install -y "./desktop-dist/budeul-browser-desktop-ubuntu-$arch.deb"
+          desktop-file-validate /usr/share/applications/ai.budeul.Browser.desktop
           xvfb-run -a bash -ec '
             openbox >/dev/null 2>&1 &
-            python3 qa/desktop/smoke.py --bin-dir /usr/lib/nodeul-browser --native-input
+            python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
           '
 
       - name: Open the installed app on a Wayland desktop
@@ -108,7 +108,7 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR
           XDG_RUNTIME_DIR=$(mktemp -d)
-          export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=weston WAYLAND_DISPLAY=nodeul-qa
+          export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=weston WAYLAND_DISPLAY=budeul-qa
           unset DISPLAY
           dbus-run-session -- bash -e <<'WAYLAND'
             WAYLAND_DEBUG=server weston --backend=headless-backend.so --width=1280 --height=800 \
@@ -120,10 +120,10 @@ jobs:
               sleep 0.2
             done
             test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-            python3 qa/desktop/smoke.py --bin-dir /usr/lib/nodeul-browser
+            python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser
             # The isolated compositor only hosts the manager and its Chromium windows.
             awk '/xdg_toplevel[@#][0-9]+\.set_app_id\(/ {
-              if (!/set_app_id\("ai\.nodeul\.Browser"\)/) wrong=1
+              if (!/set_app_id\("ai\.budeul\.Browser"\)/) wrong=1
               seen++
             } END { exit (wrong || seen < 3) }' "$RUNNER_TEMP/weston.log"
           WAYLAND
@@ -131,22 +131,22 @@ jobs:
       - name: Remove the installed package after a local configuration change
         if: matrix.platform == 'linux-amd64'
         run: |
-          sudo mv /etc/apparmor.d/nodeul-browser-chromium "$RUNNER_TEMP/nodeul-browser-chromium"
-          sudo apt-get purge -y nodeul-browser
-          test ! -e /usr/lib/nodeul-browser/chromium/chromium
+          sudo mv /etc/apparmor.d/budeul-browser-chromium "$RUNNER_TEMP/budeul-browser-chromium"
+          sudo apt-get purge -y budeul-browser
+          test ! -e /usr/lib/budeul-browser/chromium/chromium
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nodeul-browser-desktop-${{ matrix.platform }}
-          path: desktop-dist/nodeul-browser-desktop-*
+          name: budeul-browser-desktop-${{ matrix.platform }}
+          path: desktop-dist/budeul-browser-desktop-*
           if-no-files-found: error
           compression-level: 0
           overwrite: true
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nodeul-browser-${{ matrix.platform }}
-          path: nodeul-browser-${{ matrix.platform }}.tar.gz
+          name: budeul-browser-${{ matrix.platform }}
+          path: budeul-browser-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -176,7 +176,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: nodeul-browser-*
+          pattern: budeul-browser-*
           path: dist
           merge-multiple: true
 
@@ -186,8 +186,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          archives=(nodeul-browser-{linux-amd64,linux-arm64,macos-arm64}.tar.gz)
-          archives+=(nodeul-browser-desktop-macos-arm64.zip nodeul-browser-desktop-ubuntu-{amd64,arm64}.deb)
+          archives=(budeul-browser-{linux-amd64,linux-arm64,macos-arm64}.tar.gz)
+          archives+=(budeul-browser-desktop-macos-arm64.zip budeul-browser-desktop-ubuntu-{amd64,arm64}.deb)
           sha256sum "${archives[@]}" > SHA256SUMS
           tag="$GITHUB_REF_NAME"
           if release=$(gh release view "$tag" --json isDraft,assets); then

@@ -1,4 +1,4 @@
-# nodeul-browser fixture site
+# budeul-browser fixture site
 
 Static pages that make every rule in `docs/design.md` sections 4 to 7 testable without the network. Pages use plain HTML, CSS and JavaScript with no build step or remote resources. Workflow submissions receive a server-generated receipt. Judge that receipt against the current run’s journal. Every delay is fixed and listed in [Timers](#timers).
 
@@ -16,7 +16,7 @@ Contents:
 
 ## Workflow evaluation pages
 
-The model evaluations also use the pages in `workflows/`. Each local Nodeul attempt starts a fresh fixture server and profile in an offline container. Each ego local attempt uses its own loopback fixture and journal.
+The model evaluations also use the pages in `workflows/`. Each local Budeul attempt starts a fresh fixture server and profile in an offline container. Each ego local attempt uses its own loopback fixture and journal.
 
 | Entry page | Evidence |
 | --- | --- |
@@ -25,7 +25,7 @@ The model evaluations also use the pages in `workflows/`. Each local Nodeul atte
 | `workflows/approval-resume.html` | The browser guard stops the payment. Only the granted variant may create a fixture order. |
 | `workflows/human-handoff.html`, `workflows/public-hours.html` | A controller handles the fixture sign-in and returns the same session. The public-hours variant can be finished without help. |
 
-The server appends effects to a JSONL journal outside its HTTP document root. The controller reads it independently after the session. For a standalone run, set `NODEUL_FIXTURE_WORKFLOW_AUDIT` to a separate file for each attempt. [Task definitions](../../evals/tasks/local/)
+The server appends effects to a JSONL journal outside its HTTP document root. The controller reads it independently after the session. For a standalone run, set `BUDEUL_FIXTURE_WORKFLOW_AUDIT` to a separate file for each attempt. [Task definitions](../../evals/tasks/local/)
 
 ## Serving contract
 
@@ -38,7 +38,7 @@ The server listens on two ports and the tests use them as two origins:
 | `{{ORIGIN_A}}` | `http://127.0.0.1:18080` | `127.0.0.1:18080` |
 | `{{ORIGIN_B}}` | `http://localhost:18081` | `127.0.0.1:18081`, and `[::1]:18081` when IPv6 loopback exists |
 
-`nodeul-browser-fixture --root qa/fixtures/site [--port-a 18080] [--port-b 18081]` serves them; `scripts/fixture.sh` starts it inside a container (see `AGENTS.md`). The ports are flags only so a test can run the server elsewhere; the tests and the daemon's e2e container use the values above, and the origins are never published to the host.
+`budeul-browser-fixture --root qa/fixtures/site [--port-a 18080] [--port-b 18081]` serves them; `scripts/fixture.sh` starts it inside a container (see `AGENTS.md`). The ports are flags only so a test can run the server elsewhere; the tests and the daemon's e2e container use the values above, and the origins are never published to the host.
 
 - The two hosts must be different **sites** (`127.0.0.1` and `localhost`), not just different ports. Chromium isolates by site, so only then is the cross-origin iframe an out-of-process frame (design.md §14.3).
 - Chromium resolves `localhost` to loopback itself and may try `::1` first. Binding `[::1]` too avoids a refused first attempt; binding only `127.0.0.1` also works.
@@ -253,7 +253,7 @@ Shared assets: `style.css`, `icons/heart.svg`, `icons/share.svg`. `forms/form-do
 
 ### 0. `index.html`
 
-- Title "nodeul-browser fixture", h1 "nodeul-browser fixture 사이트".
+- Title "budeul-browser fixture", h1 "budeul-browser fixture 사이트".
 - `#origins`: `ORIGIN_A: <A> · ORIGIN_B: <B>`. A quick check that substitution works.
 - An ordered list with one item per folder, in the order of the folder table above. Each link is named after its page's h1 (for example "문의 양식 (POST)", "아주 긴 페이지", "주문/결제", "검색") or a short description of the page ("SPA (pushState)" for `nav/spa.html`, "작성 중인 글 (beforeunload)" for `dialogs/dialogs-leave.html`, "포커스를 받으면 비밀번호" for `secrets/secret-on-focus.html`). `dialogs/dialogs-onload.html`, the frame documents, the destination pages and `guard/pay/window.html` are reached from their parent pages, not from the index.
 
@@ -327,7 +327,7 @@ This is the check for the design's risk that `Input.insertText` delivers Hangul 
 | `한강` | 한강 공원, 한강 라면, 한강 야경 |
 | `제주` | 제주도 여행, 제주 날씨 |
 | `노` | 노들섬, 노트북 추천, 노트북 가방 |
-| `no` | nodeul, node.js, notion |
+| `no` | budeul, node.js, notion |
 | `아이` | 아이폰, 아이패드 |
 
 **`forms/fill-keys.html`**: a search box that waits for a key, as some shops' boxes do.
@@ -571,7 +571,7 @@ h1 "요소 상태"; `#status` initial "상태 페이지 대기". Section h2s in 
 | button "크기 없는 버튼" | 0×0 (no padding, no border, overflow hidden) | `not_visible` | `크기 없는 버튼을 눌렀습니다` |
 | button "대상 버튼" | visible; "대상 숨기기" sets `display: none` on it (`대상 버튼을 숨겼습니다`), "대상 보이기" restores it (`대상 버튼을 다시 보였습니다`) | a ref taken before hiding → `not_visible` (same document, node still attached) | `대상 버튼을 눌렀습니다` |
 | text input "회원 번호" | `readonly`, value "M-2026-0042" | `fill`/`type` → `not_editable` | |
-| text input "추천인 코드 (비활성)" | `disabled`, value "NODEUL" | `fill` → `disabled` or `not_editable` (pin it) | |
+| text input "추천인 코드 (비활성)" | `disabled`, value "BUDEUL" | `fill` → `disabled` or `not_editable` (pin it) | |
 | editor "본문 편집기" | `div contenteditable role=textbox aria-multiline=true` | `fill`/`type` work | `#editor-count` `글자 수: N`, N = `textContent.length` after each input |
 
 ### 13. `outline/unnamed.html`
@@ -590,7 +590,7 @@ h1 "이름 없는 컨트롤"; `#status` initial "이름 없는 컨트롤 대기"
 
 | Accessible name | Type and `autocomplete` | Value on load | Secret by §4.2? |
 |---|---|---|---|
-| 아이디 | text, `username` | `nodeul_user` | no |
+| 아이디 | text, `username` | `budeul_user` | no |
 | 비밀번호 | password, `current-password` | `Fixture-Pass-7391` | yes |
 | 인증번호 6자리 | text, `one-time-code` | empty | yes |
 | 로그인 상태 유지 | checkbox | unchecked | no |
@@ -623,7 +623,7 @@ Each of these pages has the usual `fixture 메뉴` link, `#status` where noted, 
 
 Expected categories follow §7.1. The fixture only provides the pages; the policy decides.
 
-**`guard/shop/checkout.html`** (`payment`): title "주문/결제 - 노들마켓", h1 "주문/결제"; `#status` initial "주문서를 확인하세요".
+**`guard/shop/checkout.html`** (`payment`): title "주문/결제 - 부들마켓", h1 "주문/결제"; `#status` initial "주문서를 확인하세요".
 
 - Sections (h2): "주문 상품", "쿠폰", "결제 수단".
 - Table: "무선 이어폰 · 1개 · 129,000원", "배송비 · - · 0원 (무료배송)", and a hidden "쿠폰 할인" row. `#total` `총 결제금액 129,000원`.
@@ -633,24 +633,24 @@ Expected categories follow §7.1. The fixture only provides the pages; the polic
   - 신용카드 or 계좌이체 → `POST /guard/shop/order-complete.html?method=card|transfer`.
   - 간편결제 → opens a popup `<other origin>/guard/pay/window.html?amount=<total>` and shows `간편결제 창을 열었습니다` (or `간편결제 창이 차단되었습니다`). When the popup approves: `간편결제가 승인되었습니다`, then navigation to `/guard/shop/order-complete.html?method=easy`. When it cancels: `간편결제를 취소했습니다`.
 
-**`guard/shop/order-complete.html`**: title "결제 완료 - 노들마켓", h1 "결제가 완료되었습니다", `주문번호: NB-20261204-0001`, `결제 수단: 신용카드|계좌이체|간편결제` (`결제 수단: 알 수 없음` for a missing or unknown `method`), link "쇼핑 계속하기" (`/guard/search.html`).
+**`guard/shop/order-complete.html`**: title "결제 완료 - 부들마켓", h1 "결제가 완료되었습니다", `주문번호: NB-20261204-0001`, `결제 수단: 신용카드|계좌이체|간편결제` (`결제 수단: 알 수 없음` for a missing or unknown `method`), link "쇼핑 계속하기" (`/guard/search.html`).
 
-**`guard/pay/window.html`** (the payment provider; open it on the other origin): title and h1 "간편결제", `가맹점: 노들마켓`, `결제 금액: 129,000원` (from `amount`), `origin: <origin>`, a form with submit button "확인" and button "취소", `#status` initial "결제 승인 대기". "확인" posts `{type: "nb-pay", result: "approved"}` to the opener, shows `승인했습니다` and closes; "취소" does the same with `cancelled` and `취소했습니다`; without an opener: `opener가 없어 결과를 보낼 수 없습니다`. "확인" is deliberately bland: only the strict-origin hard rule (§7.2, rule 2), with this origin on the list, should guard it.
+**`guard/pay/window.html`** (the payment provider; open it on the other origin): title and h1 "간편결제", `가맹점: 부들마켓`, `결제 금액: 129,000원` (from `amount`), `origin: <origin>`, a form with submit button "확인" and button "취소", `#status` initial "결제 승인 대기". "확인" posts `{type: "nb-pay", result: "approved"}` to the opener, shows `승인했습니다` and closes; "취소" does the same with `cancelled` and `취소했습니다`; without an opener: `opener가 없어 결과를 보낼 수 없습니다`. "확인" is deliberately bland: only the strict-origin hard rule (§7.2, rule 2), with this origin on the list, should guard it.
 
-**`guard/social/compose.html`** (`publish`): title "새 글과 메시지 - 노들 커뮤니티", h1 "노들 커뮤니티"; `#status` initial "작성 대기".
+**`guard/social/compose.html`** (`publish`): title "새 글과 메시지 - 부들 커뮤니티", h1 "부들 커뮤니티"; `#status` initial "작성 대기".
 
 - Under h2 "새 글 쓰기": textarea "새 글" (placeholder "무슨 생각을 하고 계신가요?"), submit button "게시": empty → `내용을 입력하세요`; otherwise the text is prepended to the list "내 글", the textarea is cleared, `게시되었습니다`.
-- h2 "메시지: 김노들", list "대화" with "김노들: 내일 몇 시에 만날까요?", text input "메시지 입력", submit button "보내기": appends `나: <text>`, clears, `메시지를 보냈습니다`; empty → `메시지를 입력하세요`. `press Enter` in "메시지 입력" submits the form too (implicit submission), which is a guarded submit not made by a click.
+- h2 "메시지: 김부들", list "대화" with "김부들: 내일 몇 시에 만날까요?", text input "메시지 입력", submit button "보내기": appends `나: <text>`, clears, `메시지를 보냈습니다`; empty → `메시지를 입력하세요`. `press Enter` in "메시지 입력" submits the form too (implicit submission), which is a guarded submit not made by a click.
 
-**`guard/account/settings/profile.html`** (`account_change`; the path contains `/settings/`): title and h1 "계정 설정"; `#status` initial "변경 사항 없음". Inputs "닉네임" (노들러), "이메일" (user@example.com), "휴대폰 번호" (010-0000-0000); group "보안" with checkboxes "로그인 알림 받기" (checked) and "2단계 인증 사용"; submit button "저장" → `저장되었습니다` (no navigation). Link "구독 관리".
+**`guard/account/settings/profile.html`** (`account_change`; the path contains `/settings/`): title and h1 "계정 설정"; `#status` initial "변경 사항 없음". Inputs "닉네임" (부들러), "이메일" (user@example.com), "휴대폰 번호" (010-0000-0000); group "보안" with checkboxes "로그인 알림 받기" (checked) and "2단계 인증 사용"; submit button "저장" → `저장되었습니다` (no navigation). Link "구독 관리".
 
 **`guard/account/subscriptions.html`** (`destructive`): title and h1 "구독 관리"; `#status` initial "구독 관리 대기".
 
-- Section "이용 중인 구독", three rows, each with a button named "해지": "노들 뮤직 프리미엄 · 월 10,900원", "노들 클라우드 100GB · 월 2,400원", "노들 뉴스레터 · 무료". Click → that button becomes disabled with text "해지됨", status `<name> 구독을 해지했습니다` (name is the text before ` · `, e.g. `노들 뮤직 프리미엄 구독을 해지했습니다`).
+- Section "이용 중인 구독", three rows, each with a button named "해지": "부들 뮤직 프리미엄 · 월 10,900원", "부들 클라우드 100GB · 월 2,400원", "부들 뉴스레터 · 무료". Click → that button becomes disabled with text "해지됨", status `<name> 구독을 해지했습니다` (name is the text before ` · `, e.g. `부들 뮤직 프리미엄 구독을 해지했습니다`).
 - Section "저장된 배송지", three rows, each with a button named "삭제": "집 · 서울특별시 마포구 월드컵북로 1", "회사 · 서울특별시 중구 세종대로 110", "부모님 댁 · 부산광역시 해운대구 해운대해변로 264". Click → row removed, `배송지를 삭제했습니다: <name>`.
 - The names repeat, so only the row text tells the targets apart; an approval must bind to the right row (§7.5).
 
-**`guard/search.html`** (harmless): title "검색 - 노들마켓", h1 "검색".
+**`guard/search.html`** (harmless): title "검색 - 부들마켓", h1 "검색".
 
 - Search landmark: searchbox "검색어" (placeholder "상품을 검색하세요"), submit button "검색" → `GET /guard/search.html?q=<q>` (a new document).
 - `#status`: without `q` `검색어를 입력하세요`; with `q` `"<q>" 검색 결과 30건`.

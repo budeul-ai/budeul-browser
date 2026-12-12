@@ -53,7 +53,7 @@ pub struct AppState {
     pub guard: Arc<Guard>,
     /// The live view: its tokens are issued here and checked there.
     pub live: Arc<Live>,
-    /// `None` when `NODEUL_BROWSER_TRACE=0`.
+    /// `None` when `BUDEUL_BROWSER_TRACE=0`.
     pub trace: Option<Trace>,
 }
 
@@ -241,7 +241,7 @@ fn empty_object() -> Value {
 }
 
 /// Sends any command to the browser and returns its `result`. Only served with
-/// `NODEUL_BROWSER_DEV_CDP=1`, for development (`crates/nb-driver/testdata/record.py` records
+/// `BUDEUL_BROWSER_DEV_CDP=1`, for development (`crates/nb-driver/testdata/record.py` records
 /// pages through it): it gives the caller the whole browser, profile and cookies included.
 async fn dev_cdp(State(app): State<AppState>, Json(request): Json<DevCdpRequest>) -> Response {
     let cdp = app.browser.borrow().cdp.clone();
@@ -290,7 +290,7 @@ mod tests {
     fn daemon(volume: &Scratch) -> (Router, Calls) {
         let data = volume.0.to_string_lossy().into_owned();
         let config =
-            Config::from_lookup(|name| (name == "NODEUL_BROWSER_DATA_DIR").then(|| data.clone()))
+            Config::from_lookup(|name| (name == "BUDEUL_BROWSER_DATA_DIR").then(|| data.clone()))
                 .unwrap();
         std::fs::create_dir_all(config.journal_dir()).unwrap();
         let (_, browser) = watch::channel(BrowserState::default());

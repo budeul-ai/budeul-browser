@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the container image from image/ and the binaries of build.sh.
 #
-#   scripts/image.sh                localhost/nodeul-browser:dev for the local architecture
-#   scripts/image.sh --amd64        localhost/nodeul-browser:dev-amd64 (needs amd64 emulation in podman)
+#   scripts/image.sh                localhost/budeul-browser:dev for the local architecture
+#   scripts/image.sh --amd64        localhost/budeul-browser:dev-amd64 (needs amd64 emulation in podman)
 #   scripts/image.sh --no-build     uses the binaries already built
 #
 # The image the tag named before is removed when it has no tag left; podman itself refuses
@@ -29,7 +29,7 @@ context="$(mktemp -d)"
 trap 'rm -rf "$context"' EXIT
 cp "$root/image/Containerfile" "$root/image/chromium-policy.json" "$root/image/openbox.xml" "$context/"
 mkdir "$context/bin"
-cp "$bin/nodeul-browserd" "$bin/nodeul-browser" "$context/bin/"
+cp "$bin/budeul-browserd" "$bin/budeul-browser" "$context/bin/"
 
 previous="$(podman image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)"
 podman build --platform "linux/$arch" --tag "$image" --file "$context/Containerfile" "$context"

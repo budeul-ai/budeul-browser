@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>ai.nodeul.browser</string>
-    <key>CFBundleName</key><string>Nodeul Browser</string>
-    <key>CFBundleExecutable</key><string>NodeulBrowser</string>
-    <key>CFBundleIconFile</key><string>NodeulBrowser.icns</string>
+    <key>CFBundleIdentifier</key><string>ai.budeul.browser</string>
+    <key>CFBundleName</key><string>Budeul Browser</string>
+    <key>CFBundleExecutable</key><string>BudeulBrowser</string>
+    <key>CFBundleIconFile</key><string>BudeulBrowser.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleVersion</key><string>0.0.0</string>

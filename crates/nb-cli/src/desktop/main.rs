@@ -35,7 +35,7 @@ enum Action {
 }
 
 #[derive(Parser)]
-#[command(version, about = "Manage local Nodeul Browser desktop windows")]
+#[command(version, about = "Manage local Budeul Browser desktop windows")]
 struct Desktop {
     #[command(subcommand)]
     action: Action,

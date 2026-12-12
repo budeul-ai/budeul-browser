@@ -1,6 +1,6 @@
 [package]
 name = "nb-guard"
-description = "Approval guard of nodeul-browser: step categories, per-category policy, strict origins, approvals and their binding"
+description = "Approval guard of budeul-browser: step categories, per-category policy, strict origins, approvals and their binding"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

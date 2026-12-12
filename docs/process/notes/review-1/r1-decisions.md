@@ -21,7 +21,7 @@ C2. A top document that commits at a refused address (after a redirect, or a nav
     already receives it, by the response's remote IP address (this also catches a host name
     that resolves to a private address). A frame whose document is at a refused address is
     left out of captures, and its `iframe` line says so. Loopback is allowed only under
-    `NODEUL_BROWSER_ALLOW_LOOPBACK=1`, as for `goto`.
+    `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`, as for `goto`.
 C3. A pending out-of-process frame that is left out of a capture gets a note on its
     `iframe` line ("still loading").
 C4. `Runtime.enable` on every session stays in this build. It is recorded with
@@ -56,7 +56,7 @@ D5. Error sentences (daemon finding 4): bring every code's sentence and next ste
     `timeout` does not ask for a snapshot the result already has; `not_editable` on a div
     listbox says to click the option.
 D6. Children's environment (daemon finding 6): Xvnc, openbox and Chromium are started with an allow-listed
-    environment; no `NODEUL_BROWSER_*` token variable or token path reaches them.
+    environment; no `BUDEUL_BROWSER_*` token variable or token path reaches them.
 D7. HTTP server limits (daemon finding 7): header read timeout, a cap on open connections and on request body
     size, an idle timeout for kept-alive connections; all small constants, documented.
 D8. Shutdown is bounded (daemon finding 8): on SIGTERM running and queued calls are cancelled at once and the
@@ -172,6 +172,6 @@ A12. C1 revised after the reviewer's objection: in the middle of a batch, `fill`
   `main.rs`, `config.rs`, `calls.rs`, `http/mod.rs`, `http/routes.rs`, `http/access.rs`).
   Items: D1(d), D2, D6, D7, D8, D9, D11, the rest of D12, R5 (the supervisor part).
 - Each writes its own response file: `docs/process/notes/review-1/r1-response-driver.md`,
-  `docs/process/notes/review-1/r1-response-daemon.md`. Containers: driver fixer `nodeul-browser-dev`
-  (17310), daemon fixer `nodeul-browser-dev2` (17313). The harness side is running
-  `dev/e2e.sh` (`nodeul-browser-e2e`, 17312) in between.
+  `docs/process/notes/review-1/r1-response-daemon.md`. Containers: driver fixer `budeul-browser-dev`
+  (17310), daemon fixer `budeul-browser-dev2` (17313). The harness side is running
+  `dev/e2e.sh` (`budeul-browser-e2e`, 17312) in between.

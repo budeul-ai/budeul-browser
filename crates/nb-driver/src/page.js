@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.__nodeulBrowser) return;
+  if (globalThis.__budeulBrowser) return;
 
   // ---- What the driver asks about elements, in this world of the driver's own ----------
   const flat = (text) => text.replace(/\s+/g, ' ').trim();
@@ -867,10 +867,10 @@
       return { moved: box.scrollLeft !== before[0] || box.scrollTop !== before[1], top: Math.round(box.scrollTop) };
     },
   };
-  Object.defineProperty(globalThis, '__nodeulBrowser', { value: helpers });
+  Object.defineProperty(globalThis, '__budeulBrowser', { value: helpers });
 
   // ---- Telling the driver that the page changed -----------------------------------------
-  const report = globalThis.__nodeulBrowserChanged;
+  const report = globalThis.__budeulBrowserChanged;
   if (typeof report !== 'function') return;
   // 1: the DOM, a value or the focus changed. 2: something scrolled or the window resized.
   // After a comma: how many milliseconds ago the last of those changes was.

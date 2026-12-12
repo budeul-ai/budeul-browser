@@ -1,4 +1,4 @@
-//! The steps of `nodeul-browser act`: one step in short words, JSON on the command line, or
+//! The steps of `budeul-browser act`: one step in short words, JSON on the command line, or
 //! JSON on stdin. The daemon checks the steps; this only shapes them.
 
 use std::io::Read;
@@ -261,8 +261,8 @@ mod tests {
                 json!({"do": "dialog", "op": "accept"}),
             ),
             (
-                vec!["dialog", "accept", "김노들"],
-                json!({"do": "dialog", "op": "accept", "text": "김노들"}),
+                vec!["dialog", "accept", "김부들"],
+                json!({"do": "dialog", "op": "accept", "text": "김부들"}),
             ),
             (
                 vec!["dialog", "dismiss"],

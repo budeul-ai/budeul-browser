@@ -14,7 +14,7 @@ nothing end to end is verified until the control side (D) calls it from the daem
 
 - `Page.document`: opaque id of the top document (CDP loader id or frame document id).
 - `Target.context`: short text around the target: the name or text of the nearest dialog,
-  row, list item or group (`노들 뮤직 프리미엄 · 월 10,900원`, a modal's question).
+  row, list item or group (`부들 뮤직 프리미엄 · 월 10,900원`, a modal's question).
 - `Target.frame_origin`: origin of the frame the target is in, when it is not the page's.
 - `Target.node`: opaque id of the element (CDP backend node id).
 - `Form.method`; `Action::Check { checked }`; `Action::Dialog { kind, message, accept }`.
@@ -52,7 +52,7 @@ ApproveError::{Unknown(id), NoApprover, BadStep, Randomness(_)}
 - At start: `GuardConfig::from_env()`; on error refuse to start and print the error (it
   names the variable). Please let this parse the guard's variables (5 policies,
   `_STRICT_ORIGINS`, `_APPROVAL_TTL`) so there is one parser. Note: it accepts
-  `NODEUL_BROWSER_APPROVAL_TTL` 1..=3600 (the coordinator's handoff of 09:36); m2-control.md
+  `BUDEUL_BROWSER_APPROVAL_TTL` 1..=3600 (the coordinator's handoff of 09:36); m2-control.md
   says 1..=86400 for all three timeouts, which would disagree for this one.
 - Before every step that changes something, in the step's own round trip and after the
   driver's `secret_field` refusal (that rule stays the driver's): `check(site, Instant::now())`.
@@ -98,7 +98,7 @@ settings), not from memory:
 |---|---|
 | shop/checkout "결제하기" | payment (`payment/final-ko`) |
 | shop/checkout "쿠폰 적용", Enter in "쿠폰 코드", radios | none |
-| pay/window "확인", "취소" (origin B) | none by default; payment (`strict/page-origin`, hard) with `NODEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`; `allow` does not open it, `deny` denies it |
+| pay/window "확인", "취소" (origin B) | none by default; payment (`strict/page-origin`, hard) with `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`; `allow` does not open it, `deny` denies it |
 | social/compose "게시", "보내기" | publish (`publish/ko`) |
 | press Enter in "메시지 입력" | publish (`publish/ko`, from the form's submit control "보내기") |
 | account/settings/profile "저장" | account_change (`account/on-settings-page`: `/settings/` in the address, title "계정 설정") |

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use nix::unistd::Uid;
 
 pub const DEFAULT: &str = "default";
-const SERVER_RUN_DIR: &str = "/run/nodeul-browser";
+const SERVER_RUN_DIR: &str = "/run/budeul-browser";
 
 fn valid(id: &str) -> bool {
     (1..=40).contains(&id.len())
@@ -21,17 +21,17 @@ fn valid(id: &str) -> bool {
 
 fn data_root() -> io::Result<PathBuf> {
     let home = || env::var_os("HOME").map(PathBuf::from);
-    let base = env::var_os("NODEUL_BROWSER_DESKTOP_HOME")
+    let base = env::var_os("BUDEUL_BROWSER_DESKTOP_HOME")
         .map(PathBuf::from)
         .or_else(|| {
             if cfg!(target_os = "macos") {
-                home().map(|dir| dir.join("Library/Application Support/Nodeul Browser"))
+                home().map(|dir| dir.join("Library/Application Support/Budeul Browser"))
             } else {
                 env::var_os("XDG_DATA_HOME")
                     .map(PathBuf::from)
                     .filter(|dir| dir.is_absolute())
                     .or_else(|| home().map(|dir| dir.join(".local/share")))
-                    .map(|dir| dir.join("nodeul-browser"))
+                    .map(|dir| dir.join("budeul-browser"))
             }
         });
     base.filter(|p| p.is_absolute())
@@ -104,7 +104,7 @@ impl Profile {
     }
 
     fn run_parent() -> PathBuf {
-        Path::new("/tmp").join(format!("nodeul-browser-{}", Uid::effective()))
+        Path::new("/tmp").join(format!("budeul-browser-{}", Uid::effective()))
     }
 
     /// Use the directory's filesystem identity to keep socket paths below `sockaddr_un` limits
@@ -159,7 +159,7 @@ pub fn list() -> io::Result<Vec<String>> {
 
 pub fn default_run_dir() -> io::Result<PathBuf> {
     let server = PathBuf::from(SERVER_RUN_DIR);
-    let desktop = env::var_os("NODEUL_BROWSER_DESKTOP_HOME").is_some();
+    let desktop = env::var_os("BUDEUL_BROWSER_DESKTOP_HOME").is_some();
     if !desktop && (server.join("agent.sock").exists() || data_root().is_err()) {
         return Ok(server);
     }

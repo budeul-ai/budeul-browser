@@ -41,7 +41,7 @@ pub(crate) const QUIET_LIMIT: Duration = Duration::from_secs(3);
 /// Time for a silent click/Enter or a route transition to start drawing its result.
 const RESPONSE_GRACE: Duration = Duration::from_secs(1);
 /// The handles one step holds on page objects; the barrier's round trip releases them.
-pub(crate) const HANDLES: &str = "nodeul-browser-step";
+pub(crate) const HANDLES: &str = "budeul-browser-step";
 
 /// How much quiet a step waits for when it brought no new document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,7 +4,7 @@
 (() => {
   if (window !== window.top) return;
   const report = () => {
-    if (!document.hidden) globalThis.__nodeulBrowserChanged(document.hasFocus() ? 'focused' : 'visible');
+    if (!document.hidden) globalThis.__budeulBrowserChanged(document.hasFocus() ? 'focused' : 'visible');
   };
   const changed = (event) => { if (event.isTrusted) report(); };
   document.addEventListener('visibilitychange', changed);

@@ -1,4 +1,4 @@
-//! The `nodeul-browser` binary against a fake daemon on Unix sockets and TCP: what it sends,
+//! The `budeul-browser` binary against a fake daemon on Unix sockets and TCP: what it sends,
 //! what it prints and how it exits.
 
 use std::collections::HashMap;
@@ -150,9 +150,9 @@ impl Drop for Fake {
 }
 
 fn command(run_dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_nodeul-browser"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_budeul-browser"));
     for (name, _) in std::env::vars() {
-        if name.starts_with("NODEUL_BROWSER_") {
+        if name.starts_with("BUDEUL_BROWSER_") {
             command.env_remove(name);
         }
     }
@@ -508,7 +508,7 @@ async fn tcp_sends_the_token_and_never_prints_it() {
         .to_string();
     let fake = Fake::start(StatusCode::UNAUTHORIZED, &body).await;
     let mut command = fake.command(&["--tcp", &format!("http://{}/", fake.tcp), "info"]);
-    command.env("NODEUL_BROWSER_TOKEN", TOKEN);
+    command.env("BUDEUL_BROWSER_TOKEN", TOKEN);
     let run = Run::of(command).await;
     assert_eq!(run.code, 3);
     assert_eq!(fake.only().authorization, Some(format!("Bearer {TOKEN}")));
@@ -523,7 +523,7 @@ async fn a_token_that_cannot_be_a_header_exits_2_without_calling() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
     let broken = format!("{TOKEN}\u{1}x");
     let mut command = fake.command(&["--tcp", &fake.tcp, "info"]);
-    command.env("NODEUL_BROWSER_TOKEN", &broken);
+    command.env("BUDEUL_BROWSER_TOKEN", &broken);
     let run = Run::of(command).await;
     assert_eq!(run.code, 2, "{}", run.stderr);
     assert!(run.stderr.contains("token"), "{}", run.stderr);
@@ -609,10 +609,10 @@ async fn mcp_refuses_tcp() {
     assert_eq!(run.code, 2);
     assert!(run.stderr.contains("agent socket"), "{}", run.stderr);
     let mut command = fake.command(&["mcp"]);
-    command.env("NODEUL_BROWSER_TCP", &fake.tcp);
+    command.env("BUDEUL_BROWSER_TCP", &fake.tcp);
     let run = Run::of(command).await;
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("NODEUL_BROWSER_TCP"), "{}", run.stderr);
+    assert!(run.stderr.contains("BUDEUL_BROWSER_TCP"), "{}", run.stderr);
     assert!(fake.seen().is_empty());
 }
 
@@ -997,7 +997,7 @@ async fn events_give_up_at_the_timeout_with_exit_1() {
         std::future::pending::<()>().await;
     });
     let mut command = command(&std::env::temp_dir(), &["events", "--timeout", "1"]);
-    command.env("NODEUL_BROWSER_SOCKET", &path);
+    command.env("BUDEUL_BROWSER_SOCKET", &path);
     let started = std::time::Instant::now();
     let run = Run::of(command).await;
     let _ = std::fs::remove_file(&path);
@@ -1188,9 +1188,9 @@ async fn approvals_lists_what_waits_one_line_each() {
 
 #[test]
 fn an_explicit_invalid_desktop_home_does_not_target_the_server() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nodeul-browser"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_budeul-browser"))
         .env_clear()
-        .env("NODEUL_BROWSER_DESKTOP_HOME", "relative")
+        .env("BUDEUL_BROWSER_DESKTOP_HOME", "relative")
         .arg("snapshot")
         .output()
         .unwrap();

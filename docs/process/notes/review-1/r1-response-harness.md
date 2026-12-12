@@ -8,7 +8,7 @@ first written; on the driver's M1 tree they all pass (see `m1-harness.md`, "e2e 
 ## Findings
 
 1. **Fixed (harness part).**
-   - The driver's `config.rs` already refuses `NODEUL_BROWSER_ALLOW_PRIVATE=1`: the e2e container exited 2 on it. So I switched without waiting for `m1-driver.md`, which still names the old setting. `dev/run.sh --allow-loopback`, `dev/e2e.sh`, `dev/fixture.sh` and AGENTS.md now use `NODEUL_BROWSER_ALLOW_LOOPBACK=1`.
+   - The driver's `config.rs` already refuses `BUDEUL_BROWSER_ALLOW_PRIVATE=1`: the e2e container exited 2 on it. So I switched without waiting for `m1-driver.md`, which still names the old setting. `dev/run.sh --allow-loopback`, `dev/e2e.sh`, `dev/fixture.sh` and AGENTS.md now use `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`.
    - The decision that private ranges are never opened is pinned by `e2e::api::private_link_local_and_unspecified_addresses_are_blocked_whatever_the_settings`, for both `goto` and `tab new`. Addresses covered:
      - 192.168.127.254 as a dotted quad, as one number, in hex and in octal;
      - 10/8, 172.16/12, 169.254.169.254, 100.64/10;
@@ -25,12 +25,12 @@ first written; on the driver's M1 tree they all pass (see `m1-harness.md`, "e2e 
    - Also pinned by both `e2e::mcp` cases, which start the server with `podman exec -i --user 65534:65534`.
    - `qa/lib/qa.py:316` is the QA owner's.
 8. **Fixed.**
-   - The daemon already reads `NODEUL_BROWSER_{AGENT,CONTROL}_TOKEN_FILE` (`nb-daemon/src/config.rs`).
+   - The daemon already reads `BUDEUL_BROWSER_{AGENT,CONTROL}_TOKEN_FILE` (`nb-daemon/src/config.rs`).
    - `token_secrets` in `dev/common.sh` creates the podman secrets `<container>-{agent,control}-token` through a pipe, never argv. They are mounted at `/run/secrets/*-token` with uid 1000, gid 1000, mode 0400, and set the `_FILE` variables. `dev/run.sh`, `dev/e2e.sh` and `dev/smoke.sh` use it in place of `--env-file`, and remove the secrets with their container.
    - Checked with a throwaway container: uid 1000 can read the file, 65534 cannot, and only the `_FILE` name is in the exec environment.
-   - Pinned by `e2e::users::…`: no `NODEUL_BROWSER_*_TOKEN` variable, both `_FILE` variables set, both files unreadable to 65534. Only names and "readable"/"unreadable" are printed.
+   - Pinned by `e2e::users::…`: no `BUDEUL_BROWSER_*_TOKEN` variable, both `_FILE` variables set, both files unreadable to 65534. Only names and "readable"/"unreadable" are printed.
    - `dev/smoke.sh` runs on the secrets and passes. `dev/e2e.sh --no-build the_agent_token_reaches_the_tools_only` passed with the daemon reading its tokens from the secret files.
-   - Also checked by hand in a throwaway `nodeul-browser-e2e`: as 65534, `snapshot` works, `info`, `cancel` and `--socket control.sock` exit 3 with "Permission denied", the environment holds only the two `_FILE` names, and both files are unreadable. The whole e2e case waits for `act` (`tab new`).
+   - Also checked by hand in a throwaway `budeul-browser-e2e`: as 65534, `snapshot` works, `info`, `cancel` and `--socket control.sock` exit 3 with "Permission denied", the environment holds only the two `_FILE` names, and both files are unreadable. The whole e2e case waits for `act` (`tab new`).
 9. **QA owner.**
 10. **Fixed.**
     - `secrets.rs` now checks every answer whole: the act observation, the snapshot, `extract form`, and the four `find`s. The long secrets may appear nowhere in the raw JSON. The short ones (`482913`, `739`) may not appear as a standalone number in any string of `data` or in any text line, except as `<n> ms`, `<n> px` or `<n> chars`. So a ref like `e739` or an elapsed `739 ms` cannot cause a false failure.
@@ -39,7 +39,7 @@ first written; on the driver's M1 tree they all pass (see `m1-harness.md`, "e2e 
     - Pinned by `e2e::secrets::secret_values_never_appear_in_results`.
 11. **QA owner.**
 12. **QA owner.**
-13. **Fixed.** `ClientError::Request` maps to exit 2, since it can only come from the token or the address. Its message now says "from the token or address given". Pinned by `nb-cli` `cli::a_token_that_cannot_be_a_header_exits_2_without_calling`: a control character in `NODEUL_BROWSER_TOKEN` and a two-line token file both exit 2, nothing reaches the fake, and no token is printed.
+13. **Fixed.** `ClientError::Request` maps to exit 2, since it can only come from the token or the address. Its message now says "from the token or address given". Pinned by `nb-cli` `cli::a_token_that_cannot_be_a_header_exits_2_without_calling`: a control character in `BUDEUL_BROWSER_TOKEN` and a two-line token file both exit 2, nothing reaches the fake, and no token is printed.
 14. **Fixed.** The busy case asserts the following:
     - The `goto` and the click each carry `Receipt::Unsettled`, and the act text shows it ("still busy").
     - The `goto` takes 9 to 15 s (the step limit), not only under 15 s.
@@ -64,8 +64,8 @@ first written; on the driver's M1 tree they all pass (see `m1-harness.md`, "e2e 
     - Every case's `reset` asserts `tabs == 1`, which pins it.
 20. **Fixed.**
     - `dev/image.sh` records the tag's image id before the build. After a successful build, it removes that id only when the id has no tag left and no container (`--filter ancestor=`). Otherwise it says why it kept it. Never a prune.
-    - Seen working: on this machine the build said "kept the image localhost/nodeul-browser:dev named before (971652f95a81): a container uses it", which is the driver's `nodeul-browser-dev`.
-21. **Fixed.** The message now reads "leave out --tcp (or unset NODEUL_BROWSER_TCP)". Pinned by `nb-cli` `cli::mcp_refuses_tcp`, which now also runs with only the variable set.
+    - Seen working: on this machine the build said "kept the image localhost/budeul-browser:dev named before (971652f95a81): a container uses it", which is the driver's `budeul-browser-dev`.
+21. **Fixed.** The message now reads "leave out --tcp (or unset BUDEUL_BROWSER_TCP)". Pinned by `nb-cli` `cli::mcp_refuses_tcp`, which now also runs with only the variable set.
 22. **Fixed.** `dev/fixture.sh` needs only podman at the top, and cargo only in the build branch.
 23. **Fixed.** The `dev/run.sh` example pipes the header into `curl -H @-`, so the token is in no file and no argv. AGENTS.md states the rule (header file or stdin, never a command line).
 24. **Fixed.** `Session::lacks` first runs `wait {ms: 1000}`, and its doc says that text arriving later than that passes. The two current uses still hold: 더보기 is synchronous.
@@ -155,4 +155,4 @@ Also from QA (coordinator): **fixed.**
 - `dev/e2e.sh` (step 5) ran after the driver side finished M1: four full runs, every case passing (73 + 2 by run 4). Table and failure split in `m1-harness.md`, "e2e results".
 - Left behind: nothing of mine.
   - No containers, volumes or secrets. The anonymous volume my by-hand probe created was removed.
-  - `localhost/nodeul-browser:dev` is rebuilt from the current tree. The image it named before (971652f95a81) was kept, because `nodeul-browser-dev` uses it.
+  - `localhost/budeul-browser:dev` is rebuilt from the current tree. The image it named before (971652f95a81) was kept, because `budeul-browser-dev` uses it.

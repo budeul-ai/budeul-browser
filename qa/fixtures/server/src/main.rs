@@ -1,4 +1,4 @@
-//! `nodeul-browser-fixture`: serves the fixture site of `qa/fixtures/site/` for the end-to-end tests, on
+//! `budeul-browser-fixture`: serves the fixture site of `qa/fixtures/site/` for the end-to-end tests, on
 //! two origins that are two different sites, as `qa/fixtures/site/README.md` specifies:
 //!
 //! - `ORIGIN_A` `http://127.0.0.1:<port-a>`, bound on 127.0.0.1;
@@ -26,9 +26,9 @@ use crate::site::Site;
 
 #[derive(Parser)]
 #[command(
-    name = "nodeul-browser-fixture",
+    name = "budeul-browser-fixture",
     version,
-    about = "Serve the nodeul-browser fixture site on two origins (tests only)"
+    about = "Serve the budeul-browser fixture site on two origins (tests only)"
 )]
 struct Args {
     /// The fixture directory, the one with index.html.
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     let args = Args::parse();
     if !args.root.join("index.html").is_file() {
         eprintln!(
-            "nodeul-browser-fixture: {} has no index.html",
+            "budeul-browser-fixture: {} has no index.html",
             args.root.display()
         );
         return ExitCode::FAILURE;
@@ -57,14 +57,14 @@ fn main() -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("nodeul-browser-fixture: cannot start the async runtime: {error}");
+            eprintln!("budeul-browser-fixture: cannot start the async runtime: {error}");
             return ExitCode::FAILURE;
         }
     };
     match runtime.block_on(run(args)) {
         Ok(never) => match never {},
         Err(error) => {
-            eprintln!("nodeul-browser-fixture: {error}");
+            eprintln!("budeul-browser-fixture: {error}");
             ExitCode::FAILURE
         }
     }
@@ -78,14 +78,14 @@ async fn run(args: Args) -> io::Result<std::convert::Infallible> {
     let b6 = match bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port_b))).await {
         Ok(listener) => Some(listener),
         Err(error) => {
-            eprintln!("nodeul-browser-fixture: ORIGIN_B only on 127.0.0.1: {error}");
+            eprintln!("budeul-browser-fixture: ORIGIN_B only on 127.0.0.1: {error}");
             None
         }
     };
     let origin_a = format!("http://127.0.0.1:{}", a.local_addr()?.port());
     let origin_b = format!("http://localhost:{port_b}");
     println!(
-        "nodeul-browser-fixture: serving {} as ORIGIN_A {origin_a} and ORIGIN_B {origin_b}",
+        "budeul-browser-fixture: serving {} as ORIGIN_A {origin_a} and ORIGIN_B {origin_b}",
         args.root.display()
     );
     let site = Arc::new(Site::new(args.root, origin_a, origin_b));

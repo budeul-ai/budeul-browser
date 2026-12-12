@@ -2,7 +2,7 @@
 //!
 //! The call sets the control state to `HELP_REQUESTED`, which tells whoever listens for events,
 //! and ends when a person took the browser and it came back, when nobody took it within
-//! `NODEUL_BROWSER_HELP_TIMEOUT`, or when it is cancelled. It never has the browser's turn:
+//! `BUDEUL_BROWSER_HELP_TIMEOUT`, or when it is cancelled. It never has the browser's turn:
 //! `snapshot` goes on working while it waits, and a person's `take` waits for nothing.
 //!
 //! It is journaled like `act`: the same `call_id` joins the call that waits, and gets the same

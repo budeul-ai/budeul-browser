@@ -30,7 +30,7 @@ impl InputGate for Control {
     }
 
     /// A person whose connection closed sends no input, and the browser goes back to the
-    /// agent when that has lasted `NODEUL_BROWSER_CONTROL_IDLE`; at once when their token
+    /// agent when that has lasted `BUDEUL_BROWSER_CONTROL_IDLE`; at once when their token
     /// has expired, because nobody comes back with that link.
     fn closed(&self, token: LiveTokenId) {
         tracing::info!(live_token = token.0, "a live view closed");

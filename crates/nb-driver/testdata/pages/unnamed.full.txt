@@ -72,7 +72,7 @@
   - region "배송지 입력" [ref=e36]
     - heading "배송지 입력" [level=2]
     - text "배송 메모는 이 칸 맨 아래의 입력란에 적어 주세요."
-    - row "받는 분 | 김노들"
+    - row "받는 분 | 김부들"
     - row
       - cell "받는 분 연락처"
       - textbox [ref=e37] hint="받는 분 연락처"

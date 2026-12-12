@@ -1,15 +1,15 @@
-# The address the app calls: http://browser-<agent>.nodeul-browser.svc:7310. Clear text: TLS
+# The address the app calls: http://browser-<agent>.budeul-browser.svc:7310. Clear text: TLS
 # ends in front of the app, and only the app's namespace gets in (namespace/networkpolicy.yaml).
 apiVersion: v1
 kind: Service
 metadata:
   name: browser
   labels:
-    app.kubernetes.io/name: nodeul-browser
+    app.kubernetes.io/name: budeul-browser
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: nodeul-browser
+    app.kubernetes.io/name: budeul-browser
   ports:
     - name: http
       port: 7310

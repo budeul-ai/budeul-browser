@@ -6,11 +6,11 @@ I read both repos' AGENTS.md, CLAUDE.md and README first. Line numbers refer to 
 
 **Workspace members.** The workspace is `members = ["crates/*"]` (agent-navigator/Cargo.toml:3). It has two crates.
 
-- **`nodeul-core`** (agent-navigator/crates/nodeul-core/src/lib.rs, 85 lines)
-  - Its description is "Domain model for Nodeul: rooms, participants (people and agents) and messages."
+- **`budeul-core`** (agent-navigator/crates/budeul-core/src/lib.rs, 85 lines)
+  - Its description is "Domain model for Budeul: rooms, participants (people and agents) and messages."
   - It depends only on serde, thiserror and uuid.
-  - `nodeul-server` does not depend on it. Its Cargo.toml (agent-navigator/crates/nodeul-server/Cargo.toml:11-26) does not list it, and Cargo.lock:848-856 confirms this.
-- **`nodeul-server`**: an axum mock API of about 6,000 lines in agent-navigator/crates/nodeul-server/src. Its modules:
+  - `budeul-server` does not depend on it. Its Cargo.toml (agent-navigator/crates/budeul-server/Cargo.toml:11-26) does not list it, and Cargo.lock:848-856 confirms this.
+- **`budeul-server`**: an axum mock API of about 6,000 lines in agent-navigator/crates/budeul-server/src. Its modules:
   - `lib.rs`: router and reads
   - `runs.rs`: AG-UI run and stop
   - `play.rs`: emits events
@@ -22,18 +22,18 @@ I read both repos' AGENTS.md, CLAUDE.md and README first. Line numbers refer to 
   - `fixtures.rs`
   - `openapi.rs`
   - `main.rs`
-- **Data and scripts**: 24 YAML scripts in crates/nodeul-server/scenarios/ and 23 JSON files in crates/nodeul-server/fixtures/.
+- **Data and scripts**: 24 YAML scripts in crates/budeul-server/scenarios/ and 23 JSON files in crates/budeul-server/fixtures/.
 
 **StoneTread: not used.**
 - CLAUDE.md:3 and README.md:4 say the runtime "is StoneTread".
 - No crate depends on it. I searched Cargo.toml, both crate Cargo.toml files and Cargo.lock (no `stonetread` package) and every `.rs` file.
 - Agent behaviour comes from hand-written YAML scripts plus regex tables, not from a model.
-  - README.md:46-47: "For now `nodeul-server` is a mock: it loads fixture JSON once at startup … and it is each thread's AG-UI agent, playing scripted example outputs."
+  - README.md:46-47: "For now `budeul-server` is a mock: it loads fixture JSON once at startup … and it is each thread's AG-UI agent, playing scripted example outputs."
   - The script choice is in answer.rs:152-250. Scripts are played in play.rs:49-79.
 
 **ag-ui versions.**
 - Cargo.toml:15: `ag-ui = { version = "1.0.0", default-features = false, features = ["axum", "client", "verify"] }`
-- Cargo.toml:19: `ag-ui-a2ui = { version = "1.0.0", default-features = false }`. The server crate adds `features = ["ag-ui"]` (crates/nodeul-server/Cargo.toml:13).
+- Cargo.toml:19: `ag-ui-a2ui = { version = "1.0.0", default-features = false }`. The server crate adds `features = ["ag-ui"]` (crates/budeul-server/Cargo.toml:13).
 
 **AG-UI events the server emits** (from play.rs and the crate's typed handles):
 
@@ -56,16 +56,16 @@ I read both repos' AGENTS.md, CLAUDE.md and README first. Line numbers refer to 
 
 ## 2. Domain model and identifiers
 
-**`nodeul-core`**, agent-navigator/crates/nodeul-core/src/lib.rs:
+**`budeul-core`**, agent-navigator/crates/budeul-core/src/lib.rs:
 - Lines 7-12: `#[serde(tag = "kind", rename_all = "snake_case")] pub enum Participant { Human { id: Uuid, name: String }, Agent { id: Uuid, name: String } }`
 - Lines 30-35: `pub struct Room { pub id: Uuid, pub name: String, members: Vec<Participant> }`. `Room::new` uses `Uuid::now_v7()` (line 41).
 - Line 47: `pub fn invite(&mut self, participant: Participant) -> Result<(), RoomError>`
 - Line 26: `RoomError::AlreadyMember(Uuid)`
 - Nothing else is defined there. There is no agent instance, thread, run, message or user type, and the server does not use these types.
 
-**`nodeul-server` has no typed domain structs.**
+**`budeul-server` has no typed domain structs.**
 - Every entity is a `serde_json::Value` held in `Fixtures` (fixtures.rs:24-35, "Items stay [`Value`]s").
-- The list names and their key fields are in agent-navigator/crates/nodeul-server/fixtures/manifest.json:1-23. Examples: `"instances": "id"`, `"threads": "id"`, `"histories": "threadId"`, `"feed": "id"`, `"wallets": "account"`, `"sandboxes": "id"`.
+- The list names and their key fields are in agent-navigator/crates/budeul-server/fixtures/manifest.json:1-23. Examples: `"instances": "id"`, `"threads": "id"`, `"histories": "threadId"`, `"feed": "id"`, `"wallets": "account"`, `"sandboxes": "id"`.
 
 Entity shapes, as stored in fixtures:
 
@@ -83,7 +83,7 @@ Entity shapes, as stored in fixtures:
 - **Answer turn** (answer.rs:26-32): `pub struct Turn { pub author: String, pub script: String, pub vars: Value }`.
 
 **Identifiers.**
-- Fixture ids are free-form strings such as `"i-researcher"`, `"t-visual"`, `"p-spring"`, `"ws-nodeul"` and `"me"`.
+- Fixture ids are free-form strings such as `"i-researcher"`, `"t-visual"`, `"p-spring"`, `"ws-budeul"` and `"me"`.
 - Participant refs are strings `"user:<id>"` or `"instance:<id>"`. `changes.rs:462-472` validates them.
 - AG-UI ids are string newtypes from the crate: `ThreadId`, `RunId`, `MessageId`, `ToolCallId`, `AgentId` and `SubagentRunId`.
   - New ones are minted as run-id prefix plus a counter. The crate's context.rs:498-514 says: "Derived from the run id and a counter rather than a UUID".
@@ -176,14 +176,14 @@ A second, non-approval pause also exists, for tools the client's browser runs (`
 
 **Persistence: in memory only.**
 - `struct App { loaded: Fixtures, data: Mutex<Fixtures>, generation: AtomicU64, scenarios, running: Mutex<runs::Running>, step }` (lib.rs:83-91).
-- Data is loaded from JSON at startup (fixtures.rs:40-62; main.rs:18-20, `NODEUL_FIXTURES`). Nothing is written to disk.
+- Data is loaded from JSON at startup (fixtures.rs:40-62; main.rs:18-20, `BUDEUL_FIXTURES`). Nothing is written to disk.
 - openapi.rs:47: "Nothing is kept: `POST /api/v1/reset`, or a restart, puts everything back as loaded."
 - There is no database dependency.
 
 **Authentication: none in the server.**
 - The only header read is `Accept` (runs.rs:82-84). Identity is the fixed `me.json` `userId`.
 - In deployment, the web image's Caddy puts `basic_auth` in front of everything and proxies `/api/v1/*` to `api:8080` with `header_up -Authorization`. It answers 404 for `/api/v1/reset` (agent-navigator-web/Caddyfile:5-22).
-- The server Dockerfile sets `NODEUL_ADDR=0.0.0.0:8080` (Dockerfile:12).
+- The server Dockerfile sets `BUDEUL_ADDR=0.0.0.0:8080` (Dockerfile:12).
 
 **Streaming.**
 - WebSocket: not found.
@@ -195,7 +195,7 @@ A second, non-approval pause also exists, for tools the client's browser runs (`
 
 - **Docs.** The server's `docs/` holds only `agent-browser/`, so there are no other docs.
 - **Tools.** There is no tool registry or toolset code. Tool names exist only as strings in scenario YAML and fixtures. Examples: `web_search`, `read_pages`, `read_artifact`, `generate_image`, `git_diff`, `run_tests`, `pay`, `deploy`, `search_messages`, `show_message`, `open_page`.
-- **"browser" in the server** means the web client running nodeul's screen tools.
+- **"browser" in the server** means the web client running budeul's screen tools.
   - table.yaml:24-28 `browser:` picks scripts whose last call is a tool "the browser runs".
   - scenarios.rs:140-141 documents the `browser` field.
   - answer.rs:204-209: "Only a thread that was handed the tool can move the screen".
@@ -242,8 +242,8 @@ A second, non-approval pause also exists, for tools the client's browser runs (`
 - AGENTS.md:14: "Before finishing: `pnpm format && pnpm test && pnpm build`."
 - README.md:51-56: `pnpm dev`, `pnpm build` (tsc and vite), `pnpm test` (vitest), `pnpm lint` / `pnpm format` (biome).
 - CI (.github/workflows/ci.yml): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
-- Parity with Rust (README.md:192-201): `node src/data/check.ts http://127.0.0.1:8080/api/v1` against a server started with `NODEUL_STEP_MS=0`.
-- Browser QA (AGENTS.md:11): `cargo run -p nodeul-server`, then `pnpm dev`.
+- Parity with Rust (README.md:192-201): `node src/data/check.ts http://127.0.0.1:8080/api/v1` against a server started with `BUDEUL_STEP_MS=0`.
+- Browser QA (AGENTS.md:11): `cargo run -p budeul-server`, then `pnpm dev`.
 - AGENTS.md:7: "Anything an agent must not do alone (send, delete, invite, pay) gets `data-agent-confirm`." This is the UI-SDK agent bridge: `createAgent({ allow: (step) => !step.confirm || approved })` in src/test/agent.ts:8-10. There are 20 uses of `data-agent-confirm` outside tests.
 
 ## 8. How run events are consumed and rendered
@@ -322,9 +322,9 @@ What it does not display:
 **Side panel.** src/components/thread/info-panel.tsx:31-147.
 - A 300 px right `<aside id="thread-info-panel">` (line 42) showing participants, the "작성 중인 문서" (document being written) from AG-UI state (118-129) and project memory.
 - Toggled in src/pages/thread.tsx:45, 91-99, 114-121 (`draft={(agent.state as ThreadState).draft}` at 118). State flags `infoOpen` and `compactInfoOpen` are at src/store/state.ts:75-76.
-- It is hidden while the nodeul window is open (pages/thread.tsx:45).
+- It is hidden while the budeul window is open (pages/thread.tsx:45).
 
-**nodeul window.** src/components/layout/assistant-window.tsx:184-235.
+**budeul window.** src/components/layout/assistant-window.tsx:184-235.
 - A non-modal Dialog (`modal={false}`, line 201) placed fixed at bottom right, `w-[540px]`, `h-[min(1160px,calc(100dvh-40px))]` (line 223). It hosts `Conversation` (116).
 - The main area pads right by 560 px at width breakpoints while it is open (src/app.tsx:43-55, 91-95).
 
@@ -342,7 +342,7 @@ I grepped src for these. Project Artifacts are a plain list (name, who added it,
 
 **A2UI surface renderer.**
 - src/components/thread/thread-surface.tsx:13-80 handles parsing, a "홈에 고정" (pin to home) button and an `onAsk` call into `send`.
-- src/lib/a2ui.ts:34-54 reads `content.a2ui_operations` and accepts catalog `nodeul://catalog/widgets/v1` only (line 13).
+- src/lib/a2ui.ts:34-54 reads `content.a2ui_operations` and accepts catalog `budeul://catalog/widgets/v1` only (line 13).
 - src/components/widget/surface.tsx:1-6 uses `A2UIProvider`, `A2UIRenderer`, `useA2UIActions` and `useA2UIError` from `@copilotkit/a2ui-renderer`. The catalog is built with `createCatalog` (src/components/widget/catalog.tsx:107-144).
 - Catalog components: Column, Text, Button, Weather, Table and Calendar (docs/concept.md:320-327).
 
@@ -359,7 +359,7 @@ I grepped src for these. Project Artifacts are a plain list (name, who added it,
 **Base URL.**
 - Hard-coded relative default: `function client(base = "/api/v1")` and `const http = client();` (src/api/http.ts:132, 288).
 - There are no env vars (no `import.meta.env` or `VITE_` in src).
-- Dev: `proxy: { "/api": \`http://${process.env.NODEUL_ADDR ?? "127.0.0.1:8080"}\` }` (vite.config.ts:9-11).
+- Dev: `proxy: { "/api": \`http://${process.env.BUDEUL_ADDR ?? "127.0.0.1:8080"}\` }` (vite.config.ts:9-11).
 - Production: Caddy serves the SPA and `reverse_proxy api:8080` for `/api/v1/*` (Caddyfile:14-18).
 
 **Authentication.**

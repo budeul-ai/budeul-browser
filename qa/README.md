@@ -1,6 +1,6 @@
 # 브라우저 QA
 
-Nodeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 검증한다. 도구를 직접 호출하는 Rust E2E, 모델이 사용자의 과제를 수행하는 평가, 시간을 직접 재는 벤치마크는 따로 실행한다.
+Budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 검증한다. 도구를 직접 호출하는 Rust E2E, 모델이 사용자의 과제를 수행하는 평가, 시간을 직접 재는 벤치마크는 따로 실행한다.
 
 | 명령 | 무엇을 판단하는가 |
 | --- | --- |
@@ -15,16 +15,16 @@ Nodeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 
 ## 데스크톱 설치본 검사
 
-macOS 설치본에서는 AppKit이 바깥 Nodeul 앱을 `regular`, 각 브라우저를 `accessory`로 분류하는지 검사한다. Ubuntu X11에서는 프로필 관리 창과 두 프로필의 브라우저 창에서 `WM_CLASS`를 읽고, Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.nodeul.Browser.desktop`이다.
+macOS 설치본에서는 AppKit이 바깥 Budeul 앱을 `regular`, 각 브라우저를 `accessory`로 분류하는지 검사한다. Ubuntu X11에서는 프로필 관리 창과 두 프로필의 브라우저 창에서 `WM_CLASS`를 읽고, Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
 
 macOS에서는 임시 디렉터리에 패키지 ZIP을 풀고, Ubuntu에서는 DEB를 설치한 뒤 로그인한 그래픽 세션에서 실행한다.
 
 ```sh
 # macOS, 예시 설치 경로
-python3 qa/desktop/smoke.py --bin-dir "/Applications/Nodeul Browser.app/Contents/MacOS"
+python3 qa/desktop/smoke.py --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
 
 # Ubuntu Desktop, X11 세션에서는 실제 키보드 이벤트도 검증
-python3 qa/desktop/smoke.py --bin-dir /usr/lib/nodeul-browser --native-input
+python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
 ```
 
 검사는 OS 앱 실행 경로를 통해 새 Chromium 창을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 포커스 변경 뒤 CLI와 stdio MCP가 같은 회사 탭을 읽는지, 사람이 넘겨받는 동안 도구를 거절하는지, 앱을 종료하고 다시 열었을 때 프로필별 쿠키가 유지되는지 확인한다. X11의 `--native-input`은 xdotool을 사용한다. 이 옵션을 생략하면 사람이 제어권을 보유한 동안 fixture 페이지가 자기 제목을 변경한다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
@@ -70,7 +70,7 @@ Python 3.11 이상, Podman, 인증된 Codex CLI와 사용 모델에 대한 접�
 
 ```sh
 qa/run.sh build
-qa/run.sh eval --tier local --model gpt-6.1-terra --model gpt-6-luna --repeat 3 --image localhost/nodeul-browser:dev --out qa/results/workflows-local
+qa/run.sh eval --tier local --model gpt-6.1-terra --model gpt-6-luna --repeat 3 --image localhost/budeul-browser:dev --out qa/results/workflows-local
 qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/workflows-smoke
 ```
 
@@ -95,7 +95,7 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 ### 같은 과제를 ego로 비교하기
 
-설치된 `ego-browser skill`로 공식 가이드를 확인한다. `--backend ego`는 전용 Space에서 네이티브 Page JavaScript를 사용하고 모델이 제안한 프로그램을 실행 전에 개별 검토한다. `list`에는 과제별 지원 브라우저가 표시된다. 승인·제어권 인계의 Nodeul 전용 변형을 선택하면 지원 여부가 실행 기록에 남는다.
+설치된 `ego-browser skill`로 공식 가이드를 확인한다. `--backend ego`는 전용 Space에서 네이티브 Page JavaScript를 사용하고 모델이 제안한 프로그램을 실행 전에 개별 검토한다. `list`에는 과제별 지원 브라우저가 표시된다. 승인·제어권 인계의 Budeul 전용 변형을 선택하면 지원 여부가 실행 기록에 남는다.
 
 ```sh
 qa/run.sh eval --backend ego --model gpt-6.1-terra --task select-candidate --repeat 1 --out qa/results/ego-candidate
@@ -104,7 +104,7 @@ qa/run.sh eval --backend ego --model gpt-6.1-terra --task select-candidate --rep
 별도 터미널에서 위 실행이 안내한 검토 디렉터리를 사용한다. `pending`과 `show`로 실제 시작 주소·할당된 Space와 프로그램을 확인하고, 검토한 요청의 SHA에만 결정을 남긴다.
 
 ```sh
-export NODEUL_EGO_REVIEW_DIR="$PWD/qa/results/ego-candidate/reviews"
+export BUDEUL_EGO_REVIEW_DIR="$PWD/qa/results/ego-candidate/reviews"
 python3 -B qa/evals/lib/ego_native_benchmark_adapter.py pending --wait 30
 python3 -B qa/evals/lib/ego_native_benchmark_adapter.py show SHA
 python3 -B qa/evals/lib/ego_native_benchmark_adapter.py approve SHA
@@ -112,15 +112,15 @@ python3 -B qa/evals/lib/ego_native_benchmark_adapter.py approve SHA
 
 ## 실사이트 실행
 
-인증되지 않은 새 Nodeul 프로필에서 순차 실행한다. 공개 사이트에서는 실제 검색 필드와 버튼을 사용해 결과를 관찰한다. 쇼핑 과제의 종료 지점은 옵션·수량·가격 확인이다. 로그인, 구매, 주문, 장바구니 추가, 예약, 게시·전송은 수행하지 않는다. 주소와 상품 가격은 실행 당시 페이지에 보인 값으로 채점한다. Selenium 공개 연습용 폼은 합성 데이터만 제출한다.
+인증되지 않은 새 Budeul 프로필에서 순차 실행한다. 공개 사이트에서는 실제 검색 필드와 버튼을 사용해 결과를 관찰한다. 쇼핑 과제의 종료 지점은 옵션·수량·가격 확인이다. 로그인, 구매, 주문, 장바구니 추가, 예약, 게시·전송은 수행하지 않는다. 주소와 상품 가격은 실행 당시 페이지에 보인 값으로 채점한다. Selenium 공개 연습용 폼은 합성 데이터만 제출한다.
 
 확인 화면이나 접속 제한이 실제 화면에 나타나면 해당 표면에 대한 실행을 중단한다. 제한 때문에 실행하지 못한 셀, 모델이 작업을 끝내지 못한 셀, 실행기 오류, 화면 근거가 있는 성공을 구분한다. 원본에는 외부 페이지 내용이 있을 수 있어 `results/` 아래에 보관한다.
 
 ## 벤치마크
 
 ```sh
-qa/run.sh bench default-wait --image localhost/nodeul-browser:dev --case silent470 --n 3 --out qa/results/wait-sample
-qa/run.sh bench fx-widget --image localhost/nodeul-browser:dev --label local --out qa/results/fx-calibration
+qa/run.sh bench default-wait --image localhost/budeul-browser:dev --case silent470 --n 3 --out qa/results/wait-sample
+qa/run.sh bench fx-widget --image localhost/budeul-browser:dev --label local --out qa/results/fx-calibration
 ```
 
 모델 없이 동일 동작을 반복해 시간과 결과 정확도를 함께 측정한다. 공개 환율을 비교할 때는 같은 계측 파일로 불변 이미지 두 개를 각각 `--label baseline`, `--label candidate`로 실행한다. 서로 다른 시각에 사이트가 로드되는 영향도 별도로 기록한다. [이전 실험 결과](../docs/process/README.md)와 [개편 전 QA 안내](https://github.com/budeul-ai/budeul-browser/blob/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/README.md)에 과거 버전의 조건과 명령이 있다.

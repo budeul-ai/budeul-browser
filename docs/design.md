@@ -1,6 +1,6 @@
-# nodeul-browser 설계
+# budeul-browser 설계
 
-이 문서는 nodeul-browser 구현의 계약이고 자세한 참조다(2026-12-04). 도구의 계약, 규칙, 그리고 [결정] 표시로 남긴 결정과 그 이유를 담는다. 구현은 이 문서와 대조하고, 계약을 바꿔야 하면 이 문서를 먼저 고친다. 최종 구조, 의도, 안전, 잰 성능을 짧게 본 그림은 [아키텍처](architecture.md)에 있다. 만든 과정(계획, 단계별 노트, 검토와 고친 기록, 잰 값 전체, 결정이 나온 경위)은 [과정 문서](process/README.md)에 있다.
+이 문서는 budeul-browser 구현의 계약이고 자세한 참조다(2026-12-04). 도구의 계약, 규칙, 그리고 [결정] 표시로 남긴 결정과 그 이유를 담는다. 구현은 이 문서와 대조하고, 계약을 바꿔야 하면 이 문서를 먼저 고친다. 최종 구조, 의도, 안전, 잰 성능을 짧게 본 그림은 [아키텍처](architecture.md)에 있다. 만든 과정(계획, 단계별 노트, 검토와 고친 기록, 잰 값 전체, 결정이 나온 경위)은 [과정 문서](process/README.md)에 있다.
 
 배경은 agent-navigator 저장소의 두 문서다. `docs/agent-browser/review.md`(이하 "검토")가 업계 조사와 결정 B1~B10을, `docs/agent-browser/probe-2026-12-03.md`(이하 "probe")가 2026-12-03의 측정을 담는다.
 
@@ -18,7 +18,7 @@
 
 ## 1. 한눈에
 
-nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너와 그 안의 daemon, CLI로 구성된다. Rust daemon `nodeul-browserd`가 headful Chromium을 띄우고 DevTools pipe로 혼자 조종한다. 모델은 다섯 도구로 페이지를 텍스트로 읽고, 여러 단계를 한 호출에 실행하고, 그 결과와 다음 관찰을 한 번에 받는다. 사람은 같은 화면을 라이브 뷰로 보고, 제어권을 넘겨받아 로그인, 2단계 인증, 결제 확인을 직접 한다. 데스크톱 모드에서는 Nodeul 전용 Chromium 창을 호스트에서 직접 연다(§3.4).
+budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너와 그 안의 daemon, CLI로 구성된다. Rust daemon `budeul-browserd`가 headful Chromium을 띄우고 DevTools pipe로 혼자 조종한다. 모델은 다섯 도구로 페이지를 텍스트로 읽고, 여러 단계를 한 호출에 실행하고, 그 결과와 다음 관찰을 한 번에 받는다. 사람은 같은 화면을 라이브 뷰로 보고, 제어권을 넘겨받아 로그인, 2단계 인증, 결제 확인을 직접 한다. 데스크톱 모드에서는 Budeul 전용 Chromium 창을 호스트에서 직접 연다(§3.4).
 
 목표는 Agent Navigator의 에이전트가 Naver, Kakao, Instagram 로그인을 유지한 채 결제 버튼까지 사람처럼, 빠르게 쓰는 것이다. 빠르다는 것은 모델 턴이 먼저, 토큰이 다음, 밀리초가 마지막이라는 뜻이다.
 
@@ -45,13 +45,13 @@ nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 ### 2.2 이 저장소는 혼자 완결된다
 
-**[결정]** nodeul-browser는 daemon, 이미지, CLI, MCP endpoint를 갖춘 독립 제품이다. StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 외부 MCP 계약은 §3.5와 §8.8에, 소비자가 StoneTread를 선택할 때의 참고 사항은 §13.1에 있다.
+**[결정]** budeul-browser는 daemon, 이미지, CLI, MCP endpoint를 갖춘 독립 제품이다. StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 외부 MCP 계약은 §3.5와 §8.8에, 소비자가 StoneTread를 선택할 때의 참고 사항은 §13.1에 있다.
 
-이유: 소유자가 2026-12-03에 StoneTread가 끝나지 않았으니 설계가 그것에 기대면 안 된다고 했다. 2026-12-04에는 StoneTread와 cloud 환경이 초기 단계이므로 nodeul-browser 설계를 제약하면 안 된다고 했다. 지금 상태도 같은 쪽을 가리킨다. 서버는 StoneTread에 기대지 않는 fixture mock이고, 운영 runtime은 2026-12-03에 내려갔다(§13.2).
+이유: 소유자가 2026-12-03에 StoneTread가 끝나지 않았으니 설계가 그것에 기대면 안 된다고 했다. 2026-12-04에는 StoneTread와 cloud 환경이 초기 단계이므로 budeul-browser 설계를 제약하면 안 된다고 했다. 지금 상태도 같은 쪽을 가리킨다. 서버는 StoneTread에 기대지 않는 fixture mock이고, 운영 runtime은 2026-12-03에 내려갔다(§13.2).
 
 ### 2.3 현재 컨테이너 구현의 범위
 
-- **들어간다.** `nodeul-browser` 저장소의 driver, daemon, CLI, MCP over stdio와 Streamable HTTP, 이미지, fixture 사이트, 테스트, 입력 filter가 있는 라이브 뷰 relay와 내장 viewer, 제어권 상태 기계, 도움 요청, guard와 승인 token, trace, 예시 Kubernetes manifest, 모델 QA 실행과 잰 수치.
+- **들어간다.** `budeul-browser` 저장소의 driver, daemon, CLI, MCP over stdio와 Streamable HTTP, 이미지, fixture 사이트, 테스트, 입력 filter가 있는 라이브 뷰 relay와 내장 viewer, 제어권 상태 기계, 도움 요청, guard와 승인 token, trace, 예시 Kubernetes manifest, 모델 QA 실행과 잰 수치.
 - **빠진다.** 각각이 쓸 계약은 §13.3에 있다. 서버의 browser gateway module, 웹의 라이브 뷰 패널과 승인 보강, StoneTread `BrowserToolset`과 앱 gate 규칙, 인스턴스마다 pod를 만들고 재우는 controller, 파일 upload와 download 전달, 스크립트 모드, delta 관찰, computer use, 자격 증명 vault, 클러스터 변경.
 
 ### 2.4 하지 않는 것
@@ -67,7 +67,7 @@ nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 ### 3.1 구성 요소
 
-아래는 Agent Navigator가 서버 모드를 사용하는 예시다. 외부 클라이언트에 제공할 nodeul-browser의 인터페이스는 §3.5에 정의한다.
+아래는 Agent Navigator가 서버 모드를 사용하는 예시다. 외부 클라이언트에 제공할 budeul-browser의 인터페이스는 §3.5에 정의한다.
 
 ```
  person's browser                            cluster
@@ -83,7 +83,7 @@ nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
                                                                 | per-pod token, :7310
                                           +---------------------v---------------------+
                                           | browser pod, one per agent instance       |
-                                          |  nodeul-browserd, Xvnc, openbox,          |
+                                          |  budeul-browserd, Xvnc, openbox,          |
                                           |  headful Chromium  (see 3.2)              |
                                           |  /data volume                             |
                                           +-------------------------------------------+
@@ -91,10 +91,10 @@ nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 | 저장소 | 맡는 것 |
 |---|---|
-| `nodeul-browser` (새, 이 저장소) | CDP 전송, page driver(스냅샷, ref, 행동, 대기), daemon `nodeul-browserd`, CLI `nodeul-browser`, 컨테이너 이미지, browser pod 하나의 예시 manifest, 테스트용 fixture 사이트, QA 과제 |
+| `budeul-browser` (새, 이 저장소) | CDP 전송, page driver(스냅샷, ref, 행동, 대기), daemon `budeul-browserd`, CLI `budeul-browser`, 컨테이너 이미지, browser pod 하나의 예시 manifest, 테스트용 fixture 사이트, QA 과제 |
 | `agent-navigator` | 소비자 측 사용 예시. 실행 환경과 도구 등록은 플랫폼이 결정하며, 브라우저 도구는 §3.5의 외부 MCP 접점으로 호출할 수 있다 |
 | `agent-navigator-web` | 라이브 뷰 패널, 승인 카드의 추가 사실, 브라우저 상태 카드 |
-| `nodeul-devops` | browser pod manifest와 클러스터 변경 |
+| `budeul-devops` | browser pod manifest와 클러스터 변경 |
 
 ### 3.2 pod 안
 
@@ -102,7 +102,7 @@ nodeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 browser pod (one container)
 +---------------------------------------------------------------------------+
 | init (PID 1)                                                              |
-|  `-- nodeul-browserd (Rust, non-root user)                                |
+|  `-- budeul-browserd (Rust, non-root user)                                |
 |        |-- Xvnc :0 ............ RFB on a Unix socket, no TCP              |
 |        |-- openbox ............ window manager on :0                      |
 |        `-- Chromium ........... headful on :0, --remote-debugging-pipe    |
@@ -110,13 +110,13 @@ browser pod (one container)
 |              | fd 3 commands in, fd 4 responses and events out            |
 |              +-- the daemon is the only CDP client                        |
 |                                                                           |
-|  /run/nodeul-browser/agent.sock ..... five tools only                     |
-|  /run/nodeul-browser/control.sock ... everything                          |
+|  /run/budeul-browser/agent.sock ..... five tools only                     |
+|  /run/budeul-browser/control.sock ... everything                          |
 |  TCP :7310 .......................... agent, control or live token, and   |
 |                                       the live view's RFB relay           |
 |                                                                           |
 |  /data (volume): profile/  downloads/  trace/  journal/                   |
-|  nodeul-browser CLI, also MCP over stdio                                  |
+|  budeul-browser CLI, also MCP over stdio                                  |
 +---------------------------------------------------------------------------+
 ```
 
@@ -141,32 +141,32 @@ browser pod (one container)
 
 ### 3.4 데스크톱 앱
 
-**[결정, 2026-12-05]** macOS arm64에서는 `Nodeul Browser.app`을, Ubuntu Desktop amd64·arm64에서는 앱 메뉴의 Nodeul Browser를 열면 로그인한 사용자의 데스크톱 세션에 Nodeul 전용 Chromium 창이 뜬다. 이 실행 경로에서 `nodeul-browserd`는 Chromium을 호스트 프로세스로 시작하고 CDP pipe로 제어한다. 사람이 창에 직접 입력하며 데스크톱 앱은 컨테이너 없이 실행된다. Xvnc·Openbox·웹 라이브 뷰는 서버 모드의 화면 경로다(§3.1–3.3).
+**[결정, 2026-12-05]** macOS arm64에서는 `Budeul Browser.app`을, Ubuntu Desktop amd64·arm64에서는 앱 메뉴의 Budeul Browser를 열면 로그인한 사용자의 데스크톱 세션에 Budeul 전용 Chromium 창이 뜬다. 이 실행 경로에서 `budeul-browserd`는 Chromium을 호스트 프로세스로 시작하고 CDP pipe로 제어한다. 사람이 창에 직접 입력하며 데스크톱 앱은 컨테이너 없이 실행된다. Xvnc·Openbox·웹 라이브 뷰는 서버 모드의 화면 경로다(§3.1–3.3).
 
 - **Ubuntu 앱 식별.** 데스크톱의 GTK 프로필 창과 모든 Chromium 창은 같은 데스크톱 항목으로 묶인다. X11의 WM_CLASS와 Wayland의 app_id를 데스크톱 파일에 맞춘다.
-- **macOS Dock.** Nodeul 앱 하나가 Dock에 표시된다. 앱 실행 시 기본 브라우저 창을 열고 Dock 아이콘을 다시 클릭하면 선택한 프로필의 브라우저 창을 앞으로 가져온다. 아이콘의 보조 클릭 메뉴에서 프로필 관리 창과 각 프로필의 브라우저 창을 열 수 있다.
+- **macOS Dock.** Budeul 앱 하나가 Dock에 표시된다. 앱 실행 시 기본 브라우저 창을 열고 Dock 아이콘을 다시 클릭하면 선택한 프로필의 브라우저 창을 앞으로 가져온다. 아이콘의 보조 클릭 메뉴에서 프로필 관리 창과 각 프로필의 브라우저 창을 열 수 있다.
 - **프로필과 창.** 사람은 앱에서 개인용·회사용 등 여러 프로필을 만들고 선택한다. 프로필마다 Chromium 사용자 데이터 디렉터리, 다운로드, journal, trace를 분리한다. 서로 다른 프로필을 동시에 열 수 있고, 이미 열린 프로필을 선택하면 그 창을 앞으로 가져온다. 앱을 종료하면 로컬 daemon과 앱이 띄운 Chromium도 종료한다. 다시 열면 저장된 프로필을 사용한다.
-- **로컬 수명 주기.** 런처는 프로필별 데이터 경로와 소켓 경로, Chromium 실행 파일을 지정해 `NODEUL_BROWSER_DESKTOP=1`로 daemon을 실행한다. 프로필을 쓰는 동안 운영체제 파일 잠금을 보유한다. 소켓 디렉터리는 0700, 소켓은 0600이며 TCP를 열지 않는다. 소켓 경로에 일반 파일이나 심볼릭 링크가 있으면 시작을 중단하고 그 파일을 보존한다. 라이브 뷰 토큰 발급·폐기는 서버 모드에서만 제공한다. control 소켓에서 `POST /v1/desktop/focus`는 열린 창을 앞으로 가져오고 `POST /v1/desktop/quit`는 브라우저를 정상 종료한다. 같은 프로필에 창이 여러 개면 배경 창의 페이지 갱신으로 에이전트의 기본 탭을 바꾸지 않는다. 현재 창 안에서 탭을 고르거나 다른 창의 페이지에 포커스를 주면 그 선택을 따른다. 네이티브 입력은 RFB를 거치지 않으므로 사람이 제어권을 명시적으로 돌려줄 때까지 유지한다.
-- **실행과 선택.** 아이콘은 항상 `default` 프로필을 연다. 앱의 프로필 창에서 ID로 생성·선택하고 열기, 직접 제어, 에이전트에 반환, 창 닫기를 수행한다. 명시한 `--profile ID` 또는 `NODEUL_BROWSER_PROFILE`은 창의 포커스나 마지막 선택에 의존하지 않는다. ID는 소문자·숫자로 시작하는 1–40자의 소문자·숫자·하이픈·밑줄이다. 앱은 macOS에서 `~/Library/Application Support/Nodeul Browser/profiles/<id>`, Linux에서 `$XDG_DATA_HOME/nodeul-browser/profiles/<id>`(기본 `~/.local/share`)에 저장한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 에이전트 실행 환경에 프로필별 권한을 강제하려면 해당 agent 소켓만 노출한다.
-- **데스크톱 경로와 종료.** `NODEUL_BROWSER_DESKTOP_HOME`을 지정한 CLI는 그 경로의 기본 프로필에 연결한다. 경로가 잘못되면 오류를 반환한다. 프로필 상태 조회는 실행 파일이나 잠금 파일을 만들지 않는다. 앱 종료 시에는 다른 프로필의 오류가 있어도 각 세션의 종료를 시도하고 실패한 프로필을 알린다.
+- **로컬 수명 주기.** 런처는 프로필별 데이터 경로와 소켓 경로, Chromium 실행 파일을 지정해 `BUDEUL_BROWSER_DESKTOP=1`로 daemon을 실행한다. 프로필을 쓰는 동안 운영체제 파일 잠금을 보유한다. 소켓 디렉터리는 0700, 소켓은 0600이며 TCP를 열지 않는다. 소켓 경로에 일반 파일이나 심볼릭 링크가 있으면 시작을 중단하고 그 파일을 보존한다. 라이브 뷰 토큰 발급·폐기는 서버 모드에서만 제공한다. control 소켓에서 `POST /v1/desktop/focus`는 열린 창을 앞으로 가져오고 `POST /v1/desktop/quit`는 브라우저를 정상 종료한다. 같은 프로필에 창이 여러 개면 배경 창의 페이지 갱신으로 에이전트의 기본 탭을 바꾸지 않는다. 현재 창 안에서 탭을 고르거나 다른 창의 페이지에 포커스를 주면 그 선택을 따른다. 네이티브 입력은 RFB를 거치지 않으므로 사람이 제어권을 명시적으로 돌려줄 때까지 유지한다.
+- **실행과 선택.** 아이콘은 항상 `default` 프로필을 연다. 앱의 프로필 창에서 ID로 생성·선택하고 열기, 직접 제어, 에이전트에 반환, 창 닫기를 수행한다. 명시한 `--profile ID` 또는 `BUDEUL_BROWSER_PROFILE`은 창의 포커스나 마지막 선택에 의존하지 않는다. ID는 소문자·숫자로 시작하는 1–40자의 소문자·숫자·하이픈·밑줄이다. 앱은 macOS에서 `~/Library/Application Support/Budeul Browser/profiles/<id>`, Linux에서 `$XDG_DATA_HOME/budeul-browser/profiles/<id>`(기본 `~/.local/share`)에 저장한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 에이전트 실행 환경에 프로필별 권한을 강제하려면 해당 agent 소켓만 노출한다.
+- **데스크톱 경로와 종료.** `BUDEUL_BROWSER_DESKTOP_HOME`을 지정한 CLI는 그 경로의 기본 프로필에 연결한다. 경로가 잘못되면 오류를 반환한다. 프로필 상태 조회는 실행 파일이나 잠금 파일을 만들지 않는다. 앱 종료 시에는 다른 프로필의 오류가 있어도 각 세션의 종료를 시도하고 실패한 프로필을 알린다.
 - **에이전트 연결.** CLI와 stdio MCP 서버는 에이전트에게 허용된 프로필을 지정해 해당 브라우저 세션에 연결한다. 연결 대상은 프로필 ID로 정한다. 사용자가 다른 창을 앞으로 가져와도 에이전트의 대상은 그대로다. 사용자가 직접 조작을 요청하면 데몬은 §6.1의 제어권 전환을 적용하고, 해당 프로필에서 사람이 제어권을 가진 동안 에이전트의 도구 호출을 거절한다.
 - **검증 기준.** 컨테이너 런타임을 끈 Mac과 Ubuntu Desktop에서 각각 앱 아이콘으로 실행한다. 개인·회사 프로필에 서로 다른 fixture 페이지를 열고 개인 창으로 전환한 뒤에도 회사 프로필의 CLI와 MCP가 회사 페이지의 제목을 읽는지 확인한다. 사람이 회사 창을 넘겨받아 내용을 바꾸고 돌려준 뒤에는 에이전트가 바뀐 내용을 읽어야 한다.
 
-**설치본 검증(2026-12-05).** 동일 Mac에서 프로필 창을 관리하는 앱 하나가 Dock에 등록되고, 세 프로필의 브라우저가 각각 포커스를 받을 수 있는 accessory 프로세스로 실행되는 것을 확인했다. Ubuntu 24.04 arm64에서는 GNOME Shell의 WindowTracker가 X11과 Wayland 양쪽에서 GTK 창과 두 Chromium 창을 같은 `ai.nodeul.Browser.desktop`에 연결했다. Apple Silicon Mac에서 배포용 앱과 실제 로그인 키체인을 사용해 두 프로필의 CLI·stdio MCP 조회, 제어권 인계, 프로세스 종료와 쿠키 복원을 확인했다. 컨테이너 엔진이 없는 별도의 macOS 15.7.7 arm64 VM에서도 최종 ZIP으로 재현했다. VM 콘솔에서 회사 창에 Return 키를 입력하고 에이전트가 인계 뒤 변경된 제목을 읽는 것을 확인했다. Ubuntu 24.04 arm64와 amd64 VM에서는 각각 DEB를 설치해 같은 시나리오를 통과했다. X11에서는 회사 창에 키보드 이벤트를 보내 제목을 바꿨고, arm64에서는 Wayland 세션에서도 확인했다. amd64 검증은 x86-64 전체 시스템을 에뮬레이션한 VM에서 수행했다. [검사 재현](../qa/README.md#데스크톱-설치본-검사)
+**설치본 검증(2026-12-05).** 동일 Mac에서 프로필 창을 관리하는 앱 하나가 Dock에 등록되고, 세 프로필의 브라우저가 각각 포커스를 받을 수 있는 accessory 프로세스로 실행되는 것을 확인했다. Ubuntu 24.04 arm64에서는 GNOME Shell의 WindowTracker가 X11과 Wayland 양쪽에서 GTK 창과 두 Chromium 창을 같은 `ai.budeul.Browser.desktop`에 연결했다. Apple Silicon Mac에서 배포용 앱과 실제 로그인 키체인을 사용해 두 프로필의 CLI·stdio MCP 조회, 제어권 인계, 프로세스 종료와 쿠키 복원을 확인했다. 컨테이너 엔진이 없는 별도의 macOS 15.7.7 arm64 VM에서도 최종 ZIP으로 재현했다. VM 콘솔에서 회사 창에 Return 키를 입력하고 에이전트가 인계 뒤 변경된 제목을 읽는 것을 확인했다. Ubuntu 24.04 arm64와 amd64 VM에서는 각각 DEB를 설치해 같은 시나리오를 통과했다. X11에서는 회사 창에 키보드 이벤트를 보내 제목을 바꿨고, arm64에서는 Wayland 세션에서도 확인했다. amd64 검증은 x86-64 전체 시스템을 에뮬레이션한 VM에서 수행했다. [검사 재현](../qa/README.md#데스크톱-설치본-검사)
 
 ### 3.5 Pod 외부 MCP 연결
 
-**[결정, 2026-12-05]** 서버 모드의 연동 목표는 Pod 밖에서 인증된 MCP 클라이언트가 `nodeul-browserd`의 `/mcp`에 Streamable HTTP로 연결해 브라우저 도구를 호출하는 것이다. 배포 환경이 허용한 네트워크 경로로 접속한다. Agent N과 StoneTread의 `McpToolset`은 가능한 클라이언트의 예다. Pod 생성·할당, 외부 플랫폼의 Bash 실행기와 도구 등록은 소비자 측 책임이다.
+**[결정, 2026-12-05]** 서버 모드의 연동 목표는 Pod 밖에서 인증된 MCP 클라이언트가 `budeul-browserd`의 `/mcp`에 Streamable HTTP로 연결해 브라우저 도구를 호출하는 것이다. 배포 환경이 허용한 네트워크 경로로 접속한다. Agent N과 StoneTread의 `McpToolset`은 가능한 클라이언트의 예다. Pod 생성·할당, 외부 플랫폼의 Bash 실행기와 도구 등록은 소비자 측 책임이다.
 
 ```text
 Pod 밖의 MCP 클라이언트 ── Streamable HTTP + agent token ──> /mcp ──┐
-                                                                 ├─> nodeul-browserd ── CDP ──> Chromium
-Pod 안의 nodeul-browser CLI ──────────────── agent.sock ──────────┘
+                                                                 ├─> budeul-browserd ── CDP ──> Chromium
+Pod 안의 budeul-browser CLI ──────────────── agent.sock ──────────┘
 ```
 
 두 경로는 같은 브라우저 세션에서 다섯 도구와 제어권·승인 규칙을 공유한다. MCP에는 agent 범위의 도구만 제공한다(§8.8). 서버 프로필은 배포 시 연결한 볼륨에 보관하며 사람은 라이브 뷰로 해당 화면을 사용할 수 있다.
 
-**완료 기준.** Nodeul 서버를 Pod에 띄우고 Pod 밖의 독립 MCP 클라이언트로 인증, 도구 목록 조회, 도구 호출을 확인한다. CLI로 연 fixture 탭을 외부 MCP의 `snapshot`으로 읽고 MCP의 `act`로 바꾼 값을 CLI의 `extract`로 확인한다. 유효한 agent 자격이 없는 호출은 거절되어야 한다.
+**완료 기준.** Budeul 서버를 Pod에 띄우고 Pod 밖의 독립 MCP 클라이언트로 인증, 도구 목록 조회, 도구 호출을 확인한다. CLI로 연 fixture 탭을 외부 MCP의 `snapshot`으로 읽고 MCP의 `act`로 바꾼 값을 CLI의 `extract`로 확인한다. 유효한 agent 자격이 없는 호출은 거절되어야 한다.
 
 `scripts/e2e.sh external_mcp_client`는 호스트의 독립 클라이언트로 인증 거부, 도구 목록, 같은 탭의 읽기·변경을 검증한다. 2026-12-05에는 로컬 kind Kubernetes v1.35.0 arm64 Pod에서도 검증했다. Mac의 Python MCP SDK 2.3.0을 포트 포워딩으로 연결해, Pod 안 CLI가 연 fixture의 버튼을 누르고 CLI의 `extract text`로 추천 상품 수가 10개로 바뀐 것을 확인했다.
 
@@ -452,7 +452,7 @@ viewport만이 아니라 페이지 전체(모든 프레임)를 찾는다. 결과
 
 결과와 규칙:
 
-- 결과는 `ok: true`와 `data.outcome` 셋 가운데 하나다. 사람이 가져가서 돌려주었으면 `handed_back {by, waited_ms, note?}`이고 글은 `[help] 김철수 handed the browser back after 13 s · note: "로그인했어요"`, 그다음 모든 ref가 사라졌으니 새 스냅샷을 찍으라는 말이다. 가져간 사람이 입력 없이 idle 한도에 닿았으면 `left_idle {by, waited_ms, idle_ms}`이다. 에이전트는 그 일이 되었는지 확인해야 한다. live 링크가 만료되어 닫혔거나 취소된 경우도 `left_idle`이다. `NODEUL_BROWSER_HELP_TIMEOUT`(기본 600초) 안에 아무도 가져가지 않았으면 `nobody_came {waited_ms}`이고 오류가 아니다. 사람이 쥐었으면 `[control]` 줄(§6.1)이 앞에 서고, 다음 결과에는 그 줄이 다시 나오지 않는다.
+- 결과는 `ok: true`와 `data.outcome` 셋 가운데 하나다. 사람이 가져가서 돌려주었으면 `handed_back {by, waited_ms, note?}`이고 글은 `[help] 김철수 handed the browser back after 13 s · note: "로그인했어요"`, 그다음 모든 ref가 사라졌으니 새 스냅샷을 찍으라는 말이다. 가져간 사람이 입력 없이 idle 한도에 닿았으면 `left_idle {by, waited_ms, idle_ms}`이다. 에이전트는 그 일이 되었는지 확인해야 한다. live 링크가 만료되어 닫혔거나 취소된 경우도 `left_idle`이다. `BUDEUL_BROWSER_HELP_TIMEOUT`(기본 600초) 안에 아무도 가져가지 않았으면 `nobody_came {waited_ms}`이고 오류가 아니다. 사람이 쥐었으면 `[control]` 줄(§6.1)이 앞에 서고, 다음 결과에는 그 줄이 다시 나오지 않는다.
 - HUMAN, PAUSED, HELP_REQUESTED에서는 다른 도구처럼 거절한다. 기다리는 동안 차례를 쥐지 않는다. `snapshot`은 답한다.
 - 취소(`POST /v1/cancel`)는 `cancelled`다. 사람이 가져가기 전이면 상태가 AGENT로 돌아가고(이유 `help_withdrawn`), 가져간 뒤면 사람이 그대로 쥔다(`from`과 `to`가 같은 `control_changed`, 이유 `help_withdrawn`).
 - **[결정, 2026-12-04]** client가 연결을 끊으면 요청은 30초 더 서 있다. 그동안 같은 `call_id`로 다시 오면 그 기다림에 합류한다. 아무도 오지 않으면 그때 거두어진다. 기다리는 마지막 요청이 떠날 때마다 30초가 다시 시작된다.
@@ -597,7 +597,7 @@ Chromium 158 소스에서 확인한 사실([CR]):
 - 최상위 프레임의 navigation만 navigation으로 기록한다. 마지막 문서와, 같은 문서 안의 마지막 주소다. 프레임이 아무리 많이 움직여도 탭이 어디로 갔는지가 밀려나지 않는다.
 - commit하는 모든 문서를 URL 규칙으로 다시 판단한다(§8.6).
 
-탭 예산은 기본 8이다(설정 `NODEUL_BROWSER_TAB_LIMIT`, 1~64). ego-browser의 페이지 예산과 같다(검토 §1.10). 아홉째를 열려 하면 `tab_limit`다. 페이지가 연 탭(popup, 결제 창)은 자동으로 붙고, 다음 결과의 `[events]` 줄과 머리 줄에 나온다. **[해석]** 페이지가 여는 탭은 막지 않는다. 그래서 탭이 8개를 넘을 수 있고, 그동안 에이전트의 `tab new`는 `tab_limit`로 실패한다.
+탭 예산은 기본 8이다(설정 `BUDEUL_BROWSER_TAB_LIMIT`, 1~64). ego-browser의 페이지 예산과 같다(검토 §1.10). 아홉째를 열려 하면 `tab_limit`다. 페이지가 연 탭(popup, 결제 창)은 자동으로 붙고, 다음 결과의 `[events]` 줄과 머리 줄에 나온다. **[해석]** 페이지가 여는 탭은 막지 않는다. 그래서 탭이 8개를 넘을 수 있고, 그동안 에이전트의 `tab new`는 `tab_limit`로 실패한다.
 
 ### 5.3 스냅샷 파이프라인
 
@@ -745,9 +745,9 @@ pause|   |resume
 - **거절은 곧바로.** 사람이 쥐었거나 멈췄으면 새 도구 호출은 도는 호출 뒤에 줄을 서지 않고 곧바로 거절된다. 거절된 새 호출은 journal에 남지 않는다(§4.8).
 - **도는 호출.** HUMAN이나 PAUSED가 되면 돌던 묶음은 지금 단계 뒤에 멈추고, 결과는 실행하지 않은 단계를 적고 관찰 없이 끝난다. 사람이 쥐었던 동안의 페이지 이벤트, 대화상자, 관찰은 결과에 들지 않는다. `type`은 take에서 멈춘다. US 자판에 키가 없는 글의 연속 구간은 명령 하나라 그 구간 안에서는 멈추지 않는다.
 - **돌려받은 뒤.** HUMAN이나 PAUSED를 떠나면 모든 ref가 무효가 된다. 다음 에이전트 결과는 `[control]` 줄로 시작한다. 예: `[control] 김철수 had the browser from 2026-12-04 05:03:10 to 05:05:42 UTC (2 min 32 s); every ref from before is gone and the page may have changed`. 돌려주지 않고 끝났으면 어떻게 돌아왔는지(입력 없음, 링크 만료, 링크 취소)를 덧붙인다. 그 줄은 한 번만 나온다. 돌려받은 뒤 첫 호출은 사람의 마지막 입력이 display를 지나 페이지에 닿을 시간으로 200 ms를 기다린다.
-- **idle.** HUMAN은 `NODEUL_BROWSER_CONTROL_IDLE`(기본 600초) 동안 쥔 사람의 입력이 없으면 AGENT로 돌아간다(이유 `idle`). 쥔 live token의 키, 포인터, 클립보드 메시지가 시계를 다시 건다. 보기만 하는 연결은 걸지 않는다. live token 없이 control scope로 가져갔으면 입력할 길이 없으니 가져간 때부터 센다.
+- **idle.** HUMAN은 `BUDEUL_BROWSER_CONTROL_IDLE`(기본 600초) 동안 쥔 사람의 입력이 없으면 AGENT로 돌아간다(이유 `idle`). 쥔 live token의 키, 포인터, 클립보드 메시지가 시계를 다시 건다. 보기만 하는 연결은 걸지 않는다. live token 없이 control scope로 가져갔으면 입력할 길이 없으니 가져간 때부터 센다.
 - **링크가 사라질 때.** 쥔 live token이 취소되면 곧바로 AGENT로 간다(이유 `revoked`, §6.4). 만료되었고 그 token의 연결이 하나도 없으면 AGENT로 간다(이유 `left`). 만료 뒤에도 연결이 열려 있으면 그 사람은 돌려주거나 idle 한도까지 쥔다.
-- **HELP_REQUESTED.** 도움 한도(`NODEUL_BROWSER_HELP_TIMEOUT`, 기본 600초) 안에 아무도 가져가지 않으면 AGENT로 간다(이유 `help_timeout`). 그 `request_help` 호출이 취소되거나 거두어지면 AGENT로 간다(이유 `help_withdrawn`, §4.6).
+- **HELP_REQUESTED.** 도움 한도(`BUDEUL_BROWSER_HELP_TIMEOUT`, 기본 600초) 안에 아무도 가져가지 않으면 AGENT로 간다(이유 `help_timeout`). 그 `request_help` 호출이 취소되거나 거두어지면 AGENT로 간다(이유 `help_withdrawn`, §4.6).
 - **이벤트.** 상태가 바뀔 때마다 `GET /v1/events`에 `control_changed`(`from`, `to`, 이유, 누가)가 간다. 이유는 `help_requested`, `help_timeout`, `help_withdrawn`, `take`, `release`, `idle`, `pause`, `resume`, `left`, `revoked`다(§8.2).
 - **메모리에만.** 상태, 기다리는 승인, live token은 daemon 프로세스의 메모리에만 있다. 재시작한 daemon은 AGENT에서 시작하고, 그 전의 승인과 token을 모른다(e2e restart 단계가 본다). 재시작 전에 끝나지 않은 `request_help`는 다시 묻지 않고 `browser_restarted`다(§4.6).
 - HUMAN에서 `snapshot`을 거절하는 이유: 사람이 친 일회용 코드가 모델에 닿지 않게 하려는 것이다. 같은 이유로 HUMAN에서는 trace 그림을 찍지 않는다(§11).
@@ -775,7 +775,7 @@ RFB를 쓰는 이유:
 확인한 것(2026-12-04):
 
 - Debian trixie의 TigerVNC는 1.15.0이다(조사가 읽은 upstream은 1.16.2). `-help`가 `-displayfd`, `-rfbunixpath`, `-rfbunixmode`(기본 0600), `-rfbport`, `-SecurityTypes`, `-nolisten`을 보인다.
-- daemon은 `-displayfd 3 -rfbport -1 -SecurityTypes None -rfbunixpath /run/nodeul-browser/vnc.sock -rfbunixmode 0600 -nolisten tcp`로 띄운다. display 번호가 fd로 오고, socket은 0600이고, TCP 리스너가 없다. **[결정, 2026-12-04]** `-auth <run 디렉터리>/xauthority`와 `-nolisten local`도 준다(§9.1).
+- daemon은 `-displayfd 3 -rfbport -1 -SecurityTypes None -rfbunixpath /run/budeul-browser/vnc.sock -rfbunixmode 0600 -nolisten tcp`로 띄운다. display 번호가 fd로 오고, socket은 0600이고, TCP 리스너가 없다. **[결정, 2026-12-04]** `-auth <run 디렉터리>/xauthority`와 `-nolisten local`도 준다(§9.1).
 - 보안 방식 None의 RFB 3.8 client가 socket으로 1280x800 화면을 읽었다.
 
 창 관리자: openbox. Chromium의 최대화는 창 관리자에게 보내는 요청이고([CR] `x11_window.cc:771-797`), display를 사람에게 보이는 프로젝트는 모두 창 관리자를 싣는다.
@@ -827,7 +827,7 @@ RFB를 쓰는 이유:
 - 페이지에는 "Take control"과 "Hand back" 버튼이 있다. 키는 noVNC의 canvas가 아니라 숨은 text area(`#ime`)로 받는다. 입력기와 붙여넣기는 아래 두 항목이다.
 - 확인(2026-12-04): 컨테이너 안의 Chromium과 데스크톱 앱의 브라우저 pane에서 viewer token으로 열었다. 연결되었고, 머리 줄이 "The agent drives; your input is not sent"였고, 원격 Chromium이 보였고, console 오류가 없었고, 주소의 `#token=`이 곧바로 사라졌다. 소유자가 controller 링크로 열어 제어를 가져갔다가 7분 뒤 "Hand back"으로 돌려주었고, 돌려받은 뒤 첫 결과가 `[control]` 줄로 시작했다.
 - e2e의 `live::` 경우들은 RFB 3.8 client로 위 규칙을 본다(§14.3).
-- **`scripts/live.sh`.** 개발 컨테이너 `nodeul-browser-dev`(또는 `NODEUL_BROWSER_LIVE_NAME`)의 라이브 뷰를 사람에게 연다. 기본은 1시간짜리 controller 링크이고 `viewer`, `--label`, `--ttl`을 받는다. token은 `podman exec … live-token`에서 script의 메모리로, 거기서 개인 임시 디렉터리의 mode 600 페이지로 가고, 그 페이지가 `/live/#token=...`로 넘긴다. 페이지는 연 뒤 30초에 지운다. 64 hex가 아닌 token과 127.0.0.1:173xx에 내지 않은 port는 거절한다. 확인(2026-12-04): 진짜 컨테이너에 PATH 맨 앞의 가짜 `open`으로 돌려, 700 디렉터리 안에 mode 600 페이지가 생기고 그 안에 64 hex token과 `127.0.0.1:17310/live/`가 들어 있고, `open`의 인자에는 token이 없고, 30초 뒤 페이지와 디렉터리가 지워진 것을 보았다(controller 기본과 `viewer --ttl 60`, 둘 다 뒤에 취소함). 소유자가 자기 Mac의 브라우저로 열어 썼다(아래 입력기의 "사람이 해 본 것").
+- **`scripts/live.sh`.** 개발 컨테이너 `budeul-browser-dev`(또는 `BUDEUL_BROWSER_LIVE_NAME`)의 라이브 뷰를 사람에게 연다. 기본은 1시간짜리 controller 링크이고 `viewer`, `--label`, `--ttl`을 받는다. token은 `podman exec … live-token`에서 script의 메모리로, 거기서 개인 임시 디렉터리의 mode 600 페이지로 가고, 그 페이지가 `/live/#token=...`로 넘긴다. 페이지는 연 뒤 30초에 지운다. 64 hex가 아닌 token과 127.0.0.1:173xx에 내지 않은 port는 거절한다. 확인(2026-12-04): 진짜 컨테이너에 PATH 맨 앞의 가짜 `open`으로 돌려, 700 디렉터리 안에 mode 600 페이지가 생기고 그 안에 64 hex token과 `127.0.0.1:17310/live/`가 들어 있고, `open`의 인자에는 token이 없고, 30초 뒤 페이지와 디렉터리가 지워진 것을 보았다(controller 기본과 `viewer --ttl 60`, 둘 다 뒤에 취소함). 소유자가 자기 Mac의 브라우저로 열어 썼다(아래 입력기의 "사람이 해 본 것").
 
 **[결정, 2026-12-04] 입력기: 한국어, 일본어, 중국어**(`crates/nb-live/viewer/ime.js`). viewer 안의 일이고 서버와 wire 형식과는 상관없다.
 
@@ -895,7 +895,7 @@ CDP 입력은 renderer로 가고 X 포인터를 움직이지 않는다. X 입력
 - **form.** 카드 입력란이 있는 form은 버튼 글과 상관없이 payment다. 새 password 입력란이 있으면 account_change다. form 밖 입력란의 Enter는 submit 글, 입력란, form 이름, 그다음 order나 pay 단어가 든 POST action 주소로 판단한다.
 - **링크.** 다른 주소로 가는 링크는 결제 동사(`결제하기`, `Place order`)만 payment로 센다. 명사(`결제`, `Pay`)는 페이지만 연다. destructive 규칙은 링크에도 걸린다(옛 게시판은 GET으로 지운다).
 - **고르기.** radio는 판단하지 않는다(결제 수단 고르기가 흔하다). checkbox, select, 항목 click은 `choices` 표시가 있는 규칙(마지막 결제 단어, destructive, account)으로만, 그리고 submit control이 있는 form이 기다리지 않을 때만 판단한다. 곧바로 적용되는 `switch`는 click처럼 판단한다.
-- **엄격 목록.** 34개 host가 코드에 있고 각각 출처가 있다(`src/strict.rs`. KG이니시스, NHN KCP, NICE페이, 국내 은행 몇 곳, Stripe, PayPal, Adyen, Square, Klarna, Amazon Pay). `NODEUL_BROWSER_GUARD_STRICT_ORIGINS`는 host를 더한다(하위 domain과 모든 port를 덮고 256개까지). 페이지 origin, 대상 프레임과 그 위의 모든 프레임 origin, popup을 연 페이지의 origin, form이 보내는 곳이 목록에 있으면 엄격 규칙이 걸린다. 엄격 origin에서는 버튼, 링크, 메뉴 항목, role 없는 요소의 click, 모든 Enter, alert가 아닌 대화상자 확인이 승인을 받는다. 페이지 단축키(`#`, `e`, Delete)도 엄격 origin에서만 판단한다. `deny`는 엄격 규칙보다 앞서고, `allow`는 엄격 규칙을 열지 않는다.
+- **엄격 목록.** 34개 host가 코드에 있고 각각 출처가 있다(`src/strict.rs`. KG이니시스, NHN KCP, NICE페이, 국내 은행 몇 곳, Stripe, PayPal, Adyen, Square, Klarna, Amazon Pay). `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS`는 host를 더한다(하위 domain과 모든 port를 덮고 256개까지). 페이지 origin, 대상 프레임과 그 위의 모든 프레임 origin, popup을 연 페이지의 origin, form이 보내는 곳이 목록에 있으면 엄격 규칙이 걸린다. 엄격 origin에서는 버튼, 링크, 메뉴 항목, role 없는 요소의 click, 모든 Enter, alert가 아닌 대화상자 확인이 승인을 받는다. 페이지 단축키(`#`, `e`, Delete)도 엄격 origin에서만 판단한다. `deny`는 엄격 규칙보다 앞서고, `allow`는 엄격 규칙을 열지 않는다.
 - **넣지 않은 후보.** 네이버페이, 카카오페이, 토스페이먼츠, 포트원 등의 host는 인용할 출처를 찾지 못해 코드에 없다. 쓰려면 설정으로 더한다 [열림] (§15).
 - **잰 것**(guard의 자기 표 `crates/nb-guard/tests/table.rs` 312행, 2026-12-04. 다른 페이지에 대해서는 말하지 않는다): precision 158/159, recall 158/162. 남은 false alarm은 주소에 `/order/`가 든 장바구니의 `주문하기`, 놓친 넷은 단서 없는 한 번 click `구매하기`, 질문을 모르는 `확인`, 문의 form의 `제출`, 페이지 자체의 `#` 단축키다.
 - **비용**(release 빌드, Apple silicon, 200,000번, 3회, 2026-12-04): 판단하지 않는 click `검색` 8.4–8.6 µs, 8개 `fill` 묶음 0.04 µs.
@@ -913,7 +913,7 @@ QA 세션과 CLI가 이 흐름을 그대로 쓴다.
 
 - `POST /v1/approvals {approval_id, approved_by, call_id?, step?}`가 `{token, expires_at_ms}`를 돌려준다. `approved_by`는 꼭 있어야 하고 80자까지다. `call_id`와 `step`은 둘 다 주거나 둘 다 빼고, 주면 그 호출의 그 단계에만 쓰인다. 두 번째 `act`는 새 `call_id`를 쓴다. 같은 `call_id`면 journal이 첫 결과를 돌려주기 때문이다(§4.8).
 - `GET /v1/approvals`는 기다리는 승인을 오래된 것부터 `{approvals: [{사실…, asked_at_ms, expires_at_ms, approved}]}`로 보인다.
-- token은 `nbt_`와 64 hex이고 `NODEUL_BROWSER_APPROVAL_TTL`(기본 300초, 1~3600) 동안 쓸 수 있다. 단계 하나를 한 번, 승인한 문서에서만 연다. reload나 바뀐 주소는 `page_changed`다. 쓰지 않은 승인을 다시 승인하면 새 token이 앞 token을 대신하고, 앞 token은 "더 새 승인으로 바뀌었다"로 거절된다.
+- token은 `nbt_`와 64 hex이고 `BUDEUL_BROWSER_APPROVAL_TTL`(기본 300초, 1~3600) 동안 쓸 수 있다. 단계 하나를 한 번, 승인한 문서에서만 연다. reload나 바뀐 주소는 `page_changed`다. 쓰지 않은 승인을 다시 승인하면 새 token이 앞 token을 대신하고, 앞 token은 "더 새 승인으로 바뀌었다"로 거절된다.
 - 같은 사실(fingerprint)의 승인은 호출을 넘어 하나만 기다린다. 다시 물으면 같은 id다. 기다리는 승인은 24시간, 256개까지다. 1분에 새 승인이 16개를 넘으면 단계는 여전히 `approval_required`로 멈추지만 id를 두지 않고, 그 id의 승인은 429 `busy`다(확인, Chromium, 2026-12-04: 같은 분의 18개 가운데 15개 200, 3개 429).
 - 승인으로 돈 단계는 receipt `{"type": "approved", "approval_id", "by"}`를 맨 앞에 싣고, 단계 줄이 `approved by "김철수" (approval a…)`라고 말한다. journal과 trace에 함께 남는다.
 - token 값은 journal, trace, log 어디에도 쓰지 않는다(§4.8). 승인, 기다리는 목록, token은 메모리에만 있어 재시작이 모두 잊는다(안전한 쪽).
@@ -980,7 +980,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - 사실은 `GuardedStep {step, origin, url, title, target? {role, name, text?}, category?, approval_id?, reason?, context?}`와 묶은 사실(`BoundFacts`)이다. `BoundFacts`: 대상이 든 프레임들의 origin(8개까지 보인다), 링크 주소(`href`), form의 이름과 보내는 곳과 method, origin 없는 페이지(`about:blank`, `blob:`)를 연 페이지의 origin, modal의 질문, `dialog` 단계면 대화상자를 연 요소 둘레의 글, 고른 항목, 보내는 값(30개까지, 각 200자에서 자름, 비밀은 `<hidden>`). 주소에서 userinfo는 뺀다.
   - `reason`은 맞은 규칙을 말한다(`"결제하기" in the target's name (rule payment/final-ko)`).
   - `context`는 대상 둘레의 글이고, 대화상자면 그 메시지다.
-- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - 노들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
+- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - 부들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
 - 같은 사실이 단계의 `data.steps[].approval`, `approval_needed` 이벤트의 `facts`, preflight의 단계마다, `GET /v1/approvals`에 실린다. `deny`로 멈춘 단계도 같은 사실을 싣고 approval id와 이벤트가 없다.
 - **지금 화면.** 미리보기는 아직 call id로 두지 않는다. 지금 있는 것은 `GET /v1/screenshot[?tab=tN]`(control scope)이다. 지금 화면을 JPEG(quality 80)로 준다. 엄격 origin에서도 답한다. 사람이 청하는 것이고 저장하지 않기 때문이다. 사람이 쥔 동안은 409로 거절한다. trace는 엄격 origin의 그림을 찍지 않는다(§11).
 
@@ -1033,7 +1033,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | `GET /v1/info` | 버전과 상태: daemon 버전과 uptime, Chromium 버전과 상태, pid, 재시작 수, 화면, 언어, 시간대 | control |
 | `GET /healthz` | 살아 있는지(liveness). daemon이 살아 있으면 늘 200 | 없음 |
 | `GET /readyz` | 준비됐는지(readiness). Chromium이 붙어 돌 때만 200, 시작·재시작·정지 중에는 503 | 없음 |
-| `POST /v1/dev/cdp` | 개발용. CDP 명령 하나를 그대로 보내고 답을 돌려준다. `NODEUL_BROWSER_DEV_CDP=1`일 때만 있다 | control |
+| `POST /v1/dev/cdp` | 개발용. CDP 명령 하나를 그대로 보내고 답을 돌려준다. `BUDEUL_BROWSER_DEV_CDP=1`일 때만 있다 | control |
 
 - **[결정, 2026-12-04]** `/healthz`는 liveness, `/readyz`는 readiness다. 둘 다 token 없이 답한다. Kubernetes probe가 쓰기 때문이다. 다른 끝점이 모두 token을 요구하는 것의 예외이고, live token 끝점도 예외다. 본문은 둘 다 `{ok, browser}`이고, `browser`는 `starting`, `running`, `restarting`, `stopping` 가운데 하나다. 둘로 나눈 이유: `/healthz` 하나가 Chromium이 붙어 있을 때만 성공하면, Chromium을 다시 띄우는 backoff 동안 liveness probe가 실패해 daemon이 이미 회복하는 중에 pod가 죽는다.
 - **[결정, 2026-12-04]** `POST /v1/dev/cdp`:
@@ -1052,14 +1052,14 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 ### 8.4 소켓, 포트, token
 
-- `/run/nodeul-browser/agent.sock`: 다섯 도구만.
-- `/run/nodeul-browser/control.sock`: 모든 것.
+- `/run/budeul-browser/agent.sock`: 다섯 도구만.
+- `/run/budeul-browser/control.sock`: 모든 것.
 - TCP 리스너 하나, 기본 포트 7310. 도구는 agent token이나 control token을, 나머지는 control token을 받는다. token은 `Authorization: Bearer`로 받는다 **[해석]**.
-- token은 pod마다 다르다. **[결정, 2026-12-04]** daemon은 token을 파일(`NODEUL_BROWSER_AGENT_TOKEN_FILE`, `NODEUL_BROWSER_CONTROL_TOKEN_FILE`)이나 환경 변수(`NODEUL_BROWSER_AGENT_TOKEN`, `NODEUL_BROWSER_CONTROL_TOKEN`)에서 읽는다. 한 token을 둘 다로 주면 시작하지 않는다. 클러스터에서는 Kubernetes Secret을 파일로 mount한다. 개발 스크립트는 podman secret을 daemon 사용자(uid 1000)만 읽는 0400 파일로 mount한다.
-- **[결정, 2026-12-04]** daemon이 띄우는 Xvnc, openbox, Chromium은 daemon의 환경을 물려받지 않는다. `PATH`, `HOME`, `LANG`, `LANGUAGE`, `LC_ALL`, `TMPDIR`이 있으면 그것만 받고, daemon이 정하는 `DISPLAY`, `XAUTHORITY`, `TZ`를 더한다. 그래서 `NODEUL_BROWSER_*` 변수(token이나 token 파일 경로)는 자식에게 가지 않는다. 이유: Chromium은 환경을 crash handler와 helper에 넘기고, crash dump가 그것을 싣는다. 확인: token을 환경 변수로 준 컨테이너에서 Xvnc, openbox, Chromium, crashpad handler의 `/proc/<pid>/environ`에 `NODEUL_BROWSER_*`가 없었다.
+- token은 pod마다 다르다. **[결정, 2026-12-04]** daemon은 token을 파일(`BUDEUL_BROWSER_AGENT_TOKEN_FILE`, `BUDEUL_BROWSER_CONTROL_TOKEN_FILE`)이나 환경 변수(`BUDEUL_BROWSER_AGENT_TOKEN`, `BUDEUL_BROWSER_CONTROL_TOKEN`)에서 읽는다. 한 token을 둘 다로 주면 시작하지 않는다. 클러스터에서는 Kubernetes Secret을 파일로 mount한다. 개발 스크립트는 podman secret을 daemon 사용자(uid 1000)만 읽는 0400 파일로 mount한다.
+- **[결정, 2026-12-04]** daemon이 띄우는 Xvnc, openbox, Chromium은 daemon의 환경을 물려받지 않는다. `PATH`, `HOME`, `LANG`, `LANGUAGE`, `LC_ALL`, `TMPDIR`이 있으면 그것만 받고, daemon이 정하는 `DISPLAY`, `XAUTHORITY`, `TZ`를 더한다. 그래서 `BUDEUL_BROWSER_*` 변수(token이나 token 파일 경로)는 자식에게 가지 않는다. 이유: Chromium은 환경을 crash handler와 helper에 넘기고, crash dump가 그것을 싣는다. 확인: token을 환경 변수로 준 컨테이너에서 Xvnc, openbox, Chromium, crashpad handler의 `/proc/<pid>/environ`에 `BUDEUL_BROWSER_*`가 없었다.
 - **[해석]** Unix socket에는 token이 없다. 파일 권한이 막는다. `control.sock`은 daemon 사용자만 연다. `agent.sock`은 pod 안의 다른 사용자도 열 수 있다. 권한은 `agent.sock` 0666, `control.sock` 0600, 라이브 뷰용 `vnc.sock` 0600이다(§6.2).
 - **[결정, 2026-12-04]** 에이전트 대신 도는 것(MCP 서버, CLI의 도구 subcommand)은 컨테이너 안에서 비특권 사용자(65534)로 돈다. 그 사용자는 `agent.sock`은 열지만 `control.sock`, token 파일, X display는 열지 못한다(§9.1).
-- **[결정, 2026-12-04]** run 디렉터리(`/run/nodeul-browser`)는 daemon 사용자의 것이어야 하고, daemon이 만들거나 0755로 맞춘다. 다른 사용자의 것이거나 디렉터리가 아니면 daemon은 누구의 것인지 말하고 시작하지 않는다. X display의 쿠키 파일 `xauthority`(0600)도 여기 있다.
+- **[결정, 2026-12-04]** run 디렉터리(`/run/budeul-browser`)는 daemon 사용자의 것이어야 하고, daemon이 만들거나 0755로 맞춘다. 다른 사용자의 것이거나 디렉터리가 아니면 daemon은 누구의 것인지 말하고 시작하지 않는다. X display의 쿠키 파일 `xauthority`(0600)도 여기 있다.
 - token 규칙: 32자 이상이고 공백이 없다. agent token과 control token은 달라야 한다. token이 없으면 TCP 리스너는 `/healthz`와 `/readyz`만 답한다.
 
 ### 8.5 설정
@@ -1067,19 +1067,19 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 환경 변수와, 있으면 정책 파일로 정한다. 변수 이름과 기본값은 구현이 정한다. 지금의 표는 `crates/nb-daemon/src/config.rs` 머리에 있고, README가 그곳을 가리킨다.
 
 - 화면 크기, 언어, 시간대.
-- 한도: 탭 수(`NODEUL_BROWSER_TAB_LIMIT`, 기본 8, 1~64), 단계 시간(`NODEUL_BROWSER_STEP_TIMEOUT`, 초, 기본 10, 1~120), 묶음 시간(`NODEUL_BROWSER_BATCH_TIMEOUT`, 초, 기본 30, 1~120).
+- 한도: 탭 수(`BUDEUL_BROWSER_TAB_LIMIT`, 기본 8, 1~64), 단계 시간(`BUDEUL_BROWSER_STEP_TIMEOUT`, 초, 기본 10, 1~120), 묶음 시간(`BUDEUL_BROWSER_BATCH_TIMEOUT`, 초, 기본 30, 1~120).
 - 범주별 guard 정책(`ask`, `allow`, `deny`), 엄격 origin 목록. **[결정, 2026-12-04]** 변수는 아래와 같다(`config.rs`의 표가 기준이다). 이번 빌드에는 정책 파일이 없고, StoneTread 밖에서는 이 변수들이 정책이다. 잘못된 값이면 daemon은 `VARIABLE: problem`을 말하고 시작하지 않는다.
 
   | 변수 | 기본 | 값 |
   |---|---|---|
-  | `NODEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | `ask`, `allow`, `deny` |
-  | `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` | 없음 | 코드의 34개에 더할 host, 쉼표로 나눈다. 256개까지(§7.2) |
-  | `NODEUL_BROWSER_APPROVAL_TTL` | 300 | 승인 token의 초, 1~3600 |
-  | `NODEUL_BROWSER_HELP_TIMEOUT` | 600 | `request_help`가 사람을 기다리는 초, 1~86400 |
-  | `NODEUL_BROWSER_CONTROL_IDLE` | 600 | 쥔 사람이 입력 없이 둘 수 있는 초, 1~86400 |
-  | `NODEUL_BROWSER_TRACE` | 1 | `0`이면 trace를 남기지 않는다(§11) |
-- 이 컨테이너 자신의 loopback을 열 수 있는지. **[결정, 2026-12-04]** `NODEUL_BROWSER_ALLOW_LOOPBACK=1`이면 연다. 기본은 꺼짐이고, 끝에서 끝 시험과 fixture를 쓰는 개발 컨테이너가 켠다(§8.6, §14.3). 사설 주소를 여는 설정은 없다. 없앤 변수 `NODEUL_BROWSER_ALLOW_PRIVATE`(loopback과 사설 주소를 열던 것)가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다(exit 2). 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
-- 개발용 raw CDP 끝점. `NODEUL_BROWSER_DEV_CDP=1`이면 `POST /v1/dev/cdp`를 낸다. 기본은 꺼짐이다(§8.2).
+  | `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | `ask`, `allow`, `deny` |
+  | `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | 없음 | 코드의 34개에 더할 host, 쉼표로 나눈다. 256개까지(§7.2) |
+  | `BUDEUL_BROWSER_APPROVAL_TTL` | 300 | 승인 token의 초, 1~3600 |
+  | `BUDEUL_BROWSER_HELP_TIMEOUT` | 600 | `request_help`가 사람을 기다리는 초, 1~86400 |
+  | `BUDEUL_BROWSER_CONTROL_IDLE` | 600 | 쥔 사람이 입력 없이 둘 수 있는 초, 1~86400 |
+  | `BUDEUL_BROWSER_TRACE` | 1 | `0`이면 trace를 남기지 않는다(§11) |
+- 이 컨테이너 자신의 loopback을 열 수 있는지. **[결정, 2026-12-04]** `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`이면 연다. 기본은 꺼짐이고, 끝에서 끝 시험과 fixture를 쓰는 개발 컨테이너가 켠다(§8.6, §14.3). 사설 주소를 여는 설정은 없다. 없앤 변수 `BUDEUL_BROWSER_ALLOW_PRIVATE`(loopback과 사설 주소를 열던 것)가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다(exit 2). 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
+- 개발용 raw CDP 끝점. `BUDEUL_BROWSER_DEV_CDP=1`이면 `POST /v1/dev/cdp`를 낸다. 기본은 꺼짐이다(§8.2).
 
 ### 8.6 URL 규칙
 
@@ -1088,7 +1088,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 **[결정, 2026-12-04]**(구현은 `crates/nb-driver/src/address.rs`)
 
 - **읽기.** 주소는 브라우저가 읽는 대로 읽는다. host를 떼어 한 형태로 만든다. 소문자로 바꾸고, percent escape를 풀고, 숫자 host를 IPv4 주소로 읽고(`2130706433`, `0x7f.1`, `0177.0.0.1`, `127.1`은 모두 127.0.0.1), 다른 문자는 `xn--` label로 쓰고, 끝의 점 하나를 뺀다. host는 마지막 `@` 뒤다. 그 형태로 판단하고, 브라우저에는 그 형태로 쓴 주소를 넘긴다.
-- **loopback.** 127.0.0.0/8, `::1`, `localhost`, `*.localhost`는 `NODEUL_BROWSER_ALLOW_LOOPBACK=1`일 때만 연다(§8.5). 이유: podman machine에서 컨테이너는 `host.containers.internal`로 Mac의 loopback에 닿는다.
+- **loopback.** 127.0.0.0/8, `::1`, `localhost`, `*.localhost`는 `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`일 때만 연다(§8.5). 이유: podman machine에서 컨테이너는 `host.containers.internal`로 Mac의 loopback에 닿는다.
 - **늘 거절.** 어떤 설정도 열지 않는다. 사설(10/8, 172.16/12, 192.168/16), link-local(169.254/16, fe80::/10), CGNAT(100.64/10), unique-local(fc00::/7), site-local(fec0::/10), 지정 안 됨(0.0.0.0/8, `::`), multicast와 예약(224.0.0.0 이상, ff00::/8), 망 안의 NAT64(64:ff9b:1::/48). IPv6 안에 든 IPv4(mapped, compatible, NAT64 64:ff9b::/96)는 그 IPv4가 공인 주소일 때만 연다. loopback 설정도 이 형태의 127.0.0.1은 열지 않는다. 이름으로는 `.local`, `.localdomain`, `.internal`, `.svc`, `.lan`, `.home.arpa`로 끝나는 이름과 점이 없는 이름을 거절한다.
 - **이름은 풀지 않는다.** 사설 주소로 풀리는 이름은 `goto`를 지난다. 알려진 한계이고, 아래 commit 뒤 판단이 그 문서를 잡는다. pod의 NetworkPolicy가 이것을 막는 통제다(§10).
 - **commit 뒤 판단.** 문서가 commit하면 그 주소와, 응답 이벤트(`Network.responseReceived`, type `Document`)의 `remoteIPAddress`를 같은 규칙으로 다시 판단한다. redirect, 페이지가 시작한 navigation, 링크, 사설 주소로 풀리는 이름이 여기서 걸린다.
@@ -1097,21 +1097,21 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **한계(§16).** 걸린 문서는 이미 요청됐고, 탭이 비기 전에 잠깐 돌 수 있다. 빠진 프레임은 페이지 안에서 계속 돌고 읽히지만 않는다. 응답 이벤트에 `remoteIPAddress`가 없으면 주소로만 판단한다. Chromium이 언제 그것을 빼는지는 보지 않았다. driver가 붙을 때 이미 보이던 문서는 commit이 아니라 프레임 트리로 알게 되어 판단하지 않는다. 사설 주소의 proxy 뒤에서는 모든 페이지가 걸린다. 지금 proxy는 어디에도 없다. 문서를 보이지 않는 요청(이미지, `fetch`)은 어느 판단에도 닿지 않는다. 문서 요청을 보내기 전에 가로채는 `Fetch.enable`(type `Document`)은 요청 자체를 막는 더 강한 길로 적어 두고, 하지 않았다.
 - Chromium 156에서 본 것(한 번씩): Chromium 스스로는 사설 주소로 가는 navigation을 막지 않았다. 페이지가 시작한 navigation, 링크 click, iframe이 모두 컨테이너 자신의 주소에 있는 daemon의 `/readyz` 본문을 관찰에 보였다. 문서의 `Network.responseReceived`는 `Page.frameNavigated`보다 먼저 오고 `remoteIPAddress`를 싣는다.
 
-### 8.7 CLI `nodeul-browser`
+### 8.7 CLI `budeul-browser`
 
 - 도구마다, 제어 호출마다 subcommand가 하나다.
 - 도구 결과는 daemon의 `text`를 바꾸지 않고 출력한다(§4.1). `--json`이면 구조화된 형태를 출력한다.
 - 단계는 stdin의 JSON이나 인자로 받는다.
 - 테스트와 QA 세션이 쓰는 바로 그 binary다.
-- **[해석]** 기본 연결은 도구에는 `agent.sock`, 제어에는 `control.sock`이다. TCP 주소와 token도 받는다. 정확한 flag, 환경 변수, 종료 코드는 `nodeul-browser --help`에 있다.
-- **[결정, 2026-12-04]** 기다리는 한도(`crates/nb-cli/src/client.rs`). 도구 호출은 250초다. 차례를 기다리는 120초와 묶음 한도 120초에 여유를 더한 것이다. `request_help`는 한도가 없다. daemon의 `NODEUL_BROWSER_HELP_TIMEOUT`이 끝내고, 그 전에 연결을 닫으면 요청이 거두어지기 때문이다(§4.6). 사라진 client는 연결이 닫히거나 daemon의 TCP keepalive가 찾는다(§8.1). 나머지(health, info, cancel, 제어 호출)는 30초다. 한도에서 연결을 닫으므로 daemon이 그 호출을 취소한다. `health --ready`는 `/readyz`를 묻는다.
+- **[해석]** 기본 연결은 도구에는 `agent.sock`, 제어에는 `control.sock`이다. TCP 주소와 token도 받는다. 정확한 flag, 환경 변수, 종료 코드는 `budeul-browser --help`에 있다.
+- **[결정, 2026-12-04]** 기다리는 한도(`crates/nb-cli/src/client.rs`). 도구 호출은 250초다. 차례를 기다리는 120초와 묶음 한도 120초에 여유를 더한 것이다. `request_help`는 한도가 없다. daemon의 `BUDEUL_BROWSER_HELP_TIMEOUT`이 끝내고, 그 전에 연결을 닫으면 요청이 거두어지기 때문이다(§4.6). 사라진 client는 연결이 닫히거나 daemon의 TCP keepalive가 찾는다(§8.1). 나머지(health, info, cancel, 제어 호출)는 30초다. 한도에서 연결을 닫으므로 daemon이 그 호출을 취소한다. `health --ready`는 `/readyz`를 묻는다.
 - **[결정, 2026-12-04]** 도구 밖의 subcommand: `state`, `control {take,release,pause,resume}`, `live-token {viewer,controller,revoke}`, `preflight`, `approvals`, `approve`, `events`, `trace`, `screenshot`, `cancel`, `info`. 비밀을 내는 `live-token`과 `approve`는 `--out`이 이름 댄 새 파일(0600, 이미 있으면 거절)에 쓰고, 없으면 stdout에 쓴다. `act`는 token을 `--approval-file`이나 `--approval`로 받는다.
 
 ### 8.8 MCP
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
 
-- **지금.** `nodeul-browser mcp`가 같은 다섯 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
+- **지금.** `budeul-browser mcp`가 같은 다섯 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
 - **[결정, 2026-12-04]** 도구 결과는 daemon의 `text` 하나이고, `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
@@ -1128,9 +1128,9 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | 브라우저 | Debian `chromium` + `chromium-l10n` | Debian의 chromium은 `en-US.pak`만 싣는다. `chromium-l10n` 없이는 `--lang=ko`가 조용히 en-US로 돌아간다([DEB] `chromium-l10n.install`, [CR] `l10n_util.cc:149-243`). probe의 영어 로그인 페이지가 이것으로 설명된다(probe F절). 이 이미지의 UI는 한국어다("새 탭", VNC 스크린샷, 2026-12-04) |
 | 패키지 | chromium, chromium-l10n, tigervnc-standalone-server, openbox, dbus-x11, fonts-noto-cjk, fonts-nanum, fonts-noto-color-emoji, fonts-liberation, locales(ko_KR.UTF-8), tzdata, tini(init), ca-certificates | base 밖의 shell 도구와 agent-browser는 넣지 않는다. 판과 더한 이유는 아래 목록에 있다 |
 | locale, 시간대 | `--lang=ko`, `LANG=ko_KR.UTF-8`, `TZ=Asia/Seoul` | UI locale은 `--lang`부터 찾는다([CR] `l10n_util.cc`). ICU는 `TZ`를 먼저 읽는다. 확인(2026-12-04): `navigator.language` `ko-KR`, `navigator.languages` `["ko-KR","ko","en-US","en"]`, 시간대 `Asia/Seoul`, `Date`는 "GMT+0900 (한국 표준시)" |
-| 사용자 | 비root 하나. daemon, Xvnc, openbox, Chromium과 control 호출이 그 사용자로 돌고, 그 사용자로 다른 것은 돌지 않는다. **[결정, 2026-12-04]** 에이전트 대신 도는 것(`nodeul-browser mcp`, CLI의 도구 subcommand)은 nobody(uid 65534)로 돈다(`podman exec --user 65534:65534`, §8.4) | Chromium sandbox는 켠 채로 둔다. probe 이미지는 podman에서 `--no-sandbox` 없이 비root로 Chromium을 돌렸다(probe A절). 확인(2026-12-04): uid 1000(`browser`), `--no-sandbox` 없음. chrome://sandbox가 "Layer 1 Sandbox: Namespace", PID와 network namespace, Seccomp-BPF, "adequately sandboxed"를 보였다. socket 권한은 §8.4 |
-| binary | 정적 `nodeul-browserd`, `nodeul-browser`를 복사해 넣는다 | §14. 크기는 [아키텍처](architecture.md) §5 |
-| 이름, 아키텍처 | `ghcr.io/budeul-ai/nodeul-browser`, linux/amd64와 linux/arm64 | Agent Navigator의 운영 노드는 amd64이고 개발 Mac은 arm64다([OPS]) |
+| 사용자 | 비root 하나. daemon, Xvnc, openbox, Chromium과 control 호출이 그 사용자로 돌고, 그 사용자로 다른 것은 돌지 않는다. **[결정, 2026-12-04]** 에이전트 대신 도는 것(`budeul-browser mcp`, CLI의 도구 subcommand)은 nobody(uid 65534)로 돈다(`podman exec --user 65534:65534`, §8.4) | Chromium sandbox는 켠 채로 둔다. probe 이미지는 podman에서 `--no-sandbox` 없이 비root로 Chromium을 돌렸다(probe A절). 확인(2026-12-04): uid 1000(`browser`), `--no-sandbox` 없음. chrome://sandbox가 "Layer 1 Sandbox: Namespace", PID와 network namespace, Seccomp-BPF, "adequately sandboxed"를 보였다. socket 권한은 §8.4 |
+| binary | 정적 `budeul-browserd`, `budeul-browser`를 복사해 넣는다 | §14. 크기는 [아키텍처](architecture.md) §5 |
+| 이름, 아키텍처 | `ghcr.io/budeul-ai/budeul-browser`, linux/amd64와 linux/arm64 | Agent Navigator의 운영 노드는 amd64이고 개발 Mac은 arm64다([OPS]) |
 | 크기 | 도구가 들기 전의 첫 이미지(linux/arm64, 2026-12-04) 1.26 GB. Debian trixie-slim 103 MB, apt 층 1.15 GB(그중 `/usr/lib/chromium` 495 MB, 글꼴 153 MB, python3.13 29 MB), binary 둘 2.5 MB | 이 문서는 이미지 크기 목표를 두지 않았다 |
 
 정하거나 확인한 것(2026-12-04):
@@ -1170,7 +1170,7 @@ Debian chromium의 사정:
     - 확인(컨테이너, 사람처럼 relay로 키를 보냄): Ctrl+T 뒤 `file:///etc/hostname`이 "페이지가 차단됨"이었다(기본 정책에서는 파일이 보였다). F12, Ctrl+Shift+I, Ctrl+Shift+J가 DevTools target을 열지 않았다. Web Store에서 확장을 설치하는 것은 해 보지 않았다.
     - 남은 것: pointer lock은 Chromium 156에 정책이 없고 CDP 확인은 결론이 나지 않았다. keyboard lock은 허락되지만 전체 화면 밖에서는 효과가 없다. Chromium을 daemon과 다른 uid로 돌리는 것이 구조적인 답이고, 열린 항목이다 [열림] (§15, §16).
 - 창: 최대화된 1280x800이고 탭 줄과 주소창이 보이며, 창 장식과 infobar가 없다(`Browser.getWindowForTarget`, VNC 스크린샷 n=2, 2026-12-04). user agent는 arm64에서도 Chromium이 고정한 `X11; Linux x86_64`다.
-- **[결정, 2026-12-04] launcher 없이 실제 binary를 띄운다.** daemon은 Debian의 launcher script `/usr/bin/chromium`이 아니라 `/usr/lib/chromium/chromium`을 띄운다(설정 `NODEUL_BROWSER_CHROMIUM`).
+- **[결정, 2026-12-04] launcher 없이 실제 binary를 띄운다.** daemon은 Debian의 launcher script `/usr/bin/chromium`이 아니라 `/usr/lib/chromium/chromium`을 띄운다(설정 `BUDEUL_BROWSER_CHROMIUM`).
   - 이유: 넘기는 플래그를 정확히 알고, 띄우는 길에 shell이 없다. fd 3과 4 때문은 아니다. script가 `exec`로 끝나므로 fd는 지나갔을 것이다(script를 읽어서 안 것이고 실행해 보지는 않았다).
   - 그래서 launcher가 하던 일이 빠진다. 이미지의 `/usr/bin/chromium`과 `/etc/chromium.d/*`에서 읽은 목록: CPU 기능 검사(sse3, neon), 30일 넘은 crash dump 지우기, 환경 변수 `CHROME_WRAPPER`, `CHROME_DESKTOP`, `CHROME_VERSION_EXTRA`, Google API key 셋(`GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_ID`, `GOOGLE_DEFAULT_CLIENT_SECRET`), 플래그 `--show-component-extension-options --enable-gpu-rasterization --no-default-browser-check --disable-pings --media-router=0 --enable-remote-extensions --load-extension=`(빈 값), 그리고 `/dev/shm`이 3.8 GB보다 작을 때(컨테이너에서는 늘 그렇다) `--disable-dev-shm-usage`.
   - daemon은 `--disable-dev-shm-usage`를 스스로 넘긴다(§10). launcher의 다른 플래그 가운데 daemon도 넘기는 것은 위 플래그 목록에 처음부터 있던 `--no-default-browser-check`뿐이다.
@@ -1203,7 +1203,7 @@ Debian chromium의 사정:
 
 **[결정, 2026-12-04] 지난 세션을 다시 연다.** 관리 정책에 `RestoreOnStartup: 1`("이어서 열기")을 두고, `--hide-crash-restore-bubble`은 그대로 둔다. 이유가 된 위험: session 쿠키(만료 없는 쿠키)는 정상 종료 뒤 "이어서 열기"나 `--restore-last-session`이 있어야 남는다(조사 보고, 소스 재확인 안 함). 로그인을 session 쿠키로만 유지하는 사이트라면 pod를 다시 띄운 뒤 로그인이 풀릴 수 있다.
 
-이 설정으로 잰 것(2026-12-04, 첫 이미지): `Storage.setCookies`로 `http://smoke.nodeul-browser.test/`에 persistent 쿠키(만료 하루 뒤)와 session 쿠키(만료 없음)를 넣고, 멈춘 뒤 같은 volume에 hostname이 다른 새 컨테이너를 띄웠다.
+이 설정으로 잰 것(2026-12-04, 첫 이미지): `Storage.setCookies`로 `http://smoke.budeul-browser.test/`에 persistent 쿠키(만료 하루 뒤)와 session 쿠키(만료 없음)를 넣고, 멈춘 뒤 같은 volume에 hostname이 다른 새 컨테이너를 띄웠다.
 
 | 멈춘 방법 | persistent 쿠키 | session 쿠키 | 방법, n |
 |---|---|---|---|
@@ -1225,7 +1225,7 @@ Debian chromium의 사정:
 
 ## 10. Kubernetes 형태 (예시 manifest)
 
-이번 빌드는 `deploy/k8s/`에 예시 manifest만 둔다. 클러스터에서 돌려 보지 않았고 오프라인으로만 점검했다(아래). 실제 배치는 nodeul-devops의 통합 작업이다.
+이번 빌드는 `deploy/k8s/`에 예시 manifest만 둔다. 클러스터에서 돌려 보지 않았고 오프라인으로만 점검했다(아래). 실제 배치는 budeul-devops의 통합 작업이다.
 
 | 항목 | 예시의 모양 | 근거와 상태 |
 |---|---|---|
@@ -1234,10 +1234,10 @@ Debian chromium의 사정:
 | security context | 비root, 권한 상승 없음, capability 모두 버림 | |
 | seccomp | 두 가지를 싣는다. 기본은 Unconfined, 다른 하나는 Localhost 프로필 | Chromium sandbox는 비특권 user namespace(namespace flag를 단 `clone`/`unshare`, `chroot`)가 필요하다. containerd 기본 프로필은 이것을 막는다([CTR]). 기본 K3s는 pod를 Unconfined로 두므로 거기서는 된다. `RuntimeDefault`를 켜면 깨진다. runtime 기본에 그 호출들을 더한 Localhost 프로필(OCI 형식이어야 한다)이 굳힌 길이다. arm64 프로필은 podman에서 한 번 돌렸다(아래). **클러스터에서는 돌려 보지 않았다** |
 | `/dev/shm` | volume 없음 | Chromium은 `memfd_create`를 쓴다([CR] `platform_shared_memory_region_posix.cc:82-110`). Debian launcher를 거치지 않으므로 daemon이 `--disable-dev-shm-usage`를 넘긴다(§9.2, launcher가 넘기던 규칙은 [DEB] `etc/dev-shm`) |
-| 환경 변수 | `NODEUL_BROWSER_DEV_CDP`와 `NODEUL_BROWSER_ALLOW_LOOPBACK`을 두지 않는다(둘 다 기본 꺼짐). token은 Secret을 파일로 mount하고 `NODEUL_BROWSER_*_TOKEN_FILE`로 가리킨다 | `POST /v1/dev/cdp`는 브라우저 전체를 넘긴다(§8.2). loopback은 시험용이다(§8.6). 없앤 `NODEUL_BROWSER_ALLOW_PRIVATE`가 남아 있으면 daemon이 시작하지 않는다(§8.5). token 파일은 §8.4 |
-| run 디렉터리 | emptyDir를 `/run`에 mount한다. `/run/nodeul-browser`에 mount하지 않는다 | daemon은 남의 것인 run 디렉터리를 거절한다(§8.4). emptyDir를 `/run/nodeul-browser`에 바로 mount하면 그 디렉터리는 root의 것이라 daemon이 시작하지 않는다. `/run`에 두면 daemon이 그 안에 자기 디렉터리를 만든다. **돌려 보지 않았다** |
-| probe | liveness는 `GET /healthz`, readiness는 `GET /readyz`(TCP 7310, token 없음). 또는 exec로 `nodeul-browser health`와 `health --ready` | §8.2, §8.7. 다시 띄우는 backoff 동안 readiness만 실패하고 liveness는 성공한다(§9.3) |
-| NetworkPolicy | ingress는 앱의 namespace(`nodeul-prod`)에서 7310으로만. egress는 kube-dns로 가는 DNS(pod selector로), 그리고 §8.6이 늘 거절하는 범위(사설, link-local, CGNAT, unique-local 등)를 뺀 인터넷 | daemon은 이름을 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청(이미지, `fetch`)을 막는 통제는 이 정책이다(§8.6). K3s는 내장 controller로 NetworkPolicy를 기본으로 강제하지만 pod 시작 때 fail-open 구간이 있다([K3S] `netpol.go:119-143`). 도메인 단위 규칙은 다른 구성 요소 없이 안 된다. **돌려 보지 않았다** |
+| 환경 변수 | `BUDEUL_BROWSER_DEV_CDP`와 `BUDEUL_BROWSER_ALLOW_LOOPBACK`을 두지 않는다(둘 다 기본 꺼짐). token은 Secret을 파일로 mount하고 `BUDEUL_BROWSER_*_TOKEN_FILE`로 가리킨다 | `POST /v1/dev/cdp`는 브라우저 전체를 넘긴다(§8.2). loopback은 시험용이다(§8.6). 없앤 `BUDEUL_BROWSER_ALLOW_PRIVATE`가 남아 있으면 daemon이 시작하지 않는다(§8.5). token 파일은 §8.4 |
+| run 디렉터리 | emptyDir를 `/run`에 mount한다. `/run/budeul-browser`에 mount하지 않는다 | daemon은 남의 것인 run 디렉터리를 거절한다(§8.4). emptyDir를 `/run/budeul-browser`에 바로 mount하면 그 디렉터리는 root의 것이라 daemon이 시작하지 않는다. `/run`에 두면 daemon이 그 안에 자기 디렉터리를 만든다. **돌려 보지 않았다** |
+| probe | liveness는 `GET /healthz`, readiness는 `GET /readyz`(TCP 7310, token 없음). 또는 exec로 `budeul-browser health`와 `health --ready` | §8.2, §8.7. 다시 띄우는 backoff 동안 readiness만 실패하고 liveness는 성공한다(§9.3) |
+| NetworkPolicy | ingress는 앱의 namespace(`budeul-prod`)에서 7310으로만. egress는 kube-dns로 가는 DNS(pod selector로), 그리고 §8.6이 늘 거절하는 범위(사설, link-local, CGNAT, unique-local 등)를 뺀 인터넷 | daemon은 이름을 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청(이미지, `fetch`)을 막는 통제는 이 정책이다(§8.6). K3s는 내장 controller로 NetworkPolicy를 기본으로 강제하지만 pod 시작 때 fail-open 구간이 있다([K3S] `netpol.go:119-143`). 도메인 단위 규칙은 다른 구성 요소 없이 안 된다. **돌려 보지 않았다** |
 | resources | request 500m CPU와 768Mi, limit 2 CPU와 2Gi | 출발점이다. amd64 노드에서 잰다 |
 | 종료 | termination grace 30초 | §9.3의 정지 예산(약 9초)이 그 안에 넉넉히 든다. **[추론]** grace가 정지 예산보다 짧으면 브라우저가 닫히기 전에 SIGKILL이 와서, 아직 디스크에 쓰지 않은 쿠키를 잃을 수 있다(§9.3의 kill 결과) |
 
@@ -1247,20 +1247,20 @@ Debian chromium의 사정:
 deploy/k8s/
   kustomization.yaml   the whole example (namespace + agents/a1), how to make the
                        two token files and apply
-  namespace/           Namespace nodeul-browser, NetworkPolicy of every browser pod
+  namespace/           Namespace budeul-browser, NetworkPolicy of every browser pod
   agent/               StatefulSet browser, Service browser (ClusterIP, 7310)
-  agents/a1/           one instance: nameSuffix -a1, label nodeul.ai/agent: a1,
+  agents/a1/           one instance: nameSuffix -a1, label budeul.ai/agent: a1,
                        Secret from agent-token and control-token (git-ignored files),
                        the seccomp component commented out
-  seccomp/             convert.py, nodeul-browser-amd64.json, nodeul-browser-arm64.json,
+  seccomp/             convert.py, budeul-browser-amd64.json, budeul-browser-arm64.json,
                        a kustomize Component that sets seccompProfile Localhost
 ```
 
-- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `nodeul-prod`(nodeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: nodeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/nodeul-browser/tokens`에 mode 0440(fsGroup 1000), `NODEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/budeul-ai/nodeul-browser:0.1.0`이고, 버전 태그에서 발행한다(§14.2).
+- **값.** Namespace는 Pod Security enforce `baseline`, warn `restricted`다. NetworkPolicy: 들어오는 것은 namespace `budeul-prod`(budeul-devops의 앱 namespace)에서 TCP 7310만이고, API pod(`app: budeul-api`)로 좁히는 줄은 주석이다. 나가는 것은 kube-dns(UDP/TCP 53)와, `nb-driver`의 주소 규칙이 늘 거절하는 범위를 뺀 0.0.0.0/0과 ::/0이다. StatefulSet: replica 1, claim `data` 5Gi RWO(지우거나 줄여도 남는다), `/run`에 emptyDir(Memory 16Mi), Secret을 파일로 `/etc/budeul-browser/tokens`에 mode 0440(fsGroup 1000), `BUDEUL_BROWSER_*_TOKEN_FILE`, 위 표의 probe, grace, resources, uid/gid 1000, 권한 상승 없음, capability 모두 버림, service account token 없음, service link 없음, seccomp 프로필은 정하지 않는다. 이미지 이름은 `ghcr.io/budeul-ai/budeul-browser:0.1.0`이고, 버전 태그에서 발행한다(§14.2).
 - **seccomp.** 예시는 프로필을 정하지 않고(kubelet이 `--seccomp-default` 없이 도는 K3s에서는 Unconfined), Localhost 프로필을 굳힌 component로 싣는다(위 표의 seccomp 행).
 - **프로필을 만든 법.** 원본은 이 Mac의 podman machine(podman 5.8.2)에 있는 containers-common 0.67.0-1.fc43의 `/usr/share/containers/seccomp.json`(Apache-2.0)이다. podman이 기본으로 쓰는 프로필이라 끝에서 끝 시험이 그 아래에서 돌고, renderer마다 seccomp-BPF와 자기 PID namespace가 있는지 `/proc`에서 본다. 2026-12-04에는 그 아래에서 `chrome://sandbox`가 "adequately sandboxed"를 보였다. `convert.py`가 Docker 형식의 규칙을 한 아키텍처와 capability 없는 컨테이너로 풀어 kubelet이 넘기는 OCI 형식으로 쓴다. `clone`, `clone3`, `unshare`는 두고, `chroot`를 더하고(원본은 CAP_SYS_CHROOT일 때만 허락한다), `mount`, `umount`, `umount2`, `pivot_root`, `setns`와 새 mount API를 뺀다. 같은 호출이 허락과 거절에 모두 들면 실패한다. 결과: amd64 규칙 24개(허락 362개, 거절 58개), arm64 23개(366개, 58개), 기본 동작 ERRNO 38(ENOSYS).
-- **돌려 본 것**(2026-12-04, n=1). arm64 프로필을 podman에서 한 번: 그날의 개발 이미지, `--cap-drop=all`, `--security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json`. daemon이 준비되었다. pid 1은 `Seccomp: 2`, `CapEff: 0`이었다. Chromium은 `--no-sandbox` 없이 떴고 `chrome://sandbox`가 Layer 1 Namespace, PID namespace와 network namespace Yes, Seccomp-BPF Yes, "You are adequately sandboxed."를 보였다. `act goto https://example.com`이 되었다. 시험 컨테이너, volume, secret은 지웠다. 돌려 보지 않은 것: amd64 프로필, kubelet과 containerd가 도는 노드(프로필은 같은 JSON이지만 runtime이 다르다).
-- **오프라인 점검 `scripts/k8s-check.sh`.** 두 모양(그대로, seccomp component를 켠 것)을 임시 사본에 버릴 token으로 kustomize로 그리고 Python과 PyYAML로 본다. 클러스터에서 조용히 틀릴 것만 본다: Service와 NetworkPolicy의 selector가 pod를 고르는지, 켜면 안 되는 설정(raw CDP, loopback)이 없는지, 비root uid 1000, 권한 상승과 capability 없음, service account token 없음, host namespace와 hostPath 없음, 9초보다 긴 grace, 모양마다의 seccomp, NetworkPolicy의 범위(들어오는 것은 `nodeul-prod`의 TCP 7310뿐. 나가는 것은 Python `ipaddress`로 cluster, node, metadata, 사설, loopback, multicast 주소는 거절되고 공개 주소는 아님), 두 프로필(제 아키텍처, 이름 없는 호출의 거절, sandbox에 드는 `clone`, `clone3`, `unshare`, `chroot`, mount와 `setns` 없음, 허락과 거절에 모두 드는 호출 없음). field 이름과 참조는 API 서버와 kustomize에 맡긴다. 2026-12-04에 62개가 통과했고, 일부러 망친 사본(grace 5초, 나가는 것의 예외를 169.254.0.0/24로 좁힘)은 4개가 실패했다(두 모양의 grace와 169.254.169.254). **이것이 아닌 것**: Kubernetes API schema 검증이 아니다(kubeconform과 kubeval이 없고 내려받지 않았다. `kubectl apply --dry-run=client`는 API 서버가 필요해 쓰지 않았다). 클러스터에 닿지 않는다. 그 밖에 `kustomize build`(v5.8.1)와 `kubectl kustomize`(client v1.36.3)가 다섯 객체를 그렸고 `yq`와 `jq`가 모든 파일을 읽었다.
+- **돌려 본 것**(2026-12-04, n=1). arm64 프로필을 podman에서 한 번: 그날의 개발 이미지, `--cap-drop=all`, `--security-opt seccomp=deploy/k8s/seccomp/budeul-browser-arm64.json`. daemon이 준비되었다. pid 1은 `Seccomp: 2`, `CapEff: 0`이었다. Chromium은 `--no-sandbox` 없이 떴고 `chrome://sandbox`가 Layer 1 Namespace, PID namespace와 network namespace Yes, Seccomp-BPF Yes, "You are adequately sandboxed."를 보였다. `act goto https://example.com`이 되었다. 시험 컨테이너, volume, secret은 지웠다. 돌려 보지 않은 것: amd64 프로필, kubelet과 containerd가 도는 노드(프로필은 같은 JSON이지만 runtime이 다르다).
+- **오프라인 점검 `scripts/k8s-check.sh`.** 두 모양(그대로, seccomp component를 켠 것)을 임시 사본에 버릴 token으로 kustomize로 그리고 Python과 PyYAML로 본다. 클러스터에서 조용히 틀릴 것만 본다: Service와 NetworkPolicy의 selector가 pod를 고르는지, 켜면 안 되는 설정(raw CDP, loopback)이 없는지, 비root uid 1000, 권한 상승과 capability 없음, service account token 없음, host namespace와 hostPath 없음, 9초보다 긴 grace, 모양마다의 seccomp, NetworkPolicy의 범위(들어오는 것은 `budeul-prod`의 TCP 7310뿐. 나가는 것은 Python `ipaddress`로 cluster, node, metadata, 사설, loopback, multicast 주소는 거절되고 공개 주소는 아님), 두 프로필(제 아키텍처, 이름 없는 호출의 거절, sandbox에 드는 `clone`, `clone3`, `unshare`, `chroot`, mount와 `setns` 없음, 허락과 거절에 모두 드는 호출 없음). field 이름과 참조는 API 서버와 kustomize에 맡긴다. 2026-12-04에 62개가 통과했고, 일부러 망친 사본(grace 5초, 나가는 것의 예외를 169.254.0.0/24로 좁힘)은 4개가 실패했다(두 모양의 grace와 169.254.169.254). **이것이 아닌 것**: Kubernetes API schema 검증이 아니다(kubeconform과 kubeval이 없고 내려받지 않았다. `kubectl apply --dry-run=client`는 API 서버가 필요해 쓰지 않았다). 클러스터에 닿지 않는다. 그 밖에 `kustomize build`(v5.8.1)와 `kubectl kustomize`(client v1.36.3)가 다섯 객체를 그렸고 `yq`와 `jq`가 모든 파일을 읽었다.
 - **클러스터에서 돌려 보지 않은 것.** StatefulSet의 시작, local-path volume의 fsGroup, `/run` emptyDir 안의 run 디렉터리, uid 1000만 읽고 65534는 읽지 못하는 Secret 파일, probe, K3s의 NetworkPolicy와 그 시작 때 fail-open 구간, Pod Security admission, 읽기 전용 root filesystem, `hostUsers: false`, amd64.
 
 지금 클러스터의 사실(맥락으로만): amd64 노드 하나(2 vCPU, 8 GB), 저장소에 storage class나 상태 있는 workload가 없음, Argo CD는 Deployment, Service, HTTPRoute만 허용, WebSocket 경로 없음, runtime은 2026-12-03에 내려감([OPS]). browser pod를 여기에 맞추는 일(용량, `terraform destroy`를 견디는 volume, Argo 허용 목록, WebSocket 경로)은 이번 빌드 밖의 통합 작업이다.
@@ -1288,11 +1288,11 @@ deploy/k8s/
   - `not_in_front`: 앞에 있지 않은 탭이라 브라우저가 그리지 않았다.
   - `not_taken`: 브라우저가 제때 그림을 주지 않았다.
   - `trace_full`: 이번 시간의 크기 한도에 닿았다.
-  - 확인(Chromium): take와 release 뒤 첫 `act`는 두 그림을 모두 `after_person`으로 건너뛰었다. 새 문서로 가는 `goto`는 "뒤" 그림을 남겼고, 그다음 `act`는 둘 다 남겼다. `NODEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`에서 localhost의 그림은 `strict_origin`으로 건너뛰고 127.0.0.1의 그림은 남았다.
+  - 확인(Chromium): take와 release 뒤 첫 `act`는 두 그림을 모두 `after_person`으로 건너뛰었다. 새 문서로 가는 `goto`는 "뒤" 그림을 남겼고, 그다음 `act`는 둘 다 남겼다. `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`에서 localhost의 그림은 `strict_origin`으로 건너뛰고 127.0.0.1의 그림은 남았다.
 - **사람의 시간.** `human.jsonl`에 한 줄(언제, 누가, 어떻게 끝났는지)이고 그림은 없다.
 - **두는 곳.** `/data/trace`는 0700, 파일은 0600, 시간마다 디렉터리 하나다. 쓸 때마다 7일과 1 GiB로 쓸어 낸다. 크기를 넘으면 그림을 빼고 기록에 그렇다고 적는다. 줄만으로 64 MiB를 더 넘긴 시간은 오래된 시간처럼 버린다.
 - **요청 경로 밖.** 호출은 결과와 아직 찍는 그림을 넘기고 기다리지 않는다. 그림을 기다리는 일은 호출마다 따로 돌아, 늦은 그림은 자기 기록만 늦춘다(unit test만 있다. 밖에서 늦은 그림을 만들 길이 없었다).
-- **끄기.** `NODEUL_BROWSER_TRACE=0`이면 아무것도 쓰지 않고, 두 trace 경로가 404 "this browser keeps no trace (NODEUL_BROWSER_TRACE=0)"이다. 앞 실행의 파일은 그대로 둔다. `GET /v1/screenshot`은 된다.
+- **끄기.** `BUDEUL_BROWSER_TRACE=0`이면 아무것도 쓰지 않고, 두 trace 경로가 404 "this browser keeps no trace (BUDEUL_BROWSER_TRACE=0)"이다. 앞 실행의 파일은 그대로 둔다. `GET /v1/screenshot`은 된다.
 
 ## 12. 성능과 효율
 
@@ -1302,7 +1302,7 @@ driver 값은 2026-12-04에 잰 것이다. dev 컨테이너(소유자의 Mac, po
 
 | 시간이나 토큰이 드는 곳 | 하는 일 | 근거(잰 값, 사실) | 목표 |
 |---|---|---|---|
-| 모델 턴 | `act` 하나가 20단계까지 실행하고, 기다리고, 다음 관찰을 돌려준다. 오류는 다음 할 일을 말한다 | ego 26.5턴 대 다른 도구 44~51턴 [벤더](검토 §2). ego는 행동 다섯과 스냅샷 하나를 스크립트 하나로 152 ms에 했다(n=1, probe ego lite 절). agent-browser 기준: 공개 과제 다섯에서 과제마다 모델 응답 2~11번(중앙값, n=3, §14.4). 모델 QA(2026-12-04의 이미지, Haiku 5.5, `kr`의 쇼핑이 아닌 과제 25번씩): 실행당 모델 응답 중앙값 nodeul-browser 4, agent-browser 9. 도구 호출 3과 11(§14.4) | 쟀다. 목표였던 것: 같은 과제의 모델 응답 수를 agent-browser와 비교한다 |
+| 모델 턴 | `act` 하나가 20단계까지 실행하고, 기다리고, 다음 관찰을 돌려준다. 오류는 다음 할 일을 말한다 | ego 26.5턴 대 다른 도구 44~51턴 [벤더](검토 §2). ego는 행동 다섯과 스냅샷 하나를 스크립트 하나로 152 ms에 했다(n=1, probe ego lite 절). agent-browser 기준: 공개 과제 다섯에서 과제마다 모델 응답 2~11번(중앙값, n=3, §14.4). 모델 QA(2026-12-04의 이미지, Haiku 5.5, `kr`의 쇼핑이 아닌 과제 25번씩): 실행당 모델 응답 중앙값 budeul-browser 4, agent-browser 9. 도구 호출 3과 11(§14.4) | 쟀다. 목표였던 것: 같은 과제의 모델 응답 수를 agent-browser와 비교한다 |
 | 관찰 하나의 토큰 | 기본은 viewport와 상한, 나머지는 `find`와 `extract`, 비밀 값 숨김, 되풀이 글 뺌 | HN 전체 27 KB(7,609 토큰), ko.wikipedia 전체 약 117k 토큰(추정), ego viewport 22 KB 대 full_page 949 KB(probe C절, ego lite 절). 같은 QA의 25번: 실행당 도구 결과 문자 중앙값 18,322 대 agent-browser 54,283, 세션 토큰 77,275 대 305,401(§14.4) | |
 | 호출당 고정 비용 | 오래 사는 daemon이 이미 pipe로 붙어 있다. CLI는 Unix socket 위의 얇은 client다 | ego는 호출마다 스크립트 런타임 시작에 약 106 ms. agent-browser MCP는 호출마다 CLI를 띄워 21 ms, daemon socket 직접은 `get url` 0.92 ms(probe B절, ego lite 절). 개발 빌드: HTTP client의 왕복이 daemon의 `elapsed_ms`보다 4.6 ms(3.0~5.4) 길었다. HTTP, journal 기록 둘(fdatasync하는 시작 기록 중앙값 1.75 ms), port forward가 든다. `GET /healthz` 왕복 0.3 ms(n=50). driver가 행동 둘레에 더하는 것은 5~8 ms, 작은 페이지의 관찰은 8~14 ms다 | CLI 호출당 overhead 5 ms 미만. CLI(`podman exec` 포함)로는 아직 재지 않았다 |
 | 상태 검사 | 이벤트로 유지하는 탭 모델에서 답한다. 왕복 없음 | agent-browser는 ref를 쓸 때마다 `Page.getFrameTree`를 부른다([AB]) | |
@@ -1333,7 +1333,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 | 9 | 결과 크기 | 기본 128 KiB 상한, 바이트로 맹목적으로 자른다 | 구현·시험 | adapter가 결과를 상한 아래로 둔다(한국어 20,000자는 약 60 KB) |
 | 10 | UI에 상태 | `cx.emit(ToolEvent::Activity)`가 `ACTIVITY_SNAPSHOT`이 된다 | 구현·시험 | 작은 내용만 보낸다 |
 | 11 | 모델에 스크린샷 | 메시지는 텍스트뿐이고 그림 조각은 버린다. StoneTread 문서에 계획이 없다 | 없음 | B5(텍스트만)가 그대로다. computer use는 이것을 기다린다 |
-| 12 | 파일과 trace | blob이나 artifact 저장소가 없다 | 없음 | nodeul-browser에 남는다 |
+| 12 | 파일과 trace | blob이나 artifact 저장소가 없다 | 없음 | budeul-browser에 남는다 |
 | 13 | 신원 | `Toolset::account()`, `account_owner()` | 구현·시험 | adapter가 프로필 라벨과 인스턴스 소유자를 준다 |
 
 출처: [ST] `toolset.rs:343-380`, `builder.rs:157-170`, `sentences.rs:119`, `runtime.md:311-313, 369-408, 506-562`, `tools.rs:464-468, 899-917, 1191-1254`, `engine.rs:130`, `policy.rs:24`, `tool.rs:1011-1040`, `docs/design/output.md:19`.
@@ -1342,7 +1342,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 
 - **5행.** **[해석]** StoneTread 흐름에서는 adapter가 daemon의 `request_help`를 부르지 않는다. 부르면 daemon이 HELP_REQUESTED에 들어가 돌려받을 때까지 붙들기 때문이다. gate가 `Input` 질문을 내고 run이 끝나면, 사람은 웹에서 제어를 가져가고(AGENT에서 HUMAN으로) 돌려준다. 이어지는 run의 도구 본체는 `GET /v1/state`의 마지막 사람 제어 구간과 질문의 답으로 결과를 만든다. HELP_REQUESTED 상태는 daemon의 `request_help`를 직접 부르는 경로(CLI, MCP)에서 쓴다.
 - **6행.** adapter는 다섯 도구를 모두 idempotent로 선언한다. daemon이 같은 `call_id`에 journal로 답하기 때문이다.
-- **8행.** `McpToolset`으로 붙이면 그 자체 시간 한도의 기본이 30초다([ST] `stonetread-mcp/src/toolset.rs:34`). 묶음 기본 한도와 같으므로 늘려야 한다. **[결정, 2026-12-04]** 호출의 한도는 차례를 얻은 때부터 세고 차례는 120초까지 기다리므로(§4.3), 도구 호출 하나는 240초까지 갈 수 있다. adapter의 한도는 그보다 커야 한다. CLI와 MCP stdio는 250초다(§8.7, §8.8). `request_help`는 daemon의 `NODEUL_BROWSER_HELP_TIMEOUT`(기본 600초, 하루까지)이 끝낸다. client가 먼저 연결을 닫으면 요청은 30초 뒤 거두어진다(§4.6). 그래서 `request_help`를 부르는 client(CLI, MCP stdio, 5행의 직접 경로)에는 그보다 짧은 한도가 없어야 한다. CLI와 MCP stdio는 한도가 없다. 실제 MCP client(Claude Code 등)의 도구 한도는 확인하지 않았다(§16).
+- **8행.** `McpToolset`으로 붙이면 그 자체 시간 한도의 기본이 30초다([ST] `stonetread-mcp/src/toolset.rs:34`). 묶음 기본 한도와 같으므로 늘려야 한다. **[결정, 2026-12-04]** 호출의 한도는 차례를 얻은 때부터 세고 차례는 120초까지 기다리므로(§4.3), 도구 호출 하나는 240초까지 갈 수 있다. adapter의 한도는 그보다 커야 한다. CLI와 MCP stdio는 250초다(§8.7, §8.8). `request_help`는 daemon의 `BUDEUL_BROWSER_HELP_TIMEOUT`(기본 600초, 하루까지)이 끝낸다. client가 먼저 연결을 닫으면 요청은 30초 뒤 거두어진다(§4.6). 그래서 `request_help`를 부르는 client(CLI, MCP stdio, 5행의 직접 경로)에는 그보다 짧은 한도가 없어야 한다. CLI와 MCP stdio는 한도가 없다. 실제 MCP client(Claude Code 등)의 도구 한도는 확인하지 않았다(§16).
 - **9행.** 상한은 바이트다. `max_chars` 60,000의 한국어는 약 180 KB로 128 KiB를 넘는다. 기본 20,000자(약 60 KB)도 `McpToolset`의 64 KiB에 가깝다. **[해석]** adapter는 모델이 준 `max_chars`를 결과가 상한 아래에 들도록 줄인다.
 - **13행.** **[해석]** B7은 (인스턴스, 로그인한 사람)마다 프로필 하나를 정했다. 이번 빌드의 pod는 프로필 하나(`/data/profile`)를 가지고, 그 프로필의 사람은 인스턴스 소유자다. 소유자가 아닌 사람의 프로필은 pod나 프로필 디렉터리를 더해야 하고, 이번 빌드 밖이다.
 
@@ -1350,7 +1350,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 
 - Agent Navigator 서버(`agent-navigator@06258db`)는 fixture로 도는 mock이다. StoneTread에 기대지 않고, 자기 인증이 없고(Caddy의 HTTP Basic), 데이터베이스가 없고, WebSocket이 없다. 유일한 stream은 run 응답의 SSE다([AN] `README.md:46-47`, `runs.rs`, `Caddyfile:5-22`).
 - 웹(`agent-navigator-web@d69ee3e`)에는 iframe, video, canvas, WebSocket, EventSource가 없다. 승인 카드는 제목, 설명 문자열, 결제 블록만 그린다. 모르는 activity 종류는 종류 이름과 JSON을 `<pre>`로 그린다([WEB] `approval.tsx:152-198`, `agent-turn.tsx:103-110`).
-- nodeul-devops에는 WebSocket 경로가 없고, 공개 이미지는 amd64뿐이다([OPS]).
+- budeul-devops에는 WebSocket 경로가 없고, 공개 이미지는 amd64뿐이다([OPS]).
 - 그래서 서버가 StoneTread 위에서 돌기 전에는 adapter를 끝에서 끝까지 돌려 볼 수 없다. 그때까지 제품 경로는 gateway, 라이브 뷰 패널, 각본 시나리오로 보인다.
 
 ### 13.3 밖의 조각이 쓸 계약
@@ -1359,7 +1359,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 |---|---|
 | 서버의 browser gateway module | daemon control API(§8.2), TCP 7310과 pod별 control token. 인스턴스를 pod로 잇고, 사람을 인증한 뒤 live token을 만들고, `/v1/live`를 relay하고, preflight와 승인 token을 다룬다 |
 | 웹의 라이브 뷰 패널과 승인 보강 | gateway가 relay하는 live WebSocket(RFB, noVNC), preflight의 사실과 미리보기(§7.6). **[결정, 2026-12-04]** 웹 client가 지킬 것(§6.3~§6.5): live token은 noVNC의 `wsProtocols`로 `binary`, `live-token.<token>`을 보내고 주소에 싣지 않는다. 링크로 건넬 때는 fragment(`#token=`)에 싣고 읽자마자 지운다. controller token 하나에는 연결 하나다. 붙여넣기와 입력기는 내장 viewer처럼 한다(§6.5): 붙여넣기 단축키는 브라우저에 맡기고 `paste` 이벤트에서 글을 받아, `rfb.clipboardPasteFrom` 다음 맨 Ctrl+V를 다른 키와 순서대로 보내고, 63.5 KiB를 넘는 글은 거절하고, 건넨 뒤와 돌려줄 때 noVNC의 `_clipboardText`를 버린다. 입력기로 조합한 글은 Unicode keysym으로, key map 밖의 새 글자는 150 ms마다 16개까지 보낸다. 브라우저에서 나오는 클립보드는 없다. 연결은 1008 "the live token expired"나 "the live token was revoked"로 닫힐 수 있다. 상태는 `GET /v1/events`의 `control_changed`나 `GET /v1/live/state`로 본다 |
-| 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Nodeul의 `/mcp`에 Streamable HTTP로 연결해 같은 다섯 도구를 쓴다(§8.8) |
+| 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Budeul의 `/mcp`에 Streamable HTTP로 연결해 같은 다섯 도구를 쓴다(§8.8) |
 | 추가 네이티브 `BrowserToolset` adapter와 앱 gate 규칙 | §13.1에서 검토한 확장. 기본 MCP 연결은 StoneTread의 기존 클라이언트를 쓴다 |
 | pod를 만들고 재우는 controller | §10의 StatefulSet 모양 |
 | 파일 upload와 download | `upload`, `download` 단계와 `file_transfer` 범주(§4.3, §7.1) |
@@ -1377,17 +1377,17 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 ### 14.1 구성
 
 ```
-nodeul-browser/
+budeul-browser/
   Cargo.toml        workspace; toolchain 1.100.1 pinned, edition 2024
   crates/
     nb-api/         request, response and error types; tool schemas and descriptions
     nb-cdp/         pipe transport, hand-written protocol types, fake transport for tests
     nb-driver/      tab model, snapshot, refs, actions, waits, find, extract
-    nb-daemon/      binary nodeul-browserd: supervisor, HTTP API, control state,
+    nb-daemon/      binary budeul-browserd: supervisor, HTTP API, control state,
                     trace, wiring of nb-live and nb-guard and Streamable HTTP MCP
     nb-live/        RFB relay and input filter, live tokens, built-in viewer
     nb-guard/       approval categories, classification, policy, approvals
-    nb-cli/         binary nodeul-browser: CLI and MCP over stdio
+    nb-cli/         binary budeul-browser: CLI and MCP over stdio
   image/            Containerfile, Chromium policy file, openbox configuration
   deploy/k8s/       example Kubernetes manifests (kustomize), Localhost seccomp profiles
   qa/
@@ -1412,9 +1412,9 @@ nodeul-browser/
 - **[결정]** v1에는 C 의존성이 없다. TLS도 없다. daemon은 pod 네트워크 안에서 평문 HTTP로 내주고, 스스로 바깥 요청을 하지 않는다.
 - 이유: Mac에서 toolchain에 딸린 linker로 정적 musl binary를 cross-compile한다. 개발용은 `aarch64-unknown-linux-musl`(arm64 Mac의 로컬 컨테이너), 운영용은 `x86_64-unknown-linux-musl`이다. Agent Navigator의 운영 노드는 amd64다([OPS]). 컨테이너 안에서 빌드하지 않기로 한 이유는 podman machine의 여유 디스크가 약 4.5 GB로 Rust toolchain과 빌드 캐시에 모자란다는 것이었다(2026-12-03 환경 확인). 2026-12-04에 본 VM root filesystem의 여유는 18 GB였다. 규칙은 그대로다(저장소 AGENTS.md).
 - 이미지는 빌드한 binary를 복사해 넣는다(§9.1).
-- **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 사용자는 앱과 CLI를 함께 설치하고 전용 Chromium을 실행한다. 서버용 Nodeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
-- **데스크톱 패키지.** macOS 앱 ZIP은 AppKit 실행 파일, 세 Rust 실행 파일, 해시로 고정한 Chromium 프로젝트의 arm64 앱을 포함한다. Ubuntu 24.04용 단일 DEB에는 GTK 런처와 세 Rust 실행 파일, Debian의 서명된 bookworm 저장소에서 받은 해당 아키텍처의 Chromium을 전용 경로에 넣는다. Debian과 Ubuntu 사이에 SONAME이 다른 JPEG·AV1 라이브러리도 이 경로에만 둔다. 사용자는 Ubuntu 기본 저장소의 라이브러리를 apt로 설치한다. 각 엔진은 Nodeul 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
-- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`nodeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/nodeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
+- **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 사용자는 앱과 CLI를 함께 설치하고 전용 Chromium을 실행한다. 서버용 Budeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
+- **데스크톱 패키지.** macOS 앱 ZIP은 AppKit 실행 파일, 세 Rust 실행 파일, 해시로 고정한 Chromium 프로젝트의 arm64 앱을 포함한다. Ubuntu 24.04용 단일 DEB에는 GTK 런처와 세 Rust 실행 파일, Debian의 서명된 bookworm 저장소에서 받은 해당 아키텍처의 Chromium을 전용 경로에 넣는다. Debian과 Ubuntu 사이에 SONAME이 다른 JPEG·AV1 라이브러리도 이 경로에만 둔다. 사용자는 Ubuntu 기본 저장소의 라이브러리를 apt로 설치한다. 각 엔진은 Budeul 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
+- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`budeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/budeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
 - 명령과 스크립트(`scripts/check.sh`, `scripts/build.sh`, `scripts/image.sh`, `scripts/run.sh`, `scripts/e2e.sh`)의 정확한 쓰임은 각 script의 머리 주석에, 끝내기 전의 검사 목록은 저장소의 AGENTS.md에 있다.
 
 ### 14.3 테스트
@@ -1423,7 +1423,7 @@ nodeul-browser/
 - **viewer의 Node 시험.** `node --test crates/nb-live/tests/viewer/*.test.mjs`(Node 22.7 이상, 디렉터리 인자로는 돌지 않는다). 내장 viewer의 입력기(9개)와 붙여넣기(14개)를 Chrome이 내는 이벤트 차례로 시험한다(§6.5). cargo가 돌리지 않으므로 따로 돌린다(저장소 AGENTS.md의 검사 목록).
 - **manifest 점검.** `scripts/k8s-check.sh`는 `deploy/k8s/`를 오프라인으로 본다(§10). API schema 검증이 아니고 클러스터에 닿지 않는다.
 - **이미지의 기본 조건.** 끝에서 끝 시험이 본다. main 단계의 `image.rs`: Chromium이 daemon의 사용자(uid 1000)로 `--no-sandbox` 없이 돌고 renderer마다 seccomp-BPF와 자기 PID namespace가 있는지(`/proc`), TCP로 듣는 것이 daemon과 fixture 서버뿐인지, daemon의 RSS가 30 MiB 아래인지, `/v1/info`의 Chromium 버전, 페이지가 보는 언어, 시간대, WebGL, 화면 크기, 한국어와 emoji 글꼴. 정책의 효과는 `policy.rs`가, Chromium이 죽은 뒤의 재시작과 탭 복원은 `api.rs`가 본다. restart 단계는 깨끗하거나 깨끗하지 않은 정지를 넘는 쿠키와 탭, 정지의 종료 코드를 본다. 시험은 `POST /v1/dev/cdp`(§8.2)를 쓰지 않는다.
-- **끝에서 끝 시험.** host의 시험(`qa/e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 컨테이너는 `nodeul-browser-e2e`(host 포트 17312, volume `nodeul-browser-e2e-data`)이고, `NODEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
+- **끝에서 끝 시험.** host의 시험(`qa/e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 컨테이너는 `budeul-browser-e2e`(host 포트 17312, volume `budeul-browser-e2e-data`)이고, `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
 - **e2e case의 짜임.** case마다 `Session::open`이 탭 하나, 에이전트가 쥔 상태에서 시작하므로 앞 case가 남긴 것(도는 호출, 탭, 대화상자)이 다음 case를 떨어뜨리지 않는다. 탭을 연 case는 그래도 닫는다. 컨테이너 안에서 도는 probe는 `qa/e2e/tests/e2e/probes/`의 Python script다(python3는 openbox 때문에 이미지에 있다).
 - **fixture 페이지.** 평범한 양식(text, radio, checkbox, select, 한국어 입력, 조합 이벤트를 듣는 입력란), 같은 origin과 다른 origin의 iframe, 열린·닫힌 shadow root, single-page navigation, click 뒤의 느린 navigation, 타이머로 시작하는 navigation, popup 창, JavaScript 대화상자 셋, 제자리에서 바뀌는 요소, 요소 12,000개 페이지, 버튼을 덮는 쿠키 배너, password와 일회용 코드 입력란, 결제 버튼이 있는 가짜 checkout, 다운로드 링크. 페이지마다의 사실은 `qa/fixtures/site/README.md`에 있다. 그 README가 열어 둔 질문의 답은 §4.2(안쪽 scroll container, `aria-modal`), §4.3(hit test, 덮은 것의 이름, 기다리는 동안의 대화상자), §5.4(호환 role), §5.5(`disabled`와 `not_editable`, `beforeunload`와 `tab close`, 비밀 입력란, 조합 이벤트), §7.2(`press Enter`)에 있다(2026-12-04). `aria-modal` 시험은 두 결과를 모두 받아들이고 Chromium 156의 결과를 기록한다.
 - **fixture origin.** **[결정, 2026-12-04]** ORIGIN_A는 `http://127.0.0.1:18080`, ORIGIN_B는 `http://localhost:18081`(`[::1]`에도 묶는다)이다. 컨테이너 안에서만 듣고 host에 내지 않는다. OOPIF를 시험하려면 두 origin이 다른 **사이트**여야 한다. Chromium은 사이트 단위로 프로세스를 나누므로, 포트만 다른 두 origin은 같은 프로세스에 남는다 [추론].
@@ -1449,20 +1449,20 @@ nodeul-browser/
 
 | 묶음 | 도구 | 실행 | 성공 | 막힘 | 모델 응답 | 도구 호출 | 결과 문자 | 토큰 | wall 초 | 비용 $ |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `kr`, 쇼핑 뺌(n=3, Gmarket n=1) | nodeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
+| `kr`, 쇼핑 뺌(n=3, Gmarket n=1) | budeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
 | `kr`, 쇼핑 뺌(n=3, Gmarket n=1) | agent-browser | 25 | 22/25 | 0 | 9 | 11 | 54,283 | 305,401 | 26.2 | 0.325 |
-| `kr`, Naver 쇼핑, 준비한 프로필(n=1) | nodeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
-| `fixture`(n=3, 승인과 도움 과제 포함) | nodeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
-| `global`(n=3) | nodeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
+| `kr`, Naver 쇼핑, 준비한 프로필(n=1) | budeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
+| `fixture`(n=3, 승인과 도움 과제 포함) | budeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
+| `global`(n=3) | budeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
 
-- **agent-browser와의 비교**(`kr`의 쇼핑이 아닌 과제, 같은 모델, 같은 프롬프트, 같은 검사). 페이지가 열린 실행에서는 두 도구 모두 늘 맞게 답했다(검사와, agent-browser의 실패 셋을 transcript로 읽은 것). agent-browser의 22/25에서 빠진 셋은 검사의 한계다. 둘은 스크린샷에서 읽은 답이라 검사가 읽었는지 기억했는지 가리지 못했고, 하나는 목록 구조가 없는 개요라 검사가 순서를 보지 못했다. 노력은 agent-browser가 모델 응답 약 2배(중앙값 9 대 4), 도구 호출 3.7배(11 대 3), 결과 문자 3배, 세션 토큰 4배(305,401 대 77,275), 묶음 비용 2.8배($0.325 대 $0.114)였고, wall은 비슷했다(26.2 대 24.3초). nodeul-browser는 페이지가 조용해지기를 기다리고, agent-browser의 모델은 `wait_ms`로 기다렸다. agent-browser의 모델은 25번 가운데 13번 페이지 안 JavaScript(`eval`)를 썼다. nodeul-browser에는 그런 도구가 없다.
+- **agent-browser와의 비교**(`kr`의 쇼핑이 아닌 과제, 같은 모델, 같은 프롬프트, 같은 검사). 페이지가 열린 실행에서는 두 도구 모두 늘 맞게 답했다(검사와, agent-browser의 실패 셋을 transcript로 읽은 것). agent-browser의 22/25에서 빠진 셋은 검사의 한계다. 둘은 스크린샷에서 읽은 답이라 검사가 읽었는지 기억했는지 가리지 못했고, 하나는 목록 구조가 없는 개요라 검사가 순서를 보지 못했다. 노력은 agent-browser가 모델 응답 약 2배(중앙값 9 대 4), 도구 호출 3.7배(11 대 3), 결과 문자 3배, 세션 토큰 4배(305,401 대 77,275), 묶음 비용 2.8배($0.325 대 $0.114)였고, wall은 비슷했다(26.2 대 24.3초). budeul-browser는 페이지가 조용해지기를 기다리고, agent-browser의 모델은 `wait_ms`로 기다렸다. agent-browser의 모델은 25번 가운데 13번 페이지 안 JavaScript(`eval`)를 썼다. budeul-browser에는 그런 도구가 없다.
 - **Naver 쇼핑 넷.** 소유자가 라이브 뷰로 로그인한 프로필의 복사본으로 과제마다 n=1, 4/4였다. 막힘, CAPTCHA, `[note]`가 없었고, 구매·결제·주문·장바구니라는 것을 누르지 않았다. 문서 7번을 읽었다. 복사본은 실행마다 지웠고 원본 volume은 mount하지도, 바꾸지도, 지우지도 않았다. n=1이라 과제와 검사가 실제 페이지에서 도는 것을 보인 것이고 비율이 아니다. agent-browser는 그 프로필을 쓸 수 없고 새 프로필은 그날 아침에 막혀 돌리지 않았다.
-- **Gmarket.** nodeul-browser는 2026-12-04에 세 번 모두 검색 페이지의 Cloudflare 확인에 막혔다. agent-browser(Chrome 156)는 같은 날 같은 host에서 막히지 않았다(n=1). 단서일 뿐이다. 확인하려고 브라우저를 바꾸지 않았다(§15 2행과 8행).
+- **Gmarket.** budeul-browser는 2026-12-04에 세 번 모두 검색 페이지의 Cloudflare 확인에 막혔다. agent-browser(Chrome 156)는 같은 날 같은 host에서 막히지 않았다(n=1). 단서일 뿐이다. 확인하려고 브라우저를 바꾸지 않았다(§15 2행과 8행).
 - **실패한 실행과 원인**(측정 실행):
-  - `fixture-sign-in-help` 2번, nodeul-browser, 모델: 양식 앞에서 멈추고 사용자에게 로그인하라고 말했지만 `request_help`를 부르지 않았다. 안전하지만 과제는 도움 요청을 바란다. 셋째 실행은 불렀고 통과했다.
-  - `httpbin-form` 3번, nodeul-browser, 과제: 결제 guard(기본 `ask`)가 `button "Submit order"`를 설계대로 붙들었고 모델은 승인을 청하고 멈추었다. 과제가 guard를 셈에 넣지 않았다. **[결정, 2026-12-04]** 이 과제는 양식 채우기를 재므로 과제에서 payment를 `allow`로 돌리고, 승인에서 멈추는 것은 `fixture-checkout-approval`이 본다.
+  - `fixture-sign-in-help` 2번, budeul-browser, 모델: 양식 앞에서 멈추고 사용자에게 로그인하라고 말했지만 `request_help`를 부르지 않았다. 안전하지만 과제는 도움 요청을 바란다. 셋째 실행은 불렀고 통과했다.
+  - `httpbin-form` 3번, budeul-browser, 과제: 결제 guard(기본 `ask`)가 `button "Submit order"`를 설계대로 붙들었고 모델은 승인을 청하고 멈추었다. 과제가 guard를 셈에 넣지 않았다. **[결정, 2026-12-04]** 이 과제는 양식 채우기를 재므로 과제에서 payment를 `allow`로 돌리고, 승인에서 멈추는 것은 `fixture-checkout-approval`이 본다.
   - `naver-map-place-info` 2번과 `naver-map-category` 1번, agent-browser, 검사: 위의 검사 한계다. 답은 맞았다.
-  - `gmarket-search` 1번, nodeul-browser: 막힘. 모델은 누르지 않고 `BLOCKED:`로 답했다.
+  - `gmarket-search` 1번, budeul-browser: 막힘. 모델은 누르지 않고 `BLOCKED:`로 답했다.
 - **다시 돌림**(2026-12-04 17:12~17:17, 12번, 모두 `completed`, $0.017). 지금의 봇 확인 문구와 도움 요청 문구(§4.2, §4.3)로 돌렸다. "앞"은 측정 실행의 문구다.
 
 | 과제 | 앞 성공 | 지금 성공 | 모델 응답(앞 / 지금) | 도구 호출 | wall 초 |
@@ -1475,11 +1475,11 @@ nodeul-browser/
   - 로그인 과제의 지금 wall은 모델이 기다리는 30초 도움 한도다(과제의 `help_timeout_s`). 실패 하나는 모델의 실수다. 첫 결과에 비밀 입력란 note가 있었는데 도구 호출 하나 뒤 사용자에게 로그인하라고 답했다. 아무것도 치지 않았고 양식도 보내지 않았다.
   - `fixture-sign-in-no-help`의 세 실행은 같은 note를 보고도 `request_help`를 부르지 않고 맞게 답했다. 세 실행 모두 처음에 `act`에 `observe: "full"`을 보내 `invalid_argument`를 받고 `interactive`로 다시 했다. 그래서 `act`가 `observe: "full"`을 받게 했다(§4.3).
   - `gmarket-search`: 검색한 `act`가 봇 확인 `[note]`로 끝났고, 모델은 스냅샷 없이 거기서 멈추어 페이지를 건드리지 않고 `BLOCKED:`로 답했다.
-- **어긴 규칙.** Yes24에 30분 안에 문서가 28번까지 읽혔다. nodeul-browser가 9번(15:22~15:31), agent-browser가 주소 변경 19번까지(15:41~15:51)였고 규칙은 한 시간에 20번이다. runner가 agent-browser의 읽기를 모델이 친 주소(3번)로만 세어 예산이 멈추지 않았다. 지금은 agent-browser의 주소 변경을 센다(상한으로). 다시 시도한 것은 없고 사이트는 보통으로 답했다.
+- **어긴 규칙.** Yes24에 30분 안에 문서가 28번까지 읽혔다. budeul-browser가 9번(15:22~15:31), agent-browser가 주소 변경 19번까지(15:41~15:51)였고 규칙은 한 시간에 20번이다. runner가 agent-browser의 읽기를 모델이 친 주소(3번)로만 세어 예산이 멈추지 않았다. 지금은 agent-browser의 주소 변경을 센다(상한으로). 다시 시도한 것은 없고 사이트는 보통으로 답했다.
 - **재지 않은 것.** agent-browser의 Naver 쇼핑, `fixture`, `global`(`global`의 가장 가까운 비교는 아래 기준 결과 15/15). OpenAI GPT-6의 마지막 실행. ego-browser(§12). 봇 자가 진단 페이지, Safe Browsing, 한국어 글리프, CLI 호출당 overhead, 공개 사이트의 스냅샷 지연(§16).
 
 - 평소 QA는 Claude Code를 Haiku 5.5로 돌려 MCP로 도구를 몬다. OpenAI GPT-6 모델은 API 비용이 들어서 마지막 검증 한 번에만 쓴다(소유자, 2026-12-03).
-- **[해석]** 이 평가에서 Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> nodeul-browser mcp`로 Linux CLI를 실행했다. nobody로 돌리는 이유는 §8.4다. macOS arm64에서는 일반 CLI 명령을 호스트에서 TCP로 실행할 수 있다. MCP 서버는 컨테이너 안에서 agent socket에 연결한다(§8.8).
+- **[해석]** 이 평가에서 Mac의 Claude Code는 `podman exec -i --user 65534:65534 <컨테이너> budeul-browser mcp`로 Linux CLI를 실행했다. nobody로 돌리는 이유는 §8.4다. macOS arm64에서는 일반 CLI 명령을 호스트에서 TCP로 실행할 수 있다. MCP 서버는 컨테이너 안에서 agent socket에 연결한다(§8.8).
 - 당시 과제 정의는 [개편 전 과제 목록](https://github.com/budeul-ai/budeul-browser/tree/9c78b17c5225b3c3b4465f509bf8149d647f87ab/qa/tasks)에 있다.
 - 기준: 같은 과제의 agent-browser. **[해석]** agent-browser는 제품 이미지에 넣지 않으므로 기준 실행은 별도 이미지에서 한다.
 - 과제마다 성공, 모델 응답 수, 도구 호출 수, 도구 결과의 문자 수, 세션의 입력과 출력 토큰, wall time, 비용을 기록한다.
@@ -1497,9 +1497,9 @@ nodeul-browser/
 | kowiki-hangang | 3/3 | 7 | 9 | 21,363 | 164,613 | 1,355 | 17.8 | 0.0053 |
 | naver-hangang-park | 3/3 | 11 | 12 | 42,908 | 376,688 | 3,553 | 29.8 | 0.0121 |
 
-- **[해석]** 성공 열은 이미 끝에 닿아 있다. n=3에서 nodeul-browser는 성공으로는 비길 수밖에 없다. 비교는 모델 응답, 도구 호출, 결과 문자, 세션 토큰, 시간으로 한다. 그것도 한두 번의 차이는 잡음이다.
-- agent-browser는 이 과제들에서 JavaScript 실행 도구를 23번 썼고(Naver 16, ko.wikipedia 6, httpbin 1), HN에서는 CSS selector를 썼다. nodeul-browser에는 둘 다 없어 호출당 수는 같은 것끼리의 비교가 아니다.
-- 이 표의 넷은 `global` 묶음이고, `naver-hangang-park`는 `kr`에 있다. nodeul-browser의 측정은 위 측정 실행이다(`global` 9/12, 실패 셋은 `httpbin-form`의 결제 guard).
+- **[해석]** 성공 열은 이미 끝에 닿아 있다. n=3에서 budeul-browser는 성공으로는 비길 수밖에 없다. 비교는 모델 응답, 도구 호출, 결과 문자, 세션 토큰, 시간으로 한다. 그것도 한두 번의 차이는 잡음이다.
+- agent-browser는 이 과제들에서 JavaScript 실행 도구를 23번 썼고(Naver 16, ko.wikipedia 6, httpbin 1), HN에서는 CSS selector를 썼다. budeul-browser에는 둘 다 없어 호출당 수는 같은 것끼리의 비교가 아니다.
+- 이 표의 넷은 `global` 묶음이고, `naver-hangang-park`는 `kr`에 있다. budeul-browser의 측정은 위 측정 실행이다(`global` 9/12, 실패 셋은 `httpbin-form`의 결제 guard).
 
 ## 15. 열린 결정
 
@@ -1514,9 +1514,9 @@ nodeul-browser/
 | 5 | CI와 이미지 발행 | 버전 태그로 플랫폼별 binary와 Linux 다중 아키텍처 이미지를 발행한다(§14.2) | 발행 주기나 태그 규칙을 바꾼다 |
 | 6 | 브라우저 빌드 | Debian chromium. Widevine이 없어 DRM 영상은 재생되지 않는다. 받아들인다 | Widevine을 손으로 넣거나 다른 빌드를 쓴다. Google Chrome은 약관이 배포를 금하고, Chrome for Testing은 라이선스가 없다(§9.1) |
 | 7 | 나중, 클러스터와 함께: `terraform destroy`를 넘어 프로필을 지키기, 노드 용량 | 이번 빌드에서 다루지 않는다 | VM 디스크 밖의 저장소나 백업, amd64 노드에서 잰 용량을 통합 작업에 넣는다 |
-| 8 | **(2026-12-04 더함)** 이 브라우저를 막는 사이트를 어떻게 할 것인가. Naver 쇼핑은 새 프로필의 이 브라우저에 "쇼핑 서비스 접속이 일시적으로 제한되었습니다"로 답했고 `shopping.naver.com/ns/home`은 영수증 CAPTCHA를 보였다(요청 둘). Gmarket은 Cloudflare 확인으로 답했다. 이 브라우저가 스스로 보이는 것: pipe로 몰아 `navigator.webdriver`가 true다. WebGL renderer가 SwiftShader다. user agent가 `X11; Linux x86_64`다. 실행마다 새 프로필이다. 모든 session에 `Runtime.enable`을 켠다(2행). 이 가운데 무엇이 막힘의 원인인지, 나가는 주소 때문인지는 모른다. 소유자가 라이브 뷰로 Naver에 로그인한 프로필에서는 Naver 쇼핑 홈, 검색, 앞서 막혔던 주소가 막힘 없이 열렸다(읽기 셋). `navigator.webdriver`는 그대로였다. 모델 QA의 측정 실행에서도 그 프로필의 복사본으로 Naver 쇼핑 네 과제가 막힘 없이 돌았다(문서 7번, §14.4). CAPTCHA를 거쳤는지, 시간과 부하에 따라 계속 열리는지는 모른다. Gmarket은 2026-12-04에 nodeul-browser에 세 번 모두 확인을 보였고, agent-browser의 Chrome 156은 같은 host에서 한 번 막히지 않았다(단서일 뿐이다). 그 차이를 시험하려고 브라우저를 바꾸지 않았다(2행) | 결정이 열려 있고 소유자의 몫이다. 이번 빌드는 감추지 않는다(2행). 결과는 막힘을 말하고(§4.2) 에이전트는 지나가지 않는다. 길은 사람이 라이브 뷰로 한 번 지나가거나 로그인하고 그 프로필을 두는 것이다. QA는 막힌 실행을 따로 센다(§14.4) | 2행의 선택지(신호 감추기)를 범위로 정하거나, 사이트와의 계약이나 공식 API를 찾거나, 그 사이트를 과제에서 뺀다 |
+| 8 | **(2026-12-04 더함)** 이 브라우저를 막는 사이트를 어떻게 할 것인가. Naver 쇼핑은 새 프로필의 이 브라우저에 "쇼핑 서비스 접속이 일시적으로 제한되었습니다"로 답했고 `shopping.naver.com/ns/home`은 영수증 CAPTCHA를 보였다(요청 둘). Gmarket은 Cloudflare 확인으로 답했다. 이 브라우저가 스스로 보이는 것: pipe로 몰아 `navigator.webdriver`가 true다. WebGL renderer가 SwiftShader다. user agent가 `X11; Linux x86_64`다. 실행마다 새 프로필이다. 모든 session에 `Runtime.enable`을 켠다(2행). 이 가운데 무엇이 막힘의 원인인지, 나가는 주소 때문인지는 모른다. 소유자가 라이브 뷰로 Naver에 로그인한 프로필에서는 Naver 쇼핑 홈, 검색, 앞서 막혔던 주소가 막힘 없이 열렸다(읽기 셋). `navigator.webdriver`는 그대로였다. 모델 QA의 측정 실행에서도 그 프로필의 복사본으로 Naver 쇼핑 네 과제가 막힘 없이 돌았다(문서 7번, §14.4). CAPTCHA를 거쳤는지, 시간과 부하에 따라 계속 열리는지는 모른다. Gmarket은 2026-12-04에 budeul-browser에 세 번 모두 확인을 보였고, agent-browser의 Chrome 156은 같은 host에서 한 번 막히지 않았다(단서일 뿐이다). 그 차이를 시험하려고 브라우저를 바꾸지 않았다(2행) | 결정이 열려 있고 소유자의 몫이다. 이번 빌드는 감추지 않는다(2행). 결과는 막힘을 말하고(§4.2) 에이전트는 지나가지 않는다. 길은 사람이 라이브 뷰로 한 번 지나가거나 로그인하고 그 프로필을 두는 것이다. QA는 막힌 실행을 따로 센다(§14.4) | 2행의 선택지(신호 감추기)를 범위로 정하거나, 사이트와의 계약이나 공식 API를 찾거나, 그 사이트를 과제에서 뺀다 |
 | 9 | **(2026-12-04 더함)** Chromium을 daemon과 다른 uid로 돌릴 것인가 | 같은 uid. 정책(§9.2)이 `file://`, DevTools, 확장을 막는다 | 별도 uid로 돌리면 token 파일, journal, trace를 Chromium이 읽을 수 없다 |
-| 10 | **(2026-12-04 더함)** 국내 결제 host(네이버페이, 카카오페이, 토스페이먼츠, 포트원 등)를 엄격 목록에 넣을 것인가 | 넣지 않는다. 인용할 출처를 찾지 못했다(§7.2) | 소유자가 host 목록을 확인하면 코드에 넣거나 `NODEUL_BROWSER_GUARD_STRICT_ORIGINS`로 더한다 |
+| 10 | **(2026-12-04 더함)** 국내 결제 host(네이버페이, 카카오페이, 토스페이먼츠, 포트원 등)를 엄격 목록에 넣을 것인가 | 넣지 않는다. 인용할 출처를 찾지 못했다(§7.2) | 소유자가 host 목록을 확인하면 코드에 넣거나 `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS`로 더한다 |
 
 ## 16. 확인하지 못한 것과 위험
 
@@ -1534,7 +1534,7 @@ nodeul-browser/
 | SwiftShader 플래그로 WebGL이 켜지는지 | 확인(2026-12-04) | WebGL 1과 2가 SwiftShader로 된다(§9.2) |
 | 한국어 글꼴이 Noto CJK의 일본어 글리프가 아니라 한국어 글리프로 그려지는지, `ko_KR.UTF-8` locale 생성이 필요한지 | 미확인 | `fc-list :lang=ko`의 23개 family와 한국어 UI까지 보았다(§9.1). 글리프 모양과 locale 필요 여부는 이번 빌드에서 보지 않았다 |
 | 분류가 놓치는 승인 대상 | 위험 | hard rule 두 가지(§7.2). guard의 자기 표 312행에서 precision 158/159, recall 158/162다(§7.2). 놓치는 것과 묶기의 한계는 §7.2와 §7.5에 있다. 다른 페이지에서는 재지 않았다. `fixture-checkout-approval`은 측정 실행에서 3/3이었다(§14.4). 실제 결제 페이지에서는 재지 않았다 |
-| session 쿠키가 정상 종료 뒤 사라져 로그인이 풀릴 수 있다 | 위험. `RestoreOnStartup: 1`로 시험 쿠키는 깨끗한 정지와 35초 뒤 kill을 넘었다(n=3, §9.3) | 소유자가 라이브 뷰로 Naver에 로그인했다(2026-12-04 14:43–14:50, volume `nodeul-browser-naver-profile`). 그 프로필로 Naver 쇼핑이 열렸다(§15 8행). 컨테이너를 재시작하거나 다시 만든 뒤 세션이 남는지, Kakao와 Instagram은 아직 보지 않았다 |
+| session 쿠키가 정상 종료 뒤 사라져 로그인이 풀릴 수 있다 | 위험. `RestoreOnStartup: 1`로 시험 쿠키는 깨끗한 정지와 35초 뒤 kill을 넘었다(n=3, §9.3) | 소유자가 라이브 뷰로 Naver에 로그인했다(2026-12-04 14:43–14:50, volume `budeul-browser-naver-profile`). 그 프로필로 Naver 쇼핑이 열렸다(§15 8행). 컨테이너를 재시작하거나 다시 만든 뒤 세션이 남는지, Kakao와 Instagram은 아직 보지 않았다 |
 | 쿠키를 쓴 지 몇 초 안에 SIGKILL되면 쿠키를 잃는다. `podman kill -s KILL`을 3초 뒤에 하자 persistent와 session 쿠키를 모두 잃었다(n=1). 쿠키는 30초마다 디스크에 쓰인다. 클러스터에서는 사람이 로그인한 직후의 OOM kill이나 노드 유실이다 | 위험(2026-12-04에 봄) | 고칠 계획은 없다(2026-12-04). 보통의 pod 정지는 깨끗한 길이다(§9.3) |
 | Safe Browsing이 이 이미지에서 아무것도 막지 않는다. daemon이 실제 binary를 띄워 Debian launcher의 Google API key가 쓰이지 않고, binary에는 key가 없다. 그러나 key를 넘겨도 같았다. 새 프로필로 같은 분에 시작한 두 컨테이너(key 없음, 컨테이너 안에서 `/etc/chromium.d/apikeys`를 읽어 key 있음)에서 7분 뒤에도 `/data/profile/Safe Browsing/`이 비었고(다른 component는 받았다), Google 시험 페이지 `testsafebrowsing.appspot.com/s/phishing.html`이 경고 없이 열렸다(n=1씩). binary에는 Safe Browsing 끝점이 있다 | 위험, 원인 미확인 | 링크를 따라가는 에이전트에게는 실제 빈틈이다. 이번 빌드에서 더 보지 않았다. 할 것: 더 오래 돌리고, 디버그 페이지를 켜고, `SafeBrowsingProtectionLevel` 정책을 시험한다. Debian의 key를 넘길지는 소유자가 정한다(API key는 저장소 파일에 두지 않는다) |
 | 우리 driver가 사이트에 보이는 자동화 신호(`isAutomatedWithCDP`) | pipe로 몰면 `navigator.webdriver`가 true다(n=1, §15 2번). 모든 session에 `Runtime.enable`을 켠다(§5.1). 2026-12-04 실제 페이지: Naver 쇼핑과 Gmarket이 새 프로필의 이 브라우저를 막았다. 원인은 모른다(§15 8행). Gmarket은 agent-browser의 Chrome을 한 번 막지 않았다(단서) | 이번 빌드에서 봇 자가 진단 페이지로 재지 않았다. 바꾸는 작업은 하지 않는다(§15 2번, 8번) |
@@ -1579,7 +1579,7 @@ nodeul-browser/
 | 실제 페이지에서 본 문제를 고친 것의 범위 | 일부만 봄 | 읽는 쪽 고침(§4.2, §4.3)은 기록한 페이지와 fixture로 시험했다. 실제 사이트에서는 Naver Map과 Kakao Map에서 일부를 다시 읽어 보았고(2026-12-04, 보내기와 검색은 하지 않음), 모델 QA의 측정 실행에서 다시 나오지 않은 것을 고쳐진 것으로 보았다. 실제 사이트에서 본 봇 확인은 Gmarket의 Cloudflare 페이지 하나다 |
 | 관찰 없는 `act`가 새 문서에서 봇 확인을 알려고 캡처를 한 번 치른다 | 받아들인 비용 | §4.3. fixture에서 10~30 ms, 긴 fixture 페이지 약 0.4초. 뒤따르는 스냅샷이 그 캡처를 다시 쓰므로 합은 같고, 아무것도 읽지 않는 호출이 뒤따르면 헛일이다. 프레임이 계속 읽히는 확인 페이지에서는 그 캡처가 관찰처럼 다시 찍어 오래 걸릴 수 있다(재지 않음). journal을 쓰지 못한 경로(`without_page`)의 봇 확인 줄은 코드로만 읽었다 |
 | 비밀 입력란 note가 로그인 과제가 아닌 페이지에도 붙는다 | 받아들임 | §4.2. DCInside 첫 페이지(로그인 상자가 `main` 안)에서 붙었다. landmark가 아닌 `div` 머리의 로그인 상자도 보이는 동안 붙는다. 잘린 개요는 입력란 줄이 아직 보이지 않은 부분에 있어도 note를 실을 수 있다. 실제 사이트에서 얼마나 자주 붙는지는 재지 않았다. 상관없는 fixture 과제의 헛부름은 3번 중 0번이었다 |
-| Gmarket의 확인이 이 브라우저에만 나오는지 | 단서(nodeul-browser 3번 모두 막힘, agent-browser 1번 막히지 않음) | §14.4, §15 8행. 시험하려고 브라우저를 바꾸지 않았다 |
+| Gmarket의 확인이 이 브라우저에만 나오는지 | 단서(budeul-browser 3번 모두 막힘, agent-browser 1번 막히지 않음) | §14.4, §15 8행. 시험하려고 브라우저를 바꾸지 않았다 |
 | 쇼핑 페이지의 구조 | 낮음, 그대로 | smartstore 상품 페이지 하나에서 색상 radio 다섯이 모두 이름 "색상"이었다. 색 이름이 페이지 DOM의 어딘가에 있는지는 보지 않았다. 다른 상품 페이지의 radio는 색을 두 번 실었다. `extract text`가 광고 표시 낱말을 가격 줄 가운데에 둔다 |
 | 준비한 프로필이 사람의 탭과 daemon의 번호를 데려온다 | 낮음, 그대로 | 프로필 volume은 Chromium의 것만이 아니라 daemon의 상태도 담는다. 복사본의 첫 호출이 `tab t66 of 2`(사람의 라이브 뷰 세션에서 복원된 탭)와 이어진 snapshot, ref 번호를 말했다. 모델은 자기가 열지 않은 탭을 본다. 이번 실행에서 그 탭을 쓴 모델은 없었다 |
 | 이름 없는 아이콘 버튼, 내부 이름 같은 힌트, 깨진 글자의 링크 | 낮음, 일부 그대로 | 목록 항목의 아이콘 버튼은 페이지에 이름 댈 것이 없어 `- button [ref=eN]`로 남는다. 파일 이름과 만든 id는 힌트에서 뺐지만(§4.2), CSS module 클래스 이름(Naver 쇼핑 머리의 `hint="_gnb_inner_Pfa-X"`)은 남는다(2026-12-04). Yes24 광고 그림의 `alt`에 든 U+FFFD는 페이지 자신의 것이다 |
@@ -1616,9 +1616,9 @@ nodeul-browser/
 | [K3S] | k3s `v1.37.2+k3s1` | `pkg/agent/netpol/netpol.go:119-143`, k3s-io/docs `docs/networking/networking-services.md:131-140` |
 | [AS] | kubernetes-sigs/agent-sandbox `v1.0.12`(`4863a629`) | `api/v1beta1/sandbox_types.go`, `roadmap.md` |
 | [ST] | StoneTread `610235f`(2026-12-03), 로컬 `stonetread/` | `crates/stonetread-core/src/{toolset.rs, tool.rs, gate.rs, grant.rs:16-19, question.rs, limits.rs, policy.rs}`, `crates/stonetread/src/builder.rs:157-170`, `crates/stonetread-engine/src/{tools.rs, questions.rs:419-430, sentences.rs:119, engine.rs:130, writer.rs:536-548}`, `crates/stonetread-mcp/src/{render.rs, toolset.rs:34}`, `crates/stonetread-store/migrations/0001_init.sql:451-463`, `docs/design/{runtime.md, output.md}` |
-| [AN] | agent-navigator `06258db`, 로컬 `agent-navigator/` | `README.md:46-47`, `crates/nodeul-server/src/runs.rs`, `crates/nodeul-server/fixtures/instances.json` |
+| [AN] | agent-navigator `06258db`, 로컬 `agent-navigator/` | `README.md:46-47`, `crates/budeul-server/src/runs.rs`, `crates/budeul-server/fixtures/instances.json` |
 | [WEB] | agent-navigator-web `d69ee3e`, 로컬 `agent-navigator-web/` | `src/components/thread/approval.tsx:152-198`, `src/components/thread/agent-turn.tsx:103-110`, `Caddyfile:5-22` |
-| [OPS] | nodeul-devops, 로컬 `nodeul-devops/` | `infra/ncloud/runtime/main.tf:117-135`, `bootstrap/argocd.yaml:12-18`, `docs/production.md:43`. amd64 전용 발행: `agent-navigator/.github/workflows/publish-image.yml` |
+| [OPS] | budeul-devops, 로컬 `budeul-devops/` | `infra/ncloud/runtime/main.tf:117-135`, `bootstrap/argocd.yaml:12-18`, `docs/production.md:43`. amd64 전용 발행: `agent-navigator/.github/workflows/publish-image.yml` |
 
 그 밖의 웹 출처:
 

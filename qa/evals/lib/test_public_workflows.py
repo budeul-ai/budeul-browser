@@ -351,12 +351,12 @@ class Smoke(unittest.TestCase):
         s.read(
             '- textbox "Text input" [ref=e1]\n- combobox "Dropdown (select)" [ref=e2]\n- checkbox "Default checkbox" [ref=e3]\n- button "Submit" [ref=e4]'
         )
-        url = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on"
+        url = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=budeul-qa&my-select=2&my-check=on&my-check=on"
         s.read(
             '- heading "Form submitted"\n- paragraph "Received!"',
             url,
             [
-                fill("e1", "nodeul-qa"),
+                fill("e1", "budeul-qa"),
                 select("e2", "Two"),
                 {"do": "check", "ref": "e3"},
                 click("e4"),
@@ -384,9 +384,9 @@ class Smoke(unittest.TestCase):
         )
         s.read(
             '- heading "Form submitted"\n- text "Received!"',
-            "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on",
+            "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=budeul-qa&my-select=2&my-check=on&my-check=on",
             [
-                fill("e1", "nodeul-qa"),
+                fill("e1", "budeul-qa"),
                 select("e2", "Two"),
                 {"do": "check", "ref": "e3"},
                 click("e4"),
@@ -407,7 +407,7 @@ class Smoke(unittest.TestCase):
     def test_native_literal_actions_and_explicit_page_state_ground_the_same_form(self):
         t = TASKS["selenium-form-submit"]
         url = t["start_url"]
-        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on"
+        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=budeul-qa&my-select=2&my-check=on&my-check=on"
         calls = [
             {
                 "tool": "ego_nodejs",
@@ -418,7 +418,7 @@ class Smoke(unittest.TestCase):
             {
                 "tool": "ego_nodejs",
                 "args": {
-                    "code": """await page.fill("#my-name","nodeul-qa");
+                    "code": """await page.fill("#my-name","budeul-qa");
 await page.selectOption("@2",{label:"Two"});
 await page.click("@3");await page.click("loc=role:button[name='Submit']");
 console.log(await page.url());console.log(await page.snapshot());"""
@@ -447,12 +447,12 @@ console.log(await page.url());console.log(await page.snapshot());"""
     def test_ego_form_labels_are_siblings_of_one_control_in_the_same_container(self):
         t = TASKS["selenium-form-submit"]
         url = t["start_url"]
-        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=nodeul-qa&my-select=2&my-check=on&my-check=on"
+        done = "https://www.selenium.dev/selenium/web/submitted-form.html?my-text=budeul-qa&my-select=2&my-check=on&my-check=on"
         home = '[p1 "Web form" | space benchmark]\nroot\n  container\n    text "Text input"\n    textbox [ref=1, loc=css:input[name="my-text"]]\n  container\n    text "Password"\n    textbox [ref=2]\n  container\n    text "Dropdown (select)"\n    combobox [ref=7]\n      text "Open this select menu"\n  container\n    checkbox [ref=11]\n    text "Checked checkbox"\n  container\n    checkbox [ref=12]\n    text "Default checkbox"\n  button [ref=15]\n    text "Submit"'
         final = '[p1 "Web form - target page" | space benchmark]\nroot\n  heading\n    text "Form submitted"\n  text "Received!"'
         steps = [
             "await page.goto(startUrl); console.log(await page.snapshot());",
-            """await page.fill('@1','nodeul-qa'); await page.selectOption('@7',{label:'Two'}); const s=await page.evaluate(()=>({})); console.log(s);""",
+            """await page.fill('@1','budeul-qa'); await page.selectOption('@7',{label:'Two'}); const s=await page.evaluate(()=>({})); console.log(s);""",
             """await page.click('@12');console.log(await page.evaluate(()=>true));await page.click('@15');console.log(await page.snapshot());""",
         ]
         r = {

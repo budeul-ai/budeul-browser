@@ -55,4 +55,4 @@
 
 로컬에서 `scripts/e2e.sh --no-build adaptive::`를 실행하면 현재 `:dev` 이미지로 지연 결과·클리핑·대기 상한을 다시 검증한다. 결과 수집 당시 fixture SHA와 로컬 자료는 `qa/results/wait-three-local-20261205/`, 실사이트의 계측기 SHA·프롬프트·실행 순서·숫자 캡처는 `qa/results/wait-three-fx-20261205/`에 있다. 네이버 환율 재측정에는 [QA 계측기](../../../../qa/benchmarks/fx-widget/fx_widget_timing.py)의 `--image`, `--label`, `--trials`, `--out`으로 이미지와 새 출력 디렉터리를 지정한다.
 
-최종 이미지에서 브라우저 E2E 183개, 재시작 5개, 설정별 6개가 모두 통과했다. `scripts/check.sh`의 Rust 시험 586개·뷰어 시험 23개, amd64 정적 바이너리 빌드, 모델 QA 자체 검사 109개와 Python 단위 시험 13개도 통과했다. 로컬 `localhost/nodeul-browser:dev`는 `de91943dfb49`이고 측정 전 이미지는 `localhost/nodeul-browser:before-three-waits-617854ad`로 보존했다.
+최종 이미지에서 브라우저 E2E 183개, 재시작 5개, 설정별 6개가 모두 통과했다. `scripts/check.sh`의 Rust 시험 586개·뷰어 시험 23개, amd64 정적 바이너리 빌드, 모델 QA 자체 검사 109개와 Python 단위 시험 13개도 통과했다. 로컬 `localhost/budeul-browser:dev`는 `de91943dfb49`이고 측정 전 이미지는 `localhost/budeul-browser:before-three-waits-617854ad`로 보존했다.

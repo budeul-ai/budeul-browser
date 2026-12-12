@@ -29,7 +29,7 @@ pub const REQUEST_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long a call of `tool` may take before the client gives up and closes the connection.
 /// `request_help` has no limit here: it waits for a person until the daemon's
-/// `NODEUL_BROWSER_HELP_TIMEOUT` (1 s to a day) ends it, and closing the connection before that
+/// `BUDEUL_BROWSER_HELP_TIMEOUT` (1 s to a day) ends it, and closing the connection before that
 /// would withdraw the request.
 #[must_use]
 pub fn limit_for(tool: ToolName) -> Option<Duration> {

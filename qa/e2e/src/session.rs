@@ -28,7 +28,7 @@ const LATE_TEXT: u32 = 1_000;
 /// How long `page_when` reads a page for what it waits for.
 const PAGE_WAIT: Duration = Duration::from_secs(10);
 
-/// The most tabs a daemon keeps (`NODEUL_BROWSER_TAB_LIMIT` is at most 64). `reset` gives up
+/// The most tabs a daemon keeps (`BUDEUL_BROWSER_TAB_LIMIT` is at most 64). `reset` gives up
 /// after three tool calls per tab: answer a dialog, close, and one to spare.
 const MOST_TABS: usize = 64;
 

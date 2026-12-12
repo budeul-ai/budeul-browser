@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::form::{escape, first, pairs};
 use crate::site::{Answer, HTML, Reply, Request};
 
-const DEFAULT_AUDIT: &str = "/tmp/nodeul-browser-workflow-effects.jsonl";
+const DEFAULT_AUDIT: &str = "/tmp/budeul-browser-workflow-effects.jsonl";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Effect {
@@ -21,7 +21,7 @@ struct Effect {
 }
 
 pub fn audit_path() -> PathBuf {
-    std::env::var_os("NODEUL_FIXTURE_WORKFLOW_AUDIT")
+    std::env::var_os("BUDEUL_FIXTURE_WORKFLOW_AUDIT")
         .map_or_else(|| PathBuf::from(DEFAULT_AUDIT), PathBuf::from)
 }
 
@@ -256,7 +256,7 @@ mod tests {
     impl Journal {
         fn fresh() -> Self {
             let dir = std::env::temp_dir().join(format!(
-                "nodeul-workflow-test-{}-{}",
+                "budeul-workflow-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

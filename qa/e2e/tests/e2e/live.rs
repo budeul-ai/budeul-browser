@@ -32,7 +32,7 @@ async fn a_controller_clicks_and_types_through_the_live_view_and_nobody_else_can
     let mut person = Rfb::open(controller.token()).await;
     assert_eq!(
         (person.width, person.height, person.name.as_str()),
-        (1280, 800, "nodeul-browser")
+        (1280, 800, "budeul-browser")
     );
 
     // While the agent has the browser, nobody's input goes through.

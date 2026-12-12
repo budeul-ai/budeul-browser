@@ -454,4 +454,4 @@ Searched `docs/design`, `docs/components`, `docs/examples`, `docs/demos`, `docs/
 - Workspace `version = "0.1.0"`, `license = "UNLICENSED"`, `publish = false` (`stonetread/Cargo.toml:17-22`).
 - Internal crates depend on each other by path (`Cargo.toml:26-33`).
 - The examples also use path dependencies (`examples/deskhand/Cargo.toml:13`; `examples/handbook/Cargo.toml:11`).
-- Repository URL: `https://github.com/nodeul-ai/stonetread`.
+- Repository URL: `https://github.com/budeul-ai/stonetread`.

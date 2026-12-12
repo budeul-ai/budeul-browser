@@ -1,7 +1,7 @@
 # M2 control side (nb-daemon, nb-driver, nb-cdp, nb-api): notes
 
 Builder: control (D). State 2026-12-04: built and verified on Chromium in my own container
-(`nodeul-browser-ctl`, removed at the end). The first section is what the other sides need
+(`budeul-browser-ctl`, removed at the end). The first section is what the other sides need
 and is as built. Scripts and their outputs are in
 `/private/tmp/claude-501/s/554881358648/scratchpad/control/` (`v1` control, `v2`/`v2b`/`v3`
 help and short limits, `v4`/`v4b` approvals, `v5` trace, `v6`/`v6c` live, `v7` deny and
@@ -133,7 +133,7 @@ live view too, and still wants a live token for `/v1/live` and `/v1/live/state`.
   from … to … UTC (1 s); every ref from before is gone`; for an idle release `… (4 s) and did
   not hand it back: it came back when they sent no input; …`.
 - Idle: a person who holds the browser and sends no input through the live view for
-  `NODEUL_BROWSER_CONTROL_IDLE` seconds loses it (`control_changed` reason `idle`, `by`
+  `BUDEUL_BROWSER_CONTROL_IDLE` seconds loses it (`control_changed` reason `idle`, `by`
   absent, `last_human.ended: "idle"`). Every key, pointer and clipboard message of the
   holding token re-arms it; watching does not. A take without a live token is idle from the
   take. Measured with 6 s: input every 2 s for 14 s kept it, release 6.1 s after the last.
@@ -146,7 +146,7 @@ live view too, and still wants a live token for `/v1/live` and `/v1/live/state`.
 - It ends with `ok: true` and `data.outcome`:
   `handed_back {by, waited_ms, note?}` (a person took and released),
   `left_idle {by, waited_ms, idle_ms}` (took and lost it to the idle limit),
-  `nobody_came {waited_ms}` (`NODEUL_BROWSER_HELP_TIMEOUT`; not an error).
+  `nobody_came {waited_ms}` (`BUDEUL_BROWSER_HELP_TIMEOUT`; not an error).
   Text: `[help] 김철수 handed the browser back after 13 s · note: "로그인했어요"` and "Every ref
   is gone; take a new snapshot before acting."; `[help] nobody took over within 5 s`. When a
   person had the browser the `[control]` line stands before it, and the next result has no
@@ -210,10 +210,10 @@ selection).
   preflight step are a `GuardedStep`: `{step, origin, url, title, target? {role, name,
   text?}, category?, approval_id?, reason?, context?}`. `reason` is the clause with the rule
   (`"결제하기" in the target's name (rule payment/final-ko)`), `context` what stands around
-  the target (`노들 뮤직 프리미엄 · 월 10,900원해지`; for a dialog, its message). A denied step
+  the target (`부들 뮤직 프리미엄 · 월 10,900원해지`; for a dialog, its message). A denied step
   has the same without `approval_id`, and no event. The text line:
   `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page
-  "주문/결제 - 노들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name
+  "주문/결제 - 부들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name
   (rule payment/final-ko)`, with ` · around it "…"` before `because` when there is context.
 - `POST /v1/approvals {approval_id, approved_by}` gives a token (`nbt_` and 64 hex) once;
   with `call_id` and `step` it works only for that step of that call. It goes into the
@@ -249,20 +249,20 @@ selection).
 - No picture while a person has the browser; an act a person took over has `before.jpg`
   only; the first act after a hand-back has `after.jpg` only; an act refused before its turn
   (paused, HUMAN) leaves nothing.
-- `NODEUL_BROWSER_TRACE=0`: nothing is written, both routes are 404 "this browser keeps no
-  trace (NODEUL_BROWSER_TRACE=0)"; `GET /v1/screenshot` still works. Files of an earlier run
+- `BUDEUL_BROWSER_TRACE=0`: nothing is written, both routes are 404 "this browser keeps no
+  trace (BUDEUL_BROWSER_TRACE=0)"; `GET /v1/screenshot` still works. Files of an earlier run
   stay where they are.
 
 ### Settings (names final)
 
 | variable | default | accepts |
 |---|---|---|
-| `NODEUL_BROWSER_HELP_TIMEOUT` | 600 s | 1..=86400 |
-| `NODEUL_BROWSER_CONTROL_IDLE` | 600 s | 1..=86400 |
-| `NODEUL_BROWSER_APPROVAL_TTL` | 300 s | 1..=3600 (the guard's parser) |
-| `NODEUL_BROWSER_TRACE` | 1 | 0 or 1 |
-| `NODEUL_BROWSER_GUARD_{PAYMENT,PUBLISH,DESTRUCTIVE,ACCOUNT_CHANGE,FILE_TRANSFER}` | ask | ask, allow, deny |
-| `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` | the guard's list | hosts, comma separated |
+| `BUDEUL_BROWSER_HELP_TIMEOUT` | 600 s | 1..=86400 |
+| `BUDEUL_BROWSER_CONTROL_IDLE` | 600 s | 1..=86400 |
+| `BUDEUL_BROWSER_APPROVAL_TTL` | 300 s | 1..=3600 (the guard's parser) |
+| `BUDEUL_BROWSER_TRACE` | 1 | 0 or 1 |
+| `BUDEUL_BROWSER_GUARD_{PAYMENT,PUBLISH,DESTRUCTIVE,ACCOUNT_CHANGE,FILE_TRANSFER}` | ask | ask, allow, deny |
+| `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | the guard's list | hosts, comma separated |
 
 A bad value stops the daemon at start with `VARIABLE: problem`.
 
@@ -302,7 +302,7 @@ A bad value stops the daemon at start with `VARIABLE: problem`.
   `approval_needed` with the same id; approve; a new `act` with the token reaches
   order-complete and its click has the `approved` receipt; the token again:
   `approval_required` with a new id; with `?coupon=WELCOME10` loaded after approving:
-  `page_changed`; `NODEUL_BROWSER_GUARD_PAYMENT=deny`: `denied_by_policy`, no event.
+  `page_changed`; `BUDEUL_BROWSER_GUARD_PAYMENT=deny`: `denied_by_policy`, no event.
 - Trace: after an `act`, the record and both pictures (JPEG magic `ff d8`); take, act
   (refused), release, act: that record has `after.jpg` only.
 - Live input: needs item 1 above fixed. Navigate to a form, take with a controller token,
@@ -320,7 +320,7 @@ All 98 cases of `tests/e2e`, run from the host against my container (`e2e.sh`,
 
 - `api::a_download_is_an_event_not_a_navigation`: the CSV link is `file_transfer` now:
   `approval_required` ("내려받기" in the target's name, rule `file/ko`). Passes with
-  `NODEUL_BROWSER_GUARD_FILE_TRANSFER=allow`.
+  `BUDEUL_BROWSER_GUARD_FILE_TRANSFER=allow`.
 - `dialogs::a_dialog_opened_on_mousedown_leaves_no_button_pressed`: "주문 취소" is
   `destructive` now. With `…_DESTRUCTIVE=allow` it fails on `the page shows "클릭 1"`
   alone: that check cannot hold (Deviations); `누름 1, 뗌 1` holds.
@@ -334,7 +334,7 @@ decision 18 and passes since (6 of 6, then in the full run). The restart cases
 ## Real-site fixes
 
 Five findings from Naver Map (`docs/process/notes/coordinator-state.md`, 10:57), all in nb-driver.
-Reproduced first in my container from `localhost/nodeul-browser:realsite` as built (CLI as
+Reproduced first in my container from `localhost/budeul-browser:realsite` as built (CLI as
 uid 65534), then fixed and checked in the same image with this tree's daemon copied in. The
 tag was not rebuilt or removed. Load on the real site from me: two loads of
 `map.naver.com/p/search/노들섬` (one before, one after) and three clicks; no sign-in, no
@@ -603,7 +603,7 @@ A8, what Chromium 156 does with a release after a `mousedown` that opened a dial
 
 ## Verified on Chromium
 
-Container `nodeul-browser-ctl` from `localhost/nodeul-browser:dev` with this tree's daemon,
+Container `budeul-browser-ctl` from `localhost/budeul-browser:dev` with this tree's daemon,
 port 17315, loopback open, fixture server inside; tools as the agent token over TCP, the
 socket checks as uid 65534 and as the daemon's user.
 
@@ -689,7 +689,7 @@ or a screencast whose last frame is kept (no wait, costs encoding whenever the p
   tests is clean. `taplo fmt --check`: clean. `shellcheck dev/*.sh`: clean.
 - `cargo test --workspace --no-fail-fast`: 460 passed, 0 failed, 112 ignored (nb-driver
   119, nb-daemon 90, nb-api 44). nb-driver's suite 20 times: 20 of 20 with 119 passed.
-- `cargo deny check`: ok. `dev/build.sh` and `--amd64`: built (nodeul-browserd 4,535,280
+- `cargo deny check`: ok. `dev/build.sh` and `--amd64`: built (budeul-browserd 4,535,280
   bytes for aarch64, 5,217,488 for x86_64).
 - The e2e cases as they were in the tree at 11:17 (103, the harness is adding to them),
   against my container (`:realsite` with this tree's daemon, policy `ask`, trace on;
@@ -730,7 +730,7 @@ final tree: `cargo test --workspace`, `taplo fmt --check`, `cargo deny check`,
 than the tree** (built 12:48): they have everything up to and including J and the label fix
 of row G2, and nothing of the reader's blockers B1 to B3. Every Chromium proof below was made
 with those binaries or the build before them (12:12), on the image
-`localhost/nodeul-browser:realsite` with `openbox.fixed.xml`. B1, B2 and B3 have never run
+`localhost/budeul-browser:realsite` with `openbox.fixed.xml`. B1, B2 and B3 have never run
 in a browser.
 
 ### The items
@@ -981,5 +981,5 @@ What remains of B3:
   scripts named above, `mirror.sh` (a copy of the checkout to build in), `mmutate.py` (takes
   one fix out, runs a test, puts it back), `fmt.sh`, `rel.sh`, `ctl.sh`. No token file is
   left there.
-- The container `nodeul-browser-ctl`, its volume and its secrets are removed. The image
-  `localhost/nodeul-browser:realsite` was not touched.
+- The container `budeul-browser-ctl`, its volume and its secrets are removed. The image
+  `localhost/budeul-browser:realsite` was not touched.

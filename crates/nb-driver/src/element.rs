@@ -685,7 +685,7 @@ struct Boundary {
 }
 
 fn declaration(helper: &str) -> String {
-    format!("function(...a){{return globalThis.__nodeulBrowser.{helper}.apply(this,a)}}")
+    format!("function(...a){{return globalThis.__budeulBrowser.{helper}.apply(this,a)}}")
 }
 
 fn value_of<T: DeserializeOwned>(helper: &str, object: &RemoteObject) -> Result<T, ApiError> {

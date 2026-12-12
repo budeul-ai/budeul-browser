@@ -92,14 +92,14 @@ def mcp_snapshot(cli, env, profile):
 
 def installed_test(args, root, origin):
     binaries = args.bin_dir.resolve()
-    cli = binaries / "nodeul-browser"
-    helper = binaries / "nodeul-browser-desktop"
-    env = {k: v for k, v in os.environ.items() if not k.startswith("NODEUL_BROWSER_")}
+    cli = binaries / "budeul-browser"
+    helper = binaries / "budeul-browser-desktop"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BUDEUL_BROWSER_")}
     # A runtime override is only needed to exercise an unpackaged development bundle.
-    if override := os.environ.get("NODEUL_BROWSER_CHROMIUM"):
-        env["NODEUL_BROWSER_CHROMIUM"] = override
-    env.update(NODEUL_BROWSER_DESKTOP_HOME=str(root / "data"), NODEUL_BROWSER_ALLOW_LOOPBACK="1",
-               PODMAN_HOST="unix:///nonexistent/nodeul-test", DOCKER_HOST="unix:///nonexistent/nodeul-test")
+    if override := os.environ.get("BUDEUL_BROWSER_CHROMIUM"):
+        env["BUDEUL_BROWSER_CHROMIUM"] = override
+    env.update(BUDEUL_BROWSER_DESKTOP_HOME=str(root / "data"), BUDEUL_BROWSER_ALLOW_LOOPBACK="1",
+               PODMAN_HOST="unix:///nonexistent/budeul-test", DOCKER_HOST="unix:///nonexistent/budeul-test")
 
     def run(*cmd, check=True):
         p = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=70)
@@ -136,10 +136,10 @@ def installed_test(args, root, origin):
         if MAC:
             run("swift", mac_app, "quit", binaries.parent.parent, app_pid)
         else:
-            run("gapplication", "action", "ai.nodeul.Browser", "quit")
+            run("gapplication", "action", "ai.budeul.Browser", "quit")
             wait(lambda: run("gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
                              "--object-path", "/org/freedesktop/DBus", "--method",
-                             "org.freedesktop.DBus.NameHasOwner", "ai.nodeul.Browser").stdout.strip() == "(false,)",
+                             "org.freedesktop.DBus.NameHasOwner", "ai.budeul.Browser").stdout.strip() == "(false,)",
                  "profile manager to leave its private session bus")
         launched = False
 
@@ -161,18 +161,18 @@ def installed_test(args, root, origin):
                 assert result["open"]
         call("work", "act", "goto", origin + "/company")
         desktop("open", "default")
-        if MAC and "NODEUL_BROWSER_CHROMIUM" not in env:
+        if MAC and "BUDEUL_BROWSER_CHROMIUM" not in env:
             pids = [str(json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"])
                     for profile in ("default", "work")]
             run("swift", mac_app, "dock", binaries.parent.parent, app_pid, *pids)
-            print("Both browser windows share the single Nodeul Dock entry", flush=True)
+            print("Both browser windows share the single Budeul Dock entry", flush=True)
         elif not MAC and args.native_input:
-            for title in ("Nodeul Browser — Profiles", "Personal fixture", "Work fixture"):
+            for title in ("Budeul Browser — Profiles", "Personal fixture", "Work fixture"):
                 windows = run("xdotool", "search", "--onlyvisible", "--name", title).stdout.splitlines()
                 assert windows, title
                 for window in windows:
                     wm_class = run("xprop", "-id", window, "WM_CLASS").stdout.strip()
-                    assert wm_class.endswith('"ai.nodeul.Browser"'), wm_class
+                    assert wm_class.endswith('"ai.budeul.Browser"'), wm_class
         assert "Work fixture" in call("work", "snapshot").stdout
         assert "Work fixture" in mcp_snapshot(cli, env, "work")["content"][0]["text"]
         print("CLI and MCP stayed on the company profile with the personal window in front", flush=True)
@@ -218,7 +218,7 @@ for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, ke
         call("work", "act", "goto", origin + "/cookie")
         assert "Restored identity=company" in call("work", "snapshot").stdout
         desktop("create", "aaa-unavailable")
-        broken = Path(env["NODEUL_BROWSER_DESKTOP_HOME"]) / "profiles" / "aaa-unavailable"
+        broken = Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]) / "profiles" / "aaa-unavailable"
         broken.chmod(0o755)
         try:
             failed = run(helper, "quit-all", check=False)
@@ -238,8 +238,8 @@ for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, ke
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin-dir", type=Path, required=True, help="Contents/MacOS or /usr/lib/nodeul-browser")
-    parser.add_argument("--desktop-entry", default="/usr/share/applications/ai.nodeul.Browser.desktop")
+    parser.add_argument("--bin-dir", type=Path, required=True, help="Contents/MacOS or /usr/lib/budeul-browser")
+    parser.add_argument("--desktop-entry", default="/usr/share/applications/ai.budeul.Browser.desktop")
     parser.add_argument("--native-input", action="store_true", help="use an OS key event for the human edit")
     parser.add_argument("--private-bus", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -248,7 +248,7 @@ if __name__ == "__main__":
     if not MAC and not args.private_bus:
         os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__,
                                       "--private-bus", *sys.argv[1:]])
-    with tempfile.TemporaryDirectory(prefix="nodeul-desktop-qa-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv:
+    with tempfile.TemporaryDirectory(prefix="budeul-desktop-qa-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             installed_test(args, Path(tmp), f"http://127.0.0.1:{srv.server_port}")

@@ -6,9 +6,9 @@ use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
-    name = "nodeul-browser",
+    name = "budeul-browser",
     version,
-    about = "Drive a Nodeul Browser desktop profile or server",
+    about = "Drive a Budeul Browser desktop profile or server",
     after_help = "Exit codes: 0 ok; 1 the daemon answered and it did not happen: the tool ran and \
                   failed (ok: false), health --ready says not ready, the control state does not \
                   allow the call (HTTP 409), the approval or trace asked for is not there (HTTP \
@@ -28,14 +28,14 @@ pub struct Cli {
 #[derive(Args)]
 pub struct Global {
     /// Connect to this named desktop profile, independent of window focus.
-    #[arg(long, global = true, env = "NODEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
+    #[arg(long, global = true, env = "BUDEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
     pub profile: Option<String>,
     /// The daemon's Unix socket. Default: agent.sock in the run directory for the tools and
     /// health, control.sock for the control commands.
     #[arg(
         long,
         global = true,
-        env = "NODEUL_BROWSER_SOCKET",
+        env = "BUDEUL_BROWSER_SOCKET",
         value_name = "PATH"
     )]
     pub socket: Option<PathBuf>,
@@ -43,16 +43,16 @@ pub struct Global {
     #[arg(
         long,
         global = true,
-        env = "NODEUL_BROWSER_RUN_DIR",
+        env = "BUDEUL_BROWSER_RUN_DIR",
         value_name = "DIR"
     )]
     pub run_dir: Option<PathBuf>,
     /// Talk to the daemon over TCP instead, such as 127.0.0.1:17310. The bearer token comes
-    /// from --token-file or the `NODEUL_BROWSER_TOKEN` variable; its scope decides what works.
+    /// from --token-file or the `BUDEUL_BROWSER_TOKEN` variable; its scope decides what works.
     #[arg(
         long,
         global = true,
-        env = "NODEUL_BROWSER_TCP",
+        env = "BUDEUL_BROWSER_TCP",
         value_name = "HOST:PORT"
     )]
     pub tcp: Option<String>,
@@ -60,7 +60,7 @@ pub struct Global {
     #[arg(
         long,
         global = true,
-        env = "NODEUL_BROWSER_TOKEN_FILE",
+        env = "BUDEUL_BROWSER_TOKEN_FILE",
         value_name = "PATH"
     )]
     pub token_file: Option<PathBuf>,
@@ -81,7 +81,7 @@ pub enum Command {
     /// Read text, links, a table or a form's fields without acting.
     Extract(Extract),
     /// Hand the browser to a person, for example to sign in, and wait until it comes back.
-    /// No time limit here: the daemon ends the wait (`NODEUL_BROWSER_HELP_TIMEOUT`).
+    /// No time limit here: the daemon ends the wait (`BUDEUL_BROWSER_HELP_TIMEOUT`).
     #[command(name = "request-help", visible_alias = "request_help")]
     RequestHelp(RequestHelp),
     /// Show who has the browser, the help request, the tabs and the last time a person had it.

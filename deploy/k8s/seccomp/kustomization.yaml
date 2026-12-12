@@ -6,13 +6,13 @@
 # The kubelet reads a Localhost profile from its own directory on the node, so first put the
 # file of the node's architecture on every node that may run a browser pod:
 #
-#   /var/lib/kubelet/seccomp/nodeul-browser.json   (K3s: the same path unless --root-dir)
+#   /var/lib/kubelet/seccomp/budeul-browser.json   (K3s: the same path unless --root-dir)
 #
 # A pod whose profile is missing does not start (CreateContainerError), it is never run
 # without one. Then list this component in agents/<name>/kustomization.yaml.
 #
 # Not run on a cluster. The arm64 profile was tried once with podman (--cap-drop=all
-# --security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json): Chromium started
+# --security-opt seccomp=deploy/k8s/seccomp/budeul-browser-arm64.json): Chromium started
 # sandboxed, and chrome://sandbox said "adequately sandboxed". The amd64 one was not tried.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
@@ -24,4 +24,4 @@ patches:
         path: /spec/template/spec/securityContext/seccompProfile
         value:
           type: Localhost
-          localhostProfile: nodeul-browser.json
+          localhostProfile: budeul-browser.json

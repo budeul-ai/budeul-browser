@@ -1,6 +1,6 @@
 [package]
 name = "nb-fixture"
-description = "nodeul-browser-fixture: serves the test site in qa/fixtures/site/ on two origins (tests only)"
+description = "budeul-browser-fixture: serves the test site in qa/fixtures/site/ on two origins (tests only)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "nodeul-browser-fixture"
+name = "budeul-browser-fixture"
 path = "src/main.rs"
 
 [dependencies]

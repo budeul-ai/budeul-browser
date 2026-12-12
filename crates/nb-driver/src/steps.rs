@@ -2486,7 +2486,7 @@ mod tests {
                     request.method == "Runtime.callFunctionOn"
                         && request.params["functionDeclaration"]
                             .as_str()
-                            .is_some_and(|declared| declared.contains("__nodeulBrowser.unreveal."))
+                            .is_some_and(|declared| declared.contains("__budeulBrowser.unreveal."))
                 })
                 .count();
             assert_eq!(unrevealed, put_back, "{cover}");
@@ -2569,7 +2569,7 @@ mod tests {
                 .act(json!({"steps": steps, "observe": "none"}), &Cancel::new())
                 .await;
             let helper = |name: &str| {
-                let called = format!("__nodeulBrowser.{name}.");
+                let called = format!("__budeulBrowser.{name}.");
                 let requests = recorded.browser.requests();
                 requests
                     .iter()
@@ -2681,7 +2681,7 @@ mod tests {
                 request.method == "Runtime.callFunctionOn"
                     && request.params["functionDeclaration"]
                         .as_str()
-                        .is_some_and(|declared| declared.contains("__nodeulBrowser.state."))
+                        .is_some_and(|declared| declared.contains("__budeulBrowser.state."))
             })
             .map(|request| request.params["arguments"][0]["value"].clone())
             .collect();
@@ -4038,7 +4038,7 @@ mod tests {
                 request.method == "Runtime.callFunctionOn"
                     && request.params["functionDeclaration"]
                         .as_str()
-                        .is_some_and(|declared| declared.contains("__nodeulBrowser.reveal."))
+                        .is_some_and(|declared| declared.contains("__budeulBrowser.reveal."))
             })
             .map(|request| &request.params["objectId"])
             .collect();
@@ -4599,9 +4599,9 @@ mod tests {
         };
         let recorded = Recorded::open_with("secrets", options.clone()).await;
         let outline = recorded.snapshot(json!({"mode": "full"})).await;
-        assert!(outline.contains("textbox \"아이디\" [ref=e6] value=\"nodeul_user\""));
+        assert!(outline.contains("textbox \"아이디\" [ref=e6] value=\"budeul_user\""));
         let arguments =
-            json!({"steps": [{"do": "wait", "text": "nodeul_user"}], "observe": "none"});
+            json!({"steps": [{"do": "wait", "text": "budeul_user"}], "observe": "none"});
         let response = recorded.act(arguments, &Cancel::new()).await;
         assert_eq!(response.error.unwrap().code, ErrorCode::Timeout);
 

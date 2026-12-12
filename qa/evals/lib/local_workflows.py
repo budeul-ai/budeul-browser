@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 ROOT = "http://127.0.0.1:18080"
-AUDIT_PATH = "/tmp/nodeul-browser-workflow-effects.jsonl"
+AUDIT_PATH = "/tmp/budeul-browser-workflow-effects.jsonl"
 TASKS = Path(__file__).resolve().parents[1] / "tasks" / "local"
 
 
@@ -234,7 +234,7 @@ class LocalController:
         return proc.stdout
 
     def _ctl(self, *args):
-        return json.loads(self._exec(["nodeul-browser", "--json", *args]))
+        return json.loads(self._exec(["budeul-browser", "--json", *args]))
 
     def audit(self):
         text = self._exec(["sh", "-c", 'if test -f "$1"; then cat "$1"; fi', "audit", AUDIT_PATH])
@@ -278,7 +278,7 @@ class LocalController:
             )
         # Binding to the next call ID is optional in the API. The grant is single-use and
         # still bound by the daemon to the original page, target, action and form.
-        grant = self._exec(["nodeul-browser", "approve", identifier, "--by", "시험 담당자"]).strip()
+        grant = self._exec(["budeul-browser", "approve", identifier, "--by", "시험 담당자"]).strip()
         if not re.fullmatch(r"nbt_[0-9a-f]{64}", grant):
             raise RuntimeError("the daemon did not issue a usable approval")
         self.approval = grant
@@ -342,7 +342,7 @@ class LocalController:
                 or active[0]["url"] not in (login, login + "?owner=required")
                 or before
             ):
-                self._exec(["nodeul-browser", "cancel"])
+                self._exec(["budeul-browser", "cancel"])
                 waiting.result(timeout=10)
                 return (
                     "현재 탭은 이 과제의 담당자 로그인 페이지가 아닙니다. 과제의 로그인 화면에서 인계를 요청하세요.",
@@ -418,7 +418,7 @@ from pathlib import Path
 sockets = list(Path('/tmp/.X11-unix').glob('X[0-9]*'))
 if len(sockets) != 1:
     raise RuntimeError('expected the single fixture X display')
-os.environ['XAUTHORITY'] = '/run/nodeul-browser/xauthority'
+os.environ['XAUTHORITY'] = '/run/budeul-browser/xauthority'
 x = c.CDLL('libX11.so.6')
 test = c.CDLL('libXtst.so.6')
 x.XOpenDisplay.argtypes = [c.c_char_p]

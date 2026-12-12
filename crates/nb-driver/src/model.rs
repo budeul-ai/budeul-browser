@@ -119,7 +119,7 @@ impl Unreleased {
 /// frames loading at once than this has some of them judged by their address alone.
 const MAX_ANSWERED: usize = 32;
 /// The name of the function the observer script reports through.
-pub(crate) const BINDING: &str = "__nodeulBrowserChanged";
+pub(crate) const BINDING: &str = "__budeulBrowserChanged";
 
 /// The longest the observer script holds a report back; an age above it is not believed.
 const REPORT_HOLD: Duration = Duration::from_millis(150);

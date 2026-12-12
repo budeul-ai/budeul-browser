@@ -91,13 +91,13 @@ impl Default for GuardConfig {
 }
 
 impl GuardConfig {
-    pub const PAYMENT: &'static str = "NODEUL_BROWSER_GUARD_PAYMENT";
-    pub const PUBLISH: &'static str = "NODEUL_BROWSER_GUARD_PUBLISH";
-    pub const DESTRUCTIVE: &'static str = "NODEUL_BROWSER_GUARD_DESTRUCTIVE";
-    pub const ACCOUNT_CHANGE: &'static str = "NODEUL_BROWSER_GUARD_ACCOUNT_CHANGE";
-    pub const FILE_TRANSFER: &'static str = "NODEUL_BROWSER_GUARD_FILE_TRANSFER";
-    pub const STRICT_ORIGINS: &'static str = "NODEUL_BROWSER_GUARD_STRICT_ORIGINS";
-    pub const APPROVAL_TTL: &'static str = "NODEUL_BROWSER_APPROVAL_TTL";
+    pub const PAYMENT: &'static str = "BUDEUL_BROWSER_GUARD_PAYMENT";
+    pub const PUBLISH: &'static str = "BUDEUL_BROWSER_GUARD_PUBLISH";
+    pub const DESTRUCTIVE: &'static str = "BUDEUL_BROWSER_GUARD_DESTRUCTIVE";
+    pub const ACCOUNT_CHANGE: &'static str = "BUDEUL_BROWSER_GUARD_ACCOUNT_CHANGE";
+    pub const FILE_TRANSFER: &'static str = "BUDEUL_BROWSER_GUARD_FILE_TRANSFER";
+    pub const STRICT_ORIGINS: &'static str = "BUDEUL_BROWSER_GUARD_STRICT_ORIGINS";
+    pub const APPROVAL_TTL: &'static str = "BUDEUL_BROWSER_APPROVAL_TTL";
     /// Every variable this reads.
     pub const VARIABLES: [&'static str; 7] = [
         Self::PAYMENT,
@@ -111,7 +111,7 @@ impl GuardConfig {
     pub const DEFAULT_APPROVAL_TTL: Duration = Duration::from_secs(300);
     /// The longest an approval token may live: it opens one step, soon after a person said yes.
     pub const MAX_APPROVAL_TTL: Duration = Duration::from_secs(3_600);
-    /// The most hosts `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` may add.
+    /// The most hosts `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` may add.
     pub const MAX_STRICT_HOSTS: usize = 256;
 
     /// The variable that sets the policy of a category.
@@ -316,15 +316,15 @@ mod tests {
     #[test]
     fn settings_are_read_and_empty_ones_take_the_default() {
         let config = config(&[
-            ("NODEUL_BROWSER_GUARD_PAYMENT", " Deny "),
-            ("NODEUL_BROWSER_GUARD_PUBLISH", "allow"),
-            ("NODEUL_BROWSER_GUARD_DESTRUCTIVE", ""),
-            ("NODEUL_BROWSER_GUARD_FILE_TRANSFER", "ASK"),
+            ("BUDEUL_BROWSER_GUARD_PAYMENT", " Deny "),
+            ("BUDEUL_BROWSER_GUARD_PUBLISH", "allow"),
+            ("BUDEUL_BROWSER_GUARD_DESTRUCTIVE", ""),
+            ("BUDEUL_BROWSER_GUARD_FILE_TRANSFER", "ASK"),
             (
-                "NODEUL_BROWSER_GUARD_STRICT_ORIGINS",
+                "BUDEUL_BROWSER_GUARD_STRICT_ORIGINS",
                 "localhost, https://Pay.Example.COM:8443/, *.bank.test,,결제.한국",
             ),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "60"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "60"),
         ])
         .expect("settings");
         assert_eq!(config.policy(GuardCategory::Payment), Policy::Deny);
@@ -348,33 +348,33 @@ mod tests {
     fn bad_values_name_their_variable() {
         for (variable, value, problem) in [
             (
-                "NODEUL_BROWSER_GUARD_PAYMENT",
+                "BUDEUL_BROWSER_GUARD_PAYMENT",
                 "maybe",
                 "is not ask, allow or deny",
             ),
             (
-                "NODEUL_BROWSER_GUARD_ACCOUNT_CHANGE",
+                "BUDEUL_BROWSER_GUARD_ACCOUNT_CHANGE",
                 "yes",
                 "is not ask, allow or deny",
             ),
             (
-                "NODEUL_BROWSER_GUARD_STRICT_ORIGINS",
+                "BUDEUL_BROWSER_GUARD_STRICT_ORIGINS",
                 "pay.example.com/checkout",
                 "not a host",
             ),
             (
-                "NODEUL_BROWSER_GUARD_STRICT_ORIGINS",
+                "BUDEUL_BROWSER_GUARD_STRICT_ORIGINS",
                 "a b.com",
                 "not a valid host",
             ),
             (
-                "NODEUL_BROWSER_GUARD_STRICT_ORIGINS",
+                "BUDEUL_BROWSER_GUARD_STRICT_ORIGINS",
                 "user@pay.example.com",
                 "not a host",
             ),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "0", "from 1 to 3600"),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "3601", "from 1 to 3600"),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "5m", "from 1 to 3600"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "0", "from 1 to 3600"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "3601", "from 1 to 3600"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "5m", "from 1 to 3600"),
         ] {
             let error = config(&[(variable, value)]).expect_err(value);
             assert_eq!(error.variable, variable);
@@ -391,7 +391,7 @@ mod tests {
         let many: Vec<String> = (0..=GuardConfig::MAX_STRICT_HOSTS)
             .map(|n| format!("h{n}.example"))
             .collect();
-        let error = config(&[("NODEUL_BROWSER_GUARD_STRICT_ORIGINS", &many.join(","))])
+        let error = config(&[("BUDEUL_BROWSER_GUARD_STRICT_ORIGINS", &many.join(","))])
             .expect_err("too many");
         assert!(error.problem.contains("at most"), "{error}");
     }

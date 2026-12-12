@@ -63,7 +63,7 @@ Updated 2026-12-04, after launching M1.
   `docs/process/notes/review-1/r1-response-harness.md` and then runs `dev/e2e.sh` when the endpoints exist;
   QA owner (a99484d2d55e7850d) writes `docs/process/notes/review-1/r1-response-qa.md` and recomputes the
   baseline table from stored transcripts; driver side told to rename the URL setting to
-  `NODEUL_BROWSER_ALLOW_LOOPBACK` (loopback only, numeric host forms normalised).
+  `BUDEUL_BROWSER_ALLOW_LOOPBACK` (loopback only, numeric host forms normalised).
 - Doc pass still owed: /readyz, ALLOW_LOOPBACK, unprivileged agent user and token files,
   MCP exit on EOF, about:blank policy, §14.4 wording (characters, model responses vs tool
   calls), M1 results.
@@ -71,7 +71,7 @@ Updated 2026-12-04, after launching M1.
   Baseline recomputed from transcripts (median model responses / tool calls): github 2/1,
   hn 3/2, httpbin 7/13, kowiki 7/9, naver 11/12; other columns unchanged. Fixture runs still
   set `ALLOW_PRIVATE=1` behind `--network none`; switch `FIXTURE_DAEMON_ENV` in
-  `qa/lib/qa.py` to `NODEUL_BROWSER_ALLOW_LOOPBACK` when the daemon has it.
+  `qa/lib/qa.py` to `BUDEUL_BROWSER_ALLOW_LOOPBACK` when the daemon has it.
 - 04:25: harness implementer fixed its R1 findings (`docs/process/notes/review-1/r1-response-harness.md`):
   ALLOW_LOOPBACK in scripts, MCP exits on EOF, agent stand-ins run as 65534, tokens as podman
   secrets (0400, uid 1000), about:blank new-tab policy (smoke passes), tighter tests, CLI
@@ -132,7 +132,7 @@ Updated 2026-12-04, after launching M1.
   (C1-C4, D1-D12, R1-R8, A1-A12, and who fixes what).
   Fix round running: driver fixer = the driver implementer resumed (a558115dec294365e,
   Fable) -> `docs/process/notes/review-1/r1-response-driver.md`; daemon fixer af6560dac70d25bbb (Opus xhigh,
-  container `nodeul-browser-dev2`, 17313) -> `docs/process/notes/review-1/r1-response-daemon.md`; harness
+  container `budeul-browser-dev2`, 17313) -> `docs/process/notes/review-1/r1-response-daemon.md`; harness
   implementer (aa2d8a1e475d1aeab) is fixing `Session::reset` and running e2e.
 - After the fix round: harness side folds `fixtures/r1/` pages and new e2e cases in (secret
   bypass pages, visibility hover menu, tab closed by page, many iframes, slow ad iframe,
@@ -155,7 +155,7 @@ Updated 2026-12-04, after launching M1.
   steps ran (needs a flag on nb-driver's `Cancel`), one failing nb-daemon test from the D5
   wording, clippy at `nb-cdp/src/connection.rs:405`. Handed on to the driver fixer.
 - For M4 manifests (from the daemon fixer): mount the emptyDir at `/run`, not at
-  `/run/nodeul-browser` (a root-owned run directory is refused); prefer an exec probe or
+  `/run/budeul-browser` (a root-owned run directory is refused); prefer an exec probe or
   `/healthz` + `/readyz` over a bare TCP probe; stop budget about 9 s (browser 7 s, display
   1 s, connections 1 s) against the 30 s grace period.
 - For the harness side after the fix round: e2e or smoke checks for X access as nobody,
@@ -200,13 +200,13 @@ Updated 2026-12-04, after launching M1.
     time); run the suite; then write the list of M2 e2e cases and CLI commands it will add
     in `docs/process/notes/m2/m2-harness.md`. Part 2 (CLI + e2e for M2) comes when the builders report.
 - 08:20: running now (ids for SendMessage): live builder a3267548787730f22 (Opus xhigh,
-  `crates/nb-live`, notes `docs/process/notes/m2/m2-live.md`, container `nodeul-browser-live`, 17314);
+  `crates/nb-live`, notes `docs/process/notes/m2/m2-live.md`, container `budeul-browser-live`, 17314);
   guard builder a89d801ce9173a555 (Opus xhigh, `crates/nb-guard`, notes `m2-guard.md`);
   control builder aa6bb579f706ab472 (Fable, nb-daemon/nb-driver/nb-cdp/nb-api, notes
-  `m2-control.md`, container `nodeul-browser-ctl`, 17315); harness implementer
+  `m2-control.md`, container `budeul-browser-ctl`, 17315); harness implementer
   aa2d8a1e475d1aeab (part 1, then writes `m2-harness.md`); doc writer a1b68b0766638d17d
   (second doc pass on docs/). QA owner a99484d2d55e7850d is idle until M3 (it must switch
-  `FIXTURE_DAEMON_ENV` to `NODEUL_BROWSER_ALLOW_LOOPBACK` and map the M2 setting names).
+  `FIXTURE_DAEMON_ENV` to `BUDEUL_BROWSER_ALLOW_LOOPBACK` and map the M2 setting names).
 - When they report: (1) doc writer: read its list of note/code disagreements, add the gate
   line to the plan. (2) harness part 1: check the table; then, once control/live/guard have
   reported, send it part 2 (CLI + e2e for M2; write the handoff here first). (3) control
@@ -222,7 +222,7 @@ Updated 2026-12-04, after launching M1.
   env-only policy note to design §7 from m2-plan.md.
   Carry into harness part 2 (CLI/MCP): the client's `CALL_LIMIT` is 150 s
   (`crates/nb-cli/src/client.rs:23`), but a call may wait 120 s for its turn and then run a
-  batch of up to 120 s, and `request_help` waits up to `NODEUL_BROWSER_HELP_TIMEOUT`
+  batch of up to 120 s, and `request_help` waits up to `BUDEUL_BROWSER_HELP_TIMEOUT`
   (default 600 s). Decision: ordinary tools get 250 s on the client; `request_help` gets no
   client-side limit (the daemon ends it; keepalive finds a dead peer). MCP uses the same.
   Carry into the next doc pass (after M2): design §13.1 row 8 must ask adapters for more
@@ -289,13 +289,13 @@ Updated 2026-12-04, after launching M1.
   Strict list: 34 hosts with sources (KG Inicis, NHN KCP, NICE Payments, six Korean banks,
   Stripe, PayPal, Adyen, Square, Klarna, Amazon Pay); Naver Pay, KakaoPay, Toss Payments,
   PortOne could not be cited and are candidates in the notes only (tell the owner: add with
-  `NODEUL_BROWSER_GUARD_STRICT_ORIGINS`). Two M1 e2e cases will stop under `ask`, rightly:
+  `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS`). Two M1 e2e cases will stop under `ask`, rightly:
   `dialogs::a_dialog_opened_on_mousedown_leaves_no_button_pressed` ("주문 취소") and
   `api::a_download_is_an_event_not_a_navigation` (CSV link); harness part 2 handles them.
   Handoff to the control builder (aa6bb579f706ab472), sent 10:36:
   1. nb-guard is ready; wire it from the top section of m2-guard.md (settings through
      `GuardConfig::from_env`; `check`, `preflight`, `approve`).
-  2. `NODEUL_BROWSER_APPROVAL_TTL` is 1 to 3,600 s (the guard enforces that; the control
+  2. `BUDEUL_BROWSER_APPROVAL_TTL` is 1 to 3,600 s (the guard enforces that; the control
      notes say 86,400).
   3. Facts the guard asks for beyond the plan, all optional, supply what one round trip can
      give: `Page.document`, `Target.context`, `Target.node`, `Target.frame_origin`,
@@ -323,8 +323,8 @@ Updated 2026-12-04, after launching M1.
   QA set (`set: "kr"`) and results are reported on them first. The old public tasks (HN,
   GitHub, httpbin, ko.wikipedia) stay as a small comparison set; fixture tasks stay for
   regression and for flows that must not run on real sites (payment approval, sign-in).
-  Saved in memory (`nodeul-browser-qa-with-haiku.md`).
-- **My probe with the M1/R1 image** (container `nodeul-browser-naverprobe`, outputs in
+  Saved in memory (`budeul-browser-qa-with-haiku.md`).
+- **My probe with the M1/R1 image** (container `budeul-browser-naverprobe`, outputs in
   `scratchpad/naver-probe/`):
   - Naver Shopping: `search.shopping.naver.com/search/all?query=…` answers with the page
     "쇼핑 서비스 접속이 일시적으로 제한되었습니다" on the first request, and
@@ -340,7 +340,7 @@ Updated 2026-12-04, after launching M1.
     `[above] 0 px more: 2 links`; (4) a map marker `generic` with a ref answers
     `not_visible` "has no area to click"; (5) a button's name runs words together
     ("운영 중21:00에 운영 종료") beside a text child that has the space.
-  - Building `localhost/nodeul-browser:realsite` from the M2 tree to see these again there.
+  - Building `localhost/budeul-browser:realsite` from the M2 tree to see these again there.
 - **Control builder (aa6bb579f706ab472) done**: notes `docs/process/notes/m2/m2-control.md` (482 lines).
   Its gates: fmt, taplo, clippy, deny clean; `cargo test --workspace` 429 pass; both musl
   builds; `dev/e2e.sh` not run. Blocking item it found outside its files: the `Frame`
@@ -369,11 +369,11 @@ Updated 2026-12-04, after launching M1.
 
 ### QA rebase brief (10:56)
 
-Goal: the QA task set judges nodeul-browser on the pages agents will really use. Main set
+Goal: the QA task set judges budeul-browser on the pages agents will really use. Main set
 `kr`: Naver Map and Naver Shopping first, then Naver search and two or three other Korean
 services of the same kind. Old public tasks become set `global` (comparison only).
 
-1. Probe first, with the CLI in a container from `localhost/nodeul-browser:realsite` (M2
+1. Probe first, with the CLI in a container from `localhost/budeul-browser:realsite` (M2
    daemon, built by the coordinator; if the tag is missing use `:harness`), as uid 65534
    through `agent.sock`. Write what each page gives in `docs/process/notes/m3/real-sites.md`: for every
    product problem a title, the exact commands, the output lines that show it, and what a
@@ -399,7 +399,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
    - Others: Kakao Map place search; one more shop (11st, Gmarket or Coupang; `blocked` is a
      result); one bookshop search (Yes24 or Kyobo) with price and publisher.
 4. Runner: `--set kr`; `blocked` and its reason in the summary per site; map the M2 setting
-   names in `DAEMON_ENV`; `FIXTURE_DAEMON_ENV` uses `NODEUL_BROWSER_ALLOW_LOOPBACK`; fix
+   names in `DAEMON_ENV`; `FIXTURE_DAEMON_ENV` uses `BUDEUL_BROWSER_ALLOW_LOOPBACK`; fix
    `docs/process/notes/m3/qa-notes.md` and `qa/README.md`. The image tag is an option of the run.
 5. Do not run the Haiku batches yet. One trial run per new task with `--label trial` is
    enough to prove the task and its check; the measured runs come after the fix round.
@@ -407,7 +407,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
 
 ## 10:57 — real-site findings to the control builder, R2 reviewers started
 
-- `localhost/nodeul-browser:realsite` (6c21a5065b34) is the M2 tree as the control builder
+- `localhost/budeul-browser:realsite` (6c21a5065b34) is the M2 tree as the control builder
   left it. On it the Naver Map click still fails the same way.
 - **Handoff to the control builder (aa6bb579f706ab472), sent 10:57: driver fixes from real
   pages.** Reproduce in a container from `:realsite` (CLI as uid 65534), fix in nb-driver,
@@ -448,7 +448,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
   fix round, then the measured Haiku runs on set `kr` first (n=3), agent-browser on the
   same tasks for comparison. (4) Ask the user to pass Naver Shopping's check once through
   the live view on a kept profile, if they want shopping measured beyond "blocked".
-  My probe container is removed; `nodeul-browser-liveshow` is somebody's leftover (not the
+  My probe container is removed; `budeul-browser-liveshow` is somebody's leftover (not the
   control builder's), look before removing.
 - 11:14: R2 control reviewer (a98eee5962b1d7f5f) done: 0 critical, 3 major, 7 minor in
   `docs/process/notes/review-2/r2-findings-control.md`; seven proved by tests in a scratch copy (deleted).
@@ -659,7 +659,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
   (the facts were missing before), interactive 8,990 -> 6,828; collapsed selects 1,624 ->
   720. `cargo test -p nb-driver` 156 pass. e2e on its image: main 115 of 122 (one failure
   its own hint case, six in dialogs, help, trace, live: the moving tree). Image
-  `localhost/nodeul-browser:reader` and `target/reader/` are left.
+  `localhost/budeul-browser:reader` and `target/reader/` are left.
 - **Handoff to D (aa6bb579f706ab472), sent 12:52: four blockers from the reader's report,
   section 1, with my rulings:**
   1. `stale_ref` on every element whose name got a gap (`Seen::renamed` in `element.rs`
@@ -756,8 +756,8 @@ services of the same kind. Old public tasks become set `global` (comparison only
   browser proofs of B1, B2, B3 and the rest of G9, fix what fails; B4; the rulings above;
   the tests-only items on Chromium where a script can reach; measurements; the gates;
   a handful of real-site loads for B1, T1, H (Naver Map) and T4 (Kakao Map). Notes:
-  `docs/process/notes/review-2/r2-closer.md`. Container names `nodeul-browser-closer*`, port 17322, image
-  tag `localhost/nodeul-browser:closer`, `CARGO_TARGET_DIR=target/closer`.
+  `docs/process/notes/review-2/r2-closer.md`. Container names `budeul-browser-closer*`, port 17322, image
+  tag `localhost/budeul-browser:closer`, `CARGO_TARGET_DIR=target/closer`.
 - **Harness part 3b, sent 13:14** (queued behind 3a): e2e for the control, wiring and guard
   items of "R2 fixes" (the tests-only list above first), the new routes, codes, receipt and
   reasons in the CLI and in the MCP tool descriptions, `fixtures/README.md`.
@@ -840,8 +840,8 @@ services of the same kind. Old public tasks become set `global` (comparison only
 ## 14:42 — the user signs in to Naver through the live view
 
 - User, about 14:40: "라이브 뷰로 네이버에 한 번 로그인해줄께".
-- Container `nodeul-browser-naver` from `:harness` (95b0b3a93d75), profile on the volume
-  `nodeul-browser-naver-profile`, published on 127.0.0.1:17330 only, `NODEUL_BROWSER_TRACE=0`.
+- Container `budeul-browser-naver` from `:harness` (95b0b3a93d75), profile on the volume
+  `budeul-browser-naver-profile`, published on 127.0.0.1:17330 only, `BUDEUL_BROWSER_TRACE=0`.
   Scripts in `scratchpad/live/`: `start.sh [tag]` (replaces the container, keeps the
   volume), `open-live.sh` (the user runs it: a one-hour controller link opened with `open`,
   token never printed), `check.sh` (my own look with a 120 s viewer token). Tokens file
@@ -851,7 +851,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
   errors; the address lost its `#token=` at once. So the viewer works in a real browser as
   a viewer; the controller's buttons ("Take control", "Hand back") are the user's to try.
 - The agent's browser is on `nid.naver.com/nidlogin.login?url=…shopping.naver.com/ns/home`.
-- **From the moment the user signs in, the volume `nodeul-browser-naver-profile` holds
+- **From the moment the user signs in, the volume `budeul-browser-naver-profile` holds
   their Naver session: never remove it, copy it or start runs on it without asking them.**
 - After they hand back: one `snapshot`, then Naver Shopping home and one search with the
   agent's tools, a handful of loads; report what the page gives. No QA batch on that
@@ -899,9 +899,9 @@ services of the same kind. Old public tasks become set `global` (comparison only
   profile without asking again. My limits on top: shopping tasks n=1 each in the first pass
   (the address and the account are the user's; the runner's limit is 20 loads an hour per
   shopping site), the other `kr` tasks n=3; never press buy, pay or order; stop the
-  `nodeul-browser-naver` container cleanly before the profile is copied, and leave the
+  `budeul-browser-naver` container cleanly before the profile is copied, and leave the
   volume as it is. Start after my gate passes, on the image the gate built, tagged
-  `localhost/nodeul-browser:m2`.
+  `localhost/budeul-browser:m2`.
 
 ## 15:09 — my M2 gate passed; checkpoint m2.tgz; measured QA, M4 and Korean typing sent
 
@@ -910,18 +910,18 @@ services of the same kind. Old public tasks become set `global` (comparison only
   --no-fail-fast` 559 passed, 0 failed; musl release builds for arm64 and amd64 (daemon
   4,871,736 bytes, CLI 2,078,096 bytes on arm64); `dev/e2e.sh` 153 main + 4 restart + 6
   settings = 163 of 163; `dev/smoke.sh` all checks passed. Nothing of the gate left behind.
-- Checkpoint `.dev-notes/checkpoints/m2.tgz` (2.0 MB). Image `localhost/nodeul-browser:m2`
+- Checkpoint `.dev-notes/checkpoints/m2.tgz` (2.0 MB). Image `localhost/budeul-browser:m2`
   = `:dev` 35d5c60d5847, the one the gate built. Tags `:realsite`, `:reader`, `:harness`
-  removed. `nodeul-browser-naver` stopped cleanly and removed; **the volume
-  `nodeul-browser-naver-profile` (the user's Naver session) is kept and belongs to them.**
+  removed. `budeul-browser-naver` stopped cleanly and removed; **the volume
+  `budeul-browser-naver-profile` (the user's Naver session) is kept and belongs to them.**
 - User, 15:08: "정리하고 기존 작업 계속 진행해".
 - **Handoff to the QA owner (a99484d2d55e7850d, Opus), sent 15:09: the measured runs.**
   Image `--image m2` (or the full tag, as your option takes it). Haiku 5.5 as before, one
   run at a time, nothing else heavy runs on the machine meanwhile.
-  1. Set `kr`, nodeul-browser: the nine tasks that are not Naver Shopping, n=3
+  1. Set `kr`, budeul-browser: the nine tasks that are not Naver Shopping, n=3
      (`gmarket-search` n=1: blocked is a result, keep the load off it).
   2. The four Naver Shopping tasks, n=1 each, with
-     `--profile-volume nodeul-browser-naver-profile`. The user signed in there through the
+     `--profile-volume budeul-browser-naver-profile`. The user signed in there through the
      live view and allowed exactly this ("돌려도 됨"): these four tasks, through the runner's
      copies, copies removed after each run. The source volume is never mounted, changed or
      removed; no container is running on it now. On the signed-in profile this afternoon
@@ -929,7 +929,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
      three tasks whose address markers were guesses against the real pages first (a
      handful of loads), fix the tasks, then run. Never press buy, pay or order; if a block
      page or CAPTCHA comes, stop Naver Shopping and report.
-  3. Sets `fixture` (with `--include-needs M2`) and `global`, nodeul-browser, n=3.
+  3. Sets `fixture` (with `--include-needs M2`) and `global`, budeul-browser, n=3.
   4. agent-browser on set `kr` without the shopping tasks, n=3, for comparison (it cannot
      use the profile; say so in the table).
   5. Transcripts of the shopping runs may hold the user's account name: they stay in the
@@ -1012,10 +1012,10 @@ services of the same kind. Old public tasks become set `global` (comparison only
   profile (also not under podman), `dev/live.sh` against a real container, amd64.
 - **To do when QA says "QA measured runs done"** (in this order, all by me unless noted):
   1. Try the arm64 seccomp profile once under podman: the `:m2` image with
-     `--cap-drop=all --security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json`,
+     `--cap-drop=all --security-opt seccomp=deploy/k8s/seccomp/budeul-browser-arm64.json`,
      read `chrome://sandbox` the way smoke does. A scratch container and volume of this
      project only, removed afterwards.
-  2. Try `dev/live.sh --no-open` against `nodeul-browser-dev` (does it make the page;
+  2. Try `dev/live.sh --no-open` against `budeul-browser-dev` (does it make the page;
      never print the page's content), then remove the page.
   3. After the live fixer's Korean typing change: gate again (`scratchpad/verify/m2.sh`),
      new image tag, checkpoint, then ask the user to type Korean in the live view.
@@ -1078,7 +1078,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
 - QA owner `a99484d2d55e7850d` done 16:22: 81 runs on `:m2`, records in
   `qa/results/2026-12-04-m2/` (git-ignored as a whole; shopping transcripts may hold the
   account name: never quote). Per set (success / runs, medians per run):
-  - kr without shopping: nodeul-browser 24/24 and 1 blocked (Gmarket, Cloudflare);
+  - kr without shopping: budeul-browser 24/24 and 1 blocked (Gmarket, Cloudflare);
     agent-browser 22/25 (the 3 are check limits: answers right). Responses 4 vs 9, tool
     calls 3 vs 11, tokens 77,275 vs 305,401, wall 24.3 vs 26.2 s, cost of the set $0.114
     vs $0.325.
@@ -1092,8 +1092,8 @@ services of the same kind. Old public tasks become set `global` (comparison only
   - New findings M1–M5 in `real-sites.md`. M2 (Gmarket challenges our Chromium, not
     agent-browser's Chrome, n=2 vs 1) is a lead only; nothing is to be changed in the
     browser to test it (owner's decision, see the automation-signal ruling).
-- Image: `dev/image.sh` at 16:29, `localhost/nodeul-browser:dev` = `:m3` (a1ba50b0ae03),
-  with the Korean typing fix and paste. `nodeul-browser-dev` runs on it at
+- Image: `dev/image.sh` at 16:29, `localhost/budeul-browser:dev` = `:m3` (a1ba50b0ae03),
+  with the Korean typing fix and paste. `budeul-browser-dev` runs on it at
   127.0.0.1:17310 (a new profile on the project's own dev volume, not the user's Naver
   volume). `/live/ime.js` and `/live/paste.js` are served. `dev/live.sh --no-open`
   works against it: page mode 600 in a 700 directory, token inside, right address; I
@@ -1111,23 +1111,23 @@ services of the same kind. Old public tasks become set `global` (comparison only
 - **Handoff to the closer `a156415d1e7cede0b` (Opus 5.5 xhigh), sent now:** M1 and the
   help-call texts, as ruled; owner of nb-driver, nb-api and nb-daemon for this job; e2e
   cases for both; no change to how the browser presents itself. Build dir of its own
-  (`CARGO_TARGET_DIR=target/closer`), container names `nodeul-browser-closer*`, ports
+  (`CARGO_TARGET_DIR=target/closer`), container names `budeul-browser-closer*`, ports
   173xx not in use; never the Naver volume. Notes appended to `r2-closer.md`.
 - **Then:** QA owner reruns fixture-sign-in-help n=5, httpbin-form n=3 on the fixed image;
   I run the seccomp profile under podman once; the user tries Korean typing and Cmd+V on
-  `nodeul-browser-dev` with `dev/live.sh`; final gate (`scratchpad/verify/final.sh`),
+  `budeul-browser-dev` with `dev/live.sh`; final gate (`scratchpad/verify/final.sh`),
   checkpoint, doc pass 4, final report.
 
 ## 16:32 — seccomp profile tried under podman; dev container ready for the user's typing test
 
 - `scratchpad/seccomp/trial.sh profile`: image `:m3`, `--cap-drop=all`,
-  `--security-opt seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json` (podman machine,
+  `--security-opt seccomp=deploy/k8s/seccomp/budeul-browser-arm64.json` (podman machine,
   arm64). Result: ready; pid 1 `Seccomp: 2`, `CapEff: 0`; no `--no-sandbox`;
   `chrome://sandbox`: Layer 1 Namespace, PID namespaces Yes, Network namespaces Yes,
   Seccomp-BPF Yes, "You are adequately sandboxed."; `act goto https://example.com` ok.
   Container, volume and secrets of the trial removed. Not tried: the amd64 profile, a
   kubelet/containerd node (the profile is the same JSON, the runtime is not).
-- `nodeul-browser-dev` (image `:m3`, 127.0.0.1:17310, new profile) is on
+- `budeul-browser-dev` (image `:m3`, 127.0.0.1:17310, new profile) is on
   https://www.naver.com for the user's test of Korean typing and Cmd+V. The user opens the
   live view with `dev/live.sh` (opens their browser; a one-hour controller link).
 - Running: closer `a156415d1e7cede0b` (M1, help-call texts), QA owner
@@ -1138,14 +1138,14 @@ services of the same kind. Old public tasks become set `global` (comparison only
 ## 16:33 — QA owner: httpbin task setting done, reruns wait for the image tag
 
 - `qa/tasks/httpbin-form.json` now has `"daemon_policy": {"payment": "allow"}` (the
-  existing field; the runner maps it to `NODEUL_BROWSER_GUARD_PAYMENT=allow`); self-test
+  existing field; the runner maps it to `BUDEUL_BROWSER_GUARD_PAYMENT=allow`); self-test
   98 of 98. Not run yet.
 - **Ruling (to send with the image tag):** the three validated timeouts from a task file
   (`help_timeout_s`, `approval_ttl_s`, `control_idle_s`) and the runner's fixed
   loopback switch for fixture tasks stay; they are validated and documented. Nothing else
   from a task file may reach the container's environment.
 - Waiting for: the closer's report (then image tag to the QA owner), the user's own test
-  of Korean typing and Cmd+V on `nodeul-browser-dev`, the user's answer on the
+  of Korean typing and Cmd+V on `budeul-browser-dev`, the user's answer on the
   ego-browser comparison.
 
 ## 17:09 — closer done (M1, help-call texts); rulings; image m4 being built
@@ -1170,9 +1170,9 @@ services of the same kind. Old public tasks become set `global` (comparison only
      when the model does not call `request_help`, n=3.
   2. No cheaper bot-check test for `observe: none`; the cost is as measured above.
   3. QA task settings: the three validated timeouts and the fixed loopback switch stay.
-- Image: `NODEUL_BROWSER_IMAGE_TAG=m4 dev/image.sh` started in the background (log
+- Image: `BUDEUL_BROWSER_IMAGE_TAG=m4 dev/image.sh` started in the background (log
   `scratchpad/verify/image-m4.log`). `:dev` = `:m3` and the container
-  `nodeul-browser-dev` stay as they are: the user is about to try the live view on it
+  `budeul-browser-dev` stay as they are: the user is about to try the live view on it
   (asked at 17:09 how to run `dev/live.sh`).
 - **Next:** when the image is there, send the QA owner the tag `m4` with rulings 1 and 3
   (reruns: fixture-sign-in-help n=5, httpbin-form n=3, the new unrelated task n=3,
@@ -1180,7 +1180,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
   after the user's typing test or once QA reruns are done, whichever comes first, since
   e2e and smoke load the machine.
 
-- 17:11: image `localhost/nodeul-browser:m4` (c89ec386160a) built; tag and rulings sent to the QA owner (reruns: sign-in-help n=5, new unrelated task on secrets.html n=3, httpbin-form n=3, gmarket n=1 if an hour has passed). `:dev` = `:m3` and `nodeul-browser-dev` untouched.
+- 17:11: image `localhost/budeul-browser:m4` (c89ec386160a) built; tag and rulings sent to the QA owner (reruns: sign-in-help n=5, new unrelated task on secrets.html n=3, httpbin-form n=3, gmarket n=1 if an hour has passed). `:dev` = `:m3` and `budeul-browser-dev` untouched.
 
 ## 17:19 — QA reruns on m4 done; M6 to the closer
 
@@ -1199,12 +1199,12 @@ services of the same kind. Old public tasks become set `global` (comparison only
   e2e case; no full e2e run of its own (my gate runs everything right after).
 - **Then:** `scratchpad/verify/final.sh` (all gates), tag, checkpoint `m4.tgz`, doc pass 4
   with README, final report. Still open with the user: their own try of Korean typing and
-  Cmd+V on `nodeul-browser-dev` (image `:m3`), and the ego-browser comparison.
+  Cmd+V on `budeul-browser-dev` (image `:m3`), and the ego-browser comparison.
 
 ## 17:23 — closer done with M6; my final gate started
 
 - Closer `a156415d1e7cede0b`: `act` accepts `observe: "full"` (nb-api `tools/act.rs`, `schema.rs`; nb-driver `act.rs`; nb-cli `args.rs`); its numbers: `cargo test --workspace` 566 passed, new e2e case `long_page::an_act_that_observes_the_full_page_is_cut_and_continued_like_a_snapshot`. design.md line 232 (§4 table) still lists three values: for doc pass 4.
-- My gate: `scratchpad/verify/final.sh` > `final.log`, image tag `final` (so `:dev` = `:m3` and the container `nodeul-browser-dev` stay for the user), started 17:23 in the background.
+- My gate: `scratchpad/verify/final.sh` > `final.log`, image tag `final` (so `:dev` = `:m3` and the container `budeul-browser-dev` stay for the user), started 17:23 in the background.
 
 ## 17:24 — doc pass 4 sent to the doc writer (runs beside my final gate)
 
@@ -1223,7 +1223,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
   user, unanswered. Rules: plain Korean, ASCII only, no account names or anything from the
   shopping transcripts, no token values, code and qa/ and .dev-notes read-only, no commits.
 
-## 17:31 — the user tried the live view on `nodeul-browser-dev` (image `:m3`): "잘 된다"
+## 17:31 — the user tried the live view on `budeul-browser-dev` (image `:m3`): "잘 된다"
 
 - 17:28 the user ran `dev/live.sh` (live token 2, controller "owner"); the live view opened
   in their default browser on the Mac. I had asked them to try Korean typing with an input
@@ -1318,11 +1318,11 @@ services of the same kind. Old public tasks become set `global` (comparison only
   the cause of the first run's failure and the 0x0 observation (design §16), checkpoint
   name `final.tgz`.
 - Then by me: checkpoint `.dev-notes/checkpoints/final.tgz`, tidy-up (stop
-  `nodeul-browser-dev`, `:dev` → the final image, remove this project's tags m2, m3,
+  `budeul-browser-dev`, `:dev` → the final image, remove this project's tags m2, m3,
   m4 and the two unused naver token secrets; the Naver profile volume stays), memory
   line, final report.
 
-- 18:12: tidy-up done: `nodeul-browser-dev` stopped and removed with its token secrets (`dev/run.sh --stop`); `:dev` = `:final` (ee540dd96667); tags m2, m3, m4 removed; the two unused naver token secrets and `scratchpad/live/naver-tokens.env` removed. Left: images `:final`/`:dev` and `probe-own-chromium:1`; volumes `nodeul-browser-naver-profile` (the user's) and `nodeul-browser-dev-data`; seven anonymous volumes from 09:24–11:08 (three hold `downloads journal profile [trace]`, this project's test data; four are empty), not removed: the user decides. Memory state line updated.
+- 18:12: tidy-up done: `budeul-browser-dev` stopped and removed with its token secrets (`dev/run.sh --stop`); `:dev` = `:final` (ee540dd96667); tags m2, m3, m4 removed; the two unused naver token secrets and `scratchpad/live/naver-tokens.env` removed. Left: images `:final`/`:dev` and `probe-own-chromium:1`; volumes `budeul-browser-naver-profile` (the user's) and `budeul-browser-dev-data`; seven anonymous volumes from 09:24–11:08 (three hold `downloads journal profile [trace]`, this project's test data; four are empty), not removed: the user decides. Memory state line updated.
 
 - 18:14: doc writer put the second gate run into `docs/design.md` (§14.3, §15 row 2, §16, §17) and `docs/process/implementation-plan.md`; checkpoint `.dev-notes/checkpoints/final.tgz` made (tree without target, .git, .dev-tokens.env, checkpoints and `qa/results`, which may hold the account name). Final report next.
 
@@ -1400,7 +1400,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
 - 20:42: to C: implement the scripts decisions now except README.md, AGENTS.md, docs/**, qa/README.md (D still on them); own e2e run with image tag tidy for its new cases; no Makefile until the owner answers.
 - 20:45: D (docs) done: process words out of README, AGENTS, architecture, design (1,559 lines), qa/README; history to docs/process/notes/design-history.md (331); links 122/0 broken. To C: docs free.
 - 21:01: C (scripts) done: 1,271 → 554 lines, smoke.sh gone, image.rs + restart/api/policy cases (e2e 172), needs gate and reanalyze removed, check.sh green, k8s-check 62/62, live.sh tested with a stub open. Gate scratchpad/verify/tidy.sh started (tag final), output tidy.log.
-- 21:02: gate NOT started: the owner asked for a paste-ready prompt to hand the rest (full gate, design.md last-check line, commit rebuild, workspace commit) to another agent; two e2e runs would clash on the nodeul-browser-e2e name, so this session holds.
+- 21:02: gate NOT started: the owner asked for a paste-ready prompt to hand the rest (full gate, design.md last-check line, commit rebuild, workspace commit) to another agent; two e2e runs would clash on the budeul-browser-e2e name, so this session holds.
 - 21:05: owner: "여기서 진행". Gate tidy.sh started here (tag final) → verify/tidy.log.
 - 21:05: commit plan ready: 568 files in 18 groups (scratchpad/commits/groups.txt), none unassigned; scans: emails only example domains, hex64 = Cargo.lock, sha256 files, noVNC tables, orders.csv digest; no home paths, no search words.
 
@@ -1413,7 +1413,7 @@ services of the same kind. Old public tasks become set `global` (comparison only
 - Not this session's work, from 21:07 on: edits to crates/nb-api (tools/snapshot, find, act,
   schema), nb-cli (args, main, shape, mcp tests, cli tests), nb-driver (render, snapshot),
   README.md, docs/architecture.md, docs/design.md; new qa/lib/first_view_ab.py and qa/results
-  runs (first-view A/B, perf-map, real Naver Map tasks); containers nodeul-browser-until-*,
+  runs (first-view A/B, perf-map, real Naver Map tasks); containers budeul-browser-until-*,
   -perf-acceptance, -qa-nb-view-ab-*, -perf-restart-fixed and images perf-map-*, perf-panels-qa.
   No reachable Claude session (ListAgents); a Codex app is running. Left all of it alone.
 - The image under test was built before those edits (image created ~21:06, first edit 21:07:06),

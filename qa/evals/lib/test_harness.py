@@ -39,7 +39,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(qa.network_args({"fixture": False}), [])
         self.assertEqual(
             qa.daemon_env({"daemon_policy": {"payment": "ask"}}),
-            (["NODEUL_BROWSER_GUARD_PAYMENT=ask"], []),
+            (["BUDEUL_BROWSER_GUARD_PAYMENT=ask"], []),
         )
         with self.assertRaises(ValueError):
             qa.daemon_env({"daemon_policy": {"payment": "invalid"}})

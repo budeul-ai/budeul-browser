@@ -1,6 +1,6 @@
 [package]
 name = "nb-live"
-description = "Live view of the nodeul-browser display: the RFB relay with its input filter, live tokens and the built-in viewer"
+description = "Live view of the budeul-browser display: the RFB relay with its input filter, live tokens and the built-in viewer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

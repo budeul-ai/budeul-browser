@@ -49,7 +49,7 @@ fn container() -> String {
     env()
         .container
         .clone()
-        .expect("NODEUL_BROWSER_E2E_CONTAINER names the container under test")
+        .expect("BUDEUL_BROWSER_E2E_CONTAINER names the container under test")
 }
 
 /// `podman exec` in the container under test, as `user` or as the image's user (the daemon's).

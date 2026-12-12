@@ -83,12 +83,12 @@ pub fn router(live: Arc<Live>) -> axum::Router;
 
 | variable | default | meaning |
 |---|---|---|
-| `NODEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | `ask`, `allow` or `deny` for that category |
-| `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` | empty | hosts added to the built-in strict list, comma separated; a host covers its subdomains |
-| `NODEUL_BROWSER_HELP_TIMEOUT` | 600 | seconds a help request waits for a person |
-| `NODEUL_BROWSER_CONTROL_IDLE` | 600 | seconds without input after which a person's control ends |
-| `NODEUL_BROWSER_APPROVAL_TTL` | 300 | seconds an approval token stays valid |
-| `NODEUL_BROWSER_TRACE` | `1` | `0` writes no trace |
+| `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | `ask`, `allow` or `deny` for that category |
+| `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | empty | hosts added to the built-in strict list, comma separated; a host covers its subdomains |
+| `BUDEUL_BROWSER_HELP_TIMEOUT` | 600 | seconds a help request waits for a person |
+| `BUDEUL_BROWSER_CONTROL_IDLE` | 600 | seconds without input after which a person's control ends |
+| `BUDEUL_BROWSER_APPROVAL_TTL` | 300 | seconds an approval token stays valid |
+| `BUDEUL_BROWSER_TRACE` | `1` | `0` writes no trace |
 
 No policy file in this build: the variables above are the policy outside StoneTread.
 

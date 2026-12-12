@@ -1,16 +1,16 @@
-# nodeul-browser
+# budeul-browser
 
-Nodeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 앱 아이콘을 누르면 전용 Chromium 창이 열린다. 서버에서는 컨테이너 안에 Chromium을 띄우고 사람이 웹 라이브 뷰에서 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
+Budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 앱 아이콘을 누르면 전용 Chromium 창이 열린다. 서버에서는 컨테이너 안에 Chromium을 띄우고 사람이 웹 라이브 뷰에서 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
-데스크톱 앱을 열면 `default` 프로필이 시작된다. 프로필 창의 **New Profile…**에서 `work`를 만들면 회사 창이 따로 열린다. **Take Control**로 해당 프로필의 에이전트를 멈춘 뒤 브라우저에서 직접 입력하고, **Return to Agent**로 돌려준다. Mac에서는 Dock의 Nodeul 아이콘을 클릭하면 선택한 브라우저 창이 열린다. 아이콘을 우클릭해 **Show Profiles…**를 선택하면 프로필을 관리할 수 있다. Ubuntu에서는 프로필 관리 창과 브라우저 창이 Nodeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Nodeul Browser 항목을 다시 고정한다.
+데스크톱 앱을 열면 `default` 프로필이 시작된다. 프로필 창의 **New Profile…**에서 `work`를 만들면 회사 창이 따로 열린다. **Take Control**로 해당 프로필의 에이전트를 멈춘 뒤 브라우저에서 직접 입력하고, **Return to Agent**로 돌려준다. Mac에서는 Dock의 Budeul 아이콘을 클릭하면 선택한 브라우저 창이 열린다. 아이콘을 우클릭해 **Show Profiles…**를 선택하면 프로필을 관리할 수 있다. Ubuntu에서는 프로필 관리 창과 브라우저 창이 Budeul Browser 앱 항목으로 묶인다. 이전 Ubuntu 패키지의 아이콘을 즐겨찾기에 고정해 두었다면 업그레이드 후 새 Budeul Browser 항목을 다시 고정한다.
 
 ```sh
-nodeul-browser snapshot                 # default 창
-nodeul-browser --profile work snapshot  # 회사 창
-nodeul-browser --profile work mcp       # 같은 회사 창에 연결하는 stdio MCP 서버
+budeul-browser snapshot                 # default 창
+budeul-browser --profile work snapshot  # 회사 창
+budeul-browser --profile work mcp       # 같은 회사 창에 연결하는 stdio MCP 서버
 ```
 
-프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.nodeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod-외부-mcp-연결)
+프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod-외부-mcp-연결)
 
 - 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정: [아키텍처](docs/architecture.md)
 - 계약과 규칙, 결정의 기록: [설계](docs/design.md)
@@ -22,12 +22,12 @@ nodeul-browser --profile work mcp       # 같은 회사 창에 연결하는 stdi
 
 ```
 browser pod (one container)
-  nodeul-browserd (Rust) --+-- Xvnc :0 (RFB on a Unix socket) <-- live view relay, TCP 7310
+  budeul-browserd (Rust) --+-- Xvnc :0 (RFB on a Unix socket) <-- live view relay, TCP 7310
                            |-- openbox
                            `-- Chromium (headful) <== CDP over a pipe, no CDP port
   agent.sock: five tools    control.sock: everything    TCP 7310: both, with tokens
   /data volume: profile/ downloads/ journal/ trace/
-  nodeul-browser: CLI and MCP server (stdio)
+  budeul-browser: CLI and MCP server (stdio)
 ```
 
 crate마다의 일과 도구 호출의 길은 [아키텍처 §2](docs/architecture.md#2-구조)에 있다.
@@ -38,37 +38,39 @@ crate마다의 일과 도구 호출의 길은 [아키텍처 §2](docs/architectu
 
 | 사용하는 환경 | 설치 파일 | 포함된 것 |
 | --- | --- | --- |
-| macOS 13 이상 arm64 (Apple Silicon) | `nodeul-browser-desktop-macos-arm64.zip` | Nodeul Browser.app, Chromium, CLI, daemon |
-| Ubuntu Desktop 24.04 amd64 (x86-64) | `nodeul-browser-desktop-ubuntu-amd64.deb` | 앱 메뉴, Chromium, CLI, daemon |
-| Ubuntu Desktop 24.04 arm64 (AArch64) | `nodeul-browser-desktop-ubuntu-arm64.deb` | 앱 메뉴, Chromium, CLI, daemon |
-| 서버 접속용 CLI 또는 Linux daemon | `nodeul-browser-{macos-arm64,linux-amd64,linux-arm64}.tar.gz` | CLI와 stdio MCP, Linux에는 daemon도 포함 |
+| macOS 13 이상 arm64 (Apple Silicon) | `budeul-browser-desktop-macos-arm64.zip` | Budeul Browser.app, Chromium, CLI, daemon |
+| Ubuntu Desktop 24.04 amd64 (x86-64) | `budeul-browser-desktop-ubuntu-amd64.deb` | 앱 메뉴, Chromium, CLI, daemon |
+| Ubuntu Desktop 24.04 arm64 (AArch64) | `budeul-browser-desktop-ubuntu-arm64.deb` | 앱 메뉴, Chromium, CLI, daemon |
+| 서버 접속용 CLI 또는 Linux daemon | `budeul-browser-{macos-arm64,linux-amd64,linux-arm64}.tar.gz` | CLI와 stdio MCP, Linux에는 daemon도 포함 |
 
-**macOS.** 체크섬을 확인하고 Finder에서 ZIP을 연다. 나온 `Nodeul Browser.app`을 응용 프로그램 폴더로 옮긴다. 기존 버전을 갱신할 때는 앱을 종료하고 Finder에서 **대치**를 선택한다. 앱 안의 CLI를 터미널에서 쓰려면 아래 경로를 추가한다. 릴리스 빌드는 임시 서명(ad hoc)을 사용하므로 내려받은 앱은 첫 실행에 macOS의 개인정보 보호 및 보안에서 ‘그래도 열기’ 승인이 필요할 수 있다. Chromium이 로그인 쿠키를 암호화할 때 macOS가 `Chromium Safe Storage` 키체인 접근을 요청할 수 있다. 이때 브라우저의 첫 페이지 이동은 시스템 확인이 끝날 때까지 대기한다.
+**macOS.** 체크섬을 확인하고 Finder에서 ZIP을 연다. 나온 `Budeul Browser.app`을 응용 프로그램 폴더로 옮긴다. 기존 버전을 갱신할 때는 앱을 종료하고 Finder에서 **대치**를 선택한다. 앱 안의 CLI를 터미널에서 쓰려면 아래 경로를 추가한다. 릴리스 빌드는 임시 서명(ad hoc)을 사용하므로 내려받은 앱은 첫 실행에 macOS의 개인정보 보호 및 보안에서 ‘그래도 열기’ 승인이 필요할 수 있다. Chromium이 로그인 쿠키를 암호화할 때 macOS가 `Chromium Safe Storage` 키체인 접근을 요청할 수 있다. 이때 브라우저의 첫 페이지 이동은 시스템 확인이 끝날 때까지 대기한다.
 
 ```sh
-archive=nodeul-browser-desktop-macos-arm64.zip
+archive=budeul-browser-desktop-macos-arm64.zip
 awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
-export PATH="/Applications/Nodeul Browser.app/Contents/MacOS:$PATH"
+export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
-**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 Nodeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
+**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 Budeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
 
 ```sh
-archive="nodeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"
+archive="budeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"
 awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
   sudo apt install "./$archive"
 ```
 
-앱을 열면 기본 프로필에서 `nodeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `nodeul-browser --profile work snapshot` 또는 `nodeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 Nodeul Browser 패키지를 설치한다.
+앱을 열면 기본 프로필에서 `budeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `budeul-browser --profile work snapshot` 또는 `budeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 Budeul Browser 패키지를 설치한다.
+
+기존 데스크톱 프로필을 계속 쓰려면 두 버전의 앱을 종료한 뒤, 처음 실행하기 전에 기존 데이터 폴더를 새 경로로 옮긴다. 기본 경로는 macOS에서 `~/Library/Application Support/Budeul Browser`, Linux에서 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다.
 
 Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
 
 ```sh
 version=0.1.0
-image="ghcr.io/budeul-ai/nodeul-browser:$version"
+image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
-podman tag "$image" "localhost/nodeul-browser:$version"
-NODEUL_BROWSER_IMAGE_TAG="$version" scripts/run.sh
+podman tag "$image" "localhost/budeul-browser:$version"
+BUDEUL_BROWSER_IMAGE_TAG="$version" scripts/run.sh
 curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:17310/readyz
 ```
 
@@ -81,8 +83,8 @@ podman, curl, openssl이 필요하다. Rust는 `rust-toolchain.toml`의 판을 r
 ```sh
 scripts/build.sh            # podman machine의 아키텍처로 정적 binary
 scripts/build.sh --amd64    # linux/amd64로
-scripts/image.sh            # 빌드한 뒤 localhost/nodeul-browser:dev
-scripts/run.sh              # 컨테이너 nodeul-browser-dev, 127.0.0.1:17310
+scripts/image.sh            # 빌드한 뒤 localhost/budeul-browser:dev
+scripts/run.sh              # 컨테이너 budeul-browser-dev, 127.0.0.1:17310
 scripts/live.sh             # 그 컨테이너의 라이브 뷰를 이 Mac의 브라우저로 연다
 scripts/run.sh --stop       # 컨테이너와 token secret을 지운다. volume은 남는다
 scripts/check.sh            # 정적 검사: 형식, lint, unit test, 의존성, script, deploy/k8s, viewer
@@ -93,12 +95,12 @@ scripts/e2e.sh              # 끝에서 끝 시험(약 13분). 쓴 컨테이너�
 
 ```sh
 # host에서 HTTP로: token은 header 파일이나 stdin으로
-sed -n 's/^NODEUL_BROWSER_CONTROL_TOKEN=/Authorization: Bearer /p' .dev-tokens.env |
+sed -n 's/^BUDEUL_BROWSER_CONTROL_TOKEN=/Authorization: Bearer /p' .dev-tokens.env |
   curl -H @- http://127.0.0.1:17310/v1/info
 
 # 컨테이너 안에서 CLI로: socket을 쓰므로 token이 필요 없다
-podman exec nodeul-browser-dev nodeul-browser info                          # control: daemon 사용자
-podman exec --user 65534:65534 nodeul-browser-dev nodeul-browser snapshot   # 도구: nobody
+podman exec budeul-browser-dev budeul-browser info                          # control: daemon 사용자
+podman exec --user 65534:65534 budeul-browser-dev budeul-browser snapshot   # 도구: nobody
 ```
 
 Pod 밖의 MCP 클라이언트에는 전송 방식 `Streamable HTTP`, URL `http://<브라우저 서비스>:7310/mcp`, 인증 헤더 `Authorization: Bearer <agent-token>`을 지정한다. 토큰은 클라이언트의 비밀 저장소에서 읽는다. 이 주소는 배포가 허용한 네트워크에서만 접근하며 TLS는 앞단에서 처리한다. MCP에서 `tools/list`를 호출하면 아래 다섯 도구를 받고, `tools/call`로 Pod 안의 CLI와 같은 탭을 조작한다.
@@ -107,7 +109,7 @@ Pod 밖의 MCP 클라이언트에는 전송 방식 `Streamable HTTP`, URL `http:
 
 ```json
 {"mcpServers": {"browser": {"command": "podman",
-  "args": ["exec", "-i", "--user", "65534:65534", "nodeul-browser-dev", "nodeul-browser", "mcp"]}}}
+  "args": ["exec", "-i", "--user", "65534:65534", "budeul-browser-dev", "budeul-browser", "mcp"]}}}
 ```
 
 daemon의 설정 변수는 [아키텍처 §7](docs/architecture.md#7-설정)에 있다.
@@ -119,9 +121,9 @@ daemon의 설정 변수는 [아키텍처 §7](docs/architecture.md#7-설정)에 
 손으로 할 때는 이렇다. live token은 `/live/#token=<live token>`으로 연다(fragment라 서버로 가지 않는다).
 
 ```sh
-podman exec nodeul-browser-dev nodeul-browser live-token controller --label 김철수 --ttl 600 --out /tmp/live
-podman exec nodeul-browser-dev nodeul-browser live-token revoke 7     # 일찍 거두기. 쥐고 있던 사람은 브라우저를 잃는다
-podman exec nodeul-browser-dev nodeul-browser state                    # 누가 쥐었는지, 도움 요청, 탭
+podman exec budeul-browser-dev budeul-browser live-token controller --label 김철수 --ttl 600 --out /tmp/live
+podman exec budeul-browser-dev budeul-browser live-token revoke 7     # 일찍 거두기. 쥐고 있던 사람은 브라우저를 잃는다
+podman exec budeul-browser-dev budeul-browser state                    # 누가 쥐었는지, 도움 요청, 탭
 ```
 
 붙여넣기(Cmd+V, 그 밖은 Ctrl+V), 한국어 입력기, 클립보드와 trace의 규칙, 승인의 흐름은 [아키텍처 §4](docs/architecture.md#4-사람과-안전)에 있다.
@@ -132,16 +134,16 @@ MCP, CLI, HTTP(`POST /v1/tools/<이름>`)가 같은 인자를 받고 같은 글�
 
 | 도구 | 하는 일 | CLI 예 |
 |---|---|---|
-| `snapshot` | 페이지 또는 지정한 패널을 접근성 트리의 개요로 읽는다. 행동할 수 있는 요소에 `[ref=eN]` | `nodeul-browser snapshot`, `nodeul-browser snapshot --ref e59` |
-| `act` | 1~20단계를 차례로 하고, 기다리고, 결과 페이지를 같은 답에 싣는다 | `nodeul-browser act goto https://www.naver.com` |
-| `find` | 화면 밖과 프레임 안까지 요소를 찾는다 | `nodeul-browser find "결제하기" --role button` |
-| `extract` | 행동하지 않고 글, 링크, 표, 양식을 읽는다 | `nodeul-browser extract text --max-chars 4000` |
-| `request_help` | 사람에게 브라우저를 넘기고 돌려받을 때까지 기다린다 | `nodeul-browser request-help sign_in "네이버에 로그인해 주세요"` |
+| `snapshot` | 페이지 또는 지정한 패널을 접근성 트리의 개요로 읽는다. 행동할 수 있는 요소에 `[ref=eN]` | `budeul-browser snapshot`, `budeul-browser snapshot --ref e59` |
+| `act` | 1~20단계를 차례로 하고, 기다리고, 결과 페이지를 같은 답에 싣는다 | `budeul-browser act goto https://www.naver.com` |
+| `find` | 화면 밖과 프레임 안까지 요소를 찾는다 | `budeul-browser find "결제하기" --role button` |
+| `extract` | 행동하지 않고 글, 링크, 표, 양식을 읽는다 | `budeul-browser extract text --max-chars 4000` |
+| `request_help` | 사람에게 브라우저를 넘기고 돌려받을 때까지 기다린다 | `budeul-browser request-help sign_in "네이버에 로그인해 주세요"` |
 
 ```sh
-nodeul-browser act fill e7 "한강 공원"                   # 단계 하나를 짧게
-nodeul-browser act --until-text "한강공원" '{"do":"fill","ref":"e7","text":"한강 공원"}' '[{"do":"press","key":"Enter"}]'
-nodeul-browser extract form --ref e40
+budeul-browser act fill e7 "한강 공원"                   # 단계 하나를 짧게
+budeul-browser act --until-text "한강공원" '{"do":"fill","ref":"e7","text":"한강 공원"}' '[{"do":"press","key":"Enter"}]'
+budeul-browser extract form --ref e40
 ```
 
 ## QA

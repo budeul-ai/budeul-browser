@@ -1,6 +1,6 @@
 //! How the daemon starts its children (Xvnc, openbox, Chromium): with an environment of its
 //! own choosing rather than its own environment, which may hold the tokens
-//! (`NODEUL_BROWSER_*_TOKEN`) or the paths of the token files. Chromium hands its environment on
+//! (`BUDEUL_BROWSER_*_TOKEN`) or the paths of the token files. Chromium hands its environment on
 //! to its crash handler and its helpers, and a crash dump carries it, so nothing passes that the
 //! children do not need.
 

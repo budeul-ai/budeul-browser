@@ -5,51 +5,51 @@ Owns: `crates/nb-fixture/`, `crates/nb-e2e/`, `crates/nb-cli/`, `dev/`, `image/`
 
 ## For the driver side: the fixture server (ready)
 
-Binary `nodeul-browser-fixture` (crate `crates/nb-fixture`), static musl like the others. It
+Binary `budeul-browser-fixture` (crate `crates/nb-fixture`), static musl like the others. It
 serves `fixtures/` exactly as `fixtures/README.md` says: ORIGIN_A `http://127.0.0.1:18080`,
 ORIGIN_B `http://localhost:18081` (bound on 127.0.0.1 and [::1]), `{{ORIGIN_A}}`/`{{ORIGIN_B}}`
 substituted in `.html`, `Cache-Control: no-store` on everything, all nine dynamic endpoints.
 22 native unit tests (`cargo test -p nb-fixture`).
 
-Run it inside your container (`nodeul-browser-dev`):
+Run it inside your container (`budeul-browser-dev`):
 
 ```sh
-dev/run.sh --allow-loopback     # NODEUL_BROWSER_ALLOW_LOOPBACK=1, else goto refuses loopback
+dev/run.sh --allow-loopback     # BUDEUL_BROWSER_ALLOW_LOOPBACK=1, else goto refuses loopback
 dev/fixture.sh                  # builds nb-fixture for the podman machine's arch, copies the
-                                # binary and fixtures/ to /tmp/nodeul-browser-fixture/ in the
+                                # binary and fixtures/ to /tmp/budeul-browser-fixture/ in the
                                 # container, (re)starts it as nobody, waits until both ports answer
 dev/fixture.sh --no-build       # same with the binary already built
 dev/fixture.sh --restart        # restart the copy in the container (after a container restart)
 dev/fixture.sh --stop
-dev/fixture.sh nodeul-browser-e2e   # any container name as the last argument
+dev/fixture.sh budeul-browser-e2e   # any container name as the last argument
 ```
 
 - Pages: `http://127.0.0.1:18080/index.html` etc. from the browser in the container. Not
   published to the host.
-- Log: `/tmp/nodeul-browser-fixture.log` in the container, one line per request
+- Log: `/tmp/budeul-browser-fixture.log` in the container, one line per request
   (`GET /slow?ms=1500 -> 200`, `GET /hangup -> hangup`).
 - Edit `fixtures/*.html` and run `dev/fixture.sh --no-build` to copy the new pages in.
 - By hand: `dev/build.sh --fixture` builds the daemon, the CLI and the fixture; the binary is
-  `target/<musl target>/release/nodeul-browser-fixture`;
-  `nodeul-browser-fixture --root <fixtures dir> [--port-a 18080] [--port-b 18081]`.
+  `target/<musl target>/release/budeul-browser-fixture`;
+  `budeul-browser-fixture --root <fixtures dir> [--port-a 18080] [--port-b 18081]`.
   `dev/image.sh` still copies only the daemon and the CLI into the product image.
 
 ## For the driver side: the CLI, MCP and the e2e harness
 
-- `nodeul-browser` (crate `nb-cli`) has one subcommand per tool plus `cancel`, `info`,
+- `budeul-browser` (crate `nb-cli`) has one subcommand per tool plus `cancel`, `info`,
   `health [--ready]` and `mcp`; flags, exit codes and examples are in `AGENTS.md`. Inside your
-  container, tools as nobody: `podman exec --user 65534:65534 nodeul-browser-dev nodeul-browser
+  container, tools as nobody: `podman exec --user 65534:65534 budeul-browser-dev budeul-browser
   act goto http://127.0.0.1:18080/`; `info` and `cancel` as the daemon's user (plain
   `podman exec`). It prints `text` unchanged; `--json` prints the whole answer.
 - `dev/run.sh`, `dev/e2e.sh` and `dev/smoke.sh` give the daemon its tokens as podman secrets
   (`<container>-agent-token`, `<container>-control-token`) mounted at
   `/run/secrets/{agent,control}-token`, uid 1000, mode 0400, with
-  `NODEUL_BROWSER_{AGENT,CONTROL}_TOKEN_FILE` pointing there; no token variable is set any
+  `BUDEUL_BROWSER_{AGENT,CONTROL}_TOKEN_FILE` pointing there; no token variable is set any
   more. If you run your own copy of `dev/run.sh`, it still uses `--env-file` until you take the
   new one.
 - `dev/e2e.sh [--no-build] [NAME...]` runs `crates/nb-e2e` against its own container
-  `nodeul-browser-e2e` (127.0.0.1:17312, volume `nodeul-browser-e2e-data`), always removed
-  afterwards. It does not touch `nodeul-browser-dev`. NAME filters cases by substring, for
+  `budeul-browser-e2e` (127.0.0.1:17312, volume `budeul-browser-e2e-data`), always removed
+  afterwards. It does not touch `budeul-browser-dev`. NAME filters cases by substring, for
   example `dev/e2e.sh --no-build forms::` or `dev/e2e.sh --no-build secret`.
 - What the harness relies on beyond nb-api's types (if one of these is wrong, tell me):
   - Role strings in `find`/`FindMatch.role` and the `role` filter: `textbox` (text, email, tel,
@@ -88,7 +88,7 @@ dev/fixture.sh nodeul-browser-e2e   # any container name as the last argument
 3. MCP over stdio: done. `crates/nb-cli/src/mcp/`.
    Tests: `cargo test -p nb-cli` = 30 (13 library incl. 8 MCP sessions over in-memory pipes,
    3 step parsing, 14 binary tests against a fake daemon on Unix sockets and TCP, one of them
-   a real `nodeul-browser mcp` session). The MCP set ran 40 times in a row without a failure.
+   a real `budeul-browser mcp` session). The MCP set ran 40 times in a row without a failure.
 4. nb-e2e and `dev/e2e.sh`: written. 55 cases in `tests/e2e/` (13 modules) and one in
    `tests/restart.rs`, all `#[ignore]`d for plain `cargo test`.
 5. e2e against the driver's endpoints: done 2026-12-04 on M1 (see "e2e results" below).
@@ -115,22 +115,22 @@ dev/fixture.sh nodeul-browser-e2e   # any container name as the last argument
 ## How the e2e run goes
 
 `dev/e2e.sh`: `dev/build.sh --fixture`, `dev/image.sh --no-build`, remove any old
-`nodeul-browser-e2e` and its volume, tokens into a mode-700 temp dir, `podman run` with
-token secrets and `NODEUL_BROWSER_ALLOW_LOOPBACK=1`, `install_fixture` + `start_fixture`, wait for
+`budeul-browser-e2e` and its volume, tokens into a mode-700 temp dir, `podman run` with
+token secrets and `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`, `install_fixture` + `start_fixture`, wait for
 `/readyz` 200 up to 60 s, then
 `cargo test -p nb-e2e --test e2e -- --ignored --test-threads=1 --show-output [NAME...]` and,
 without NAME, `--test restart`. On failure it prints the last 80 lines of the daemon's log and
 40 of the fixture log. The trap removes the container, the volume, the secrets and the temp
 dir.
 
-Variables the harness reads: `NODEUL_BROWSER_E2E_URL` (`127.0.0.1:17312`),
-`NODEUL_BROWSER_E2E_TOKENS` (the env file with `NODEUL_BROWSER_AGENT_TOKEN` and
-`NODEUL_BROWSER_CONTROL_TOKEN`), `NODEUL_BROWSER_E2E_CONTAINER` (for the restart case).
+Variables the harness reads: `BUDEUL_BROWSER_E2E_URL` (`127.0.0.1:17312`),
+`BUDEUL_BROWSER_E2E_TOKENS` (the env file with `BUDEUL_BROWSER_AGENT_TOKEN` and
+`BUDEUL_BROWSER_CONTROL_TOKEN`), `BUDEUL_BROWSER_E2E_CONTAINER` (for the restart case).
 Without them a case fails at once and says to use `dev/e2e.sh`.
 
 Plumbing check, 2026-12-04 02:46, on the daemon as of then (M0 routes plus `/readyz`), built
 from a copy of the checkout without the half-written nb-driver and imaged under a throwaway tag
-(`localhost/nodeul-browser-e2e-scratch:dev`, removed afterwards): build, image, container,
+(`localhost/budeul-browser-e2e-scratch:dev`, removed afterwards): build, image, container,
 fixture install and start, `/readyz` wait, token files all worked;
 `api::the_agent_token_reaches_the_tools_only` passed (403 for agent on `/v1/info` and
 `/v1/cancel`, 401 without or with a wrong token, `/healthz` and `/readyz` 200 without one);
@@ -138,7 +138,7 @@ fixture install and start, `/readyz` wait, token files all worked;
 
 ## e2e results (step 5), 2026-12-04
 
-On the driver's M1 tree, image `localhost/nodeul-browser:dev` 43e1589c8733,
+On the driver's M1 tree, image `localhost/budeul-browser:dev` 43e1589c8733,
 `dev/e2e.sh --no-build`, on the podman machine of this Mac.
 
 - Before (the coordinator's run): 42 pass, then `popups::a_ninth_tab_is_refused` left eight
@@ -265,11 +265,11 @@ Split of the failures:
 ## R1 fold-in results (part 1), 2026-12-04
 
 From `scratchpad/m1base` (the m1 checkpoint with my paths synced over it), image
-`localhost/nodeul-browser:harness` (same ID as `:dev`, 581ff7913a44: the checkpoint's
-daemon), container `nodeul-browser-e2e-h` on 127.0.0.1:17318, two full runs, then
-`dev/smoke.sh --no-build` as `nodeul-browser-smoke-h` on 17319: all checks passed, including
+`localhost/budeul-browser:harness` (same ID as `:dev`, 581ff7913a44: the checkpoint's
+daemon), container `budeul-browser-e2e-h` on 127.0.0.1:17318, two full runs, then
+`dev/smoke.sh --no-build` as `budeul-browser-smoke-h` on 17319: all checks passed, including
 the new env-token section (Xvnc, openbox, chromium, chrome_crashpad read, none with a
-`NODEUL_BROWSER_` variable; the daemon has both token variables).
+`BUDEUL_BROWSER_` variable; the daemon has both token variables).
 
 Each run: 96 of 98 passed (329 s), restart 3 of 3 (10 s). The two failures are the same in
 both runs and are a product finding (A8, "For the driver side" below), not flakiness. No case
@@ -386,7 +386,7 @@ run does not echo its text.
 
 ## Decisions
 
-- Fixture binary name `nodeul-browser-fixture` (crate `nb-fixture`), like the other two
+- Fixture binary name `budeul-browser-fixture` (crate `nb-fixture`), like the other two
   binaries. It runs as `nobody` (uid 65534) in the container, so the browser's user still runs
   only the daemon and Chromium (design §3.3).
 - Fixture behaviour the README leaves open: a percent escape that is not two hex digits stays
@@ -468,15 +468,15 @@ run does not echo its text.
     `waits::a_wait_that_does_not_hold_is_a_timeout_that_says_what_the_page_shows` checks the
     error message (not the observation) for all three.
   - `tab close` reports the remaining tab count: `Session::close_tab`, the ninth-tab case.
-- Finding 1: your `config.rs` now refuses `NODEUL_BROWSER_ALLOW_PRIVATE=1` (the e2e container
-  exited 2 on it), so the harness switched to `NODEUL_BROWSER_ALLOW_LOOPBACK=1` and
+- Finding 1: your `config.rs` now refuses `BUDEUL_BROWSER_ALLOW_PRIVATE=1` (the e2e container
+  exited 2 on it), so the harness switched to `BUDEUL_BROWSER_ALLOW_LOOPBACK=1` and
   `dev/run.sh --allow-loopback` before your notes listed the new name. Please list it under
   "For the harness side" (your settings line still names ALLOW_PRIVATE).
   `api::private_link_local_and_unspecified_addresses_are_blocked_whatever_the_settings` pins
   that private, link-local, CGNAT, ULA, unspecified and numeric forms are refused.
 - Token plumbing checked on the image of 2026-12-04 04:1x KST (snapshot only):
   `dev/e2e.sh --no-build the_agent_token_reaches_the_tools_only` passed with the daemon reading
-  its tokens from the secret files; by hand in a throwaway `nodeul-browser-e2e`: as 65534,
+  its tokens from the secret files; by hand in a throwaway `budeul-browser-e2e`: as 65534,
   `snapshot` works, `info`, `cancel` and `--socket control.sock snapshot` exit 3 (Permission
   denied), the environment holds only the `_FILE` names, both files are unreadable.
 

@@ -102,7 +102,7 @@ def main():
         sys.exit(__doc__.split("\n\n")[1])
     source = json.loads(Path(sys.argv[1]).read_text())
     for name, (arch, architectures) in TARGETS.items():
-        path = Path(sys.argv[2]) / f"nodeul-browser-{name}.json"
+        path = Path(sys.argv[2]) / f"budeul-browser-{name}.json"
         path.write_text(json.dumps(profile(source, arch, architectures), indent=2) + "\n")
         print(path)
 

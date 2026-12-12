@@ -8,7 +8,7 @@ case "launch":
     let config = NSWorkspace.OpenConfiguration()
     config.createsNewApplicationInstance = true
     config.environment = ProcessInfo.processInfo.environment.filter {
-        $0.key.hasPrefix("NODEUL_BROWSER_") || ["DOCKER_HOST", "PODMAN_HOST"].contains($0.key)
+        $0.key.hasPrefix("BUDEUL_BROWSER_") || ["DOCKER_HOST", "PODMAN_HOST"].contains($0.key)
     }
     NSWorkspace.shared.openApplication(at: path, configuration: config) { application, error in
         guard let application = application else {

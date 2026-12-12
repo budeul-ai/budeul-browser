@@ -2,7 +2,7 @@
 
 Closer (Opus), 2026-12-04, from 13:14. Owns nb-driver, nb-daemon, nb-api and new pages under
 `fixtures/r2/` and `fixtures/real/`. Works on the checkout; nothing committed. Image
-`localhost/nodeul-browser:closer`, container `nodeul-browser-closer` on 127.0.0.1:17322,
+`localhost/budeul-browser:closer`, container `budeul-browser-closer` on 127.0.0.1:17322,
 `CARGO_TARGET_DIR=target/closer`. Scripts in `scratchpad/closer/` (below, "Left in place").
 D's account of the round is `m2-control.md`, section "R2 fixes"; this file picks up where it
 stops.
@@ -28,7 +28,7 @@ stops.
 | A3 / L2, take naming a live token | done | Chromium (`t3.py`): an id nobody holds and a viewer's id each give 400 `invalid_argument`, control stays `agent` |
 | L1, revoking the token that holds the browser | done | Chromium: `DELETE /v1/live-tokens/{id}` answers 200, control `agent`, `last_human.ended` `revoked`; events `take` then `revoked`; the same again 404; a non-number 400 |
 | L4, expired link, last connection closed | done | Chromium with a real WebSocket (token in `Sec-WebSocket-Protocol`): a controller link of 3 s takes the browser; after its expiry, with the socket open, control stays `human` (L's rule: a connection that holds control lasts until the hand-back or until idle); when the socket closes, control goes back with `ended: left`. Left open, the server closed it after 10 s and control went back, `left` |
-| W2, no pictures after a person, none on strict origins | done | Chromium (`t4.py`): after take and release the first act skips both pictures (`after_person`), a `goto` to a new document keeps its after picture, the next act has both. With `NODEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`: pictures of localhost:18081 are skipped `strict_origin`, those of 127.0.0.1 kept |
+| W2, no pictures after a person, none on strict origins | done | Chromium (`t4.py`): after take and release the first act skips both pictures (`after_person`), a `goto` to a new document keeps its after picture, the next act has both. With `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost`: pictures of localhost:18081 are skipped `strict_origin`, those of 127.0.0.1 kept |
 | W3, bounded records | done | Chromium: a `goto` to an address of 270 KB (refused by the fixture server, `navigation_failed`) leaves a record of 6,512 bytes; a `fill` of 20,000 characters one of 473 bytes |
 | W5, the before picture | done | Chromium: the before picture of an act is byte for byte the after picture of the act before it (28,879 bytes) |
 | W6, a picture that never comes | tests only | not reachable from outside: Chromium answers a screenshot as soon as its renderer draws, and a renderer that stalls right after an act ends cannot be timed without stalling the act itself. D's test `a_slow_picture_holds_up_only_its_own_record` |
@@ -400,8 +400,8 @@ End-to-end (`crates/nb-e2e`, mine):
 
 Gates on the final tree (`CARGO_TARGET_DIR=target/closer`): `cargo fmt --all --check` clean;
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` 563
-passed, 0 failed, 165 ignored (the e2e cases). `dev/e2e.sh` on `localhost/nodeul-browser:closer`
-(`NODEUL_BROWSER_E2E_NAME=nodeul-browser-closer-e2e`, port 17324): main 155 of 155 (585 s),
+passed, 0 failed, 165 ignored (the e2e cases). `dev/e2e.sh` on `localhost/budeul-browser:closer`
+(`BUDEUL_BROWSER_E2E_NAME=budeul-browser-closer-e2e`, port 17324): main 155 of 155 (585 s),
 restart 4 of 4, settings 6 of 6, exit 0 (`e2e-full-2.out`). The smoke script was not run.
 
 ### After, and the cost
@@ -466,9 +466,9 @@ Real pages, read only, no input sent (`m1real.py`, `m1real.out`):
 `scratchpad/closer/`: `m1probe.py`, `m1cost.py`, `m1real.py` and their `.out` files,
 `e2e-new-before.out`, `e2e-full-2.out` (and the stopped `e2e-full-1.out`), `bin-before/` (the
 binaries of the tree before, for `CLOSER_BIN=… ctl.sh`), gate logs `gate-*4.log`. Container
-`nodeul-browser-closer`, its volume and secrets, the e2e container and the image `:closer` are
+`budeul-browser-closer`, its volume and secrets, the e2e container and the image `:closer` are
 removed; `tokens.env` deleted; no token value in the logs (checked: the only 64-hex strings are
-image ids). `nodeul-browser-dev`, `:dev`, `:m3`, `:m2` untouched.
+image ids). `budeul-browser-dev`, `:dev`, `:m3`, `:m2` untouched.
 
 ## M6: `observe: "full"` on `act` (coordinator, after the measured reruns)
 
@@ -512,4 +512,4 @@ Proof:
   failed, 166 ignored. No full `dev/e2e.sh` run (the coordinator's gate runs it).
 
 Container, volume, secrets and `:closer` removed after the single case; `tokens.env` deleted;
-`nodeul-browser-dev`, `:dev`, `:m3`, `:m4`, `:m2` untouched.
+`budeul-browser-dev`, `:dev`, `:m3`, `:m4`, `:m2` untouched.

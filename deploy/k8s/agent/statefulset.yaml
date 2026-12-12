@@ -6,20 +6,20 @@ kind: StatefulSet
 metadata:
   name: browser
   labels:
-    app.kubernetes.io/name: nodeul-browser
+    app.kubernetes.io/name: budeul-browser
 spec:
   serviceName: browser
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: nodeul-browser
+      app.kubernetes.io/name: budeul-browser
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: nodeul-browser
+        app.kubernetes.io/name: budeul-browser
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -43,18 +43,18 @@ spec:
         # profile of seccomp/ (add the component in agents/<name>/kustomization.yaml).
       containers:
         - name: browser
-          image: ghcr.io/budeul-ai/nodeul-browser:0.1.0
+          image: ghcr.io/budeul-ai/budeul-browser:0.1.0
           ports:
             - name: http
               containerPort: 7310
               protocol: TCP
           env:
             # Files only the daemon's user reads (the Secret's group is fsGroup, mode 0440).
-            # Never NODEUL_BROWSER_DEV_CDP or NODEUL_BROWSER_ALLOW_LOOPBACK here (design 10).
-            - name: NODEUL_BROWSER_AGENT_TOKEN_FILE
-              value: /etc/nodeul-browser/tokens/agent-token
-            - name: NODEUL_BROWSER_CONTROL_TOKEN_FILE
-              value: /etc/nodeul-browser/tokens/control-token
+            # Never BUDEUL_BROWSER_DEV_CDP or BUDEUL_BROWSER_ALLOW_LOOPBACK here (design 10).
+            - name: BUDEUL_BROWSER_AGENT_TOKEN_FILE
+              value: /etc/budeul-browser/tokens/agent-token
+            - name: BUDEUL_BROWSER_CONTROL_TOKEN_FILE
+              value: /etc/budeul-browser/tokens/control-token
           # The daemon answers both without a token. /healthz is 200 while the daemon lives,
           # also while it starts Chromium again after a crash; /readyz is 200 only while
           # Chromium runs and is attached.
@@ -95,13 +95,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-            # The daemon makes /run/nodeul-browser itself (sockets, the display's cookie) and
+            # The daemon makes /run/budeul-browser itself (sockets, the display's cookie) and
             # refuses a run directory it does not own, so the emptyDir goes on /run, not on
-            # /run/nodeul-browser.
+            # /run/budeul-browser.
             - name: run
               mountPath: /run
             - name: tokens
-              mountPath: /etc/nodeul-browser/tokens
+              mountPath: /etc/budeul-browser/tokens
               readOnly: true
       # No volume for /dev/shm: Chromium's shared memory is memfd or /tmp (design 10).
       volumes:

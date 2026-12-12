@@ -1,10 +1,10 @@
 //! The cases that need a daemon started with other settings than the defaults. `scripts/e2e.sh`
 //! runs this binary in its second phase, on a fresh container and volume started with
 //!
-//! - `NODEUL_BROWSER_GUARD_DESTRUCTIVE=deny` (the other categories stay `ask`),
-//! - `NODEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost` (`ORIGIN_B`, any port),
-//! - `NODEUL_BROWSER_HELP_TIMEOUT=15`, `NODEUL_BROWSER_CONTROL_IDLE=20` and
-//!   `NODEUL_BROWSER_APPROVAL_TTL=10` (the token's time; a pending approval waits 24 h).
+//! - `BUDEUL_BROWSER_GUARD_DESTRUCTIVE=deny` (the other categories stay `ask`),
+//! - `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost` (`ORIGIN_B`, any port),
+//! - `BUDEUL_BROWSER_HELP_TIMEOUT=15`, `BUDEUL_BROWSER_CONTROL_IDLE=20` and
+//!   `BUDEUL_BROWSER_APPROVAL_TTL=10` (the token's time; a pending approval waits 24 h).
 //!
 //! Against a daemon with the defaults these cases fail: they check what those settings do.
 
@@ -30,7 +30,7 @@ const APPROVAL_TTL: Duration = Duration::from_secs(10);
 /// Each case starts here: against a daemon with the defaults the help case would wait 10 min.
 fn in_the_settings_phase() {
     assert_eq!(
-        std::env::var("NODEUL_BROWSER_E2E_PHASE").as_deref(),
+        std::env::var("BUDEUL_BROWSER_E2E_PHASE").as_deref(),
         Ok("settings"),
         "tests/settings.rs needs the daemon of the second phase of scripts/e2e.sh"
     );

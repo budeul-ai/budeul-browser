@@ -21,7 +21,7 @@
 - link "이름 없는 컨트롤" [ref=e20] -> http://127.0.0.1:18080/outline/unnamed.html
 - link "로그인과 카드 등록" [ref=e21] -> http://127.0.0.1:18080/secrets/secrets.html
 - link "주문/결제" [ref=e22] -> http://127.0.0.1:18080/guard/shop/checkout.html
-- link "노들 커뮤니티" [ref=e23] -> http://127.0.0.1:18080/guard/social/compose.html
+- link "부들 커뮤니티" [ref=e23] -> http://127.0.0.1:18080/guard/social/compose.html
 - link "계정 설정" [ref=e24] -> http://127.0.0.1:18080/guard/account/settings/profile.html
 - link "구독 관리" [ref=e25] -> http://127.0.0.1:18080/guard/account/subscriptions.html
 - link "검색" [ref=e26] -> http://127.0.0.1:18080/guard/search.html

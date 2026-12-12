@@ -34,7 +34,7 @@ pub async fn serve(listener: TcpListener, site: Arc<Site>) -> Infallible {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(error) => {
-                eprintln!("nodeul-browser-fixture: accept failed: {error}");
+                eprintln!("budeul-browser-fixture: accept failed: {error}");
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             }

@@ -1,6 +1,6 @@
 # Who may reach the browser pods, and what they may reach (design sections 8.6 and 10).
 #
-# In: TCP 7310 from the app's namespace only (nodeul-prod in nodeul-devops: the API server,
+# In: TCP 7310 from the app's namespace only (budeul-prod in budeul-devops: the API server,
 # which calls the tools, approves, and passes a person's live view through). Out: DNS to the
 # cluster's resolver, and the internet without the ranges the daemon always refuses: the
 # daemon does not resolve names, so a name that resolves to a private address, and every
@@ -11,12 +11,12 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: nodeul-browser
-  namespace: nodeul-browser
+  name: budeul-browser
+  namespace: budeul-browser
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: nodeul-browser
+      app.kubernetes.io/name: budeul-browser
   policyTypes:
     - Ingress
     - Egress
@@ -24,11 +24,11 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: nodeul-prod
+              kubernetes.io/metadata.name: budeul-prod
           # Narrower: only the API server's pods of that namespace.
           # podSelector:
           #   matchLabels:
-          #     app: nodeul-api
+          #     app: budeul-api
       ports:
         - protocol: TCP
           port: 7310

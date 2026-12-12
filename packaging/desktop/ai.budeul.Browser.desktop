@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Nodeul Browser
+Name=Budeul Browser
 Comment=Open a browser profile and manage agent control
-Exec=/usr/lib/nodeul-browser/linux.py
-Icon=nodeul-browser
+Exec=/usr/lib/budeul-browser/linux.py
+Icon=budeul-browser
 Terminal=false
 Categories=Network;WebBrowser;
-StartupWMClass=ai.nodeul.Browser
+StartupWMClass=ai.budeul.Browser
 StartupNotify=false

@@ -4,11 +4,11 @@
 # shellcheck disable=SC2034 # used by the scripts that source this file
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# NODEUL_BROWSER_IMAGE_TAG: the tag to build and run instead of dev, so that a second copy of
+# BUDEUL_BROWSER_IMAGE_TAG: the tag to build and run instead of dev, so that a second copy of
 # the tree does not replace the image others use.
-image_tag="${NODEUL_BROWSER_IMAGE_TAG:-dev}"
+image_tag="${BUDEUL_BROWSER_IMAGE_TAG:-dev}"
 case "$image_tag" in
-  *[!a-z0-9.-]* | "") echo "NODEUL_BROWSER_IMAGE_TAG may hold only a-z, 0-9, . and -" >&2 && exit 1 ;;
+  *[!a-z0-9.-]* | "") echo "BUDEUL_BROWSER_IMAGE_TAG may hold only a-z, 0-9, . and -" >&2 && exit 1 ;;
 esac
 # Where cargo puts what it builds (an absolute CARGO_TARGET_DIR, or target/ in the tree).
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
@@ -40,13 +40,13 @@ musl_target() {
   esac
 }
 
-# image_for ARCH: localhost/nodeul-browser:dev for the local architecture, :dev-amd64 for amd64
+# image_for ARCH: localhost/budeul-browser:dev for the local architecture, :dev-amd64 for amd64
 # on an arm64 machine.
 image_for() {
   if [ "$1" = "$(local_arch)" ]; then
-    echo "localhost/nodeul-browser:$image_tag"
+    echo "localhost/budeul-browser:$image_tag"
   else
-    echo "localhost/nodeul-browser:$image_tag-$1"
+    echo "localhost/budeul-browser:$image_tag-$1"
   fi
 }
 
@@ -54,7 +54,7 @@ image_for() {
 write_tokens() {
   (
     umask 077
-    printf 'NODEUL_BROWSER_AGENT_TOKEN=%s\nNODEUL_BROWSER_CONTROL_TOKEN=%s\n' \
+    printf 'BUDEUL_BROWSER_AGENT_TOKEN=%s\nBUDEUL_BROWSER_CONTROL_TOKEN=%s\n' \
       "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" >"$1"
   )
 }
@@ -66,15 +66,15 @@ write_tokens() {
 # on disk.
 token_secrets() {
   local owner="uid=$daemon_uid,gid=$daemon_uid,mode=0400"
-  sed -n 's/^NODEUL_BROWSER_AGENT_TOKEN=//p' "$2" |
+  sed -n 's/^BUDEUL_BROWSER_AGENT_TOKEN=//p' "$2" |
     podman secret create --replace "$1-agent-token" - >/dev/null
-  sed -n 's/^NODEUL_BROWSER_CONTROL_TOKEN=//p' "$2" |
+  sed -n 's/^BUDEUL_BROWSER_CONTROL_TOKEN=//p' "$2" |
     podman secret create --replace "$1-control-token" - >/dev/null
   token_args=(
     --secret "$1-agent-token,type=mount,target=/run/secrets/agent-token,$owner"
     --secret "$1-control-token,type=mount,target=/run/secrets/control-token,$owner"
-    --env NODEUL_BROWSER_AGENT_TOKEN_FILE=/run/secrets/agent-token
-    --env NODEUL_BROWSER_CONTROL_TOKEN_FILE=/run/secrets/control-token
+    --env BUDEUL_BROWSER_AGENT_TOKEN_FILE=/run/secrets/agent-token
+    --env BUDEUL_BROWSER_CONTROL_TOKEN_FILE=/run/secrets/control-token
   )
 }
 

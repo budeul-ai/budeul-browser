@@ -170,7 +170,7 @@ impl Era {
 }
 
 fn server_info() -> Value {
-    json!({"name": "nodeul-browser", "version": env!("CARGO_PKG_VERSION")})
+    json!({"name": "budeul-browser", "version": env!("CARGO_PKG_VERSION")})
 }
 
 fn capabilities() -> Value {

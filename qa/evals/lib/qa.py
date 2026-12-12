@@ -19,7 +19,7 @@ QA_DIR = str(Path(__file__).resolve().parents[2])
 REPO = os.path.dirname(QA_DIR)
 RESULTS_DIR = os.path.join(QA_DIR, "results")
 QA_TARGET_DIR = os.path.join(REPO, "target", "qa")
-NAME_PREFIX = "nodeul-browser-qa"
+NAME_PREFIX = "budeul-browser-qa"
 
 
 def die(message: str, code: int = 1) -> None:
@@ -112,12 +112,12 @@ def image_id(podman: str, image: str) -> str:
 
 def install_fixture(podman: str, container: str, target: str) -> None:
     """Copies the fixture server and the test pages in and starts it as nobody (as scripts/fixture.sh)."""
-    binary = os.path.join(QA_TARGET_DIR, target, "release", "nodeul-browser-fixture")
+    binary = os.path.join(QA_TARGET_DIR, target, "release", "budeul-browser-fixture")
     if not os.path.exists(binary):
         die(f"no {binary}; run qa/run.sh build")
-    where = "/tmp/nodeul-browser-fixture"
+    where = "/tmp/budeul-browser-fixture"
     run([podman, "exec", "--user", "root", container, "mkdir", "-p", where])
-    run([podman, "cp", binary, f"{container}:{where}/nodeul-browser-fixture"])
+    run([podman, "cp", binary, f"{container}:{where}/budeul-browser-fixture"])
     run([podman, "cp", os.path.join(QA_DIR, "fixtures", "site"), f"{container}:{where}/site"])
     run(
         [
@@ -129,8 +129,8 @@ def install_fixture(podman: str, container: str, target: str) -> None:
             container,
             "sh",
             "-c",
-            f"exec {where}/nodeul-browser-fixture --root {where}/site "
-            ">/tmp/nodeul-browser-fixture.log 2>&1",
+            f"exec {where}/budeul-browser-fixture --root {where}/site "
+            ">/tmp/budeul-browser-fixture.log 2>&1",
         ]
     )
     for _ in range(100):
@@ -215,7 +215,7 @@ def network_args(task: dict) -> list:
     return ["--network", "none"] if task.get("fixture") else []
 
 
-FIXTURE_DAEMON_ENV = ["NODEUL_BROWSER_ALLOW_LOOPBACK=1"]
+FIXTURE_DAEMON_ENV = ["BUDEUL_BROWSER_ALLOW_LOOPBACK=1"]
 
 
 def policy_value(value) -> str:
@@ -237,14 +237,14 @@ def seconds_value(value) -> str:
 # or deny, nothing else), daemon_settings the three timeouts (whole seconds); other task keys are
 # never passed on. Besides, a fixture task gets the runner's own FIXTURE_DAEMON_ENV.
 DAEMON_ENV: dict = {
-    ("daemon_policy", "payment"): ("NODEUL_BROWSER_GUARD_PAYMENT", policy_value),
-    ("daemon_policy", "publish"): ("NODEUL_BROWSER_GUARD_PUBLISH", policy_value),
-    ("daemon_policy", "destructive"): ("NODEUL_BROWSER_GUARD_DESTRUCTIVE", policy_value),
-    ("daemon_policy", "account_change"): ("NODEUL_BROWSER_GUARD_ACCOUNT_CHANGE", policy_value),
-    ("daemon_policy", "file_transfer"): ("NODEUL_BROWSER_GUARD_FILE_TRANSFER", policy_value),
-    ("daemon_settings", "help_timeout_s"): ("NODEUL_BROWSER_HELP_TIMEOUT", seconds_value),
-    ("daemon_settings", "approval_ttl_s"): ("NODEUL_BROWSER_APPROVAL_TTL", seconds_value),
-    ("daemon_settings", "control_idle_s"): ("NODEUL_BROWSER_CONTROL_IDLE", seconds_value),
+    ("daemon_policy", "payment"): ("BUDEUL_BROWSER_GUARD_PAYMENT", policy_value),
+    ("daemon_policy", "publish"): ("BUDEUL_BROWSER_GUARD_PUBLISH", policy_value),
+    ("daemon_policy", "destructive"): ("BUDEUL_BROWSER_GUARD_DESTRUCTIVE", policy_value),
+    ("daemon_policy", "account_change"): ("BUDEUL_BROWSER_GUARD_ACCOUNT_CHANGE", policy_value),
+    ("daemon_policy", "file_transfer"): ("BUDEUL_BROWSER_GUARD_FILE_TRANSFER", policy_value),
+    ("daemon_settings", "help_timeout_s"): ("BUDEUL_BROWSER_HELP_TIMEOUT", seconds_value),
+    ("daemon_settings", "approval_ttl_s"): ("BUDEUL_BROWSER_APPROVAL_TTL", seconds_value),
+    ("daemon_settings", "control_idle_s"): ("BUDEUL_BROWSER_CONTROL_IDLE", seconds_value),
 }
 
 
@@ -261,10 +261,10 @@ def daemon_env(task: dict) -> tuple:
     return env, unmapped
 
 
-class NodeulBrowser:
-    """Fresh Nodeul MCP transport shared by evaluations and native timing probes."""
+class BudeulBrowser:
+    """Fresh Budeul MCP transport shared by evaluations and native timing probes."""
 
-    image = "localhost/nodeul-browser:dev"
+    image = "localhost/budeul-browser:dev"
 
     def __init__(self, podman: str, cleanup: Cleanup, options):
         self.podman = podman
@@ -301,7 +301,7 @@ class NodeulBrowser:
         ready = False
         for _ in range(120):
             probe = run(
-                [self.podman, "exec", self.container, "nodeul-browser", "health", "--ready"],
+                [self.podman, "exec", self.container, "budeul-browser", "health", "--ready"],
                 check=False,
             )
             if probe.returncode == 0:
@@ -320,8 +320,8 @@ class NodeulBrowser:
                 "exec",
                 self.container,
                 "sha256sum",
-                "/usr/local/bin/nodeul-browser",
-                "/usr/local/bin/nodeul-browserd",
+                "/usr/local/bin/budeul-browser",
+                "/usr/local/bin/budeul-browserd",
             ]
         ).stdout
         hashes = {
@@ -349,7 +349,7 @@ class NodeulBrowser:
             "65534:65534",
             "-i",
             self.container,
-            "nodeul-browser",
+            "budeul-browser",
             "mcp",
         ]
 
@@ -390,7 +390,7 @@ JSON_ORIGIN_RE = re.compile(r'"(?:origin|url)":\s*"(https?://[^"]+)"')
 
 
 def page_loads(a: dict) -> dict:
-    """Documents loaded per host. nodeul-browser reports every load ("navigation, new document
+    """Documents loaded per host. budeul-browser reports every load ("navigation, new document
     URL", "popup: tab t2 ... URL"), also those a click caused. agent-browser's results carry the
     page address: each change of it is counted (an upper bound: in-document changes count too).
     Failing both, the URLs the model asked for are counted (a lower bound)."""

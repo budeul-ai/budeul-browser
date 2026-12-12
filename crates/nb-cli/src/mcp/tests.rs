@@ -165,7 +165,7 @@ async fn a_legacy_client_initializes_lists_and_calls() {
         json!({"jsonrpc": "2.0", "id": 1, "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "nodeul-browser", "version": env!("CARGO_PKG_VERSION")}
+            "serverInfo": {"name": "budeul-browser", "version": env!("CARGO_PKG_VERSION")}
         }})
     );
     client
@@ -252,7 +252,7 @@ async fn a_modern_client_discovers_and_calls_with_meta() {
             "ttlMs": 3_600_000,
             "cacheScope": "public",
             "_meta": {"io.modelcontextprotocol/serverInfo": {
-                "name": "nodeul-browser", "version": env!("CARGO_PKG_VERSION")
+                "name": "budeul-browser", "version": env!("CARGO_PKG_VERSION")
             }}
         })
     );

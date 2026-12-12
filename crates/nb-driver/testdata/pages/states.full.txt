@@ -25,7 +25,7 @@
   - region "읽기 전용과 비활성 입력란" [ref=e17]
     - heading "읽기 전용과 비활성 입력란" [level=2]
     - textbox "회원 번호" [ref=e18] readonly value="M-2026-0042"
-    - textbox "추천인 코드 (비활성)" [ref=e19] disabled value="NODEUL"
+    - textbox "추천인 코드 (비활성)" [ref=e19] disabled value="BUDEUL"
   - region "편집기" [ref=e20]
     - heading "편집기" [level=2]
     - textbox "본문 편집기" [ref=e21]

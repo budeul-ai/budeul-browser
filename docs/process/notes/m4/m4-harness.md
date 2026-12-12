@@ -10,27 +10,27 @@ Written 2026-12-04.
 - `deploy/k8s/` (new), rendered with kustomize:
   - `kustomization.yaml`: the whole example (`namespace` plus `agents/a1`), how to make the
     two token files and apply.
-  - `namespace/`: Namespace `nodeul-browser` (Pod Security enforce `baseline`, warn
-    `restricted`) and the NetworkPolicy of every browser pod: in from namespace `nodeul-prod`
-    (nodeul-devops' app namespace; the API's pods `app: nodeul-api` as a commented narrowing)
+  - `namespace/`: Namespace `budeul-browser` (Pod Security enforce `baseline`, warn
+    `restricted`) and the NetworkPolicy of every browser pod: in from namespace `budeul-prod`
+    (budeul-devops' app namespace; the API's pods `app: budeul-api` as a commented narrowing)
     on TCP 7310 only; out to kube-dns (UDP/TCP 53) and to 0.0.0.0/0 and ::/0 without the
     ranges `nb-driver`'s address rules always refuse (design 8.6).
   - `agent/`: StatefulSet `browser` (replica 1, claim `data` 5Gi RWO kept on delete and
     scale-down, emptyDir Memory 16Mi at `/run`, Secret as files at
-    `/etc/nodeul-browser/tokens` mode 0440 via fsGroup 1000, `*_TOKEN_FILE`, liveness
+    `/etc/budeul-browser/tokens` mode 0440 via fsGroup 1000, `*_TOKEN_FILE`, liveness
     `/healthz`, readiness `/readyz`, grace 30 s, requests 500m/768Mi, limits 2/2Gi, uid/gid
     1000, no privilege escalation, all capabilities dropped, no service account token, no
     service links, no seccomp profile set) and ClusterIP Service `browser` on 7310.
-    Image `ghcr.io/nodeul-ai/nodeul-browser:0.1.0` (not published).
-  - `agents/a1/`: the instance (nameSuffix `-a1`, label `nodeul.ai/agent: a1` in selectors,
+    Image `ghcr.io/budeul-ai/budeul-browser:0.1.0` (not published).
+  - `agents/a1/`: the instance (nameSuffix `-a1`, label `budeul.ai/agent: a1` in selectors,
     secretGenerator from `agent-token` and `control-token`, both git-ignored), with the
     seccomp component commented out.
-  - `seccomp/`: `convert.py`, the two Localhost profiles `nodeul-browser-amd64.json` and
+  - `seccomp/`: `convert.py`, the two Localhost profiles `budeul-browser-amd64.json` and
     `-arm64.json`, and a kustomize Component that sets `seccompProfile: Localhost
-    nodeul-browser.json`.
+    budeul-browser.json`.
 - `dev/k8s-check.sh` (new): the offline check (below).
-- `dev/live.sh` (new): opens the live view of `nodeul-browser-dev` (or
-  `NODEUL_BROWSER_LIVE_NAME`) for a person; controller by default, `viewer`, `--label`,
+- `dev/live.sh` (new): opens the live view of `budeul-browser-dev` (or
+  `BUDEUL_BROWSER_LIVE_NAME`) for a person; controller by default, `viewer`, `--label`,
   `--ttl`, `--no-open`. The token goes from `podman exec ... live-token` into the script's
   memory, then into a mode-600 page in a private temp directory that redirects to
   `/live/#token=...`; the page is opened and removed 30 s later. It refuses a token that is
@@ -63,7 +63,7 @@ Written 2026-12-04.
 - **Never run**: neither profile was loaded by podman (`--security-opt seccomp=...`) or by a
   kubelet. Nothing proves yet that Chromium starts sandboxed under them. The check to make
   once QA is done: `podman run --cap-drop=all --security-opt
-  seccomp=deploy/k8s/seccomp/nodeul-browser-arm64.json` with the dev image and
+  seccomp=deploy/k8s/seccomp/budeul-browser-arm64.json` with the dev image and
   `chrome://sandbox` as `dev/smoke.sh` reads it (and the same without `chroot` to see it fail).
 
 ## How the manifests were validated (offline)
@@ -95,7 +95,7 @@ Written 2026-12-04.
 - `dev/live.sh` against a real container: tested only with a stand-in `podman` and `open`
   (the page is mode 600 in a 700 directory, the redirect is right, the token is in no output,
   bad tokens, bad `--ttl` and a foreign container name are refused). Not run against
-  `nodeul-browser-dev` (someone else's, and opening a browser on the owner's screen).
+  `budeul-browser-dev` (someone else's, and opening a browser on the owner's screen).
 - The README's example outputs are taken from e2e logs (snapshot) and design 4.3 (act,
   request_help); the CLI lines follow AGENTS.md and were not run now.
 - A read-only root filesystem (not tried), a `/dev/shm` volume (left out as design 10 says),
@@ -166,7 +166,7 @@ Written 2026-12-04.
 
 ### Proof
 
-- The fixed case 20 times in a row: each run a fresh `nodeul-browser-e2e-h` on 17318, `final`
+- The fixed case 20 times in a row: each run a fresh `budeul-browser-e2e-h` on 17318, `final`
   with `--no-build`, 20/20 ok (`scratchpad/loop20-a/summary.txt`).
 - Once each, all ok:
   - `live::` (8), `policy::` (2), `help::` (4), `control::` (10), and

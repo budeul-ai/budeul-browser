@@ -1,6 +1,6 @@
 # 만든 과정의 기록
 
-이 폴더는 nodeul-browser를 만든 과정의 기록이다. 2026-12-03의 조사부터 2026-12-04의 마지막 gate까지, 계획, 단계마다의 구현 노트, 두 번의 검토와 고친 기록, 실제 페이지에서 찾은 것, 모델 QA의 진행을 담는다.
+이 폴더는 budeul-browser를 만든 과정의 기록이다. 2026-12-03의 조사부터 2026-12-04의 마지막 gate까지, 계획, 단계마다의 구현 노트, 두 번의 검토와 고친 기록, 실제 페이지에서 찾은 것, 모델 QA의 진행을 담는다.
 
 지금의 설계를 알려면 여기가 아니라 다음을 본다.
 
@@ -39,7 +39,7 @@
 `notes/research/`, 설계의 바탕:
 
 - [research-cdp.md](notes/research/research-cdp.md), [research-platform.md](notes/research/research-platform.md): CDP driver와 pod 플랫폼(라이브 뷰, display, sandbox, K8s)의 조사. 소스와 문서를 읽었고 돌려 보지는 않았다.
-- [facts-stonetread.md](notes/research/facts-stonetread.md), [facts-server-web.md](notes/research/facts-server-web.md), [facts-devops.md](notes/research/facts-devops.md): 이웃 저장소(StoneTread, agent-navigator 서버와 웹, nodeul-devops)에서 찾은 사실.
+- [facts-stonetread.md](notes/research/facts-stonetread.md), [facts-server-web.md](notes/research/facts-server-web.md), [facts-devops.md](notes/research/facts-devops.md): 이웃 저장소(StoneTread, agent-navigator 서버와 웹, budeul-devops)에서 찾은 사실.
 
 `notes/design/`:
 
@@ -75,7 +75,7 @@
 **2026-12-05 기본 대기 개선.** `act`는 입력 뒤 결과 영역이 바뀌는 과정과 로딩 문구의 실제 노출 여부를 확인한다. 기존 목록이 짧은 문구 하나로 바뀌면 같은 영역을 최대 2초 더 관찰하고, 가려진 로딩 카드가 많으면 여러 차례로 나눠 검사한다. 512개 카드를 만든 로컬 시험에서 마지막 카드를 눌렀을 때 기존 응답은 1.08초에 중간 화면을, 개선 응답은 2.04초에 최종 재고를 담았다. 네이버 환율의 마지막 두 이미지 비교에서는 직접 측정 10회 모두 정확했고, 교차 실행의 표시 후 응답 중앙값은 3.26초에서 3.41초로 늘었다. [기본 대기 계약](../design.md#43-act) · [최종 검증과 한계](notes/m3/default-wait-language-aria-slides.md)
 
 - [행동 완료·패널 스냅샷과 지도 검증](notes/m3/browser-performance-results.md), [Terra 6.1·Luna 첫 화면 비교](notes/m3/first-view-ab.md), [모델별 핵심 과제 및 실제 지도 조회](notes/m3/model-core-and-spot.md)
-- [Terra 6.1과 Luna로 실행한 Nodeul·ego 시나리오별 시간·비용 비교](notes/m3/ego-nodeul-comparison.md)
+- [Terra 6.1과 Luna로 실행한 Budeul·ego 시나리오별 시간·비용 비교](notes/m3/ego-budeul-comparison.md)
 - [`until` 없는 기본 대기, 지연 결과 및 두 모델 재비교](notes/m3/default-wait-and-models.md)
 - [네이버 검색·지도 실사이트에서의 첫 응답과 최종 정답](notes/m3/naver-live-default-wait.md)
 - [네이버 환율 위젯이 보인 뒤의 대기 시간](notes/m3/naver-fx-widget-lag.md)

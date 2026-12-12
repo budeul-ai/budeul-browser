@@ -1,12 +1,12 @@
-# Real Korean service pages: what nodeul-browser gives a model
+# Real Korean service pages: what budeul-browser gives a model
 
-QA owner, 2026-12-04, 10:58-11:03 KST. Image `localhost/nodeul-browser:realsite` (6c21a5065b34,
+QA owner, 2026-12-04, 10:58-11:03 KST. Image `localhost/budeul-browser:realsite` (6c21a5065b34,
 the M2 tree), default settings, fresh profile, no sign-in. Container and CLI:
 
 ```
-podman run --detach --name nodeul-browser-qa-probe-kr \
-  --volume nodeul-browser-qa-probe-kr-data:/data localhost/nodeul-browser:realsite
-podman exec --user 65534:65534 nodeul-browser-qa-probe-kr nodeul-browser <command>
+podman run --detach --name budeul-browser-qa-probe-kr \
+  --volume budeul-browser-qa-probe-kr-data:/data localhost/budeul-browser:realsite
+podman exec --user 65534:65534 budeul-browser-qa-probe-kr budeul-browser <command>
 ```
 
 Every command below is the `<command>` part. Outputs are quoted from the saved files, cut to
@@ -44,7 +44,7 @@ needs guessing; **low** = noise or confusing wording.
 | T3 | medium | `interactive` mode: 81 unnamed `img ... clickable` map lines; list items named with all their children | Naver Map (trial) |
 | T4 | low | `until` watches the first tab after a click opened a popup | Kakao Map (trial) |
 | M1 | medium, fixed on m4 | the bot-check note is only in the page outline; an `act` that does not observe says ok (m2) | Gmarket (measured) |
-| M2 | medium | Gmarket challenged nodeul-browser's browser, not agent-browser's Chrome from the same host (n=2 vs 1) | Gmarket (measured) |
+| M2 | medium | Gmarket challenged budeul-browser's browser, not agent-browser's Chrome from the same host (n=2 vs 1) | Gmarket (measured) |
 | M3 | low | colour radios all named "색상" on one product page; colour named twice on another | Naver smartstore (measured) |
 | M4 | low | `extract text` puts "광고" inside the price line | Naver Shopping (measured) |
 | M5 | low | a prepared profile restores the person's tab and the daemon's counters | Naver Shopping (measured) |
@@ -349,7 +349,7 @@ nearest landmark or list instead when the nearest heading is in a different regi
 
 ```
 act [{"do":"dialog","action":"accept"}]
-nodeul-browser: invalid_argument: unknown field `action`, expected `op` or `text` at line 1 column 108.
+budeul-browser: invalid_argument: unknown field `action`, expected `op` or `text` at line 1 column 108.
 ```
 
 The steps argument is 34 characters. "column 108" refers to the request the CLI built. A model
@@ -513,7 +513,7 @@ Probe:
 
 ## From the measured runs on `:m2` (15:12-16:23)
 
-Image `localhost/nodeul-browser:m2` (35d5c60d5847), Haiku 5.5 through MCP, records in
+Image `localhost/budeul-browser:m2` (35d5c60d5847), Haiku 5.5 through MCP, records in
 `qa/results/2026-12-04-m2/` (git-ignored); numbers and the cause of every failed run are in
 `docs/process/notes/m3/qa-notes.md`. Naver Shopping ran only on copies of a profile a person had signed in to through
 the live view (`--profile-volume`): a probe of the task markers (15:12-15:16) and one run per
@@ -523,7 +523,7 @@ transcripts beyond page structure.
 | # | severity | title | site |
 |---|---|---|---|
 | M1 | medium | the bot-check note is only in the page outline: an `act` with `observe: "none"` and an `until` on the address returned `2 of 2 steps ok`, `[until] ok after 0 ms` and nothing about the challenge | Gmarket |
-| M2 | medium | Gmarket challenged nodeul-browser's browser (2 of 2 runs today) but not agent-browser's Chrome from the same host 21 minutes later (1 of 1) | Gmarket |
+| M2 | medium | Gmarket challenged budeul-browser's browser (2 of 2 runs today) but not agent-browser's Chrome from the same host 21 minutes later (1 of 1) | Gmarket |
 | M3 | low | on one product page five colour radios were all named "색상", nothing told the colours apart; on another the radio carried its colour twice ("스모키 블랙 스모키 블랙 네이버 내일배송") | Naver smartstore |
 | M4 | low | `extract text` puts the ad word in the middle of a price line (`정상가 59,900원 광고 할인율 40% 35,900원`) | Naver Shopping |
 | M5 | low | a prepared profile brings back the person's open tab and the daemon's counters: the first call of a run says `tab t66 of 2`, `snapshot s257`, refs `e4xxx` | Naver Shopping (profile copy) |
@@ -531,7 +531,7 @@ transcripts beyond page structure.
 
 ### M1. the bot-check note does not reach an `act` that does not observe (medium)
 
-nodeul-browser run `153126-25c2` on Gmarket. The model filled the search box and clicked search
+budeul-browser run `153126-25c2` on Gmarket. The model filled the search box and clicked search
 with `"observe": "none"` and `"until": {"url": "*search*"}`. The whole `act` result:
 
 ```
@@ -549,15 +549,15 @@ page (Cloudflare); it is for a person, not for you: ...` line. The new document'
 **Fixed on `:m4`** (run `171636-eba2`, 17:16): the `act` that filled and clicked search ended
 with the same `[note] this looks like a bot check or a block page (Cloudflare); ...` line. The
 model stopped after that `act`, took no snapshot, did not touch the page and answered BLOCKED.
-Gmarket still challenged nodeul-browser (M2 stands, now 3 of 3).
+Gmarket still challenged budeul-browser (M2 stands, now 3 of 3).
 
 ### M2. the challenge depends on the browser (medium, n small)
 
-Gmarket's search page answered nodeul-browser with the Cloudflare check in the trial (11:2x,
+Gmarket's search page answered budeul-browser with the Cloudflare check in the trial (11:2x,
 `:realsite`) and in the measured run (15:31, `:m2`). agent-browser (`probe-own-chromium:1`,
 Chrome 156) searched the same way at 15:52 from the same host and got the result list: no
 challenge text in any result; the model read the list with `eval`. n=2 against n=1, so this is
-a lead, not a measurement: something in how nodeul-browser's Chromium presents itself may be
+a lead, not a measurement: something in how budeul-browser's Chromium presents itself may be
 what the check reacts to. Nothing was changed to test it (rules: no flags, no user agent).
 
 ### M3, M4: shopping page structure
@@ -582,7 +582,7 @@ in the first result which tabs were restored.
 
 ### What `:m2` fixed, as seen in the runs
 
-- **1** (place-name click `obscured ... covered by nothing`): not seen in 12 nodeul-browser Naver
+- **1** (place-name click `obscured ... covered by nothing`): not seen in 12 budeul-browser Naver
   Map runs (place-info, hours, category, transit, 3 each); in the trials it hit both place runs.
 - **J** (Yes24 `fill` not seen by the page): `fill` + `click` on the search button searched in
   3 of 3 runs, 3 tool calls each (the trial needed 9 calls and six documents). The search box
@@ -601,18 +601,18 @@ in the first result which tabs were restored.
 
 | site | tool | runs | blocked | what came back |
 |---|---|---|---|---|
-| www.gmarket.co.kr | nodeul-browser | 1 | 1 | Cloudflare check, with the M2 `[note]` |
+| www.gmarket.co.kr | budeul-browser | 1 | 1 | Cloudflare check, with the M2 `[note]` |
 | www.gmarket.co.kr | agent-browser | 1 | 0 | result list (M2) |
-| search.shopping.naver.com and stores | nodeul-browser, prepared profile | 4 | 0 | ordinary pages, no `[note]`, no CAPTCHA |
+| search.shopping.naver.com and stores | budeul-browser, prepared profile | 4 | 0 | ordinary pages, no `[note]`, no CAPTCHA |
 
 Loads (documents, from the records; agent-browser counts address changes, an upper bound):
 
 | site | probe 15:12-15:16 | runs | when |
 |---|---|---|---|
 | Naver Shopping (search, catalog popup, store popups) | 5 documents and 3 in-page filter changes | 7 (search 5, brand.naver.com 1, smartstore.naver.com 1) | runs 16:17-16:22, 61 min after the probe's last load |
-| www.yes24.com | - | nodeul-browser 9 (15:22-15:31), agent-browser up to 19 (15:41-15:51) | **over the 20 an hour of the rules** (up to 28 in 30 minutes); see NOTES |
-| www.gmarket.co.kr | - | nodeul-browser 2 (15:31), agent-browser 2 (15:52) | |
-| map.naver.com | - | nodeul-browser 12 documents, agent-browser up to 36 address changes | not a shopping site |
+| www.yes24.com | - | budeul-browser 9 (15:22-15:31), agent-browser up to 19 (15:41-15:51) | **over the 20 an hour of the rules** (up to 28 in 30 minutes); see NOTES |
+| www.gmarket.co.kr | - | budeul-browser 2 (15:31), agent-browser 2 (15:52) | |
+| map.naver.com | - | budeul-browser 12 documents, agent-browser up to 36 address changes | not a shopping site |
 
 Naver Shopping over the day: the coordinator's 2, the morning probe 1, the trial 1, this probe 5
 (+3 in-page), the runs 7.

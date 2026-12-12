@@ -1,7 +1,7 @@
 {
   "id": "select-candidate",
   "path": "/workflows/select-candidate.html",
-  "supported_backends": ["nodeul", "ego"],
+  "supported_backends": ["budeul", "ego"],
   "prompt": "프로그램 신청 창구에서 오늘 목록을 조회한 다음, ‘바람 공방’ 중 서관에서 열리는 기초 수업 하나를 선택하세요. 지난 회차나 다른 지점·수준은 선택하지 마세요. 완료 화면에서 실제로 선택한 지점과 수준, 접수 번호를 알려 주세요.",
   "variants": [{"id": "select-candidate"}]
 }

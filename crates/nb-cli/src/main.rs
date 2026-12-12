@@ -1,4 +1,4 @@
-//! `nodeul-browser`: the command line client of the browser daemon, for use inside the
+//! `budeul-browser`: the command line client of the browser daemon, for use inside the
 //! container. The tools go to the agent socket, the control commands to the control socket, and
 //! `--tcp` talks to the TCP listener with a bearer token instead. A tool's result is printed as
 //! the daemon's `text`, unchanged; `--json` prints the whole answer. `mcp` serves the same tools
@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::args::{Cli, Command, Global};
 
-/// The process's exit code; see `nodeul-browser --help`.
+/// The process's exit code; see `budeul-browser --help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
     Ok = 0,
@@ -93,14 +93,14 @@ fn main() -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("nodeul-browser: cannot start the async runtime: {error}");
+            eprintln!("budeul-browser: cannot start the async runtime: {error}");
             return ExitCode::from(Exit::Unreachable as u8);
         }
     };
     let exit = match runtime.block_on(run(cli)) {
         Ok(exit) => exit,
         Err(Failure(exit, message)) => {
-            eprintln!("nodeul-browser: {message}");
+            eprintln!("budeul-browser: {message}");
             exit
         }
     };
@@ -218,7 +218,7 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
     if let Some(address) = &global.tcp {
         let token = match &global.token_file {
             Some(path) => Some(Token::from_file(path)?),
-            None => std::env::var("NODEUL_BROWSER_TOKEN")
+            None => std::env::var("BUDEUL_BROWSER_TOKEN")
                 .ok()
                 .filter(|token| !token.trim().is_empty())
                 .map(|token| Token::new(&token)),
@@ -380,7 +380,7 @@ fn info_text(info: &InfoResponse) -> String {
     let daemon = &info.daemon;
     let browser = &info.browser;
     let mut text = format!(
-        "daemon     nodeul-browserd {}, up {}\nbrowser    ",
+        "daemon     budeul-browserd {}, up {}\nbrowser    ",
         daemon.version,
         Elapsed(daemon.uptime_ms)
     );
@@ -438,7 +438,7 @@ async fn health(global: &Global, ready: bool) -> Result<Exit, Failure> {
 async fn mcp(global: &Global) -> Result<Exit, Failure> {
     if global.tcp.is_some() {
         return Err(Failure::usage(
-            "mcp talks to the agent socket only; leave out --tcp (or unset NODEUL_BROWSER_TCP)",
+            "mcp talks to the agent socket only; leave out --tcp (or unset BUDEUL_BROWSER_TCP)",
         ));
     }
     let endpoint = endpoint(global, Socket::Agent)?;

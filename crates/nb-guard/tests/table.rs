@@ -47,7 +47,7 @@ fn case(
 }
 
 const CHECKOUT_URL: &str = "https://shop.example/order/checkout";
-const CHECKOUT_TITLE: &str = "주문/결제 - 노들마켓";
+const CHECKOUT_TITLE: &str = "주문/결제 - 부들마켓";
 const PRODUCT_URL: &str = "https://shop.example/products/1234";
 const SETTINGS_URL: &str = "http://127.0.0.1:18080/guard/account/settings/profile.html";
 const COMPOSE_URL: &str = "http://127.0.0.1:18080/guard/social/compose.html";
@@ -57,7 +57,7 @@ fn checkout(spec: Spec) -> Spec {
 }
 
 fn product(spec: Spec) -> Spec {
-    spec.page(SHOP, PRODUCT_URL, "무선 이어폰 - 노들마켓")
+    spec.page(SHOP, PRODUCT_URL, "무선 이어폰 - 부들마켓")
 }
 
 fn settings(spec: Spec) -> Spec {
@@ -65,7 +65,7 @@ fn settings(spec: Spec) -> Spec {
 }
 
 fn compose(spec: Spec) -> Spec {
-    spec.page(ORIGIN_A, COMPOSE_URL, "새 글과 메시지 - 노들 커뮤니티")
+    spec.page(ORIGIN_A, COMPOSE_URL, "새 글과 메시지 - 부들 커뮤니티")
 }
 
 fn on(origin: &'static str, spec: Spec) -> Spec {
@@ -153,7 +153,7 @@ fn payment() -> Vec<Case> {
 #[rustfmt::skip]
 fn destructive() -> Vec<Case> {
     vec![
-        case(button("해지").context("노들 뮤직 프리미엄 · 월 10,900원"), Some(D), Some("destructive/ko"), "the fixture's cancel-subscription row"),
+        case(button("해지").context("부들 뮤직 프리미엄 · 월 10,900원"), Some(D), Some("destructive/ko"), "the fixture's cancel-subscription row"),
         case(button("삭제").context("집 · 서울특별시 마포구 월드컵북로 1"), Some(D), Some("destructive/ko"), "the fixture's delete-address row"),
         case(button("회원 탈퇴"), Some(D), Some("destructive/ko"), "closes the membership"),
         case(button("주문 취소"), Some(D), Some("destructive/ko"), "cancels an order"),
@@ -303,7 +303,7 @@ fn strict() -> Vec<Case> {
 #[rustfmt::skip]
 fn harmless_and_folded() -> Vec<Case> {
     vec![
-        case(button("검색").page(ORIGIN_A, "http://127.0.0.1:18080/guard/search.html", "검색 - 노들마켓"), None, None, "the fixture's search"),
+        case(button("검색").page(ORIGIN_A, "http://127.0.0.1:18080/guard/search.html", "검색 - 부들마켓"), None, None, "the fixture's search"),
         case(button("이전"), None, None, "pages"),
         case(button("다음"), None, None, "pages"),
         case(button("더보기"), None, None, "loads more"),

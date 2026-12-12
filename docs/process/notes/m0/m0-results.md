@@ -9,7 +9,7 @@ container, and removes the container and its volume. Results are from its last f
 - Host: Apple M4 Pro, 24 GB, macOS. podman 6.2.1 client, 5.8.2 server; podman machine with
   5 CPUs and 11.4 GiB. The VM's root filesystem had 18 GB free, not the 4.5 GB the plan
   assumes.
-- Image `localhost/nodeul-browser:dev`, linux/arm64, 1.26 GB:
+- Image `localhost/budeul-browser:dev`, linux/arm64, 1.26 GB:
   - Debian trixie-slim base: 103 MB.
   - apt layer: 1.15 GB, of which `/usr/lib/chromium` is 495 MB, fonts 153 MB and python3.13
     29 MB.
@@ -18,7 +18,7 @@ container, and removes the container and its volume. Results are from its last f
   1.15.0+dfsg-2.1~deb13u1, openbox 3.6.1-12+b2, tini 0.19.0-3+b8.
 - Binaries, static, stripped, fat LTO:
 
-  | Target | nodeul-browserd | nodeul-browser |
+  | Target | budeul-browserd | budeul-browser |
   | --- | --- | --- |
   | aarch64-unknown-linux-musl | 1,478,544 bytes | 1,035,360 bytes |
   | x86_64-unknown-linux-musl (static-pie) | 1,661,928 bytes | 1,181,864 bytes |
@@ -59,7 +59,7 @@ larger than the cgroup.
 
 - **Setup.** `RestoreOnStartup: 1` is in the managed policy, and `--hide-crash-restore-bubble`
   stays.
-- **Cookies.** Set with `Storage.setCookies` on `http://smoke.nodeul-browser.test/`:
+- **Cookies.** Set with `Storage.setCookies` on `http://smoke.budeul-browser.test/`:
   - persistent: `expires` one day ahead;
   - session: no expiry.
 - **Restart.** After each stop, a new container on the same volume, with a new hostname, so
@@ -115,7 +115,7 @@ Tabs:
   - `-help` lists `-displayfd`, `-rfbunixpath`, `-rfbunixmode` (default 0600), `-rfbport`,
     `-SecurityTypes` and `-nolisten`.
   - The daemon runs `-displayfd 3 -geometry 1280x800 -depth 24 -rfbport -1 -SecurityTypes
-    None -rfbunixpath /run/nodeul-browser/vnc.sock -rfbunixmode 0600 -nolisten tcp`.
+    None -rfbunixpath /run/budeul-browser/vnc.sock -rfbunixmode 0600 -nolisten tcp`.
   - Behaviour matches: the display number arrives on the fd, the socket is mode 0600, and
     there is no TCP listener.
   - An RFB 3.8 client with security type None reads the 1280x800 frame through the socket.
@@ -181,7 +181,7 @@ Tabs:
 ## Deviations from the M0 brief
 
 - **Dev-only CDP passthrough.** `POST /v1/dev/cdp` (control scope, off unless
-  `NODEUL_BROWSER_DEV_CDP=1`) carries the smoke checks: evaluate, cookies, targets, window.
+  `BUDEUL_BROWSER_DEV_CDP=1`) carries the smoke checks: evaluate, cookies, targets, window.
   For the same reason `nb-cdp` has no hand-written types for those commands.
 - **Extra error codes.** `invalid_argument`, `unauthorized` and `forbidden` were added to the
   design's 20.

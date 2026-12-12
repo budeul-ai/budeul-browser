@@ -40,8 +40,8 @@ impl Daemon {
     fn on(volume: Scratch, settings: &[(&str, &str)]) -> Self {
         let data = volume.0.to_string_lossy().into_owned();
         let config = Config::from_lookup(|name| match name {
-            "NODEUL_BROWSER_DATA_DIR" => Some(data.clone()),
-            "NODEUL_BROWSER_CONTROL_TOKEN" => Some(CONTROL.to_owned()),
+            "BUDEUL_BROWSER_DATA_DIR" => Some(data.clone()),
+            "BUDEUL_BROWSER_CONTROL_TOKEN" => Some(CONTROL.to_owned()),
             _ => settings
                 .iter()
                 .find(|(variable, _)| *variable == name)
@@ -462,7 +462,7 @@ async fn request_help_waits_for_a_person_and_says_once_how_it_ended() {
 
 #[tokio::test(start_paused = true)]
 async fn request_help_ends_when_nobody_comes_is_cancelled_or_the_daemon_stops() {
-    let daemon = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_HELP_TIMEOUT", "5")]);
+    let daemon = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_HELP_TIMEOUT", "5")]);
     let began = tokio::time::Instant::now();
     let nobody = parsed(&daemon.help("h1").await.unwrap());
     assert_eq!(began.elapsed(), Duration::from_secs(5));
@@ -718,14 +718,14 @@ async fn what_is_not_there_or_not_to_be_seen_is_refused_with_its_status() {
     );
 
     // A daemon that keeps no trace says so.
-    let quiet = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_TRACE", "0")]);
+    let quiet = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_TRACE", "0")]);
     let (status, refused) = quiet.control("GET", "/v1/trace/c1", &Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(
         refused["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("NODEUL_BROWSER_TRACE=0"),
+            .contains("BUDEUL_BROWSER_TRACE=0"),
         "{refused}"
     );
 }
@@ -810,7 +810,7 @@ async fn close_code(stream: &mut TcpStream, within: Duration) -> Option<u16> {
 async fn an_expired_controller_link_hands_back_but_does_not_take() {
     let run = Scratch::new();
     let run_dir = run.0.to_string_lossy().into_owned();
-    let daemon = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_RUN_DIR", &run_dir)]);
+    let daemon = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_RUN_DIR", &run_dir)]);
     let _display = fake_display(&daemon.app.config.vnc_socket());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
