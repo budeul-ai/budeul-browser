@@ -40,7 +40,8 @@ clang -arch arm64 -mmacosx-version-min=13.0 -Os -fobjc-arc "$assets/chromium_mai
   "$framework/Libraries/libaperitif.dylib" "$framework/Chromium Framework" \
   -framework AppKit -o "$engine/MacOS/Chromium"
 install -m755 "$bin"/{budeul-browser,budeul-browserd,budeul-browser-desktop} "$contents/MacOS/"
-swiftc -O -target arm64-apple-macos13.0 -framework AppKit "$assets/macos.swift" -o "$contents/MacOS/BudeulBrowser"
+swiftc -O -parse-as-library -target arm64-apple-macos13.0 -framework AppKit \
+  "$assets"/{macos,workspace_page,workspace_ui}.swift -o "$contents/MacOS/BudeulBrowser"
 for program in "$contents"/MacOS/* "$contents/Helpers/Chromium.app/Contents/MacOS/Chromium"; do
   lipo "$program" -verify_arch arm64
 done
