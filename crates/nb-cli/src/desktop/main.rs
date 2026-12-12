@@ -1,5 +1,6 @@
 //! Per-profile operations for the native profile windows. The daemon owns Chromium. This
 //! short-lived launcher serializes concurrent opens, waits for readiness, then disconnects.
+mod bridge;
 mod session;
 mod workspaces;
 
@@ -26,6 +27,8 @@ enum Action {
     List,
     /// Read the current workspace of every local profile without opening a browser.
     Workspaces,
+    /// Serve the native window's frame and input messages on a private pipe.
+    Bridge(Target),
     Create(Target),
     Open(Target),
     Focus(Target),
@@ -53,7 +56,9 @@ fn main() -> ExitCode {
         .and_then(|rt| rt.block_on(run(args.action)));
     match result {
         Ok(value) => {
-            println!("{value}");
+            if !value.is_null() {
+                println!("{value}");
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -79,6 +84,10 @@ async fn run(action: Action) -> Result<Value> {
     match action {
         Action::List => Ok(json!(profiles::list()?)),
         Action::Workspaces => workspaces::list().await,
+        Action::Bridge(target) => {
+            bridge::serve(&target.endpoint()?).await?;
+            Ok(Value::Null)
+        }
         Action::Create(target) => {
             Profile::create(&target.profile)?;
             Ok(json!({"profile": target.profile}))

@@ -960,3 +960,44 @@ async fn an_external_mcp_disconnect_withdraws_its_help_request() {
     stop.send_replace(true);
     served.await.unwrap();
 }
+
+#[tokio::test]
+async fn desktop_frames_and_input_are_local_control_only() {
+    let server = Daemon::new();
+    let desktop = Daemon::on(
+        Scratch::new(),
+        &[
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/budeul-desktop-test"),
+        ],
+    );
+    let input = "/v1/desktop/input";
+    for (method, path) in [("GET", "/v1/desktop/frame"), ("POST", input)] {
+        assert_eq!(
+            server.control(method, path, &Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            desktop
+                .send(Listener::AgentSocket, method, path, None, "")
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let text = json!({"op":"text","tab":"t1","text":"fixture"});
+    let (status, body) = desktop.control("POST", input, &text).await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "wrong_state"));
+    desktop
+        .control("POST", "/v1/control/take", &json!({"by":"desktop"}))
+        .await;
+    let (status, body) = desktop.control("GET", "/v1/screenshot", &Value::Null).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "human_in_control")
+    );
+    let invalid = json!({"op":"text","text":"fixture","unexpected":true,"tab":"t1","document":1});
+    let (status, body) = desktop.control("POST", input, &invalid).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!body.to_string().contains("fixture"));
+}

@@ -1809,21 +1809,33 @@ impl State {
                 if called.name != BINDING {
                     return false;
                 }
-                if matches!(called.payload.as_ref(), "focused" | "visible") {
-                    // A selection comes only from the isolated world of the top frame.
+                let title = called.payload.strip_prefix("title:");
+                if title.is_some() || matches!(called.payload.as_ref(), "focused" | "visible") {
+                    // Only the isolated world of the top frame speaks for this tab.
                     let active_window = self.active.and_then(|id| self.tabs.get(&id)?.window);
-                    let selected = self.tabs.get(&tab_id).is_some_and(|tab| {
-                        (called.payload == "focused"
-                            || tab.window.is_some() && tab.window == active_window)
-                            && tab.session.as_str() == session
-                            && tab
-                                .frames
-                                .get(&tab.main)
-                                .and_then(|frame| frame.observer)
-                                .is_some_and(|observer| {
-                                    Some(observer.context) == called.execution_context_id
-                                })
+                    let Some(tab) = self.tabs.get_mut(&tab_id) else {
+                        return false;
+                    };
+                    // A same-origin popup can keep its initial isolated context
+                    // across the first commit. Its readiness observer is reset on
+                    // commit, but Chromium does not announce a new context for it.
+                    let context = tab.main_frame().and_then(|frame| match frame.observer {
+                        Some(observer) => Some(observer.context),
+                        None if title.is_some() && tab.opener.is_some() => frame.world,
+                        None => None,
                     });
+                    if tab.session.as_str() != session
+                        || context.is_none()
+                        || context != called.execution_context_id
+                    {
+                        return false;
+                    }
+                    if let Some(title) = title {
+                        title.clone_into(&mut tab.title);
+                        return false;
+                    }
+                    let selected = called.payload == "focused"
+                        || tab.window.is_some() && tab.window == active_window;
                     if selected {
                         self.active = Some(tab_id);
                         self.front = Some(tab_id);

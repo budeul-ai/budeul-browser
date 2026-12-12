@@ -89,7 +89,7 @@ pub struct Config {
 }
 
 /// Server sessions have a TCP listener and their own X display. Desktop
-/// sessions share the host display and serve only private Unix sockets.
+/// sessions render offscreen for the workspace and serve only private Unix sockets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Container(SocketAddr),

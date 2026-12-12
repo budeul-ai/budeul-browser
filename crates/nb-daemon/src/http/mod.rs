@@ -2,6 +2,7 @@
 
 mod access;
 mod control;
+mod desktop;
 mod help;
 mod mcp;
 #[cfg(test)]

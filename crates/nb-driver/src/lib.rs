@@ -11,6 +11,7 @@
 mod act;
 mod address;
 mod capture;
+mod desktop;
 mod dispatch;
 mod element;
 mod extract;
@@ -49,6 +50,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 pub use crate::address::origin;
+pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind};
 use crate::model::State;
 pub use crate::picture::{Picture, Pictures, Traced};
 pub use crate::plan::{Judged, Planned};

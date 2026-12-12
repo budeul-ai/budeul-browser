@@ -249,14 +249,17 @@ fn launch(config: &Config, display: Option<&Client>) -> io::Result<(Child, Cdp)>
             .env("TZ", &config.time_zone);
         display.grant(&mut command);
     } else {
-        // Native Chromium uses the user's WindowServer / Wayland / X11 and keychain.
-        // Snapshot and the person see the same selected tab when a profile reopens.
-        command.arg("--restore-last-session");
-        // Match the packaged GTK launcher on both X11 (WM_CLASS) and Wayland (app_id).
-        #[cfg(target_os = "linux")]
-        command
-            .arg("--class=ai.budeul.Browser")
-            .env("CHROME_DESKTOP", "ai.budeul.Browser.desktop");
+        // Only the Workspaces window is visible. Chromium owns profile storage and
+        // renders the same tabs that the local driver exposes to the CLI and MCP.
+        command.args([
+            "--headless",
+            "--force-device-scale-factor=1",
+            "--restore-last-session",
+        ]);
+        command.arg(format!(
+            "--window-size={},{}",
+            config.screen.width, config.screen.height
+        ));
         child::desktop_environment(&mut command);
     }
     let pipe = ChromiumPipe::attach(&mut command)?;

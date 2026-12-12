@@ -129,6 +129,8 @@ pub fn router(state: AppState) -> Router {
         .merge(super::trace::routes());
     if state.config.desktop() {
         router = router
+            .route("/v1/desktop/frame", get(super::desktop::frame))
+            .route("/v1/desktop/input", post(super::desktop::input))
             .route("/v1/desktop/focus", post(desktop_focus))
             .route("/v1/desktop/quit", post(desktop_quit));
     } else {
