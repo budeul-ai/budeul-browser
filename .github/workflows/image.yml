@@ -25,14 +25,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       ARCH: ${{ matrix.arch }}
-      NODEUL_BROWSER_IMAGE_TAG: ${{ matrix.arch }}
+      BUDEUL_BROWSER_IMAGE_TAG: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: nodeul-browser-linux-${{ matrix.arch }}
+          name: budeul-browser-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}
 
       - name: Enable Chromium user namespaces on the disposable runner
@@ -44,21 +44,21 @@ jobs:
           [[ $(local_arch) == "$ARCH" ]]
           bin="$target_dir/$(musl_target "$ARCH")/release"
           mkdir -p "$bin"
-          tar -xzf "$RUNNER_TEMP/nodeul-browser-linux-$ARCH.tar.gz" -C "$bin"
+          tar -xzf "$RUNNER_TEMP/budeul-browser-linux-$ARCH.tar.gz" -C "$bin"
           scripts/image.sh --no-build
 
       - name: Start Chromium and read the first tab
         run: |
-          container=nodeul-browser-ci
+          container=budeul-browser-ci
           trap 'podman rm -fv "$container" >/dev/null' EXIT
           podman run --detach --name "$container" --cap-drop=all \
-            --security-opt "seccomp=$PWD/deploy/k8s/seccomp/nodeul-browser-$ARCH.json" \
-            --publish 127.0.0.1:17312:7310 "localhost/nodeul-browser:$ARCH"
+            --security-opt "seccomp=$PWD/deploy/k8s/seccomp/budeul-browser-$ARCH.json" \
+            --publish 127.0.0.1:17312:7310 "localhost/budeul-browser:$ARCH"
           if ! curl -fsS --max-time 5 --retry 60 --retry-delay 1 --retry-max-time 60 --retry-all-errors http://127.0.0.1:17312/readyz; then
             podman logs --tail 50 "$container" >&2
             exit 1
           fi
-          podman exec --user 65534:65534 "$container" nodeul-browser snapshot
+          podman exec --user 65534:65534 "$container" budeul-browser snapshot
 
       - name: Push the tested image by digest
         id: stage
@@ -68,7 +68,7 @@ jobs:
         run: |
           printf '%s' "$REGISTRY_TOKEN" | podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           layout="oci:$RUNNER_TEMP/image"
-          podman push --digestfile "$RUNNER_TEMP/digest" "localhost/nodeul-browser:$ARCH" "$layout"
+          podman push --digestfile "$RUNNER_TEMP/digest" "localhost/budeul-browser:$ARCH" "$layout"
           digest=$(cat "$RUNNER_TEMP/digest")
           skopeo copy --preserve-digests "$layout" "docker://ghcr.io/${GITHUB_REPOSITORY,,}@$digest"
           echo "$ARCH=$digest" >> "$GITHUB_OUTPUT"
@@ -103,7 +103,7 @@ jobs:
             exit 1
           fi
 
-          index=localhost/nodeul-browser:release
+          index=localhost/budeul-browser:release
           podman manifest create "$index"
           for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
             [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]

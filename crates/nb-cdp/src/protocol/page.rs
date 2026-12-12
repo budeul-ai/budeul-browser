@@ -130,6 +130,8 @@ pub struct GetLayoutMetrics {}
 #[serde(rename_all = "camelCase")]
 pub struct LayoutMetrics {
     pub css_layout_viewport: LayoutViewport,
+    /// The visible area of the page in CSS pixels. Older recordings omit it.
+    pub css_visual_viewport: Option<LayoutViewport>,
 }
 
 /// In CSS pixels.

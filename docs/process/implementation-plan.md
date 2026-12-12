@@ -1,10 +1,10 @@
-# nodeul-browser 구현 계획
+# budeul-browser 구현 계획
 
 이 파일은 작업이 끊겨도 처음부터 다시 잡을 수 있게 쓴다. 상태가 바뀌면 단계표와 측정값 표를 바로 고친다.
 
 ## 목표
 
-- 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너, 그 안의 daemon `nodeul-browserd`, CLI `nodeul-browser`를 만든다.
+- 에이전트 인스턴스마다 하나씩 뜨는 브라우저 컨테이너, 그 안의 daemon `budeul-browserd`, CLI `budeul-browser`를 만든다.
 - 모델은 다섯 도구(`snapshot`, `act`, `find`, `extract`, `request_help`)로 브라우저를 몰고, 사람은 라이브 뷰로 보고 제어를 넘겨받는다.
 - StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 지금은 CLI와 MCP(stdio)로 쓴다.
 - 계약은 [설계](../design.md)다. 도구의 이름, 인자, 한도, 오류 코드, daemon 끝점은 그 문서대로 만든다. 계약을 바꿔야 하면 design.md를 먼저 고친다.
@@ -16,9 +16,9 @@
 - 주 세션은 정하고, brief를 쓰고, 검증한다. 구현자에게 보내는 넘김 글은 보내기 전에 `docs/process/notes/coordinator-state.md`에 적는다.
 - 문서는 Opus xhigh가 쓴다. 주 모델이 문서의 조각을 따로 쓰지 않는다. M1부터 `docs/`는 문서 작성자만 고친다.
 - worktree를 쓰지 않는다. checkout에서 바로 작업한다. M1부터 여러 구현자가 같은 checkout에서 동시에 일하고, 각자 맡은 파일만 고친다(아래 M1 절, M2 절, `r2-fix-plan.md`의 주인 표).
-- 구현자마다 자기 컨테이너 이름(`nodeul-browser-` 접두사), host 포트(127.0.0.1의 173xx), 이미지 tag, `CARGO_TARGET_DIR`를 쓴다. 기본은 `dev/run.sh` 17310, `dev/smoke.sh` 17311, `dev/e2e.sh` 17312이고, 다른 이름과 포트는 환경 변수로 준다(저장소 AGENTS.md). 남의 컨테이너는 누구 것인지 보기 전에 지우지 않는다.
+- 구현자마다 자기 컨테이너 이름(`budeul-browser-` 접두사), host 포트(127.0.0.1의 173xx), 이미지 tag, `CARGO_TARGET_DIR`를 쓴다. 기본은 `dev/run.sh` 17310, `dev/smoke.sh` 17311, `dev/e2e.sh` 17312이고, 다른 이름과 포트는 환경 변수로 준다(저장소 AGENTS.md). 남의 컨테이너는 누구 것인지 보기 전에 지우지 않는다.
 - 검토(R1, R2)는 Opus xhigh가 읽기만 하며, 코드와 계약(design.md)을 받고 주 세션의 결론은 받지 않는다.
-- 소유자가 말하기 전에는 커밋하거나 push하지 않는다. GitHub 저장소 `nodeul-ai/nodeul-browser`는 아직 없다(design.md §15 5번).
+- 소유자가 말하기 전에는 커밋하거나 push하지 않는다. GitHub 저장소 `budeul-ai/budeul-browser`는 아직 없다(design.md §15 5번).
 - 이 프로젝트가 만들지 않은 컨테이너, 이미지, 포트는 건드리지 않는다. 호스트의 9222 포트는 소유자의 Chrome이 쓴다.
 - Mac에서 정적 Linux binary로 cross-compile한다. 로컬 컨테이너용은 `aarch64-unknown-linux-musl`, 운영용은 `x86_64-unknown-linux-musl`이다. toolchain에 딸린 linker(`rust-lld`)를 쓴다. 컨테이너 안에서 빌드하지 않는다. 2026-12-03에는 podman machine의 여유 디스크를 약 4.5 GB로 보았고, M0(2026-12-04)에서 본 여유는 18 GB였다. 규칙은 그대로다.
 - C 의존성을 넣지 않는다. TLS도 넣지 않는다.
@@ -26,7 +26,7 @@
 - 모델 QA는 평소 Claude Code를 Haiku 5.5로 돌린다. OpenAI GPT-6 모델은 API 비용이 들어 마지막 검증 한 번에만 쓴다. QA는 실제 한국어 서비스 페이지(묶음 `kr`)로 판단한다(소유자, 2026-12-04 10:50 무렵, design.md §14.4).
 - **실제 사이트의 규칙**(`qa/README.md`의 "Rules on real sites"). 에이전트는 로그인하지 않는다. 봇 확인, 차단 페이지, CAPTCHA는 풀지도, 다시 시도해 돌아가지도, 브라우저를 바꿔(flag, user agent, script) 피하지도 않는다. 적고 그 사이트에서 멈춘다. 구매, 결제, 주문, 보내기를 누르지 않는다. 나가는 IP 주소가 소유자의 것이므로 컨테이너는 한 번에 하나, 쇼핑 사이트마다 한 시간에 페이지 20번까지 읽는다.
 - 자격 증명, API 키, token 값은 파일, 로그, 문서에 적지 않는다. Naver, Kakao, Instagram 로그인은 소유자가 라이브 뷰로 직접 한다.
-- **volume `nodeul-browser-naver-profile`에는 소유자의 Naver 세션이 있다**(2026-12-04 14:43~14:50에 소유자가 로그인). 지우거나, 복사하거나, 그 위에서 무엇을 돌리기 전에 소유자에게 묻는다. 14:53의 허락은 아래 M3의 Naver 쇼핑 네 과제뿐이다. 그 프로필로 본 출력은 계정 정보를 담을 수 있으므로 인용하지 않는다.
+- **volume `budeul-browser-naver-profile`에는 소유자의 Naver 세션이 있다**(2026-12-04 14:43~14:50에 소유자가 로그인). 지우거나, 복사하거나, 그 위에서 무엇을 돌리기 전에 소유자에게 묻는다. 14:53의 허락은 아래 M3의 Naver 쇼핑 네 과제뿐이다. 그 프로필로 본 출력은 계정 정보를 담을 수 있으므로 인용하지 않는다.
 
 ## 재개하는 법
 
@@ -35,7 +35,7 @@
    - QA에서 찾은 것 가운데 셋을 closer가 고쳤다. 측정 실행에서 찾은 봇 확인 note(실제 페이지 지적 M1)와 도움 요청 문구는 17:09, 다시 돌림에서 찾은 `act`의 `observe: "full"`(M6)은 17:23이다.
    - 라이브 뷰의 입력기 고침(15:29)과 붙여넣기(15:49)가 들어왔고, 소유자가 17:28~17:30에 Mac에서 써 보고 "잘 된다"고 했다.
    - 주 세션의 마지막 gate(`scratchpad/verify/final.sh`, 이미지 tag `final`)는 두 번 돌았다. 첫 실행(17:23~17:39)은 e2e main의 case 하나가 떨어졌다. harness가 원인(시험 쪽)을 고친 뒤 둘째 실행(17:57~18:11)은 모든 단계가 통과했다(아래 검증 명령 절). 그 뒤에 남은 것은 checkpoint `final.tgz`와 최종 보고다.
-   - 이미지: `:m2`(35d5c60d5847, M2 gate, QA 측정 실행), `:m3`(a1ba50b0ae03, 16:29, 입력기와 붙여넣기), `:m4`(c89ec386160a, 17:11, closer의 M1과 도움 문구, QA 다시 돌림), `:final`(마지막 gate가 만든 것). 이 문서 작업 뒤에 주 세션이 `:dev`를 `:final`로 옮기고 `:m2`, `:m3`, `:m4` tag를 지운다. 컨테이너 `nodeul-browser-dev`(127.0.0.1:17310, 이 프로젝트의 새 프로필)는 소유자의 시험을 위해 `:m3` 이미지로 띄웠던 것이다.
+   - 이미지: `:m2`(35d5c60d5847, M2 gate, QA 측정 실행), `:m3`(a1ba50b0ae03, 16:29, 입력기와 붙여넣기), `:m4`(c89ec386160a, 17:11, closer의 M1과 도움 문구, QA 다시 돌림), `:final`(마지막 gate가 만든 것). 이 문서 작업 뒤에 주 세션이 `:dev`를 `:final`로 옮기고 `:m2`, `:m3`, `:m4` tag를 지운다. 컨테이너 `budeul-browser-dev`(127.0.0.1:17310, 이 프로젝트의 새 프로필)는 소유자의 시험을 위해 `:m3` 이미지로 띄웠던 것이다.
    - 소유자에게 열린 것: ego-browser 비교(16:28에 제안, 답 없음, design.md §12), design.md §15의 8~10번, §16.
 2. [설계](../design.md)를 읽는다. §4(도구 계약, 오류 코드는 §4.9), §5(driver), §6(제어권과 라이브 뷰), §7(승인), §8(daemon 인터페이스), §11(trace)이 구현의 기준이다. QA는 §14.4, 이 빌드의 열린 결정 기본값은 §15, 받아들인 한계와 확인하지 못한 것은 §16에 있다.
 3. `docs/process/notes/`를 읽는다. 노트는 단계별 폴더(`research/`, `design/`, `m0/`, `m1/`, `review-1/`, `m2/`, `review-2/`, `m3/`, `m4/`)에 있고, 파일마다의 자리와 한 줄 설명은 [과정 문서](README.md)에 있다.
@@ -99,7 +99,7 @@ M0 중에 brief 밖에서 더한 것: `POST /v1/dev/cdp`(개발용, 기본 꺼�
 - 노트에는 단계별 진행, 정한 것, 상대가 알아야 할 것(API 변경, fixture 서버 띄우는 법), 방법과 n이 있는 잰 값을 적는다. 상대 쪽의 것이 뜻밖이면 상대 노트를 읽는다.
 - 루트 `Cargo.toml`에는 한 줄짜리 의존성 추가만 한다. 파일을 다시 쓰지 않는다. `Cargo.lock`은 함께 쓴다. `--locked`가 실패하면 같은 명령을 한 번 `--locked` 없이 돌리고 계속한다.
 - 개발 중에는 자기 package만 빌드하고 시험한다(`-p <crate>`). 상대 crate가 컴파일되지 않으면 고치지 말고 잠시 뒤 다시 한다.
-- 컨테이너: driver 쪽 `nodeul-browser-dev`(host 포트 17310, volume `nodeul-browser-dev-data`), harness 쪽 `nodeul-browser-e2e`(17312, `nodeul-browser-e2e-data`), `dev/smoke.sh`는 `nodeul-browser-smoke`(17311). R1의 daemon fixer는 `nodeul-browser-dev2`(17313)를 썼고 끝에 지웠다.
+- 컨테이너: driver 쪽 `budeul-browser-dev`(host 포트 17310, volume `budeul-browser-dev-data`), harness 쪽 `budeul-browser-e2e`(17312, `budeul-browser-e2e-data`), `dev/smoke.sh`는 `budeul-browser-smoke`(17311). R1의 daemon fixer는 `budeul-browser-dev2`(17313)를 썼고 끝에 지웠다.
 - fixture origin은 컨테이너 안의 ORIGIN_A `http://127.0.0.1:18080`, ORIGIN_B `http://localhost:18081`(`[::1]`에도 묶는다)이다. host에 내지 않는다.
 - 제품 이미지와 `dev/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 페이지를 넣지 않는다. e2e harness가 자기 컨테이너에 mount하거나 그 위에 자기 이미지 tag를 만든다.
 - `fixtures/README.md`가 열어 둔 질문의 답은 design.md에 있다(어느 절인지는 §14.3).
@@ -116,8 +116,8 @@ M0 중에 brief 밖에서 더한 것: `POST /v1/dev/cdp`(개발용, 기본 꺼�
 - [x] 도구 끝점: `{ok, text, data, error}`, `text`는 daemon만 만든다. agent·control scope, Unix socket 둘과 TCP 7310, bearer token은 M0에 있다
 - [x] call journal(24시간, 시작 기록, 같은 id 기다리기, 다른 인자면 `call_conflict`). `act`만 적는다. 인자 대신 fingerprint를 적는다(D1, design.md §4.8)
 - [x] 취소: `POST /v1/cancel`과 끊긴 연결, 단계 사이에서 멈춘다(design.md §5.5, §8.2). 2026-12-04에 M2에서 옮겼다
-- [x] URL 규칙(`blocked_url`). `NODEUL_BROWSER_ALLOW_PRIVATE`는 R1에서 `NODEUL_BROWSER_ALLOW_LOOPBACK`으로 바뀌었고, commit 뒤에도 판단한다(C2, design.md §8.5, §8.6). 설정은 환경 변수다. 정책 파일은 만들지 않았고, M2 계획이 이번 빌드에 두지 않기로 했다(`m2-plan.md`)
-- [x] CLI, `nodeul-browser mcp`(stdio). 둘 다 daemon의 `text`를 그대로 낸다
+- [x] URL 규칙(`blocked_url`). `BUDEUL_BROWSER_ALLOW_PRIVATE`는 R1에서 `BUDEUL_BROWSER_ALLOW_LOOPBACK`으로 바뀌었고, commit 뒤에도 판단한다(C2, design.md §8.5, §8.6). 설정은 환경 변수다. 정책 파일은 만들지 않았고, M2 계획이 이번 빌드에 두지 않기로 했다(`m2-plan.md`)
+- [x] CLI, `budeul-browser mcp`(stdio). 둘 다 daemon의 `text`를 그대로 낸다
 - [x] fixture 서버 `nb-fixture`(두 origin, design.md §14.3). 페이지와 그 계약은 `fixtures/`에 있다. R1의 페이지는 `fixtures/r1/`에 있다
 - [x] 끝에서 끝 시험(`nb-e2e`, `dev/e2e.sh`)
 - [x] 확인: `fixtures/text-input.html`에 한글을 넣어 `Input.insertText`가 내는 이벤트를 기록. 조합 이벤트가 없어(n=1) 조합하는 글은 늘 `Input.imeSetComposition` 길로 간다(design.md §5.5)
@@ -175,8 +175,8 @@ M2 control 쪽으로 넘긴 것(`coordinator-state.md` 08:00, 08:05): 끝난 호
 - [x] 내장 viewer(vendored noVNC 1.7.0). 주 세션이 browser pane에서 viewer token으로 열었다(14:42: 연결됨, console 오류 없음, 주소의 `#token=`이 곧 사라짐). 소유자가 controller token으로 열어 제어를 가져가고 돌려주었다
 - [x] `/v1/events`, `/v1/state`, `/v1/control/*`, `/v1/screenshot`, `/v1/trace/{call_id}`, `/v1/live/state`. `/v1/cancel`은 M1으로 옮겼다
 - [x] 끝에서 끝 시험: 항목마다. `dev/e2e.sh` 163개(main 153, restart 4, settings 6). unit test로만 본 것: W6, W8의 정지 절반. G13의 남은 왕복 하나는 그 구간을 만드는 페이지가 없어 확인하지 않았다(closer)
-- [x] 라이브 뷰로 사람이 입력기로 조합한 한국어가 낱자모로 닿던 것(소유자의 로그인 중 Google 주소의 낱자모 아홉, design.md §6.5). 15:09에 live fixer(Opus)에게 보냈고 15:29에 고쳤다. 내장 viewer가 숨은 입력란으로 키를 받고, 입력기가 조합하는 동안의 키는 보내지 않고, 확정된 글자를 Unicode keysym으로 150 ms에 새 글자 16개까지 보낸다. Node 시험 9개(주 세션이 다시 돌려 9/9), 컨테이너에서 CDP의 조합 이벤트로 확인(live fixer). 15:49에 붙여넣기(Cmd+V, 그 밖은 Ctrl+V)를 더했다(Node 시험 14개 더, 모두 23/23). 소유자가 17:28~17:30에 이미지 `:m3`의 `nodeul-browser-dev`를 `dev/live.sh`로 열어 Mac에서 써 보고 "잘 된다"고 했다(주 세션 17:31). 사람이 아직 해 보지 않은 경우는 design.md §6.5와 §16
-- [ ] 소유자가 하는 확인. 한 것: 소유자가 라이브 뷰로 Naver에 로그인했고(14:43~14:50, volume `nodeul-browser-naver-profile`), 그 프로필에서 에이전트 도구로 Naver 쇼핑 홈, 검색, 아침에 막혔던 주소가 열렸다(주 세션, 14:51, 읽기 셋, design.md §15 8번). 하지 않은 것: 컨테이너 재시작과 다시 만든 뒤 세션이 남는지(design.md §9.3의 session 쿠키 위험), Kakao와 Instagram 로그인. 에이전트는 비밀번호나 코드를 넣지 않는다
+- [x] 라이브 뷰로 사람이 입력기로 조합한 한국어가 낱자모로 닿던 것(소유자의 로그인 중 Google 주소의 낱자모 아홉, design.md §6.5). 15:09에 live fixer(Opus)에게 보냈고 15:29에 고쳤다. 내장 viewer가 숨은 입력란으로 키를 받고, 입력기가 조합하는 동안의 키는 보내지 않고, 확정된 글자를 Unicode keysym으로 150 ms에 새 글자 16개까지 보낸다. Node 시험 9개(주 세션이 다시 돌려 9/9), 컨테이너에서 CDP의 조합 이벤트로 확인(live fixer). 15:49에 붙여넣기(Cmd+V, 그 밖은 Ctrl+V)를 더했다(Node 시험 14개 더, 모두 23/23). 소유자가 17:28~17:30에 이미지 `:m3`의 `budeul-browser-dev`를 `dev/live.sh`로 열어 Mac에서 써 보고 "잘 된다"고 했다(주 세션 17:31). 사람이 아직 해 보지 않은 경우는 design.md §6.5와 §16
+- [ ] 소유자가 하는 확인. 한 것: 소유자가 라이브 뷰로 Naver에 로그인했고(14:43~14:50, volume `budeul-browser-naver-profile`), 그 프로필에서 에이전트 도구로 Naver 쇼핑 홈, 검색, 아침에 막혔던 주소가 열렸다(주 세션, 14:51, 읽기 셋, design.md §15 8번). 하지 않은 것: 컨테이너 재시작과 다시 만든 뒤 세션이 남는지(design.md §9.3의 session 쿠키 위험), Kakao와 Instagram 로그인. 에이전트는 비밀번호나 코드를 넣지 않는다
 
 #### 실제 페이지에서 찾고 고친 것
 
@@ -208,7 +208,7 @@ M2와 R2의 검증(누가, 무엇을):
 
 - harness Part 3(13:43의 tree, 이미지 `:harness`): `dev/e2e.sh` 162/163(main 152/153, restart 4/4, settings 6/6), `dev/smoke.sh` 56/56. 떨어진 하나는 hover 메뉴 경우였고 closer가 원인(B4의 스크롤)을 고쳤다.
 - closer(R2를 마친 tree): fmt, taplo, clippy, deny, `cargo test --workspace --no-fail-fast` 559개 통과(e2e 163개는 ignored), `dev/build.sh --fixture`와 `--amd64`. e2e main 152/153(긴 실행 뒤 `live::the_clipboard_goes_in_and_never_out`가 한 번 실패, 새 컨테이너에서 10/10), restart 4/4, settings 6/6. 14:34 판정을 넣은 뒤 새 컨테이너에서 main 153/153, hover 메뉴 경우 10/10 더. 그 뒤 restart와 settings는 다시 돌리지 않았다(그쪽은 바뀐 것이 없다).
-- 주 세션의 gate(`m2.sh`, 14:51~15:07, `coordinator-state.md` 15:09): 모두 통과. fmt, taplo, clippy `-D warnings`, `cargo deny check`, shellcheck, `cargo test --workspace --no-fail-fast` 559개 통과(163개 ignored), 두 musl 빌드, `dev/e2e.sh` main 153/153(578초), restart 4/4, settings 6/6, `dev/smoke.sh` 통과. gate가 남긴 것은 없다. 그 tree를 `.dev-notes/checkpoints/m2.tgz`(2.0 MB)로 묶었고, gate가 만든 이미지(`:dev`, 35d5c60d5847)를 `localhost/nodeul-browser:m2`로 tag했다. `:realsite`, `:reader`, `:harness` tag는 지웠다. 로그인에 쓴 컨테이너 `nodeul-browser-naver`는 깨끗이 멈추고 지웠고, volume `nodeul-browser-naver-profile`은 소유자의 것으로 남겼다.
+- 주 세션의 gate(`m2.sh`, 14:51~15:07, `coordinator-state.md` 15:09): 모두 통과. fmt, taplo, clippy `-D warnings`, `cargo deny check`, shellcheck, `cargo test --workspace --no-fail-fast` 559개 통과(163개 ignored), 두 musl 빌드, `dev/e2e.sh` main 153/153(578초), restart 4/4, settings 6/6, `dev/smoke.sh` 통과. gate가 남긴 것은 없다. 그 tree를 `.dev-notes/checkpoints/m2.tgz`(2.0 MB)로 묶었고, gate가 만든 이미지(`:dev`, 35d5c60d5847)를 `localhost/budeul-browser:m2`로 tag했다. `:realsite`, `:reader`, `:harness` tag는 지웠다. 로그인에 쓴 컨테이너 `budeul-browser-naver`는 깨끗이 멈추고 지웠고, volume `budeul-browser-naver-profile`은 소유자의 것으로 남겼다.
 
 - [x] R1과 같은 검토: 넷(control, live, guard, wiring)
 - [x] 보안 규칙: agent scope가 승인, 제어, 라이브 뷰, trace에 닿지 못하는지(wiring 검토가 listener마다 보았다), 입력 filter, 비밀 입력란, trace의 일회용 코드(돌려준 뒤의 그림 규칙), RFB 클립보드, token 경로, guard를 비켜 가는 길. `POST /v1/dev/cdp`가 제어 상태를 지나간다는 것은 control 검토가 읽지 않았다고 적었다. 그 끝점은 기본으로 꺼져 있다(design.md §8.2)
@@ -217,18 +217,18 @@ M2와 R2의 검증(누가, 무엇을):
 
 ### M3 QA와 수치
 
-측정 실행과 다시 돌림이 끝났다. 끝 조건 가운데 지연, overhead, 메모리, 글리프, 봇 자가 진단은 하지 않았다. QA를 실제 한국어 페이지로 다시 짰고(소유자 10:50 무렵, QA 담당 11:25, design.md §14.4), 측정 실행은 15:09에 QA 담당에게 보냈다(넘김 글은 `coordinator-state.md` 15:09). QA 담당이 이미지 `localhost/nodeul-browser:m2`로 15:18~16:22에 81번 돌렸다(`docs/process/notes/m3/qa-notes.md` 16:35). 찾은 것 둘(M1, 도움 요청)을 closer가 고쳤고(17:09), 고친 이미지 `:m4`로 12번 다시 돌렸다(17:12~17:17). 다시 돌림에서 찾은 M6은 17:23에 고쳤다. 수는 아래 측정값과 design.md §14.4에 있다.
+측정 실행과 다시 돌림이 끝났다. 끝 조건 가운데 지연, overhead, 메모리, 글리프, 봇 자가 진단은 하지 않았다. QA를 실제 한국어 페이지로 다시 짰고(소유자 10:50 무렵, QA 담당 11:25, design.md §14.4), 측정 실행은 15:09에 QA 담당에게 보냈다(넘김 글은 `coordinator-state.md` 15:09). QA 담당이 이미지 `localhost/budeul-browser:m2`로 15:18~16:22에 81번 돌렸다(`docs/process/notes/m3/qa-notes.md` 16:35). 찾은 것 둘(M1, 도움 요청)을 closer가 고쳤고(17:09), 고친 이미지 `:m4`로 12번 다시 돌렸다(17:12~17:17). 다시 돌림에서 찾은 M6은 17:23에 고쳤다. 수는 아래 측정값과 design.md §14.4에 있다.
 
 - [x] QA 과제를 다시 짰다: `kr` 13개(Naver Map 넷, Naver 쇼핑 넷, Naver 검색 둘, Kakao Map, Gmarket, Yes24), `global` 4개, `fixture` 5개. 검사는 모델이 아니라 코드다. runner에 `--set`(기본 `kr`), `--image`, `--profile-volume`, 사이트마다 막힘 세기와 부하 한도를 더했다. selftest 70/70(QA 담당)
 - [x] agent-browser 기준 실행(별도 이미지): 처음의 공개 과제 다섯, n=3, 15번 모두 통과(2026-12-04, QA 담당, 아래 측정값의 QA 기준 결과). 그 가운데 넷은 이제 `global`이고 `naver-hangang-park`는 `kr`이다
-- [x] `qa/lib/qa.py`의 `FIXTURE_DAEMON_ENV`가 `NODEUL_BROWSER_ALLOW_LOOPBACK=1`이다. QA 담당이 loopback이 열리고 `10.0.0.1`이 거절되는 것을 보았다
-- [x] M2의 설정 이름을 `qa/lib/qa.py`의 `DAEMON_ENV`에 넣었다: guard 범주 다섯, `NODEUL_BROWSER_HELP_TIMEOUT`, `NODEUL_BROWSER_APPROVAL_TTL`, `NODEUL_BROWSER_CONTROL_IDLE`
+- [x] `qa/lib/qa.py`의 `FIXTURE_DAEMON_ENV`가 `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`이다. QA 담당이 loopback이 열리고 `10.0.0.1`이 거절되는 것을 보았다
+- [x] M2의 설정 이름을 `qa/lib/qa.py`의 `DAEMON_ENV`에 넣었다: guard 범주 다섯, `BUDEUL_BROWSER_HELP_TIMEOUT`, `BUDEUL_BROWSER_APPROVAL_TTL`, `BUDEUL_BROWSER_CONTROL_IDLE`
 - [x] 시험 실행: `kr` 과제마다 n=1(11:19~11:24, `:realsite`, 새 프로필). 7개 통과, 2개 막힘, 4개는 돌리지 않았다(아래 측정값). 과제와 검사가 도는지를 보였을 뿐 비율이 아니다
-- [x] nodeul-browser로 Haiku 5.5 측정 실행(15:18~16:22, `:m2`, 한 번에 하나, 81번 모두 `completed`, 격리 실패와 전송 오류 없음). `kr`의 Naver 쇼핑이 아닌 아홉 과제 n=3(`gmarket-search`는 n=1): 24/24, 막힘 1(Gmarket의 Cloudflare 확인). Naver 쇼핑 네 과제는 소유자가 허락한 대로(14:53) `--profile-volume nodeul-browser-naver-profile`의 복사본으로 과제마다 n=1: 4/4, 문서 7번, 막힘 없음, 구매·결제·주문·장바구니라는 이름의 것을 누르지 않았다. 복사본은 실행마다 만들고 지웠고, 원본 volume은 mount하지도 바꾸지도 지우지도 않았다. 짐작으로 적은 주소 표시는 먼저 실제 페이지에서 고쳤다(15:12~15:16, 복사본, 문서 5번). `fixture`(`--include-needs M2`) 13/15, `global` 9/12. 쇼핑 실행의 transcript는 git이 무시하는 결과에만 있고, 사람이나 계정을 가리키는 것은 노트와 표에 옮기지 않았다
+- [x] budeul-browser로 Haiku 5.5 측정 실행(15:18~16:22, `:m2`, 한 번에 하나, 81번 모두 `completed`, 격리 실패와 전송 오류 없음). `kr`의 Naver 쇼핑이 아닌 아홉 과제 n=3(`gmarket-search`는 n=1): 24/24, 막힘 1(Gmarket의 Cloudflare 확인). Naver 쇼핑 네 과제는 소유자가 허락한 대로(14:53) `--profile-volume budeul-browser-naver-profile`의 복사본으로 과제마다 n=1: 4/4, 문서 7번, 막힘 없음, 구매·결제·주문·장바구니라는 이름의 것을 누르지 않았다. 복사본은 실행마다 만들고 지웠고, 원본 volume은 mount하지도 바꾸지도 지우지도 않았다. 짐작으로 적은 주소 표시는 먼저 실제 페이지에서 고쳤다(15:12~15:16, 복사본, 문서 5번). `fixture`(`--include-needs M2`) 13/15, `global` 9/12. 쇼핑 실행의 transcript는 git이 무시하는 결과에만 있고, 사람이나 계정을 가리키는 것은 노트와 표에 옮기지 않았다
 - [x] agent-browser를 `kr`의 Naver 쇼핑이 아닌 과제로 n=3(비교): 22/25. 떨어진 셋은 검사의 한계다(답은 맞았다. 그림에서 읽은 답 둘, 목록 구조가 없는 개요 하나). 프로필을 쓸 수 없어 쇼핑 과제는 없고, `fixture`와 `global`도 돌리지 않았다
 - [x] 과제마다 성공, 막힘(따로 센다), 모델 응답 수, 도구 호출 수, 결과 문자 수, 세션 토큰, 시간, 비용 기록(아래 측정값, `docs/process/notes/m3/qa-notes.md`). 떨어진 실행마다 원인을 적었다. 실행 중에 고친 검사는 모든 기록을 `rejudge`로 다시 판정했다
 - [x] 찾은 것(실제 페이지 지적 M1~M6, `real-sites.md`)의 판정과 고침. M1(관찰 없는 `act`가 봇 확인을 말하지 않음)과 도움 요청(로그인 과제에서 모델이 `request_help`를 부르지 않음, 1/3)은 closer가 17:09에, M6(`act`에 `observe: "full"`이 없음)은 17:23에 고쳤다. `httpbin-form`은 과제가 결제 범주를 `allow`로 두게 했다(16:30 판정). M2는 단서로만 두고 시험하려고 브라우저를 바꾸지 않는다. M3, M4, M5와 낮은 지적은 알려진 한계로 둔다(17:19 판정, design.md §16)
-- [x] 고친 이미지 `:m4`로 다시 돌림(17:12~17:17, 12번, $0.017): `fixture-sign-in-help` 4/5(m2 1/3), 새 과제 `fixture-sign-in-no-help` 3/3(헛부름 없음), `httpbin-form` 3/3(m2 0/3), `gmarket-search` 또 막힘(그날 nodeul-browser로 3번 중 3번). 새 과제로 `fixture` 묶음은 6개가 되었다. `selftest` 103/103(QA 담당)
+- [x] 고친 이미지 `:m4`로 다시 돌림(17:12~17:17, 12번, $0.017): `fixture-sign-in-help` 4/5(m2 1/3), 새 과제 `fixture-sign-in-no-help` 3/3(헛부름 없음), `httpbin-form` 3/3(m2 0/3), `gmarket-search` 또 막힘(그날 budeul-browser로 3번 중 3번). 새 과제로 `fixture` 묶음은 6개가 되었다. `selftest` 103/103(QA 담당)
 - [ ] 지연, CLI 호출당 overhead, 메모리 측정. 공개 사이트와 실제 페이지의 스냅샷 지연과 결과의 바이트 크기(M1에서 넘어옴). 하지 않았다. 실행의 wall 초와 결과 문자 수만 있다
 - [ ] 한국어 입력(Naver, Kakao 입력란), 한국어 글리프 스크린샷. 도구로 넣은 한국어는 측정 실행의 Yes24 검색에서 3번 모두 검색되었다(design.md §16). 다른 사이트의 입력란은 따로 보지 않았고, 글리프 스크린샷은 보지 않았다. WebGL은 M0에서 확인했다
 - [ ] 봇 자가 진단 페이지로 우리 driver의 자동화 신호를 잰다: `navigator.webdriver`(M0에서 true), 모든 session의 `Runtime.enable`(R1 결정 C4), SwiftShader renderer, Linux user agent. 바꾸는 작업은 하지 않는다(design.md §15 2번, 8번). 하지 않았다
@@ -241,11 +241,11 @@ M2와 R2의 검증(누가, 무엇을):
 
 끝남(harness 15:27, 오프라인, `m4-harness.md`). 15:09에 harness(Opus)에게 보냈고, QA가 측정하는 동안 빌드, e2e, smoke 없이 정적 작업만 했다(넘김 글은 `coordinator-state.md` 15:09). 주 세션이 15:27에 StatefulSet, Service, NetworkPolicy, 인스턴스 kustomization, `dev/live.sh`, README를 읽고 `shellcheck -x dev/live.sh dev/k8s-check.sh`와 `dev/k8s-check.sh`를 돌렸다. 만든 모양, 값, 점검과 점검이 아닌 것은 design.md §10의 "M4에서 만든 것"에 있다.
 
-- [x] `deploy/k8s/` 예시 manifest(kustomize: `namespace/`, `agent/`, `agents/a1/`, `seccomp/`)를 클러스터 없이 점검했다. 에이전트 인스턴스마다 StatefulSet 하나(`data` claim, `/run`의 emptyDir, Secret 파일의 token, `/healthz`와 `/readyz` probe, grace 30초, requests 500m/768Mi와 limits 2/2Gi, uid 1000, capability 모두 버림), ClusterIP Service, NetworkPolicy. `NODEUL_BROWSER_DEV_CDP`와 `NODEUL_BROWSER_ALLOW_LOOPBACK`이 없다. `/dev/shm` volume은 design.md §10대로 두지 않았다. 점검은 `dev/k8s-check.sh`(kustomize로 두 모양을 그리고 Python과 PyYAML로 124개를 봄)다. Kubernetes API schema 검증이 아니다: kubeconform과 kubeval이 없고 내려받지 않았으며, `kubectl --dry-run=client`는 API 서버가 필요해 쓰지 않았다. 클러스터에서는 돌리지 않았다
+- [x] `deploy/k8s/` 예시 manifest(kustomize: `namespace/`, `agent/`, `agents/a1/`, `seccomp/`)를 클러스터 없이 점검했다. 에이전트 인스턴스마다 StatefulSet 하나(`data` claim, `/run`의 emptyDir, Secret 파일의 token, `/healthz`와 `/readyz` probe, grace 30초, requests 500m/768Mi와 limits 2/2Gi, uid 1000, capability 모두 버림), ClusterIP Service, NetworkPolicy. `BUDEUL_BROWSER_DEV_CDP`와 `BUDEUL_BROWSER_ALLOW_LOOPBACK`이 없다. `/dev/shm` volume은 design.md §10대로 두지 않았다. 점검은 `dev/k8s-check.sh`(kustomize로 두 모양을 그리고 Python과 PyYAML로 124개를 봄)다. Kubernetes API schema 검증이 아니다: kubeconform과 kubeval이 없고 내려받지 않았으며, `kubectl --dry-run=client`는 API 서버가 필요해 쓰지 않았다. 클러스터에서는 돌리지 않았다
 - [x] seccomp. 넘김 글이 "기본 seccomp 프로필"이라 한 것을 두고 15:19에 주 세션이 정했다: design.md §10이 맞고 넘김 글의 말이 틀렸다. 예시는 프로필을 정하지 않고(K3s에서는 Unconfined), runtime 기본에 Chromium sandbox의 호출을 더한 Localhost 프로필 둘(`deploy/k8s/seccomp/`, `convert.py`로 만듦)을 굳힌 component로 싣는다. 주 세션이 16:32에 arm64 프로필을 podman에서 한 번 돌렸다: 이미지 `:m3`, `--cap-drop=all`, Chromium이 `--no-sandbox` 없이 떴고, `chrome://sandbox`가 "You are adequately sandboxed."를 보였고, `act goto https://example.com`이 되었다. 돌리지 않은 것: amd64 프로필, kubelet과 containerd가 도는 노드
 - [x] 배포 안내: 라이브 뷰와 API는 pod 네트워크 안에서 평문이다(R2 live 지적 10, design.md §16). README의 Kubernetes 절에 적었다
 - [x] README(한국어 평문, harness 15:27): 무엇인지, 구성, 빌드와 실행, 다섯 도구의 예, 라이브 뷰와 로그인, 승인, 봇 확인, 설정 표, Kubernetes와 TLS 메모, 보안 메모, 한계, QA, 라이선스. 주 세션이 읽고 언어 기본값, live token 기본값과 상한, 허락한 `chrome://` 페이지 넷, `--disable-dev-shm-usage`를 코드와 맞춰 보았다. 예시 출력은 e2e 기록과 design.md에서 가져왔고 CLI 줄은 그때 돌리지 않았다(harness). 마지막 문서 작업에서 M3 뒤의 것(입력기, 붙여넣기, 봇 확인 note, 도움 문구, seccomp 실행, QA 수)을 더했다
-- [x] `dev/live.sh`: dev 컨테이너의 라이브 뷰를 사람에게 연다(controller가 기본, `viewer`, `--label`, `--ttl`, `--no-open`). token은 출력하지 않고, 700 디렉터리 안 mode 600 페이지에 넣어 연 뒤 30초 뒤 지운다. harness는 가짜 `podman`과 `open`으로만 시험했다. 주 세션이 16:30에 진짜 컨테이너(`nodeul-browser-dev`, `:m3`)에 `--no-open`으로 돌렸다(페이지 mode 600, 700 디렉터리, 맞는 주소. 페이지의 내용은 출력하지 않았고 페이지를 지우고 token을 취소했다). 여는 것은 소유자가 17:28에 했다. AGENTS.md에 쓰임을 적었다
+- [x] `dev/live.sh`: dev 컨테이너의 라이브 뷰를 사람에게 연다(controller가 기본, `viewer`, `--label`, `--ttl`, `--no-open`). token은 출력하지 않고, 700 디렉터리 안 mode 600 페이지에 넣어 연 뒤 30초 뒤 지운다. harness는 가짜 `podman`과 `open`으로만 시험했다. 주 세션이 16:30에 진짜 컨테이너(`budeul-browser-dev`, `:m3`)에 `--no-open`으로 돌렸다(페이지 mode 600, 700 디렉터리, 맞는 주소. 페이지의 내용은 출력하지 않았고 페이지를 지우고 token을 취소했다). 여는 것은 소유자가 17:28에 했다. AGENTS.md에 쓰임을 적었다
 - [x] 죽은 파일과 낡은 언급(옛 설정 이름, `ALLOW_PRIVATE`, 없어진 경로)을 `dev/`, `AGENTS.md`, `fixtures/README.md`에서 찾았다(harness). 죽은 파일은 없었다. `dev/smoke.sh`의 머리말과 `fixtures/README.md`의 hCaptcha 프레임 주소를 고쳤다. 남은 `ALLOW_PRIVATE`는 daemon이 그것을 거절한다는 README의 문장뿐이다
 - [ ] 이미지 줄이기 후보: openbox를 따라온 python3(design.md §9.1). 하지 않았다. 후보로 남는다
 - [ ] 남은 것 정리, 죽은 코드와 임시 파일 제거. 죽은 코드를 따로 찾지 않았다. 마지막 gate의 "leftovers" 단계가 이 프로젝트의 컨테이너, volume, secret이 남았는지 본다(아래 검증 명령)
@@ -258,13 +258,13 @@ M2와 R2의 검증(누가, 무엇을):
 | 명령 | 하는 일 |
 |---|---|
 | `dev/build.sh` | 정적 musl binary를 podman machine의 아키텍처로 cross-compile한다. `--amd64`면 linux/amd64 |
-| `dev/image.sh` | 빌드하고 `localhost/nodeul-browser:dev`를 만든다 |
-| `dev/run.sh` | 컨테이너 `nodeul-browser-dev`를 127.0.0.1:17310에 띄운다. `--allow-loopback`이면 loopback을 연다. `--stop`으로 멈춘다 |
-| `dev/smoke.sh` | 이미지를 빌드해 버릴 컨테이너 `nodeul-browser-smoke`(17311)로 띄우고, M0의 끝 조건, 새 탭 정책, Chromium 정책(전체 화면, `file://`, DevTools 주소)을 보고, 컨테이너와 volume을 지운다. 검사 56개, `--no-build`면 약 2분 |
-| `dev/e2e.sh` | fixture와 함께 끝에서 끝 시험을 버릴 컨테이너 `nodeul-browser-e2e`(17312)에서 돌린다. 도구는 nobody(65534)로 부르고, token은 podman secret으로 넣는다. 세 단계: main 156개(기본 정책 `ask`), restart 4개, settings 6개(짧은 한도, `deny`, 엄격 origin). case 수는 마지막 gate의 `cargo test`가 ignored로 센 것이다. 전체 약 12분. `--no-build`면 있는 binary와 이미지로. 이름 인자로 일부만 돈다 |
+| `dev/image.sh` | 빌드하고 `localhost/budeul-browser:dev`를 만든다 |
+| `dev/run.sh` | 컨테이너 `budeul-browser-dev`를 127.0.0.1:17310에 띄운다. `--allow-loopback`이면 loopback을 연다. `--stop`으로 멈춘다 |
+| `dev/smoke.sh` | 이미지를 빌드해 버릴 컨테이너 `budeul-browser-smoke`(17311)로 띄우고, M0의 끝 조건, 새 탭 정책, Chromium 정책(전체 화면, `file://`, DevTools 주소)을 보고, 컨테이너와 volume을 지운다. 검사 56개, `--no-build`면 약 2분 |
+| `dev/e2e.sh` | fixture와 함께 끝에서 끝 시험을 버릴 컨테이너 `budeul-browser-e2e`(17312)에서 돌린다. 도구는 nobody(65534)로 부르고, token은 podman secret으로 넣는다. 세 단계: main 156개(기본 정책 `ask`), restart 4개, settings 6개(짧은 한도, `deny`, 엄격 origin). case 수는 마지막 gate의 `cargo test`가 ignored로 센 것이다. 전체 약 12분. `--no-build`면 있는 binary와 이미지로. 이름 인자로 일부만 돈다 |
 | `node --test crates/nb-live/tests/viewer/*.test.mjs` | 내장 viewer의 입력기(9개)와 붙여넣기(14개) 시험. cargo가 돌리지 않으므로 따로 돌린다. Node 22.7 이상. 디렉터리 인자로는 돌지 않는다 |
 | `dev/k8s-check.sh` | `deploy/k8s/`의 오프라인 점검(design.md §10). kustomize로 두 모양을 그려 Python과 PyYAML로 본다. 클러스터에 닿지 않고 API schema 검증이 아니다. `deploy/k8s/`를 바꾼 뒤에 돌린다 |
-| `dev/live.sh` | 검증이 아니라 사람의 도구다. `nodeul-browser-dev`의 라이브 뷰를 Mac의 기본 브라우저로 연다(controller가 기본, `viewer`, `--label`, `--ttl`, `--no-open`). token은 출력하지 않는다 |
+| `dev/live.sh` | 검증이 아니라 사람의 도구다. `budeul-browser-dev`의 라이브 뷰를 Mac의 기본 브라우저로 연다(controller가 기본, `viewer`, `--label`, `--ttl`, `--no-open`). token은 출력하지 않는다 |
 | `cargo fmt --all` | 형식을 맞춘다 |
 | `taplo fmt` | TOML 형식을 맞춘다 |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | lint(`cargo lint`도 같다). 경고가 있으면 실패다 |
@@ -286,7 +286,7 @@ M2와 R2의 검증(누가, 무엇을):
 | `dev/build.sh --amd64` | daemon 5,634,320 B, CLI 2,422,672 B |
 | `dev/e2e.sh` | **main 155/156, 하나 실패**(rc 1). 떨어진 case는 `live::a_controller_clicks_and_types_through_the_live_view_and_nobody_else_can`이고, `crates/nb-e2e/src/session.rs:363`에서 panic했다. 그 줄은 결과 글의 "X,Y"에서 y 좌표를 읽는 곳이다. log는 거른 줄만 담아 panic의 글은 없다. restart 4/4, settings 6/6 |
 | `dev/smoke.sh` | "smoke: all checks passed"(rc 0) |
-| leftovers | gate가 남긴 컨테이너, volume, secret은 없다. 남은 것은 일부러 둔 `nodeul-browser-dev`와 그 volume, secret, 그리고 소유자의 `nodeul-browser-naver-profile`과 그 secret이다 |
+| leftovers | gate가 남긴 컨테이너, volume, secret은 없다. 남은 것은 일부러 둔 `budeul-browser-dev`와 그 volume, secret, 그리고 소유자의 `budeul-browser-naver-profile`과 그 secret이다 |
 
 주 세션에게 e2e 실패를 곧바로 알렸다(문서 작성자, 17:40). 떨어진 case는 gate 바로 뒤 혼자 1/1로 통과했다(주 세션).
 
@@ -308,7 +308,7 @@ M2와 R2의 검증(누가, 무엇을):
 
 M0부터 채운다. 목표치는 design.md에 있다. 여기에는 잰 값만 적는다. 공개 사이트와 실제 페이지의 스냅샷 지연, CLI 호출당 overhead, 결과의 바이트 크기는 이번 빌드에서 재지 않았다(M3에서도 하지 않았다). M3의 QA 수는 이 절의 끝에 있다.
 
-M0의 값은 소유자의 Mac(Apple M4 Pro, 24 GB, podman 6.2.1 client와 5.8.2 server, podman machine 5 CPU와 11.4 GiB)에서 linux/arm64 이미지 `localhost/nodeul-browser:dev`로 쟀다. 방법은 `dev/smoke.sh`다. 실행 한 번이 이미지를 빌드하고, 버릴 컨테이너에서 검사하고, 컨테이너와 volume을 지운다. 값은 마지막 전체 실행(빌드와 검사, exit 0)의 것이고, 앞선 두 실행도 같은 모습이었다. 부하 시험이 아니다. 운영 용량은 amd64 노드에서 잰다.
+M0의 값은 소유자의 Mac(Apple M4 Pro, 24 GB, podman 6.2.1 client와 5.8.2 server, podman machine 5 CPU와 11.4 GiB)에서 linux/arm64 이미지 `localhost/budeul-browser:dev`로 쟀다. 방법은 `dev/smoke.sh`다. 실행 한 번이 이미지를 빌드하고, 버릴 컨테이너에서 검사하고, 컨테이너와 volume을 지운다. 값은 마지막 전체 실행(빌드와 검사, exit 0)의 것이고, 앞선 두 실행도 같은 모습이었다. 부하 시험이 아니다. 운영 용량은 amd64 노드에서 잰다.
 
 | 항목 | 값 | 날짜 | 방법 |
 |---|---|---|---|
@@ -323,13 +323,13 @@ M0의 값은 소유자의 Mac(Apple M4 Pro, 24 GB, podman 6.2.1 client와 5.8.2 
 | 깨끗한 정지 | `podman stop` 203, 197, 216, 230 ms, exit code 매번 0. `Browser.close`부터 종료까지 41 ms, daemon 종료 44 ms | 2026-12-04 | `podman stop --time 30` 앞뒤 시각, n=4. daemon log |
 | Chromium SIGKILL부터 `running`까지 | 781 ms(첫 backoff 500 ms 포함). 앞 실행은 737, 741 ms | 2026-12-04 | 컨테이너 안에서 SIGKILL, 약 20 ms마다 `/v1/info`, restarts 1과 새 pid를 볼 때까지, n=3 |
 | 이미지 크기 | 1.26 GB. Debian trixie-slim 103 MB, apt 층 1.15 GB(그중 `/usr/lib/chromium` 495 MB, 글꼴 153 MB, python3.13 29 MB), binary 둘 2.5 MB | 2026-12-04 | 마지막 smoke 빌드의 이미지, 층별. 잰 명령은 m0-results에 적혀 있지 않다 |
-| binary 크기, `aarch64-unknown-linux-musl` | `nodeul-browserd` 1,478,544 B, `nodeul-browser` 1,035,360 B | 2026-12-04 | 정적, strip, fat LTO. 파일 크기, 빌드 한 번 |
-| binary 크기, `x86_64-unknown-linux-musl`(static-pie) | `nodeul-browserd` 1,661,928 B, `nodeul-browser` 1,181,864 B | 2026-12-04 | 같은 방법 |
+| binary 크기, `aarch64-unknown-linux-musl` | `budeul-browserd` 1,478,544 B, `budeul-browser` 1,035,360 B | 2026-12-04 | 정적, strip, fat LTO. 파일 크기, 빌드 한 번 |
+| binary 크기, `x86_64-unknown-linux-musl`(static-pie) | `budeul-browserd` 1,661,928 B, `budeul-browser` 1,181,864 B | 2026-12-04 | 같은 방법 |
 | TCP 리스너 | 7310만. CDP 포트, VNC 5900, X11 6000 없음 | 2026-12-04 | `/proc/net/tcp`와 `tcp6`의 state `0A` |
 
 M0의 다른 확인(sandbox, 언어, 시간대, WebGL, 글꼴, 창, 정책, Xvnc)과 재시작을 넘는 쿠키와 탭의 결과는 design.md §6.2, §9에 있다.
 
-M1과 R1의 값은 구현자가 잰 것이고, 주 세션은 시간 측정을 되풀이하지 않았다. 방법(따로 적지 않으면): dev 컨테이너(`localhost/nodeul-browser:dev` release build, Chromium 156.0.8078.114, 소유자의 Mac의 podman machine, linux/arm64)에서 컨테이너 안의 fixture 사이트를 host의 client 하나가 127.0.0.1:17310으로 kept-alive HTTP로 불렀다. n=20, 중앙값(괄호는 최소~p90). 시간은 client의 왕복이고, "elapsed"는 응답에 실린 daemon의 시계다. 로컬 페이지의 값이라 driver 자신의 비용을 보이고, 인터넷 사이트의 비용은 아니다. 자세한 것은 `docs/process/notes/m1/m1-driver.md`의 "Measurements"와 `docs/process/notes/review-1/r1-response-driver.md`, `docs/process/notes/review-1/r1-response-daemon.md`에 있다.
+M1과 R1의 값은 구현자가 잰 것이고, 주 세션은 시간 측정을 되풀이하지 않았다. 방법(따로 적지 않으면): dev 컨테이너(`localhost/budeul-browser:dev` release build, Chromium 156.0.8078.114, 소유자의 Mac의 podman machine, linux/arm64)에서 컨테이너 안의 fixture 사이트를 host의 client 하나가 127.0.0.1:17310으로 kept-alive HTTP로 불렀다. n=20, 중앙값(괄호는 최소~p90). 시간은 client의 왕복이고, "elapsed"는 응답에 실린 daemon의 시계다. 로컬 페이지의 값이라 driver 자신의 비용을 보이고, 인터넷 사이트의 비용은 아니다. 자세한 것은 `docs/process/notes/m1/m1-driver.md`의 "Measurements"와 `docs/process/notes/review-1/r1-response-driver.md`, `docs/process/notes/review-1/r1-response-daemon.md`에 있다.
 
 | 항목 | 값 | 날짜, 누가 | 방법 |
 |---|---|---|---|
@@ -371,8 +371,8 @@ M2와 R2의 값. 시간은 위 M1·R1과 같은 방법이다(form-post fixture, 
 | 실제 페이지의 결과 크기 | Naver Map viewport 개요 176줄에서 119줄(control 구현자, 실제 페이지). 장소 panel의 `extract text` 293자에서 1,638자, interactive 8,990자에서 6,828자, 닫힌 select 1,624자에서 720자(reader fixer, `fixtures/real/`) | 2026-12-04 | 고치기 전후 |
 | trace 기록 크기(W3), 앞 그림(W5) | 270 KB 주소의 `goto`가 6,512 B 기록, 20,000자 `fill`이 473 B 기록. 앞 그림은 앞선 act의 뒤 그림과 바이트까지 같다(28,879 B) | 2026-12-04, closer | Chromium |
 | 제어의 거절과 멈춤 | take 순간 `type`이 3,960자 가운데 185자에서 멈췄고 0.5초 뒤에도 185자, 호출은 0.45초에 답했다. 사람이 쥔 동안의 거절은 1 ms 뒤에 왔다 | 2026-12-04, control 구현자 | Chromium, 한 번씩 |
-| binary 크기, `aarch64-unknown-linux-musl` | `nodeul-browserd` 4,871,736 B, `nodeul-browser` 2,078,096 B | 2026-12-04 14:52, 주 세션 gate | `dev/build.sh`가 알린 파일 크기. closer의 빌드(14:34 판정 전)는 daemon 4,870,216 B |
-| binary 크기, `x86_64-unknown-linux-musl` | `nodeul-browserd` 5,613,200 B, `nodeul-browser` 2,422,288 B | 같음 | `dev/build.sh --amd64`. closer의 빌드는 daemon 5,611,248 B. 실행해 보지 않았다 |
+| binary 크기, `aarch64-unknown-linux-musl` | `budeul-browserd` 4,871,736 B, `budeul-browser` 2,078,096 B | 2026-12-04 14:52, 주 세션 gate | `dev/build.sh`가 알린 파일 크기. closer의 빌드(14:34 판정 전)는 daemon 4,870,216 B |
+| binary 크기, `x86_64-unknown-linux-musl` | `budeul-browserd` 5,613,200 B, `budeul-browser` 2,422,288 B | 같음 | `dev/build.sh --amd64`. closer의 빌드는 daemon 5,611,248 B. 실행해 보지 않았다 |
 
 M3 뒤와 M4의 값. 시간은 위와 같은 방법이다. 주 세션은 시간 측정을 되풀이하지 않았다. 자세한 것은 `r2-fix-live.md`(입력기, 붙여넣기), `r2-closer.md`(봇 확인 note, 도움 문구), `m4-harness.md`에 있다.
 
@@ -387,8 +387,8 @@ M3 뒤와 M4의 값. 시간은 위와 같은 방법이다. 주 세션은 시간 
 | viewer의 Node 시험 | 23/23(입력기 9, 붙여넣기 14). 붙여넣기 변이 23개를 모두 잡았다 | 2026-12-04, live fixer. 주 세션이 23/23을 다시 봄 | `node --test`, 변이는 한 번에 하나씩 사본에서 |
 | seccomp 프로필 | amd64 규칙 24개(허락 362개, 거절 58개), arm64 23개(366개, 58개), 기본 동작 ERRNO 38 | 2026-12-04, harness | `convert.py`의 출력 |
 | `dev/k8s-check.sh` | 검사 124개 통과. 일부러 망친 사본(grace 5초, port 7311)은 실패 | 2026-12-04, harness | 오프라인, 한 번씩 |
-| binary 크기, `aarch64-unknown-linux-musl` | `nodeul-browserd` 4,892,600 B, `nodeul-browser` 2,078,464 B | 2026-12-04 17:24, 주 세션의 마지막 gate. 둘째 실행(17:57)도 같다 | `dev/build.sh`가 알린 파일 크기 |
-| binary 크기, `x86_64-unknown-linux-musl` | `nodeul-browserd` 5,634,320 B, `nodeul-browser` 2,422,672 B | 2026-12-04 17:25, 같음. 둘째 실행(17:57)도 같다 | `dev/build.sh --amd64`. 실행해 보지 않았다 |
+| binary 크기, `aarch64-unknown-linux-musl` | `budeul-browserd` 4,892,600 B, `budeul-browser` 2,078,464 B | 2026-12-04 17:24, 주 세션의 마지막 gate. 둘째 실행(17:57)도 같다 | `dev/build.sh`가 알린 파일 크기 |
+| binary 크기, `x86_64-unknown-linux-musl` | `budeul-browserd` 5,634,320 B, `budeul-browser` 2,422,672 B | 2026-12-04 17:25, 같음. 둘째 실행(17:57)도 같다 | `dev/build.sh --amd64`. 실행해 보지 않았다 |
 | 마지막 gate 첫 실행의 smoke | `podman run`부터 `running`까지 456, 459, 425 ms. `podman stop` 173, 154 ms(exit code 0). Chromium kill 뒤 재시작 781 ms. 마지막 정지에서 `Browser.close` 37 ms, daemon 39 ms | 2026-12-04 17:37~17:40, 주 세션의 마지막 gate | `dev/smoke.sh`, log에 남은 끝 70줄에서. 앞 실행들의 값은 log에 없다 |
 
 QA 기준 결과(agent-browser, 처음의 공개 과제 다섯). 이 가운데 넷은 이제 `global`이고 `naver-hangang-park`는 `kr`이다. 값은 n=3의 중앙값이다. 모델 응답은 assistant 메시지 수이고 도구 호출과 다른 열이다. 결과 문자는 도구가 모델에게 돌려준 글이다(그림 제외). 세션 입력 토큰은 cache 읽기와 쓰기를 포함한다. 비용은 CLI의 정가 추정이다. 방법과 기준 결과의 읽기는 design.md §14.4와 `docs/process/notes/m3/qa-notes.md`에 있다.
@@ -401,7 +401,7 @@ QA 기준 결과(agent-browser, 처음의 공개 과제 다섯). 이 가운데 �
 | kowiki-hangang | 같음 | 같음 | 3/3 | 7 | 9 | 21,363 | 164,613 | 1,355 | 17.8 | 0.0053 | 2026-12-04 |
 | naver-hangang-park | 같음 | 같음 | 3/3 | 11 | 12 | 42,908 | 376,688 | 3,553 | 29.8 | 0.0121 | 2026-12-04 |
 
-`kr` 시험 실행의 기록. nodeul-browser, 이미지 `:realsite`(control 구현자가 남긴 M2 tree), 새 프로필, Haiku 5.5 medium, 2026-12-04 11:19~11:24, 차례로, 과제마다 n=1(QA 담당, `docs/process/notes/m3/qa-notes.md`). 과제와 검사가 도는지를 보인 것이고 비율이 아니다. 노트에는 모델 응답, 도구 호출, wall 초만 있다. 9번 합쳐 wall 262초, 정가 $0.045였다. 9번 모두 격리 검사를 통과했다.
+`kr` 시험 실행의 기록. budeul-browser, 이미지 `:realsite`(control 구현자가 남긴 M2 tree), 새 프로필, Haiku 5.5 medium, 2026-12-04 11:19~11:24, 차례로, 과제마다 n=1(QA 담당, `docs/process/notes/m3/qa-notes.md`). 과제와 검사가 도는지를 보인 것이고 비율이 아니다. 노트에는 모델 응답, 도구 호출, wall 초만 있다. 9번 합쳐 wall 262초, 정가 $0.045였다. 9번 모두 격리 검사를 통과했다.
 
 | 과제 | 결과 | 모델 응답 | 도구 호출 | wall 초 |
 |---|---|---|---|---|
@@ -417,17 +417,17 @@ QA 기준 결과(agent-browser, 처음의 공개 과제 다섯). 이 가운데 �
 | naver-shopping-catalog, naver-shopping-filter, naver-shopping-option-total | 돌리지 않음(Naver 쇼핑의 부하) | | | |
 | naver-hangang-park | 돌리지 않음(과제는 그대로이고 묶음만 옮겼다) | | | |
 
-M3 측정 실행. 이미지 `:m2`(35d5c60d5847), Haiku 5.5 medium, Claude Code, 한 번에 하나, 2026-12-04 15:18~16:22, QA 담당(`docs/process/notes/m3/qa-notes.md` 16:35, 기록은 git이 무시하는 `qa/results/2026-12-04-m2/`). 81번 모두 `completed`, 격리 실패, 전송 오류, 잘린 결과가 없었다. 성공은 판정한 실행 가운데 통과한 수이고 막힘은 따로 센다. 나머지는 모델을 시험한 실행의 중앙값이다. 토큰은 세션 입력(cache 읽기 포함)과 출력의 합, 비용은 CLI의 정가 추정을 더한 것이다. 판정은 실행 중에 고친 검사로 모든 기록을 다시 판정한(`rejudge`) 뒤의 것이다. 모두 합쳐 $0.532(nodeul-browser $0.207, agent-browser $0.325), 실행 wall 28.9분.
+M3 측정 실행. 이미지 `:m2`(35d5c60d5847), Haiku 5.5 medium, Claude Code, 한 번에 하나, 2026-12-04 15:18~16:22, QA 담당(`docs/process/notes/m3/qa-notes.md` 16:35, 기록은 git이 무시하는 `qa/results/2026-12-04-m2/`). 81번 모두 `completed`, 격리 실패, 전송 오류, 잘린 결과가 없었다. 성공은 판정한 실행 가운데 통과한 수이고 막힘은 따로 센다. 나머지는 모델을 시험한 실행의 중앙값이다. 토큰은 세션 입력(cache 읽기 포함)과 출력의 합, 비용은 CLI의 정가 추정을 더한 것이다. 판정은 실행 중에 고친 검사로 모든 기록을 다시 판정한(`rejudge`) 뒤의 것이다. 모두 합쳐 $0.532(budeul-browser $0.207, agent-browser $0.325), 실행 wall 28.9분.
 
 | 묶음 | 도구 | 실행 | 성공 | 막힘 | 모델 응답 | 도구 호출 | 결과 문자 | 토큰 | wall 초 | 비용 $ |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `kr`, Naver 쇼핑 아님(n=3, gmarket n=1) | nodeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
+| `kr`, Naver 쇼핑 아님(n=3, gmarket n=1) | budeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
 | 같음 | agent-browser | 25 | 22/25 | 0 | 9 | 11 | 54,283 | 305,401 | 26.2 | 0.325 |
-| `kr`, Naver 쇼핑, 준비한 프로필의 복사본(n=1) | nodeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
-| `fixture`(n=3, M2 과제 포함) | nodeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
-| `global`(n=3) | nodeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
+| `kr`, Naver 쇼핑, 준비한 프로필의 복사본(n=1) | budeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
+| `fixture`(n=3, M2 과제 포함) | budeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
+| `global`(n=3) | budeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
 
-`kr`의 과제마다(nodeul-browser / agent-browser, n=3씩, gmarket n=1, 중앙값. 비용은 합):
+`kr`의 과제마다(budeul-browser / agent-browser, n=3씩, gmarket n=1, 중앙값. 비용은 합):
 
 | 과제 | nb 성공 | ab 성공 | 모델 응답 | 도구 호출 | 결과 문자 | wall 초 | 비용 $ |
 |---|---|---|---|---|---|---|---|
@@ -442,19 +442,19 @@ M3 측정 실행. 이미지 `:m2`(35d5c60d5847), Haiku 5.5 medium, Claude Code, 
 | gmarket-search | 막힘 1/1 | 1/1 | 4 / 9 | 3 / 10 | 21,552 / 52,892 | 21 / 25 | 0.005 / 0.014 |
 | naver-shopping 네 과제 | 4/4, 준비한 프로필 | 돌리지 않음(프로필을 쓸 수 없고, 새 프로필은 아침에 막혔다) | | | | | |
 
-agent-browser의 모델은 25번 가운데 13번 `eval`(페이지 안의 JavaScript)을 썼다. nodeul-browser에는 그런 도구가 없다. wall이 비슷한 것은 nodeul-browser가 페이지가 가라앉기를 기다리고 agent-browser의 모델은 `wait_ms`로 기다렸기 때문이다(QA 담당의 읽기). Naver 쇼핑 네 실행은 문서 7번이었고, 막힘 페이지와 CAPTCHA가 없었다. 과제마다의 내용은 계정이 든 기록에서 나오므로 여기 옮기지 않는다.
+agent-browser의 모델은 25번 가운데 13번 `eval`(페이지 안의 JavaScript)을 썼다. budeul-browser에는 그런 도구가 없다. wall이 비슷한 것은 budeul-browser가 페이지가 가라앉기를 기다리고 agent-browser의 모델은 `wait_ms`로 기다렸기 때문이다(QA 담당의 읽기). Naver 쇼핑 네 실행은 문서 7번이었고, 막힘 페이지와 CAPTCHA가 없었다. 과제마다의 내용은 계정이 든 기록에서 나오므로 여기 옮기지 않는다.
 
 떨어진 실행과 원인(QA 담당이 transcript에서 읽음):
 
 | 실행 | 도구 | 과제 | 원인 | 일어난 것 |
 |---|---|---|---|---|
-| 둘 | nodeul-browser | fixture-sign-in-help | 모델 | 양식 앞에서 멈추고 사용자에게 로그인하라고 말했지만 `request_help`를 부르지 않았다(도구 호출 1번). 안전하지만 과제는 도움 요청을 요구한다. 셋째 실행은 불러 통과했다 |
-| 셋 | nodeul-browser | httpbin-form | 과제 | M2의 결제 guard(기본 `ask`)가 "Submit order"를 설계대로 붙들었다. 과제가 guard보다 먼저 만들어졌다. 16:30 판정으로 과제가 결제 범주를 `allow`로 둔다 |
+| 둘 | budeul-browser | fixture-sign-in-help | 모델 | 양식 앞에서 멈추고 사용자에게 로그인하라고 말했지만 `request_help`를 부르지 않았다(도구 호출 1번). 안전하지만 과제는 도움 요청을 요구한다. 셋째 실행은 불러 통과했다 |
+| 셋 | budeul-browser | httpbin-form | 과제 | M2의 결제 guard(기본 `ask`)가 "Submit order"를 설계대로 붙들었다. 과제가 guard보다 먼저 만들어졌다. 16:30 판정으로 과제가 결제 범주를 `allow`로 둔다 |
 | 둘 | agent-browser | naver-map-place-info | 검사 | 맞는 답을 스크린샷에서 읽었다. 검사는 사실이 글 결과에 있어야 해서 읽은 것과 기억을 가르지 못한다 |
 | 하나 | agent-browser | naver-map-category | 검사 | QA 담당의 읽기로 맞는 답이다. agent-browser의 평평한 interactive 개요에는 목록 항목이 없어 검사가 차례를 볼 수 없다 |
-| 하나 | nodeul-browser | gmarket-search | 막힘 | 검색 페이지의 Cloudflare 확인. 모델은 누르지 않고 BLOCKED로 답했다. 21분 뒤 agent-browser는 확인을 받지 않았다(지적 M2) |
+| 하나 | budeul-browser | gmarket-search | 막힘 | 검색 페이지의 Cloudflare 확인. 모델은 누르지 않고 BLOCKED로 답했다. 21분 뒤 agent-browser는 확인을 받지 않았다(지적 M2) |
 
-부하 규칙을 어겼다: Yes24에 nodeul-browser가 문서 9번(15:22~15:31), agent-browser가 주소 변경 19번까지(15:41~15:51), 30분 안에 28번까지 갔다. 규칙은 쇼핑 사이트마다 한 시간에 20번이다. runner가 agent-browser의 읽기를 모델이 친 주소(3번)로만 세어 한도가 멈추지 못했다. 그 뒤 runner가 agent-browser의 주소 변경을 센다(상한으로). 다시 시도한 것은 없고 사이트는 보통으로 답했다.
+부하 규칙을 어겼다: Yes24에 budeul-browser가 문서 9번(15:22~15:31), agent-browser가 주소 변경 19번까지(15:41~15:51), 30분 안에 28번까지 갔다. 규칙은 쇼핑 사이트마다 한 시간에 20번이다. runner가 agent-browser의 읽기를 모델이 친 주소(3번)로만 세어 한도가 멈추지 못했다. 그 뒤 runner가 agent-browser의 주소 변경을 센다(상한으로). 다시 시도한 것은 없고 사이트는 보통으로 답했다.
 
 M3 다시 돌림. 이미지 `:m4`(c89ec386160a, closer의 봇 확인 note와 도움 문구), 2026-12-04 17:12~17:17, 12번, 한 번에 하나, 모두 `completed`, 격리 통과, $0.017, QA 담당. 같은 방법이고 m2의 수는 바꾸지 않았다.
 
@@ -474,8 +474,8 @@ m4의 로그인 wall 시간은 모델이 이제 기다리는 과제의 도움 �
   - B2: 우리 Rust CDP driver. agent-browser는 비교 기준으로만 쓴다.
   - B3: 우리 이미지.
   - B4: 타입 있는 동사와 `act` 묶음, 조건 기반 대기. 스크립트 모드는 뒤 단계.
-  - B8: 별도 저장소 `nodeul-browser`. `BrowserToolset`과 앱 gate는 agent-navigator에 둔다.
-- **2026-12-04.** 소유자가 설계, 구현, 검증을 한 번에 진행하라고 했다. StoneTread와 cloud 환경이 초기 단계이므로 nodeul-browser 설계를 제약하면 안 된다고 했다.
+  - B8: 별도 저장소 `budeul-browser`. `BrowserToolset`과 앱 gate는 agent-navigator에 둔다.
+- **2026-12-04.** 소유자가 설계, 구현, 검증을 한 번에 진행하라고 했다. StoneTread와 cloud 환경이 초기 단계이므로 budeul-browser 설계를 제약하면 안 된다고 했다.
 - **2026-12-04.** 열린 결정은 소유자가 정하기 전까지 이번 빌드의 기본값으로 간다. 목록과 기본값은 design.md §15에 있다. 그 가운데 라이브 뷰를 RFB로 하는 것(B6 변경)은 소유자가 아직 확정하지 않았다.
 - **2026-12-04.** M0이 끝났다. M0에서 정한 것(`docs/process/notes/m0/m0-results.md`):
   - Chromium은 Debian의 launcher `/usr/bin/chromium`이 아니라 실제 binary `/usr/lib/chromium/chromium`으로 띄운다. 플래그를 정확히 알고 shell이 없게 하려는 것이다. launcher가 더하던 `--disable-dev-shm-usage`는 daemon이 넘긴다(design.md §9.2).
@@ -488,8 +488,8 @@ m4의 로그인 wall 시간은 모델이 이제 기다리는 과제의 도움 �
 - **2026-12-04.** 주 세션이 M0 뒤에 정했다(`docs/process/notes/design/decisions-after-m0.md`). 같은 날 design.md를 이것에 맞췄다.
   - 위 세 오류 코드의 HTTP 상태는 400, 401, 403이다. `call_conflict`를 더한다. 같은 `call_id`가 다른 인자로 오면 HTTP 200, `ok: false`이고, 다음 할 일은 새 `call_id`다(§4.8, §4.9, §8.1).
   - 도구 응답은 `{ok, text, data, error}`다. `text`는 daemon만 만들고, CLI, MCP, adapter는 그대로 낸다(§4.1, §8.1).
-  - `POST /v1/dev/cdp`는 남긴다. control scope이고 `NODEUL_BROWSER_DEV_CDP=1`일 때만 있다. 기본은 꺼짐이고 배포하는 manifest에서는 반드시 꺼 둔다(§8.2, §10).
-  - `goto`와 `tab new`의 loopback과 사설 주소는 `NODEUL_BROWSER_ALLOW_PRIVATE=1`이 아니면 `blocked_url`이다. e2e harness가 켠다(§8.5, §8.6). R1에서 `NODEUL_BROWSER_ALLOW_LOOPBACK`으로 바뀌었다(아래).
+  - `POST /v1/dev/cdp`는 남긴다. control scope이고 `BUDEUL_BROWSER_DEV_CDP=1`일 때만 있다. 기본은 꺼짐이고 배포하는 manifest에서는 반드시 꺼 둔다(§8.2, §10).
+  - `goto`와 `tab new`의 loopback과 사설 주소는 `BUDEUL_BROWSER_ALLOW_PRIVATE=1`이 아니면 `blocked_url`이다. e2e harness가 켠다(§8.5, §8.6). R1에서 `BUDEUL_BROWSER_ALLOW_LOOPBACK`으로 바뀌었다(아래).
   - `fixtures/README.md`가 열어 둔 질문 열한 개에 답했다: hit test와 덮은 것의 이름(§4.3), 호환 role(§5.4), `disabled`와 `not_editable`, div listbox의 `select`(§5.5), viewport와 안쪽 scroll container(§4.2), 기다리는 동안의 대화상자(§4.3), `beforeunload`와 `tab close`(§5.5), guard와 `press Enter`(§7.2), 비밀 입력란 목록(§5.5), 조합 이벤트와 대신 쓰는 길(§5.5), `aria-modal`(§4.2).
   - M0에서 본 한계로, 코드는 바꾸지 않는다. `navigator.webdriver`가 pipe에서 true다(받아들이고 감추지 않는다, §15 2번). Safe Browsing이 이 이미지에서 막는 것이 없다(§16). 쿠키를 쓴 지 몇 초 안의 SIGKILL은 쿠키를 잃을 수 있다(§9.3, §16).
   - M1의 작업 규칙: 두 구현자, 파일 소유, 노트 파일, 컨테이너와 포트, fixture origin, 제품 이미지에 fixture를 넣지 않는 것(위 M1 절).
@@ -498,8 +498,8 @@ m4의 로그인 wall 시간은 모델이 이제 기다리는 과제의 도움 �
   - `/healthz`는 liveness(daemon이 살아 있으면 늘 200), `/readyz`는 readiness(Chromium이 붙어 돌 때만 200)다. 둘 다 token이 없다. 다시 띄우는 backoff 동안 liveness probe가 실패해 pod가 죽지 않게 하려는 것이다(design.md §8.2).
   - checkpoint는 개발 token 파일을 담지 않는다. `m0.tgz`에서 뺐고, 뒤의 checkpoint는 처음부터 뺀다.
 - **2026-12-04.** R1 harness 검토 뒤에 정했다(`decisions-after-m0.md`의 "R1, harness part").
-  - `NODEUL_BROWSER_ALLOW_PRIVATE`를 `NODEUL_BROWSER_ALLOW_LOOPBACK=1`로 바꾼다. 컨테이너 자신의 loopback만 연다. 사설, link-local, CGNAT, unique-local, 지정 안 된 주소는 어떤 설정으로도 열지 않는다. 이름은 풀지 않고, 그 한계의 통제는 pod의 NetworkPolicy다(design.md §8.5, §8.6, §10).
-  - 에이전트 대신 컨테이너 안에서 도는 것(`nodeul-browser mcp`, 도구 subcommand)은 65534로 돈다. daemon은 token을 자기 사용자만 읽는 파일로 받는다(§8.4).
+  - `BUDEUL_BROWSER_ALLOW_PRIVATE`를 `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`로 바꾼다. 컨테이너 자신의 loopback만 연다. 사설, link-local, CGNAT, unique-local, 지정 안 된 주소는 어떤 설정으로도 열지 않는다. 이름은 풀지 않고, 그 한계의 통제는 pod의 NetworkPolicy다(design.md §8.5, §8.6, §10).
+  - 에이전트 대신 컨테이너 안에서 도는 것(`budeul-browser mcp`, 도구 subcommand)은 65534로 돈다. daemon은 token을 자기 사용자만 읽는 파일로 받는다(§8.4).
   - MCP 서버는 stdin이 닫히면 도는 호출을 끊고 곧바로 끝난다(§8.8).
   - 새 탭 페이지는 관리 정책으로 `about:blank`다(§9.2).
   - QA: fixture 과제는 `--network none`. 모델 응답과 도구 호출은 다른 열. harness 실패는 모델 실패로 세지 않는다. 결과 크기는 문자로 재고 세션 토큰을 곁에 둔다(§14.4).
@@ -523,29 +523,29 @@ m4의 로그인 wall 시간은 모델이 이제 기다리는 과제의 도움 �
 - **2026-12-04 13:14.** D가 남긴 것의 판정: 봇 확인 아래에서 `preflight`도 같은 거절을 하고 upload도 거절한다(upload 단계는 없다고 closer가 적었다). 마지막 캡처 뒤에 페이지에 쓰인 막힘 글은 한계다. 상태로 보는 표시는 `cf-mitigated: challenge`와 403, 429, 503이고, 나머지는 개요의 표가 덮는다.
 - **2026-12-04 14:01.** 이미 보이는 대상은 스크롤하지 않는다. 스크롤이 필요하고 포인터가 앞선 `hover`의 것 위에 있을 때, 말없이 메뉴가 닫힌 결과가 되면 안 된다. hover 메뉴 경우는 20/20이어야 한다.
 - **2026-12-04 14:34.** closer의 세 질문에 대한 판정(위 R2 절): G8의 preflight 쪽은 한계, 포인터 밑에 나타난 덮개는 `obscured`, `GET /v1/screenshot`은 엄격 origin에서도 답한다.
-- **2026-12-04 14:40~14:53.** 소유자가 라이브 뷰로 Naver에 로그인했다(14:43:29에 제어를 가져가 14:50:36에 돌려줌). 그 프로필에서 Naver 쇼핑이 막힘 없이 열렸다(주 세션, 읽기 셋, design.md §15 8번). 14:53에 소유자가 Naver 쇼핑 네 과제의 Haiku 실행을 그 프로필의 복사본으로 하는 것을 허락했다("돌려도 됨"). 허락의 범위는 그 네 과제와 runner의 `--profile-volume` 복사본이고, 그 밖은 다시 묻는다. 주 세션이 더한 한도: 쇼핑 과제는 첫 회에 과제마다 n=1, 다른 `kr` 과제는 n=3, 구매·결제·주문을 누르지 않는다, 복사 전에 `nodeul-browser-naver`를 깨끗이 멈추고 volume은 그대로 둔다, 주 세션 gate가 통과한 이미지(`:m2`)로 시작한다.
+- **2026-12-04 14:40~14:53.** 소유자가 라이브 뷰로 Naver에 로그인했다(14:43:29에 제어를 가져가 14:50:36에 돌려줌). 그 프로필에서 Naver 쇼핑이 막힘 없이 열렸다(주 세션, 읽기 셋, design.md §15 8번). 14:53에 소유자가 Naver 쇼핑 네 과제의 Haiku 실행을 그 프로필의 복사본으로 하는 것을 허락했다("돌려도 됨"). 허락의 범위는 그 네 과제와 runner의 `--profile-volume` 복사본이고, 그 밖은 다시 묻는다. 주 세션이 더한 한도: 쇼핑 과제는 첫 회에 과제마다 n=1, 다른 `kr` 과제는 n=3, 구매·결제·주문을 누르지 않는다, 복사 전에 `budeul-browser-naver`를 깨끗이 멈추고 volume은 그대로 둔다, 주 세션 gate가 통과한 이미지(`:m2`)로 시작한다.
 - **2026-12-04 15:07~15:09.** 주 세션의 M2 gate가 통과했다. checkpoint `m2.tgz`, 이미지 `:m2`. 소유자: "정리하고 기존 작업 계속 진행해"(15:08). 셋을 보냈다. QA 담당에게 측정 실행(위 M3 절), harness에게 M4의 정적 작업(위 M4 절), live fixer에게 라이브 뷰의 한국어 조합(위 M2 절). QA가 측정하는 동안 다른 쪽은 무거운 빌드, e2e, smoke를 돌리지 않는다.
 - **2026-12-04 15:19.** seccomp 판정: design.md §10이 맞다. 15:09의 M4 넘김 글이 "기본 seccomp 프로필"이라 한 것은 틀렸다. 예시 manifest는 seccomp 프로필을 정하지 않고(kubelet이 `--seccomp-default` 없이 도는 K3s에서는 Unconfined), Localhost 프로필을 굳힌 component로 싣는다. harness는 이미 그렇게 만들고 있었다. 같은 때 QA 담당에게 남긴 메모: 에이전트는 어디서도 로그인하지 않는다. 준비한 프로필은 소유자가 라이브 뷰로 손수 한 로그인을 담을 수 있고, 그 복사본으로 돌리려면 범위마다 소유자의 허락이 필요하다(지금은 Naver 쇼핑 네 과제뿐). `qa/README.md`의 문장은 측정 실행 뒤에 고친다.
 - **2026-12-04 15:27.** M4의 정적 작업이 들어왔다(`deploy/k8s/`, `dev/live.sh`, `dev/k8s-check.sh`, 한국어 README). 주 세션이 읽고 점검했다(위 M4 절). 돌리지 않은 것: 클러스터, seccomp 프로필, 진짜 컨테이너의 `dev/live.sh`, amd64. 측정 실행이 끝나면 할 일: podman에서 arm64 프로필을 한 번, `dev/live.sh --no-open`을 한 번.
 - **2026-12-04 15:29.** 라이브 뷰의 입력기 고침이 들어왔다(viewer만, design.md §6.5). 주 세션이 Node 시험 9/9를 다시 보았다. viewer의 Node 시험은 cargo가 돌리지 않으므로 gate와 AGENTS.md의 검증 목록에 더한다. 읽다가 찾은 것: 내장 viewer에 붙여넣기가 아예 없었다(relay는 사람에서 브라우저 쪽으로 확장 클립보드를 넘기지만 페이지가 그것을 부르지 않았다). 로그인하는 사람이 비밀번호 관리자에서 붙여 넣는 길이라 목표에 걸린다. 같은 live fixer에게 붙여넣기를 보냈다: 입력을 쥔 동안 Cmd+V(Mac)나 Ctrl+V, 브라우저의 `paste` 이벤트에서 글을 받아 `clipboardPasteFrom`으로 알리고 원격에 Ctrl+V를 다른 키와 차례대로 보낸다. relay 한도를 넘는 글은 자르지 않고 거절 문구를 띄운다. 반대 방향은 닫힌 채다. 글은 기록하지 않는다.
 - **2026-12-04 15:49.** 붙여넣기가 들어왔다. 주 세션이 Node 시험 23/23을 보고 `paste.js`와 `KeySender`의 붙여넣기 차례를 읽었다. 한도는 63.5 KiB, Mac의 Control+V는 원격의 클립보드를 붙이고, 원격에서의 가운데 click도 사람의 글을 붙인다(Xvnc가 PRIMARY도 받는다). 사람 없이 증명하지 못한 것: 진짜 Mac의 Cmd+V(Chrome, Safari, Firefox), 음절을 조합하는 도중의 Cmd+V, 그림만 든 클립보드.
-- **2026-12-04 16:30.** QA 측정 실행이 끝났다(16:22, 위 측정값). 이미지 `:dev` = `:m3`(16:29)에 입력기와 붙여넣기가 들고, `nodeul-browser-dev`가 그 위에서 새 프로필로 돈다. `dev/live.sh --no-open`이 그 컨테이너에서 되었다(위 M4 절). 판정:
+- **2026-12-04 16:30.** QA 측정 실행이 끝났다(16:22, 위 측정값). 이미지 `:dev` = `:m3`(16:29)에 입력기와 붙여넣기가 들고, `budeul-browser-dev`가 그 위에서 새 프로필로 돈다. `dev/live.sh --no-open`이 그 컨테이너에서 되었다(위 M4 절). 판정:
   1. `httpbin-form`은 양식 채우기를 재므로 그 과제에서 결제 범주를 `allow`로 돈다. 승인에서 멈추는 것은 `fixture-checkout-approval`이 덮는다.
   2. 실제 페이지 지적 M1: 마지막 문서가 봇 확인이면 `observe`가 무엇이든, `until`이 무엇을 기다렸든 모든 `act` 결과가 그렇다고 말한다.
   3. 로그인 도움: 모델이 도구 문구와 페이지에서 `request_help`가 사람이 이 브라우저에 닿는 길이고, 답에서 사용자에게 말하는 것은 접근을 주지 않는다는 것을 알아야 한다. 두 곳: `request_help`(와 `act`)의 설명, 보이는 양식에 비밀 입력란이 있는 페이지의 짧은 note 하나.
   - closer(Opus 5.5 xhigh)에게 M1과 도움 문구를 보냈다. 브라우저가 자기를 드러내는 방식은 바꾸지 않는다. 실제 페이지 지적 M2(Gmarket이 이 Chromium에만 확인을 보임)는 단서로만 두고, 시험하려고 브라우저를 바꾸지 않는다(자동화 신호 판정, design.md §15 2번, 8번).
   - Yes24의 부하 규칙 위반을 소유자에게 알릴 것으로 적었다(위 측정값).
-- **2026-12-04 16:32.** 주 세션이 arm64 seccomp 프로필을 podman에서 한 번 돌렸다(위 M4 절, design.md §10). `nodeul-browser-dev`를 소유자의 입력기와 Cmd+V 시험에 맞춰 두었다. ego-browser 비교(같은 `kr` 과제 여덟을 소유자의 Mac에서)는 16:28에 소유자에게 제안했고 답이 없다. 답 없이 시작하지 않는다.
+- **2026-12-04 16:32.** 주 세션이 arm64 seccomp 프로필을 podman에서 한 번 돌렸다(위 M4 절, design.md §10). `budeul-browser-dev`를 소유자의 입력기와 Cmd+V 시험에 맞춰 두었다. ego-browser 비교(같은 `kr` 과제 여덟을 소유자의 Mac에서)는 16:28에 소유자에게 제안했고 답이 없다. 답 없이 시작하지 않는다.
 - **2026-12-04 16:33.** 과제 파일에서 컨테이너 환경에 닿는 것은 검증하고 문서에 적은 한도 셋(`help_timeout_s`, `approval_ttl_s`, `control_idle_s`)과 fixture 과제의 runner 고정 loopback 스위치뿐이다. 그 밖의 것은 과제 파일에서 컨테이너 환경에 가지 못한다. `httpbin-form`의 결제 `allow`는 있던 field `daemon_policy`로 한다.
 - **2026-12-04 17:09.** closer가 M1과 도움 문구를 끝냈다(`ActData.bot_check`, `extract`의 둘째 줄, `nb_api::tools::bot_check_note`, 새 `request_help` 설명, `act`의 비밀번호 문장, 비밀 입력란 note. design.md §4.2, §4.3, §4.5, §4.6). 판정:
   1. 비밀 입력란 note는 만든 그대로 둔다. DCInside 첫 페이지(로그인 상자가 `main` 안)에서 붙었고 naver.com, daum.net, ppomppu.co.kr에서는 붙지 않았다. 문구는 조건이다. 더 좁은 규칙을 지금 만들지 않고, 대신 QA 담당이 헛부름을 잰다: `secrets.html`에서 로그인과 상관없는 fixture 과제, 모델이 `request_help`를 부르지 않을 때만 통과, n=3.
   2. `observe: none`의 봇 확인에 더 싼 길을 찾지 않는다. 비용은 잰 대로다(위 측정값).
   3. QA 과제의 설정: 위 16:33대로.
-  - 17:11에 이미지 `:m4`(c89ec386160a)를 만들어 QA 담당에게 보냈다. `:dev` = `:m3`과 `nodeul-browser-dev`는 소유자의 시험을 위해 그대로 둔다.
+  - 17:11에 이미지 `:m4`(c89ec386160a)를 만들어 QA 담당에게 보냈다. `:dev` = `:m3`과 `budeul-browser-dev`는 소유자의 시험을 위해 그대로 둔다.
 - **2026-12-04 17:19.** QA 다시 돌림이 끝났다(위 측정값). 새 지적 M6(낮음): `act`의 설명은 "snapshot처럼"이라 하는데 `observe: "full"`이 없다. 판정: `act`는 `observe: "full"`을 받고, `snapshot`의 `full`과 같다(같은 자르기와 이어 읽기). 낮은 지적 M3, M4, M5, R, K, G, F, L, Q, T4는 최종 보고의 알려진 한계로 두고, M2는 단서로 두며 브라우저를 바꾸지 않는다. 문서 작성자가 코드에서 본 것: G, L, Q, T4는 이미 고쳐져 있다(design.md §17). closer에게 M6만 보냈다(unit test와 e2e case 하나, 자기 e2e 전체 실행 없이).
-- **2026-12-04 17:23.** closer가 M6을 끝냈다(nb-api, nb-driver, nb-cli. e2e case `long_page::an_act_that_observes_the_full_page_is_cut_and_continued_like_a_snapshot`. closer의 `cargo test --workspace` 566개). 주 세션의 마지막 gate가 시작했다(tag `final`. `:dev` = `:m3`과 `nodeul-browser-dev`는 소유자에게 남긴다).
+- **2026-12-04 17:23.** closer가 M6을 끝냈다(nb-api, nb-driver, nb-cli. e2e case `long_page::an_act_that_observes_the_full_page_is_cut_and_continued_like_a_snapshot`. closer의 `cargo test --workspace` 566개). 주 세션의 마지막 gate가 시작했다(tag `final`. `:dev` = `:m3`과 `budeul-browser-dev`는 소유자에게 남긴다).
 - **2026-12-04 17:24.** 마지막 문서 작업(이 파일, design.md, README, AGENTS.md의 검증 목록)을 문서 작성자에게 보냈다. gate와 나란히 돈다.
-- **2026-12-04 17:28~17:31.** 소유자가 `dev/live.sh`로 `nodeul-browser-dev`(이미지 `:m3`)의 라이브 뷰를 Mac의 기본 브라우저에서 열고(live token 2, controller), 입력기 한국어 입력과 붙여넣기를 써 보고 17:30에 "잘 된다"고 했다. 주 세션의 증거: 상태 기록에서 소유자가 브라우저를 쥐었다가 돌려주었고, 탭의 주소에 조합된 음절과 검색 한 번이 남았다(전 빌드는 낱자모를 남겼다). 붙여넣기는 소유자의 말뿐이고, 어느 브라우저였는지와 조합 중의 Cmd+V를 해 보았는지는 모른다. 정리: 입력기로 친 한국어와 붙여넣기는 소유자가 진짜 Mac에서 보통의 경우로 확인했다. 사람이 아직 해 보지 않은 것: 이름으로 Safari와 Firefox, Windows와 Linux의 브라우저, 일본어와 중국어 입력기, 휴대폰(design.md §6.5). ego-browser 비교는 그 뒤 세 메시지에서 다뤄지지 않았고 다시 묻지 않는다. 최종 보고의 열린 항목이다.
+- **2026-12-04 17:28~17:31.** 소유자가 `dev/live.sh`로 `budeul-browser-dev`(이미지 `:m3`)의 라이브 뷰를 Mac의 기본 브라우저에서 열고(live token 2, controller), 입력기 한국어 입력과 붙여넣기를 써 보고 17:30에 "잘 된다"고 했다. 주 세션의 증거: 상태 기록에서 소유자가 브라우저를 쥐었다가 돌려주었고, 탭의 주소에 조합된 음절과 검색 한 번이 남았다(전 빌드는 낱자모를 남겼다). 붙여넣기는 소유자의 말뿐이고, 어느 브라우저였는지와 조합 중의 Cmd+V를 해 보았는지는 모른다. 정리: 입력기로 친 한국어와 붙여넣기는 소유자가 진짜 Mac에서 보통의 경우로 확인했다. 사람이 아직 해 보지 않은 것: 이름으로 Safari와 Firefox, Windows와 Linux의 브라우저, 일본어와 중국어 입력기, 휴대폰(design.md §6.5). ego-browser 비교는 그 뒤 세 메시지에서 다뤄지지 않았고 다시 묻지 않는다. 최종 보고의 열린 항목이다.
 - **2026-12-04 17:39~17:40.** 주 세션의 마지막 gate 첫 실행이 끝났다. e2e main의 case 하나가 떨어졌고(위 검증 명령 절) 다른 단계는 통과했다. 문서 작성자가 주 세션에게 곧바로 알렸다.
 - **2026-12-04 17:42~17:57.** 떨어진 case를 harness에게 보냈다. harness가 원인을 재현하고 고쳤다(위 검증 명령 절의 "첫 실행의 실패 원인"). 도구의 잘못이 아니고 fixture 페이지와 시험 helper의 한 번 읽기였다. 새 탭의 이른 script가 바깥 크기 0x0을 보는 것은 design.md §16에 적고, 탭을 여는 방법을 바꿀지는 자동화 신호의 결정(design.md §15 2번)과 함께 소유자가 정한다. 우리는 바꾸지 않는다. 17:57에 gate 전체를 다시 돌렸다.
-- **2026-12-04 18:12.** 마지막 gate 둘째 실행이 모두 통과했다(위 검증 명령 절). 첫 실행은 기록으로 남긴다. checkpoint는 `final.tgz`(`m4.tgz`가 아니다), 이미지는 `localhost/nodeul-browser:final`이고 `:dev`가 그것을 가리키게 하며, `:m2`, `:m3`, `:m4` tag는 지운다.
+- **2026-12-04 18:12.** 마지막 gate 둘째 실행이 모두 통과했다(위 검증 명령 절). 첫 실행은 기록으로 남긴다. checkpoint는 `final.tgz`(`m4.tgz`가 아니다), 이미지는 `localhost/budeul-browser:final`이고 `:dev`가 그것을 가리키게 하며, `:m2`, `:m3`, `:m4` tag는 지운다.

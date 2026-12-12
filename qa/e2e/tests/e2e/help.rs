@@ -77,7 +77,7 @@ async fn only_snapshot_works(s: &Session) {
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_person_signs_in_through_the_live_view_where_the_agent_may_not() {
     let s = Session::open("/live/sign-in.html").await;
-    s.fill("textbox", "아이디", "nodeul-user").await;
+    s.fill("textbox", "아이디", "budeul-user").await;
     let password = s.ref_of("textbox", "비밀번호").await;
     let refused = s
         .steps(json!([{"do": "fill", "ref": password, "text": "pw-12345"}]))
@@ -177,7 +177,7 @@ async fn a_person_signs_in_through_the_live_view_where_the_agent_may_not() {
     // The page took what the person typed; the agent's next result has no second [control].
     let after = s.snapshot(json!({})).await;
     assert!(!after.text().contains("[control]"), "{}", after.text());
-    s.sees("로그인했습니다: nodeul-user (비밀번호 8자, 인증번호 6자)")
+    s.sees("로그인했습니다: budeul-user (비밀번호 8자, 인증번호 6자)")
         .await;
 }
 

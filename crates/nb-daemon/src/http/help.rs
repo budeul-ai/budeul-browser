@@ -2,7 +2,7 @@
 //!
 //! The call sets the control state to `HELP_REQUESTED`, which tells whoever listens for events,
 //! and ends when a person took the browser and it came back, when nobody took it within
-//! `NODEUL_BROWSER_HELP_TIMEOUT`, or when it is cancelled. It never has the browser's turn:
+//! `BUDEUL_BROWSER_HELP_TIMEOUT`, or when it is cancelled. It never has the browser's turn:
 //! `snapshot` goes on working while it waits, and a person's `take` waits for nothing.
 //!
 //! It is journaled like `act`: the same `call_id` joins the call that waits, and gets the same
@@ -72,26 +72,20 @@ async fn help(app: &AppState, args: &RequestHelpArgs, cancel: &Cancel) -> ToolRe
     if let Some(error) = cancel.stopped() {
         return only(error);
     }
-    let number = match app.control.ask_for_help(args.reason, args.message.trim()) {
-        Ok(number) => number,
+    let pending = match app.control.ask_for_help(args.reason, args.message.trim()) {
+        Ok(pending) => pending,
         Err(error) => return only(error),
     };
     let limit = app.config.help_timeout;
-    let Some(data) = app.control.helped(number, limit, cancel).await else {
+    let Some(answer) = app.control.helped(pending, limit, cancel).await else {
         let lost = || ApiError::new(ErrorCode::Internal, "the help request was lost");
         return only(cancel.stopped().unwrap_or_else(lost));
     };
-    let mut text = String::new();
-    if !matches!(data, HelpData::NobodyCame { .. }) {
-        // A person had the browser: this result is the one that says from when to when, and
-        // nothing the agent knew of the page holds any more.
-        if let Some(span) = app.control.handed_back() {
-            text = format!("{span}\n");
-        }
-        app.driver.person_had_browser(true);
-    }
-    text.push_str(&data.to_string());
-    ToolResponse::new(text, Some(data), None)
+    let mut text = answer
+        .span
+        .map_or_else(String::new, |span| format!("{span}\n"));
+    text.push_str(&answer.data.to_string());
+    ToolResponse::new(text, Some(answer.data), None)
 }
 
 fn only(error: ApiError) -> ToolResponse<HelpData> {

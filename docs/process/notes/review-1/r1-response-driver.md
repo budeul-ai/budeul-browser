@@ -2,7 +2,7 @@
 
 One line per finding: fixed (how, which test pins it) or not fixed (the evidence). Tests are
 in `crates/nb-driver/src/<file>.rs` unless another crate is named. "Chromium" is what
-Chromium 156 did in the dev container `nodeul-browser-dev`; method and n are given with it.
+Chromium 156 did in the dev container `budeul-browser-dev`; method and n are given with it.
 Where a "before" is given, it was taken with the M1 build or the build before that fix.
 
 ## Coordinator's own changes

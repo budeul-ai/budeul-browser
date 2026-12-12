@@ -1,4 +1,4 @@
-//! The `nodeul-browser` binary against a fake daemon on Unix sockets and TCP: what it sends,
+//! The `budeul-browser` binary against a fake daemon on Unix sockets and TCP: what it sends,
 //! what it prints and how it exits.
 
 use std::collections::HashMap;
@@ -150,9 +150,9 @@ impl Drop for Fake {
 }
 
 fn command(run_dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_nodeul-browser"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_budeul-browser"));
     for (name, _) in std::env::vars() {
-        if name.starts_with("NODEUL_BROWSER_") {
+        if name.starts_with("BUDEUL_BROWSER_") {
             command.env_remove(name);
         }
     }
@@ -486,8 +486,54 @@ async fn health_ready_follows_readyz() {
         (run.code, run.stdout.as_str()),
         (1, "not ready, browser starting\n")
     );
+    let run = fake.run(&["health", "--ready", "--json"]).await;
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "{\"ok\":false,\"browser\":\"starting\"}\n");
     let run = fake.run(&["health"]).await;
     assert_eq!(run.code, 3, "a 503 from /healthz is not an answer");
+}
+
+#[tokio::test]
+async fn health_rejects_unreadable_or_inconsistent_probe_answers() {
+    let starting = r#"{"ok":true,"browser":"starting"}"#;
+    let fake = Fake::start(StatusCode::OK, starting).await;
+    let run = fake.run(&["health"]).await;
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (0, "ok, browser starting\n")
+    );
+
+    for (status, body, ready) in [
+        (StatusCode::OK, "<html>proxy error</html>", false),
+        (StatusCode::OK, "{}", true),
+        (StatusCode::OK, starting, true),
+        (StatusCode::OK, r#"{"ok":false,"browser":"running"}"#, false),
+        (StatusCode::OK, r#"{"ok":false,"browser":"starting"}"#, true),
+        (
+            StatusCode::ACCEPTED,
+            r#"{"ok":true,"browser":"running"}"#,
+            true,
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"ok":false,"browser":"running"}"#,
+            true,
+        ),
+    ] {
+        let fake = Fake::start(status, body).await;
+        for mut args in [vec!["health"], vec!["health", "--json"]] {
+            if ready {
+                args.push("--ready");
+            }
+            let run = fake.run(&args).await;
+            assert_eq!(run.code, 3, "{args:?}: {status} {body}");
+            assert!(run.stdout.is_empty(), "{}", run.stdout);
+            assert!(
+                run.stderr
+                    .contains(if ready { "/readyz" } else { "/healthz" })
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -508,7 +554,7 @@ async fn tcp_sends_the_token_and_never_prints_it() {
         .to_string();
     let fake = Fake::start(StatusCode::UNAUTHORIZED, &body).await;
     let mut command = fake.command(&["--tcp", &format!("http://{}/", fake.tcp), "info"]);
-    command.env("NODEUL_BROWSER_TOKEN", TOKEN);
+    command.env("BUDEUL_BROWSER_TOKEN", TOKEN);
     let run = Run::of(command).await;
     assert_eq!(run.code, 3);
     assert_eq!(fake.only().authorization, Some(format!("Bearer {TOKEN}")));
@@ -523,7 +569,7 @@ async fn a_token_that_cannot_be_a_header_exits_2_without_calling() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
     let broken = format!("{TOKEN}\u{1}x");
     let mut command = fake.command(&["--tcp", &fake.tcp, "info"]);
-    command.env("NODEUL_BROWSER_TOKEN", &broken);
+    command.env("BUDEUL_BROWSER_TOKEN", &broken);
     let run = Run::of(command).await;
     assert_eq!(run.code, 2, "{}", run.stderr);
     assert!(run.stderr.contains("token"), "{}", run.stderr);
@@ -603,16 +649,35 @@ async fn mcp_serves_the_tools_through_the_agent_socket() {
 }
 
 #[tokio::test]
+async fn mcp_exits_after_a_broken_output_pipe_while_stdin_is_still_open() {
+    let mut command = command(&std::env::temp_dir(), &["mcp"]);
+    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    drop(child.stdout.take());
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+        .await
+        .unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait_with_output())
+        .await
+        .expect("the MCP process must not wait for stdin EOF")
+        .unwrap();
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mcp stopped"));
+}
+
+#[tokio::test]
 async fn mcp_refuses_tcp() {
     let fake = Fake::start(StatusCode::OK, "{}").await;
     let run = fake.run(&["--tcp", &fake.tcp, "mcp"]).await;
     assert_eq!(run.code, 2);
     assert!(run.stderr.contains("agent socket"), "{}", run.stderr);
     let mut command = fake.command(&["mcp"]);
-    command.env("NODEUL_BROWSER_TCP", &fake.tcp);
+    command.env("BUDEUL_BROWSER_TCP", &fake.tcp);
     let run = Run::of(command).await;
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("NODEUL_BROWSER_TCP"), "{}", run.stderr);
+    assert!(run.stderr.contains("BUDEUL_BROWSER_TCP"), "{}", run.stderr);
     assert!(fake.seen().is_empty());
 }
 
@@ -997,7 +1062,7 @@ async fn events_give_up_at_the_timeout_with_exit_1() {
         std::future::pending::<()>().await;
     });
     let mut command = command(&std::env::temp_dir(), &["events", "--timeout", "1"]);
-    command.env("NODEUL_BROWSER_SOCKET", &path);
+    command.env("BUDEUL_BROWSER_SOCKET", &path);
     let started = std::time::Instant::now();
     let run = Run::of(command).await;
     let _ = std::fs::remove_file(&path);
@@ -1188,9 +1253,9 @@ async fn approvals_lists_what_waits_one_line_each() {
 
 #[test]
 fn an_explicit_invalid_desktop_home_does_not_target_the_server() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nodeul-browser"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_budeul-browser"))
         .env_clear()
-        .env("NODEUL_BROWSER_DESKTOP_HOME", "relative")
+        .env("BUDEUL_BROWSER_DESKTOP_HOME", "relative")
         .arg("snapshot")
         .output()
         .unwrap();

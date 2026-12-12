@@ -1,4 +1,4 @@
-"""Time the visible USD/KRW widget versus the unchanged Nodeul action, using a private QA CDP socket."""
+"""Time the visible USD/KRW widget versus the unchanged Budeul action, using a private QA CDP socket."""
 
 import argparse
 import base64
@@ -25,7 +25,7 @@ import qa
 
 DEFAULT_OUT = Path(qa.RESULTS_DIR) / "fx-widget"
 PUBLIC_HOME = "https://www.naver.com/"
-WORLD = "nodeul-qa-fx-widget-lag"
+WORLD = "budeul-qa-fx-widget-lag"
 BROWSER_USER = "1000:1000"
 CHALLENGES = (
     "[bot check: for a person]",
@@ -47,7 +47,7 @@ class Local(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(25)
-        self.sock.connect("/run/nodeul-browser/" + sys.argv[1] + ".sock")
+        self.sock.connect("/run/budeul-browser/" + sys.argv[1] + ".sock")
 
 
 for line in sys.stdin:
@@ -253,17 +253,17 @@ def start_container(args, name, local, stack):
         "--volume",
         volume + ":/data",
         "--env",
-        "NODEUL_BROWSER_DEV_CDP=1",
+        "BUDEUL_BROWSER_DEV_CDP=1",
     ]
     if local:
-        cmd += ["--network", "none", "--env", "NODEUL_BROWSER_ALLOW_LOOPBACK=1"]
+        cmd += ["--network", "none", "--env", "BUDEUL_BROWSER_ALLOW_LOOPBACK=1"]
     cmd.append(args.image)
     container_id = qa.run(cmd).stdout.strip()
     stack.callback(qa.run, ["podman", "rm", "--force", "--time", "3", container_id], check=False)
     for _ in range(120):
         if (
             qa.run(
-                ["podman", "exec", name, "nodeul-browser", "health", "--ready"], check=False
+                ["podman", "exec", name, "budeul-browser", "health", "--ready"], check=False
             ).returncode
             == 0
         ):
@@ -285,7 +285,7 @@ def start_container(args, name, local, stack):
                     name,
                     "sh",
                     "-c",
-                    "cat > /tmp/nodeul-browser-fixture/site/" + fn,
+                    "cat > /tmp/budeul-browser-fixture/site/" + fn,
                 ],
                 input=body,
             )
@@ -360,7 +360,7 @@ def watch_result(control, session, action_future, is_fixture, is_diagnostic, ima
             try:
                 if "top" not in diagnostic_sessions:
                     diagnostic_sessions["top"] = isolated_context(
-                        control, session, result_frame, "nodeul-browser"
+                        control, session, result_frame, "budeul-browser"
                     )
                 details = control.evaluate(
                     "globalThis.__fxPendingShape?.() ?? null",
@@ -563,7 +563,7 @@ def measure(args, trial, run_id, name, home, row, agent_socket, control, key_con
 def sample(args, trial):
     is_fixture = args.label == "local"
     run_id = uuid.uuid4().hex
-    name = "nodeul-browser-fx-lag-" + run_id
+    name = "budeul-browser-fx-lag-" + run_id
     home = "http://127.0.0.1:18080/lag-home.html" if is_fixture else PUBLIC_HOME
     row = {
         "trial": trial,

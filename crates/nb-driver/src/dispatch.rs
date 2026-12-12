@@ -29,7 +29,7 @@ use crate::{Inner, address};
 
 /// The JavaScript world the observer script and the driver's own functions run in, apart from
 /// the page's scripts.
-pub(crate) const WORLD: &str = "nodeul-browser";
+pub(crate) const WORLD: &str = "budeul-browser";
 /// Reports DOM changes, value changes and scrolling through the binding, at most ten times a
 /// second.
 const OBSERVER: &str = include_str!("page.js");

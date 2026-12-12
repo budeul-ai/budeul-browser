@@ -10,7 +10,7 @@ import socket
 import struct
 import sys
 
-RUN = "/run/nodeul-browser"
+RUN = "/run/budeul-browser"
 
 
 def failure(error):

@@ -1,4 +1,4 @@
-//! `nodeul-browserd` owns Chromium over its private DevTools pipe. In a container it
+//! `budeul-browserd` owns Chromium over its private DevTools pipe. In a container it
 //! supervises the virtual display and Chromium. On the native desktop it runs one
 //! profile until the app or its last window closes. Settings come from [`config`].
 //!
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
 }
 
 fn init_logging() {
-    let filter = std::env::var("NODEUL_BROWSER_LOG").unwrap_or_else(|_| "info".to_owned());
+    let filter = std::env::var("BUDEUL_BROWSER_LOG").unwrap_or_else(|_| "info".to_owned());
     let (targets, problem) = match filter.parse::<Targets>() {
         Ok(targets) => (targets, None),
         Err(error) => ("info".parse().unwrap_or_default(), Some(error)),
@@ -97,7 +97,7 @@ fn init_logging() {
         .with(targets)
         .init();
     if let Some(error) = problem {
-        tracing::warn!(%error, filter, "NODEUL_BROWSER_LOG is not a log filter; using info");
+        tracing::warn!(%error, filter, "BUDEUL_BROWSER_LOG is not a log filter; using info");
     }
 }
 

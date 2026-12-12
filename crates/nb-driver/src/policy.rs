@@ -251,6 +251,13 @@ pub trait Policy: Send + Sync {
         None
     }
 
+    /// The last hand-back already reported by a help request, once per browser turn
+    /// that has work to do. Its refs still need to be discarded and the last input
+    /// given time to arrive, but its message belongs only to that request.
+    fn take_help_return(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+
     /// How often a person has taken the browser and how often one has paused the agent since
     /// the daemon began. A call notes the answer when it is admitted and asks again at every
     /// later check: an answer that differs says a person came in between, also when they

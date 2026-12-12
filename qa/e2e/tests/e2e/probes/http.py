@@ -6,7 +6,7 @@ import socket
 import sys
 import time
 
-SOCKET = "/run/nodeul-browser/agent.sock"
+SOCKET = "/run/budeul-browser/agent.sock"
 MIB = 1024 * 1024
 
 

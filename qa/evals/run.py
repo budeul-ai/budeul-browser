@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run action workflows against Nodeul MCP or the native ego Page interface."""
+"""Run action workflows against Budeul MCP or the native ego Page interface."""
 
 import argparse
 import collections
@@ -31,10 +31,10 @@ from model_session import (
     model_turn,
     start_model,
 )
-from workflow_browser import NodeulBackend
+from workflow_browser import BudeulBackend
 
 TIERS = ("local", "primary", "secondary", "smoke")
-BACKENDS = ("nodeul", "ego")
+BACKENDS = ("budeul", "ego")
 
 
 def catalogue():
@@ -192,8 +192,8 @@ def run_one(options, case, model, backend_name, repeat, guide):
         started = time.monotonic()
         with ExitStack() as stack:
             signal.alarm(150)
-            if backend_name == "nodeul":
-                browser = NodeulBackend(stack, options, case, rid)
+            if backend_name == "budeul":
+                browser = BudeulBackend(stack, options, case, rid)
                 developer = DEVELOPER
             else:
                 from ego_native_benchmark_adapter import open_backend
@@ -424,11 +424,11 @@ def main():
     )
     parser.add_argument("--tier", choices=TIERS, action="append")
     parser.add_argument("--task", action="append", help="task or local variant ID from --list")
-    parser.add_argument("--backend", choices=BACKENDS, action="append", help="default: nodeul")
+    parser.add_argument("--backend", choices=BACKENDS, action="append", help="default: budeul")
     parser.add_argument("--model", choices=MODELS, action="append", help="default: both models")
     parser.add_argument("--repeat", type=int, help="override the default (3 local, 1 public)")
     parser.add_argument("--rep-start", type=int, default=1)
-    parser.add_argument("--image", default="localhost/nodeul-browser:dev")
+    parser.add_argument("--image", default="localhost/budeul-browser:dev")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--summary", action="store_true", help="summarize the saved ledger in --out")
     parser.add_argument(
@@ -471,14 +471,14 @@ def main():
     ]
     if not cases:
         parser.error("no selected cases")
-    backends = options.backend or ["nodeul"]
+    backends = options.backend or ["budeul"]
     models = options.model or list(MODELS)
     options.out = (
         options.out
         or Path(qa.RESULTS_DIR) / ("eval-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     ).resolve()
     options.out.mkdir(parents=True, exist_ok=True)
-    options.podman = qa.which("podman") if "nodeul" in backends else None
+    options.podman = qa.which("podman") if "budeul" in backends else None
     if options.podman:
         options.image = qa.image_id(options.podman, options.image)
         options.target = qa.container_target(options.podman)
@@ -494,7 +494,7 @@ def main():
     with ExitStack() as stack:
         stack.enter_context(lock(options.out / ".runner.lock"))
         completed = read_rows(options.out / "runs.jsonl")
-        fingerprints = {"nodeul": options.image} if "nodeul" in backends else {}
+        fingerprints = {"budeul": options.image} if "budeul" in backends else {}
         need_ego = "ego" in backends and any(supported(c, "ego") for c in cases)
         guide = installed_guide(options.out) if need_ego else None
         if guide is not None:
@@ -561,10 +561,10 @@ def main():
                             else:
                                 if backend == "ego" and not ego_ready:
                                     review_dir = Path(
-                                        os.environ.get("NODEUL_EGO_REVIEW_DIR", options.out / "reviews")
+                                        os.environ.get("BUDEUL_EGO_REVIEW_DIR", options.out / "reviews")
                                     ).resolve()
                                     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                                    os.environ["NODEUL_EGO_REVIEW_DIR"] = str(review_dir)
+                                    os.environ["BUDEUL_EGO_REVIEW_DIR"] = str(review_dir)
                                     print("Ego approval directory", review_dir, flush=True)
                                     benchmark_space(stack)
                                     ego_ready = True

@@ -1,4 +1,4 @@
-//! `nodeul-browser mcp`: the five tools over MCP on stdio, newline-delimited JSON-RPC 2.0.
+//! `budeul-browser mcp`: the five tools over MCP on stdio, newline-delimited JSON-RPC 2.0.
 //!
 //! Each `tools/call` becomes one `POST /v1/tools/{tool}` on the agent socket and runs on its own
 //! task, so calls may overlap. The result is the daemon's `text` as one text item, with `isError`

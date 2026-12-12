@@ -19,7 +19,7 @@ import unicodedata
 
 import ego_benchmark_adapter as bounded
 
-REVIEW = Path(os.environ.get("NODEUL_EGO_REVIEW_DIR", "/tmp/nodeul-ego-code-review-01"))
+REVIEW = Path(os.environ.get("BUDEUL_EGO_REVIEW_DIR", "/tmp/budeul-ego-code-review-01"))
 CAP = 20_000
 TOOL = {
     "name": "ego_nodejs",

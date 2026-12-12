@@ -111,7 +111,7 @@ def start_model(stack, model, tools, record, base_instructions, developer_instru
     init = codex.rpc(
         "initialize",
         {
-            "clientInfo": {"name": "nodeul-browser-qa", "version": "1"},
+            "clientInfo": {"name": "budeul-browser-qa", "version": "1"},
             "capabilities": {"experimentalApi": True},
         },
     )

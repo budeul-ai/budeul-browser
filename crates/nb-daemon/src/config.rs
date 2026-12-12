@@ -2,28 +2,28 @@
 //!
 //! | Variable | Default | Meaning |
 //! | --- | --- | --- |
-//! | `NODEUL_BROWSER_DESKTOP` | off | Launch on the native desktop, using explicit data and run paths and Unix sockets only |
-//! | `NODEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
-//! | `NODEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
-//! | `NODEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
-//! | `NODEUL_BROWSER_RUN_DIR` | `/run/nodeul-browser` | `agent.sock`, `control.sock`, the display's `vnc.sock` and its cookie `xauthority`; must belong to the daemon's user, which makes it 0755 |
-//! | `NODEUL_BROWSER_DATA_DIR` | `/data` | The volume: `profile/`, `downloads/`, `journal/` and `trace/`, each made 0700 |
-//! | `NODEUL_BROWSER_SCREEN` | `1280x800` | Display and window size |
-//! | `NODEUL_BROWSER_LANG` | `ko` | Chromium's interface language, which also sets `navigator.languages` |
+//! | `BUDEUL_BROWSER_DESKTOP` | off | Launch on the native desktop, using explicit data and run paths and Unix sockets only |
+//! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
+//! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
+//! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
+//! | `BUDEUL_BROWSER_RUN_DIR` | `/run/budeul-browser` | `agent.sock`, `control.sock`, the display's `vnc.sock` and its cookie `xauthority`; must belong to the daemon's user, which makes it 0755 |
+//! | `BUDEUL_BROWSER_DATA_DIR` | `/data` | The volume: `profile/`, `downloads/`, `journal/` and `trace/`, each made 0700 |
+//! | `BUDEUL_BROWSER_SCREEN` | `1280x800` | Display and window size |
+//! | `BUDEUL_BROWSER_LANG` | `ko` | Chromium's interface language, which also sets `navigator.languages` |
 //! | `TZ` | `Asia/Seoul` | The browser's time zone |
-//! | `NODEUL_BROWSER_CHROMIUM` | `/usr/lib/chromium/chromium` | The Chromium binary |
-//! | `NODEUL_BROWSER_ALLOW_LOOPBACK` | off | `1` lets `goto` and `tab new` open this container's own loopback (127.0.0.0/8, `::1`, `localhost`, `*.localhost`); private addresses are never opened |
-//! | `NODEUL_BROWSER_TAB_LIMIT` | `8` | The most tabs the agent may have open, 1 to 64 |
-//! | `NODEUL_BROWSER_STEP_TIMEOUT` | `10` | Seconds one `act` step may take, 1 to 120 |
-//! | `NODEUL_BROWSER_BATCH_TIMEOUT` | `30` | Seconds one `act` call may take, 1 to 120 |
-//! | `NODEUL_BROWSER_HELP_TIMEOUT` | `600` | Seconds a `request_help` waits for a person to take the browser, 1 to 86400 |
-//! | `NODEUL_BROWSER_CONTROL_IDLE` | `600` | Seconds a person who has the browser may send no input before it goes back to the agent, 1 to 86400 |
-//! | `NODEUL_BROWSER_TRACE` | `1` | `0` keeps no trace of what `act` did (records and pictures under `trace/`) |
-//! | `NODEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | What happens to a step of that category: `ask` a person, `allow`, or `deny` |
-//! | `NODEUL_BROWSER_GUARD_STRICT_ORIGINS` | none | Hosts, separated by commas, on which every step that changes something asks, whatever the category says |
-//! | `NODEUL_BROWSER_APPROVAL_TTL` | `300` | Seconds an approval token is good for, 1 to 3600 |
-//! | `NODEUL_BROWSER_DEV_CDP` | off | `1` serves `POST /v1/dev/cdp` (control scope): raw CDP, for development only |
-//! | `NODEUL_BROWSER_LOG` | `info` | Log filter, such as `info,nb_cdp=debug` |
+//! | `BUDEUL_BROWSER_CHROMIUM` | `/usr/lib/chromium/chromium` | The Chromium binary |
+//! | `BUDEUL_BROWSER_ALLOW_LOOPBACK` | off | `1` lets `goto` and `tab new` open this container's own loopback (127.0.0.0/8, `::1`, `localhost`, `*.localhost`); private addresses are never opened |
+//! | `BUDEUL_BROWSER_TAB_LIMIT` | `8` | The most tabs the agent may have open, 1 to 64 |
+//! | `BUDEUL_BROWSER_STEP_TIMEOUT` | `10` | Seconds one `act` step may take, 1 to 120 |
+//! | `BUDEUL_BROWSER_BATCH_TIMEOUT` | `30` | Seconds one `act` call may take, 1 to 120 |
+//! | `BUDEUL_BROWSER_HELP_TIMEOUT` | `600` | Seconds a `request_help` waits for a person to take the browser, 1 to 86400 |
+//! | `BUDEUL_BROWSER_CONTROL_IDLE` | `600` | Seconds a person who has the browser may send no input before it goes back to the agent, 1 to 86400 |
+//! | `BUDEUL_BROWSER_TRACE` | `1` | `0` keeps no trace of what `act` did (records and pictures under `trace/`) |
+//! | `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | What happens to a step of that category: `ask` a person, `allow`, or `deny` |
+//! | `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | none | Hosts, separated by commas, on which every step that changes something asks, whatever the category says |
+//! | `BUDEUL_BROWSER_APPROVAL_TTL` | `300` | Seconds an approval token is good for, 1 to 3600 |
+//! | `BUDEUL_BROWSER_DEV_CDP` | off | `1` serves `POST /v1/dev/cdp` (control scope): raw CDP, for development only |
+//! | `BUDEUL_BROWSER_LOG` | `info` | Log filter, such as `info,nb_cdp=debug` |
 //!
 //! A token is at least 32 characters; give it directly or as a file (a Kubernetes Secret),
 //! not both. Without a token the TCP listener answers only `/healthz`.
@@ -41,7 +41,7 @@ use nb_api::info::Screen;
 use nb_guard::GuardConfig;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:7310";
-const DEFAULT_RUN_DIR: &str = "/run/nodeul-browser";
+const DEFAULT_RUN_DIR: &str = "/run/budeul-browser";
 const DEFAULT_DATA_DIR: &str = "/data";
 const DEFAULT_SCREEN: Screen = Screen {
     width: 1280,
@@ -51,8 +51,8 @@ const DEFAULT_LANGUAGE: &str = "ko";
 const DEFAULT_TIME_ZONE: &str = "Asia/Seoul";
 const DEFAULT_CHROMIUM: &str = "/usr/lib/chromium/chromium";
 const MIN_TOKEN_LEN: usize = 32;
-/// Replaced by `NODEUL_BROWSER_ALLOW_LOOPBACK`.
-const REMOVED_ALLOW_PRIVATE: &str = "NODEUL_BROWSER_ALLOW_PRIVATE";
+/// Replaced by `BUDEUL_BROWSER_ALLOW_LOOPBACK`.
+const REMOVED_ALLOW_PRIVATE: &str = "BUDEUL_BROWSER_ALLOW_PRIVATE";
 const DEFAULT_TAB_LIMIT: u64 = 8;
 const MAX_TAB_LIMIT: u64 = 64;
 const DEFAULT_STEP_TIMEOUT_S: u64 = 10;
@@ -89,7 +89,7 @@ pub struct Config {
 }
 
 /// Server sessions have a TCP listener and their own X display. Desktop
-/// sessions share the host display and serve only private Unix sockets.
+/// sessions render offscreen for the workspace and serve only private Unix sockets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Container(SocketAddr),
@@ -98,13 +98,13 @@ pub enum Mode {
 
 impl Mode {
     fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        if switch(get, "NODEUL_BROWSER_DESKTOP", false)? {
+        if switch(get, "BUDEUL_BROWSER_DESKTOP", false)? {
             return Ok(Self::Desktop);
         }
-        let listen = get("NODEUL_BROWSER_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
+        let listen = get("BUDEUL_BROWSER_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
         listen.parse().map(Self::Container).map_err(|_| {
             ConfigError::new(
-                "NODEUL_BROWSER_LISTEN",
+                "BUDEUL_BROWSER_LISTEN",
                 format!("`{listen}` is not an address such as 0.0.0.0:7310"),
             )
         })
@@ -180,16 +180,16 @@ impl Config {
 
         let mode = Mode::read(&get)?;
         let dir = |name, default| mode.dir(name, get(name), default);
-        let screen = match get("NODEUL_BROWSER_SCREEN") {
+        let screen = match get("BUDEUL_BROWSER_SCREEN") {
             Some(screen) => screen
                 .parse()
-                .map_err(|problem| ConfigError::new("NODEUL_BROWSER_SCREEN", problem))?,
+                .map_err(|problem| ConfigError::new("BUDEUL_BROWSER_SCREEN", problem))?,
             None => DEFAULT_SCREEN,
         };
-        let language = or("NODEUL_BROWSER_LANG", DEFAULT_LANGUAGE);
+        let language = or("BUDEUL_BROWSER_LANG", DEFAULT_LANGUAGE);
         if !is_language_tag(&language) {
             return Err(ConfigError::new(
-                "NODEUL_BROWSER_LANG",
+                "BUDEUL_BROWSER_LANG",
                 format!("`{language}` is not a language tag such as ko or en-US"),
             ));
         }
@@ -203,61 +203,61 @@ impl Config {
                 format!("`{time_zone}` is not a time zone name such as Asia/Seoul"),
             ));
         }
-        let dev_cdp = switch(&get, "NODEUL_BROWSER_DEV_CDP", false)?;
-        let allow_loopback = switch(&get, "NODEUL_BROWSER_ALLOW_LOOPBACK", false)?;
+        let dev_cdp = switch(&get, "BUDEUL_BROWSER_DEV_CDP", false)?;
+        let allow_loopback = switch(&get, "BUDEUL_BROWSER_ALLOW_LOOPBACK", false)?;
         // The setting this one replaced also opened private ranges, through which a container
         // reaches the machine it runs on. A deployment that still turns it on must not start
         // believing it has what it asked for.
         if get(REMOVED_ALLOW_PRIVATE).is_some_and(|value| !matches!(value.trim(), "0" | "false")) {
             return Err(ConfigError::new(
                 REMOVED_ALLOW_PRIVATE,
-                "is no longer read: NODEUL_BROWSER_ALLOW_LOOPBACK=1 opens this container's own \
+                "is no longer read: BUDEUL_BROWSER_ALLOW_LOOPBACK=1 opens this container's own \
                  loopback, and no setting opens private addresses",
             ));
         }
         let tab_limit = number(
             &get,
-            "NODEUL_BROWSER_TAB_LIMIT",
+            "BUDEUL_BROWSER_TAB_LIMIT",
             DEFAULT_TAB_LIMIT,
             MAX_TAB_LIMIT,
         )?;
         let step_timeout = number(
             &get,
-            "NODEUL_BROWSER_STEP_TIMEOUT",
+            "BUDEUL_BROWSER_STEP_TIMEOUT",
             DEFAULT_STEP_TIMEOUT_S,
             MAX_TIMEOUT_S,
         )?;
         let batch_timeout = number(
             &get,
-            "NODEUL_BROWSER_BATCH_TIMEOUT",
+            "BUDEUL_BROWSER_BATCH_TIMEOUT",
             DEFAULT_BATCH_TIMEOUT_S,
             MAX_TIMEOUT_S,
         )?;
         let help_timeout = number(
             &get,
-            "NODEUL_BROWSER_HELP_TIMEOUT",
+            "BUDEUL_BROWSER_HELP_TIMEOUT",
             DEFAULT_HELP_TIMEOUT_S,
             MAX_WAIT_FOR_PERSON_S,
         )?;
         let control_idle = number(
             &get,
-            "NODEUL_BROWSER_CONTROL_IDLE",
+            "BUDEUL_BROWSER_CONTROL_IDLE",
             DEFAULT_CONTROL_IDLE_S,
             MAX_WAIT_FOR_PERSON_S,
         )?;
-        let trace = switch(&get, "NODEUL_BROWSER_TRACE", true)?;
+        let trace = switch(&get, "BUDEUL_BROWSER_TRACE", true)?;
         let guard = GuardConfig::from_vars(&get)
             .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
         let tokens = tokens(&get)?;
         Ok(Self {
             mode,
-            run_dir: dir("NODEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
-            data_dir: dir("NODEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR)?,
+            run_dir: dir("BUDEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
+            data_dir: dir("BUDEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR)?,
             tokens,
             screen,
             language,
             time_zone,
-            chromium: or("NODEUL_BROWSER_CHROMIUM", DEFAULT_CHROMIUM).into(),
+            chromium: or("BUDEUL_BROWSER_CHROMIUM", DEFAULT_CHROMIUM).into(),
             dev_cdp,
             allow_loopback,
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
@@ -352,20 +352,20 @@ fn tokens(get: &impl Fn(&str) -> Option<String>) -> Result<Arc<Tokens>, ConfigEr
     let tokens = Tokens {
         agent: token(
             get,
-            "NODEUL_BROWSER_AGENT_TOKEN",
-            "NODEUL_BROWSER_AGENT_TOKEN_FILE",
+            "BUDEUL_BROWSER_AGENT_TOKEN",
+            "BUDEUL_BROWSER_AGENT_TOKEN_FILE",
         )?,
         control: token(
             get,
-            "NODEUL_BROWSER_CONTROL_TOKEN",
-            "NODEUL_BROWSER_CONTROL_TOKEN_FILE",
+            "BUDEUL_BROWSER_CONTROL_TOKEN",
+            "BUDEUL_BROWSER_CONTROL_TOKEN_FILE",
         )?,
     };
     if let (Some(agent), Some(control)) = (&tokens.agent, &tokens.control)
         && agent.bytes() == control.bytes()
     {
         return Err(ConfigError::new(
-            "NODEUL_BROWSER_AGENT_TOKEN",
+            "BUDEUL_BROWSER_AGENT_TOKEN",
             "must differ from the control token",
         ));
     }
@@ -440,17 +440,17 @@ mod tests {
         for bad in ["", "relative"] {
             assert!(
                 problem(&[
-                    ("NODEUL_BROWSER_DESKTOP", "1"),
-                    ("NODEUL_BROWSER_RUN_DIR", bad)
+                    ("BUDEUL_BROWSER_DESKTOP", "1"),
+                    ("BUDEUL_BROWSER_RUN_DIR", bad)
                 ])
                 .contains("absolute path")
             );
         }
         let settings = config(&[
-            ("NODEUL_BROWSER_DESKTOP", "1"),
-            ("NODEUL_BROWSER_RUN_DIR", "/tmp/native"),
-            ("NODEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
-            ("NODEUL_BROWSER_LISTEN", "cannot-enable-tcp"),
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/native"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
+            ("BUDEUL_BROWSER_LISTEN", "cannot-enable-tcp"),
         ])
         .unwrap();
         assert_eq!(settings.mode, Mode::Desktop);
@@ -469,11 +469,11 @@ mod tests {
         );
         assert_eq!(
             config.agent_socket(),
-            Path::new("/run/nodeul-browser/agent.sock")
+            Path::new("/run/budeul-browser/agent.sock")
         );
         assert_eq!(
             config.control_socket(),
-            Path::new("/run/nodeul-browser/control.sock")
+            Path::new("/run/budeul-browser/control.sock")
         );
         assert_eq!(config.profile_dir(), Path::new("/data/profile"));
         assert_eq!(config.screen, DEFAULT_SCREEN);
@@ -498,13 +498,13 @@ mod tests {
     #[test]
     fn reads_the_settings_for_people() {
         let config = config(&[
-            ("NODEUL_BROWSER_HELP_TIMEOUT", "1"),
-            ("NODEUL_BROWSER_CONTROL_IDLE", "86400"),
-            ("NODEUL_BROWSER_TRACE", "0"),
-            ("NODEUL_BROWSER_GUARD_PAYMENT", "deny"),
-            ("NODEUL_BROWSER_GUARD_FILE_TRANSFER", "allow"),
-            ("NODEUL_BROWSER_GUARD_STRICT_ORIGINS", "pay.example.com"),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "1"),
+            ("BUDEUL_BROWSER_HELP_TIMEOUT", "1"),
+            ("BUDEUL_BROWSER_CONTROL_IDLE", "86400"),
+            ("BUDEUL_BROWSER_TRACE", "0"),
+            ("BUDEUL_BROWSER_GUARD_PAYMENT", "deny"),
+            ("BUDEUL_BROWSER_GUARD_FILE_TRANSFER", "allow"),
+            ("BUDEUL_BROWSER_GUARD_STRICT_ORIGINS", "pay.example.com"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "1"),
         ])
         .unwrap();
         assert_eq!(config.help_timeout, Duration::from_secs(1));
@@ -523,11 +523,11 @@ mod tests {
         );
         // What the guard refuses is refused here, by the variable's name.
         for (variable, value) in [
-            ("NODEUL_BROWSER_HELP_TIMEOUT", "0"),
-            ("NODEUL_BROWSER_CONTROL_IDLE", "86401"),
-            ("NODEUL_BROWSER_TRACE", "off"),
-            ("NODEUL_BROWSER_GUARD_PUBLISH", "maybe"),
-            ("NODEUL_BROWSER_APPROVAL_TTL", "3601"),
+            ("BUDEUL_BROWSER_HELP_TIMEOUT", "0"),
+            ("BUDEUL_BROWSER_CONTROL_IDLE", "86401"),
+            ("BUDEUL_BROWSER_TRACE", "off"),
+            ("BUDEUL_BROWSER_GUARD_PUBLISH", "maybe"),
+            ("BUDEUL_BROWSER_APPROVAL_TTL", "3601"),
         ] {
             let said = problem(&[(variable, value)]);
             assert!(said.starts_with(&format!("{variable}:")), "{said}");
@@ -537,20 +537,20 @@ mod tests {
     #[test]
     fn reads_every_setting() {
         let config = config(&[
-            ("NODEUL_BROWSER_LISTEN", "127.0.0.1:9000"),
-            ("NODEUL_BROWSER_RUN_DIR", "/tmp/run"),
-            ("NODEUL_BROWSER_DATA_DIR", "/tmp/data"),
-            ("NODEUL_BROWSER_SCREEN", "1920x1080"),
-            ("NODEUL_BROWSER_LANG", "en-US"),
+            ("BUDEUL_BROWSER_LISTEN", "127.0.0.1:9000"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/run"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/data"),
+            ("BUDEUL_BROWSER_SCREEN", "1920x1080"),
+            ("BUDEUL_BROWSER_LANG", "en-US"),
             ("TZ", "Etc/GMT+9"),
-            ("NODEUL_BROWSER_CHROMIUM", "/opt/chromium/chrome"),
-            ("NODEUL_BROWSER_DEV_CDP", "1"),
-            ("NODEUL_BROWSER_ALLOW_LOOPBACK", "1"),
-            ("NODEUL_BROWSER_TAB_LIMIT", "3"),
-            ("NODEUL_BROWSER_STEP_TIMEOUT", "5"),
-            ("NODEUL_BROWSER_BATCH_TIMEOUT", "120"),
-            ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
-            ("NODEUL_BROWSER_CONTROL_TOKEN", CONTROL),
+            ("BUDEUL_BROWSER_CHROMIUM", "/opt/chromium/chrome"),
+            ("BUDEUL_BROWSER_DEV_CDP", "1"),
+            ("BUDEUL_BROWSER_ALLOW_LOOPBACK", "1"),
+            ("BUDEUL_BROWSER_TAB_LIMIT", "3"),
+            ("BUDEUL_BROWSER_STEP_TIMEOUT", "5"),
+            ("BUDEUL_BROWSER_BATCH_TIMEOUT", "120"),
+            ("BUDEUL_BROWSER_AGENT_TOKEN", AGENT),
+            ("BUDEUL_BROWSER_CONTROL_TOKEN", CONTROL),
         ])
         .unwrap();
         assert!(matches!(config.mode, Mode::Container(addr) if addr.port() == 9000));
@@ -577,65 +577,65 @@ mod tests {
     #[test]
     fn refuses_bad_values_and_names_the_variable() {
         assert!(
-            problem(&[("NODEUL_BROWSER_LISTEN", "7310")]).starts_with("NODEUL_BROWSER_LISTEN:")
+            problem(&[("BUDEUL_BROWSER_LISTEN", "7310")]).starts_with("BUDEUL_BROWSER_LISTEN:")
         );
         assert!(
-            problem(&[("NODEUL_BROWSER_SCREEN", "1280")]).starts_with("NODEUL_BROWSER_SCREEN:")
+            problem(&[("BUDEUL_BROWSER_SCREEN", "1280")]).starts_with("BUDEUL_BROWSER_SCREEN:")
         );
         assert!(
-            problem(&[("NODEUL_BROWSER_LANG", "korean language")])
-                .starts_with("NODEUL_BROWSER_LANG:")
+            problem(&[("BUDEUL_BROWSER_LANG", "korean language")])
+                .starts_with("BUDEUL_BROWSER_LANG:")
         );
         assert!(problem(&[("TZ", "Asia/Seoul; rm")]).starts_with("TZ:"));
         assert!(
-            problem(&[("NODEUL_BROWSER_DEV_CDP", "yes")]).starts_with("NODEUL_BROWSER_DEV_CDP:")
+            problem(&[("BUDEUL_BROWSER_DEV_CDP", "yes")]).starts_with("BUDEUL_BROWSER_DEV_CDP:")
         );
         assert!(
-            problem(&[("NODEUL_BROWSER_ALLOW_LOOPBACK", "yes")])
-                .starts_with("NODEUL_BROWSER_ALLOW_LOOPBACK:")
+            problem(&[("BUDEUL_BROWSER_ALLOW_LOOPBACK", "yes")])
+                .starts_with("BUDEUL_BROWSER_ALLOW_LOOPBACK:")
         );
         // The setting that also opened private addresses is gone; turning it on is an error.
         assert!(
-            problem(&[("NODEUL_BROWSER_ALLOW_PRIVATE", "1")])
-                .starts_with("NODEUL_BROWSER_ALLOW_PRIVATE: is no longer read")
+            problem(&[("BUDEUL_BROWSER_ALLOW_PRIVATE", "1")])
+                .starts_with("BUDEUL_BROWSER_ALLOW_PRIVATE: is no longer read")
         );
-        assert!(config(&[("NODEUL_BROWSER_ALLOW_PRIVATE", "0")]).is_ok());
+        assert!(config(&[("BUDEUL_BROWSER_ALLOW_PRIVATE", "0")]).is_ok());
         assert!(
-            problem(&[("NODEUL_BROWSER_TAB_LIMIT", "0")]).starts_with("NODEUL_BROWSER_TAB_LIMIT:")
+            problem(&[("BUDEUL_BROWSER_TAB_LIMIT", "0")]).starts_with("BUDEUL_BROWSER_TAB_LIMIT:")
         );
         assert!(
-            problem(&[("NODEUL_BROWSER_BATCH_TIMEOUT", "121")])
-                .starts_with("NODEUL_BROWSER_BATCH_TIMEOUT:")
+            problem(&[("BUDEUL_BROWSER_BATCH_TIMEOUT", "121")])
+                .starts_with("BUDEUL_BROWSER_BATCH_TIMEOUT:")
         );
     }
 
     #[test]
     fn checks_tokens() {
-        assert!(problem(&[("NODEUL_BROWSER_AGENT_TOKEN", "short")]).contains("at least 32"));
+        assert!(problem(&[("BUDEUL_BROWSER_AGENT_TOKEN", "short")]).contains("at least 32"));
         assert!(
             problem(&[(
-                "NODEUL_BROWSER_CONTROL_TOKEN",
+                "BUDEUL_BROWSER_CONTROL_TOKEN",
                 "has a space in it 0123456789abcdef"
             )])
             .contains("no spaces")
         );
         assert!(
             problem(&[
-                ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
-                ("NODEUL_BROWSER_CONTROL_TOKEN", AGENT)
+                ("BUDEUL_BROWSER_AGENT_TOKEN", AGENT),
+                ("BUDEUL_BROWSER_CONTROL_TOKEN", AGENT)
             ])
             .contains("must differ")
         );
         assert!(
             problem(&[
-                ("NODEUL_BROWSER_AGENT_TOKEN", AGENT),
-                ("NODEUL_BROWSER_AGENT_TOKEN_FILE", "/x")
+                ("BUDEUL_BROWSER_AGENT_TOKEN", AGENT),
+                ("BUDEUL_BROWSER_AGENT_TOKEN_FILE", "/x")
             ])
             .contains("not both")
         );
         assert!(
-            problem(&[("NODEUL_BROWSER_CONTROL_TOKEN_FILE", "/nonexistent/token")])
-                .starts_with("NODEUL_BROWSER_CONTROL_TOKEN_FILE: cannot read")
+            problem(&[("BUDEUL_BROWSER_CONTROL_TOKEN_FILE", "/nonexistent/token")])
+                .starts_with("BUDEUL_BROWSER_CONTROL_TOKEN_FILE: cannot read")
         );
     }
 
@@ -643,7 +643,7 @@ mod tests {
     fn reads_a_token_file_without_its_line_break() {
         let path = std::env::temp_dir().join(format!("nb-token-{}", std::process::id()));
         std::fs::write(&path, format!("{CONTROL}\n")).unwrap();
-        let config = config(&[("NODEUL_BROWSER_CONTROL_TOKEN_FILE", path.to_str().unwrap())]);
+        let config = config(&[("BUDEUL_BROWSER_CONTROL_TOKEN_FILE", path.to_str().unwrap())]);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
             config.unwrap().tokens.control.as_ref().unwrap().bytes(),
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn empty_variables_count_as_unset() {
-        let config = config(&[("NODEUL_BROWSER_AGENT_TOKEN", ""), ("TZ", " ")]).unwrap();
+        let config = config(&[("BUDEUL_BROWSER_AGENT_TOKEN", ""), ("TZ", " ")]).unwrap();
         assert!(config.tokens.agent.is_none());
         assert_eq!(config.time_zone, "Asia/Seoul");
     }

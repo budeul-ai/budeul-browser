@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use crate::act::{
     Expect, Halt, Run, Stepped, Stop, dialog_open, millis, observation_mode, refused, seconds,
 };
-use crate::element::{Chosen, Element, Focus, Named, Reached, Scrolled, Set, Shape, Site};
+use crate::element::{Chosen, Element, Focus, Named, Reached, Scrolled, Shape, Site};
 use crate::model::{BotCheck, NavSince, State};
 use crate::settle::{End, Pace};
 use crate::snapshot::{Captured, Observation, still_loading, tab_gone};
@@ -150,6 +150,14 @@ fn unfillable(element: &Element, shape: &Shape, reason: &str) -> Stop {
         "secret" => error(ErrorCode::SecretField, format!("{what} takes a secret")),
         "disabled" => error(ErrorCode::Disabled, format!("{what} is disabled")),
         "readonly" => error(ErrorCode::NotEditable, format!("{what} is read-only")),
+        "invalid_value" => error(
+            ErrorCode::NotEditable,
+            format!("{what} cannot take the requested {} value", shape.kind),
+        ),
+        "reverted" => error(
+            ErrorCode::NotEditable,
+            format!("{what} did not keep the requested value"),
+        ),
         "hidden" => error(
             ErrorCode::NotVisible,
             format!("{what} is not shown on the page"),
@@ -606,10 +614,9 @@ impl Run<'_> {
         self.guard(Some(tab), number, step, Some(element.aim(&shape)))?;
         self.show(tab, &element).await;
         let begun = self.inner.begin(tab);
-        // One call checks the field once more, gives it the focus with its content selected,
-        // checks it again as the field it is with the focus, and has the page script keep
-        // what is typed next out of any secret field the page may pass the focus to.
-        let filled = self.focus_to_fill(tab, &element).await?;
+        // Check the field again with the focus and either set its value or watch the text
+        // typed next, keeping it out of any secret field the page may pass the focus to.
+        let filled = self.focus_to_fill(tab, &element, &shape, text).await?;
         if filled.gone {
             return Err(error(
                 ErrorCode::NotFound,
@@ -619,20 +626,7 @@ impl Run<'_> {
         if let Some(reason) = &filled.refuse {
             return Err(unfillable(&element, &shape, reason));
         }
-        if filled.how == "value" {
-            // A date, a colour or a range has no text to type: its value is set in the page.
-            let set: Set = self.on(tab, &element, "setValue", &[json!(text)]).await?;
-            if !set.ok {
-                return Err(error(
-                    ErrorCode::NotEditable,
-                    format!(
-                        "{what} did not take {}; it is a {} field",
-                        Quoted(text),
-                        shape.kind
-                    ),
-                ));
-            }
-        } else {
+        if filled.how != "value" {
             if !filled.focused {
                 return Err(error(
                     ErrorCode::NotEditable,
@@ -875,6 +869,21 @@ impl Run<'_> {
                 return Err(error(
                     ErrorCode::Disabled,
                     format!("the option {} of {what} is disabled", Quoted(option)),
+                ));
+            }
+            Some("option_gone") => {
+                return Err(error(
+                    ErrorCode::NotFound,
+                    format!(
+                        "the option {} of {what} disappeared or changed",
+                        Quoted(option)
+                    ),
+                ));
+            }
+            Some("reverted") => {
+                return Err(error(
+                    ErrorCode::NotEditable,
+                    format!("{what} did not keep the option {} selected", Quoted(option)),
                 ));
             }
             Some("no_option") => {
@@ -1741,6 +1750,34 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_value_field_is_set_in_the_focus_call_and_its_refusal_stops_the_batch() {
+        let (recorded, outline) = form().await;
+        let (target, _) = recorded.ref_in(&outline, "textbox \"이름\"");
+        recorded.play(|helper, _, request| match helper {
+            "state" => json!({"tag": "input", "type": "date", "shown": true, "takes": "value"}),
+            "focusToFill" => {
+                let args = &request.params["arguments"];
+                assert_eq!(args[1]["value"], "date");
+                assert_eq!(args[2]["value"], "2026-02-30");
+                json!({"refuse": "invalid_value"})
+            }
+            _ => json!(true),
+        });
+        let steps = json!([
+            {"do": "fill", "ref": target.to_string(), "text": "2026-02-30"},
+            {"do": "press", "key": "Enter"},
+        ]);
+        let response = recorded
+            .act(json!({"steps": steps, "observe": "none"}), &Cancel::new())
+            .await;
+        let error = response.error.unwrap();
+        assert_eq!(error.code, ErrorCode::NotEditable);
+        assert!(error.message.contains("date value"));
+        assert_eq!(response.data.unwrap().steps[1].status, StepStatus::NotRun);
+        assert_eq!(recorded.typed(), Vec::<String>::new());
+    }
+
     /// A policy that remembers what it was asked, with a person who comes and goes when the
     /// test says so.
     #[derive(Default)]
@@ -2486,7 +2523,7 @@ mod tests {
                     request.method == "Runtime.callFunctionOn"
                         && request.params["functionDeclaration"]
                             .as_str()
-                            .is_some_and(|declared| declared.contains("__nodeulBrowser.unreveal."))
+                            .is_some_and(|declared| declared.contains("__budeulBrowser.unreveal."))
                 })
                 .count();
             assert_eq!(unrevealed, put_back, "{cover}");
@@ -2569,7 +2606,7 @@ mod tests {
                 .act(json!({"steps": steps, "observe": "none"}), &Cancel::new())
                 .await;
             let helper = |name: &str| {
-                let called = format!("__nodeulBrowser.{name}.");
+                let called = format!("__budeulBrowser.{name}.");
                 let requests = recorded.browser.requests();
                 requests
                     .iter()
@@ -2681,7 +2718,7 @@ mod tests {
                 request.method == "Runtime.callFunctionOn"
                     && request.params["functionDeclaration"]
                         .as_str()
-                        .is_some_and(|declared| declared.contains("__nodeulBrowser.state."))
+                        .is_some_and(|declared| declared.contains("__budeulBrowser.state."))
             })
             .map(|request| request.params["arguments"][0]["value"].clone())
             .collect();
@@ -4038,7 +4075,7 @@ mod tests {
                 request.method == "Runtime.callFunctionOn"
                     && request.params["functionDeclaration"]
                         .as_str()
-                        .is_some_and(|declared| declared.contains("__nodeulBrowser.reveal."))
+                        .is_some_and(|declared| declared.contains("__budeulBrowser.reveal."))
             })
             .map(|request| &request.params["objectId"])
             .collect();
@@ -4599,9 +4636,9 @@ mod tests {
         };
         let recorded = Recorded::open_with("secrets", options.clone()).await;
         let outline = recorded.snapshot(json!({"mode": "full"})).await;
-        assert!(outline.contains("textbox \"아이디\" [ref=e6] value=\"nodeul_user\""));
+        assert!(outline.contains("textbox \"아이디\" [ref=e6] value=\"budeul_user\""));
         let arguments =
-            json!({"steps": [{"do": "wait", "text": "nodeul_user"}], "observe": "none"});
+            json!({"steps": [{"do": "wait", "text": "budeul_user"}], "observe": "none"});
         let response = recorded.act(arguments, &Cancel::new()).await;
         assert_eq!(response.error.unwrap().code, ErrorCode::Timeout);
 

@@ -185,5 +185,5 @@ Counts: 0 critical, 6 major, 6 minor.
 - TigerVNC 1.15's server-side handling of odd `SetPixelFormat` values, beyond what the filter checks.
 - noVNC 1.7.0's code beyond logging and the clipboard.
 - `examples/probe.rs`.
-- The front proxy that agent-navigator or nodeul-devops will put in front: its log format and whether it adds cookies.
+- The front proxy that agent-navigator or budeul-devops will put in front: its log format and whether it adds cookies.
 - `serve.rs` beyond how upgrades leave it.

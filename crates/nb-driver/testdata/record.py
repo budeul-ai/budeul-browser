@@ -25,7 +25,7 @@ STYLES = ["overflow-x", "overflow-y", "position", "cursor", "visibility", "-webk
 
 def token():
     for line in (ROOT / ".dev-tokens.env").read_text().splitlines():
-        if line.startswith("NODEUL_BROWSER_CONTROL_TOKEN="):
+        if line.startswith("BUDEUL_BROWSER_CONTROL_TOKEN="):
             return line.split("=", 1)[1].strip()
     sys.exit("no control token in .dev-tokens.env")
 

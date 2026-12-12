@@ -78,16 +78,16 @@ def benchmark_space(stack):
         stop_for_space()
     if SPACE_ID is not None:
         raise RuntimeError("a benchmark space is already active")
-    resume = os.environ.get("NODEUL_BENCH_EGO_SPACE_ID")
+    resume = os.environ.get("BUDEUL_BENCH_EGO_SPACE_ID")
     SPACE_NAME = (
-        os.environ.get("NODEUL_BENCH_EGO_SPACE_NAME")
+        os.environ.get("BUDEUL_BENCH_EGO_SPACE_NAME")
         if resume
-        else "Nodeul browser comparison " + uuid.uuid4().hex[:12]
+        else "Budeul browser comparison " + uuid.uuid4().hex[:12]
     )
     if resume and (
         not resume.isdecimal()
         or not SPACE_NAME
-        or not SPACE_NAME.startswith("Nodeul browser comparison ")
+        or not SPACE_NAME.startswith("Budeul browser comparison ")
     ):
         raise ValueError("bad benchmark space identity")
     key = int(resume) if resume else SPACE_NAME
@@ -104,7 +104,7 @@ def benchmark_space(stack):
     def finish():
         global SPACE_ID, SPACE_NAME
         try:
-            if control_lost or os.environ.get("NODEUL_BENCH_EGO_KEEP_FOR_NEXT") == "1":
+            if control_lost or os.environ.get("BUDEUL_BENCH_EGO_KEEP_FOR_NEXT") == "1":
                 return
             ego(space_script() + "await task.finish({keep:[]});console.log('" + MARK + "true');")
         finally:
@@ -131,10 +131,10 @@ class Backend:
             target = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target"))
             if not target.is_absolute():
                 target = repo / target
-            env = {"NODEUL_FIXTURE_WORKFLOW_AUDIT": str(self.ledger)}
+            env = {"BUDEUL_FIXTURE_WORKFLOW_AUDIT": str(self.ledger)}
             server = subprocess.Popen(
                 [
-                    str(target / "debug/nodeul-browser-fixture"),
+                    str(target / "debug/budeul-browser-fixture"),
                     "--root",
                     str(repo / "qa/fixtures/site"),
                     "--port-a",

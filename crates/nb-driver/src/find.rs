@@ -244,10 +244,7 @@ fn select_of(tree: &Tree, node: &Node) -> u32 {
         if holder.options > 0 {
             return at;
         }
-        // Options stand in the select or in a group of it.
-        if holder.role != "group" {
-            break;
-        }
+        // Chromium can place additional wrappers between a select and its groups.
         at = holder.parent;
     }
     NO_NODE

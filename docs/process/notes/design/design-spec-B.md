@@ -71,14 +71,14 @@ Columns: where time or tokens go; what we do; evidence or target.
 ## B8. Repository layout
 
 ```
-nodeul-browser/
+budeul-browser/
   Cargo.toml                 workspace; toolchain pinned like the sibling repos (1.100.1), edition 2024
   crates/
     nb-api/                  request, response and error types; tool schemas and descriptions
     nb-cdp/                  pipe transport, hand-written protocol types, fake transport for tests
     nb-driver/               tab model, snapshot, refs, actions, waits, find, extract
-    nb-daemon/               binary nodeul-browserd: supervisor, HTTP API, control state, approvals, trace, live relay, MCP over HTTP
-    nb-cli/                  binary nodeul-browser: CLI and MCP over stdio
+    nb-daemon/               binary budeul-browserd: supervisor, HTTP API, control state, approvals, trace, live relay, MCP over HTTP
+    nb-cli/                  binary budeul-browser: CLI and MCP over stdio
     nb-fixture/              binary for tests only: serves the fixture site on two origins
     nb-e2e/                  end-to-end tests that drive a real container from the host
   image/                     Containerfile, entry script, Chromium policy file

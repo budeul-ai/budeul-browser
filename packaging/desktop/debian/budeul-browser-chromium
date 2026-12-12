@@ -3,7 +3,7 @@ include <tunables/global>
 
 # Chromium creates a sandbox for each renderer. Ubuntu 24.04 restricts user namespaces
 # to named applications; grant them only to the root-owned, packaged browser executable.
-profile nodeul-browser-chromium /usr/lib/nodeul-browser/chromium/chromium flags=(unconfined) {
+profile budeul-browser-chromium /usr/lib/budeul-browser/chromium/chromium flags=(unconfined) {
   userns,
-  include if exists <local/nodeul-browser-chromium>
+  include if exists <local/budeul-browser-chromium>
 }

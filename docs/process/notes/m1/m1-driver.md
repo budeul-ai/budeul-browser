@@ -119,7 +119,7 @@ the crates, so these cases are the only tests of the marked (*) ones.
   body of `/readyz` must be in no result. The case by server address needs a name that
   resolves inside (a line in the container's `/etc/hosts`): `goto` to that name must fail
   `blocked_url: … it was answered by …`. Containers started with
-  `NODEUL_BROWSER_ALLOW_LOOPBACK=1` still open the fixture origins.
+  `BUDEUL_BROWSER_ALLOW_LOOPBACK=1` still open the fixture origins.
 - `slow-load.html`: an image from `/slow?ms=8000` holds `load` back; used to read what
   `Page.setLifecycleEventsEnabled` replays (read finding 6). No case needed.
 - For C3, no page of its own: on `frame-cross-origin.html`, send the frame of the other
@@ -128,12 +128,12 @@ the crates, so these cases are the only tests of the marked (*) ones.
 
 Settings (`crates/nb-daemon/src/config.rs`):
 
-- **`NODEUL_BROWSER_ALLOW_PRIVATE` is gone; `NODEUL_BROWSER_ALLOW_LOOPBACK=1` replaced it**
+- **`BUDEUL_BROWSER_ALLOW_PRIVATE` is gone; `BUDEUL_BROWSER_ALLOW_LOOPBACK=1` replaced it**
   (coordinator decision, 2026-12-04). It lets `goto` and `tab new` open this container's own
   loopback only: 127.0.0.0/8, `::1`, `localhost`, `*.localhost`. No setting opens private
   (10/8, 172.16/12, 192.168/16), link-local (169.254/16, fe80::/10), shared (100.64/10), ULA
   (fc00::/7) or unspecified addresses, nor IPv4-mapped forms of them. The daemon refuses to
-  start (exit 2, naming the variable) while `NODEUL_BROWSER_ALLOW_PRIVATE` is set to anything
+  start (exit 2, naming the variable) while `BUDEUL_BROWSER_ALLOW_PRIVATE` is set to anything
   but `0` or `false`, so a deployment does not run believing it has what it asked for.
 - The rule reads the host the way Chromium does (`crates/nb-driver/src/address.rs`):
   `2130706433`, `0x7f.1`, `0177.0.0.1`, `127.1`, a trailing dot, percent escapes and upper case
@@ -146,8 +146,8 @@ Settings (`crates/nb-daemon/src/config.rs`):
   with the tab at `about:blank`. The refused document has been requested by then, and
   requests a page makes without showing a document are out of reach: the pod's network
   policy stays the control for those.
-- `NODEUL_BROWSER_TAB_LIMIT` (1-64, default 8), `NODEUL_BROWSER_STEP_TIMEOUT` (seconds, 1-120,
-  default 10), `NODEUL_BROWSER_BATCH_TIMEOUT` (seconds, 1-120, default 30).
+- `BUDEUL_BROWSER_TAB_LIMIT` (1-64, default 8), `BUDEUL_BROWSER_STEP_TIMEOUT` (seconds, 1-120,
+  default 10), `BUDEUL_BROWSER_BATCH_TIMEOUT` (seconds, 1-120, default 30).
 - The daemon creates `/data/journal` at start and does not start when it cannot read the
   journal or `counters.json` there (see "Journal" below).
 
@@ -289,7 +289,7 @@ Findings about the harness, for its owner:
   behind a proxy at a private address, every page is refused (the address is the proxy's).
   No proxy is configured today; a `--proxy-server` flag would need the rule switched off or
   taught the proxy's address.
-- The shared image `localhost/nodeul-browser:dev` (created 2026-12-03 21:18:51 UTC, not by
+- The shared image `localhost/budeul-browser:dev` (created 2026-12-03 21:18:51 UTC, not by
   me) carries a daemon whose page script does not load: every `act` fails `internal: the
   page script failed in state: TypeError: Cannot read properties of undefined (reading
   'state')`. It needs a rebuild from the tree before anyone runs e2e against the image's own
@@ -351,7 +351,7 @@ reading the code later:
   nb-daemon 58 (228, the daemon fixer's among them). `cargo fmt --all --check`, `taplo fmt
   --check`, `cargo clippy -p nb-api -p nb-cdp -p nb-driver -p nb-daemon --all-targets
   --all-features -- -D warnings`, `cargo deny check` and `dev/build.sh --fixture` pass. Real
-  Chromium, the final build copied into `nodeul-browser-dev`: e2e 72 of 73 (243 s, no case
+  Chromium, the final build copied into `budeul-browser-dev`: e2e 72 of 73 (243 s, no case
   skipped), `tests/restart.rs` 2 of 2. The one that fails is
   `users::nobody_reaches_the_tools_but_not_control_or_the_tokens`, on my container only: it
   gets its tokens by `--env-file`, and the case wants `dev/e2e.sh`'s token files. The two
@@ -362,7 +362,7 @@ reading the code later:
 - Unit tests of the four crates: nb-api 34, nb-cdp 21, nb-driver 62, nb-daemon 33 (150).
   `cargo fmt --all --check`, `taplo fmt`, `cargo clippy -p nb-api -p nb-cdp -p nb-driver
   -p nb-daemon --all-targets --all-features -- -D warnings`, `cargo deny check` pass.
-- Real Chromium: the harness side's e2e suite against my container (`nodeul-browser-dev`,
+- Real Chromium: the harness side's e2e suite against my container (`budeul-browser-dev`,
   127.0.0.1:17310) through
   `/private/tmp/claude-501/s/554881358648/scratchpad/devfix/e2e.sh --skip a_ninth_tab_is_refused`:
   68 of 70 pass on the final build (215 s); the two that fail are a fixture race and my
@@ -612,7 +612,7 @@ Journal, cancel, restart (`nb-daemon`: `journal.rs`, `marks.rs`, `calls.rs`, `ht
   record (write + fdatasync, 323 calls in the dev container on the podman machine's disk):
   median 1.75 ms, p90 2.5 ms, max 7.3 ms. A blocking thread pool for that would cost more
   than it saves; the debug log line "the call's start is in the journal" carries the time, so
-  a slow disk can be seen (`NODEUL_BROWSER_LOG=info,nodeul_browserd=debug`).
+  a slow disk can be seen (`BUDEUL_BROWSER_LOG=info,budeul_browserd=debug`).
 - Retention: a file is removed when it is more than 24 hours older than the hour being
   written (so a result answers for 24 to 25 hours), at start and at every change of hour. Cap:
   256 MiB for all files, oldest hours removed first, the hour being written never. A line that
@@ -645,7 +645,7 @@ Journal, cancel, restart (`nb-daemon`: `journal.rs`, `marks.rs`, `calls.rs`, `ht
 - §5.3 says the DOM-change counter needs only the observer script. On Chromium 156
   `Runtime.addBinding {executionContextName}` does not reach the isolated world of a later
   document unless `Runtime.enable` is on for the session (measured: with only `addBinding` and
-  the world script, `typeof __nodeulBrowserChanged` in the world was `undefined`, n=1; with
+  the world script, `typeof __budeulBrowserChanged` in the world was `undefined`, n=1; with
   `Runtime.enable` the reports arrive). So every session has `Runtime.enable`. Side effect:
   the driver also gets `Runtime.executionContextCreated` and takes the world's context id from
   it instead of calling `Page.createIsolatedWorld` per frame.
@@ -657,12 +657,12 @@ Journal, cancel, restart (`nb-daemon`: `journal.rs`, `marks.rs`, `calls.rs`, `ht
   say the navigation ended), a navigation step that times out stops the load, and a read of
   such a tab says so instead of hanging. Out-of-process frames that are pending are left out
   of a capture (their `iframe` line stays, empty).
-- §8.6's URL setting: `NODEUL_BROWSER_ALLOW_LOOPBACK` instead of `ALLOW_PRIVATE` (coordinator
+- §8.6's URL setting: `BUDEUL_BROWSER_ALLOW_LOOPBACK` instead of `ALLOW_PRIVATE` (coordinator
   decision; private ranges are never opened).
 
 ## Measurements (2026-12-04)
 
-Method: the dev container (`localhost/nodeul-browser:dev`, release build, Chromium
+Method: the dev container (`localhost/budeul-browser:dev`, release build, Chromium
 156.0.8078.114, podman machine on macOS/arm64), the fixture site inside it, one client on the
 host over a kept-alive HTTP connection to 127.0.0.1:17310
 (`/private/tmp/claude-501/s/554881358648/scratchpad/devfix/measure.py`). Times are the

@@ -1,6 +1,6 @@
 [package]
 name = "nb-daemon"
-description = "nodeul-browserd: runs the display, the window manager and Chromium, and serves the browser over HTTP"
+description = "budeul-browserd: runs the display, the window manager and Chromium, and serves the browser over HTTP"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "nodeul-browserd"
+name = "budeul-browserd"
 path = "src/main.rs"
 
 [dependencies]

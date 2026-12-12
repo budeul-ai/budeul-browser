@@ -8,7 +8,7 @@ case "launch":
     let config = NSWorkspace.OpenConfiguration()
     config.createsNewApplicationInstance = true
     config.environment = ProcessInfo.processInfo.environment.filter {
-        $0.key.hasPrefix("NODEUL_BROWSER_") || ["DOCKER_HOST", "PODMAN_HOST"].contains($0.key)
+        $0.key.hasPrefix("BUDEUL_BROWSER_") || ["DOCKER_HOST", "PODMAN_HOST"].contains($0.key)
     }
     NSWorkspace.shared.openApplication(at: path, configuration: config) { application, error in
         guard let application = application else {
@@ -20,15 +20,20 @@ case "launch":
     }
     RunLoop.main.run()
 case "dock":
-    let engine = path.appendingPathComponent("Contents/Helpers/Chromium.app").standardizedFileURL
     guard let manager = NSRunningApplication(processIdentifier: pid_t(CommandLine.arguments[3])!),
           manager.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == path,
-          manager.activationPolicy == .regular else { exit(1) }
-    for value in CommandLine.arguments.dropFirst(4) {
-        guard let browser = NSRunningApplication(processIdentifier: pid_t(value)!),
-              browser.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == engine,
-              browser.activationPolicy == .accessory else { exit(1) }
+          manager.activationPolicy == .regular,
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                   kCGNullWindowID) as? [[String: Any]] else { exit(1) }
+    let browsers = Set(CommandLine.arguments.dropFirst(4).compactMap { pid_t($0) })
+    var workspaceVisible = false
+    for window in windows {
+        guard let owner = window[kCGWindowOwnerPID as String] as? pid_t,
+              (window[kCGWindowLayer as String] as? Int) == 0 else { continue }
+        if browsers.contains(owner) { exit(1) }
+        if owner == manager.processIdentifier { workspaceVisible = true }
     }
+    guard workspaceVisible else { exit(1) }
 case "quit":
     guard let pid = pid_t(CommandLine.arguments[3]),
           let app = NSRunningApplication(processIdentifier: pid),

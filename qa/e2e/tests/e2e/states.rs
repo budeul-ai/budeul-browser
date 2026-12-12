@@ -17,9 +17,9 @@ async fn disabled_and_aria_disabled_controls_are_disabled() {
         .await
         .failed(ErrorCode::Disabled);
 
-    s.fill("textbox", "닉네임 (필수)", " 노들 ").await;
+    s.fill("textbox", "닉네임 (필수)", " 부들 ").await;
     s.run(json!([{"do": "click", "ref": join}])).await;
-    s.sees("가입 완료: 노들").await;
+    s.sees("가입 완료: 부들").await;
 }
 
 #[tokio::test]

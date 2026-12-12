@@ -51,7 +51,7 @@ for variant in ("plain", "localhost"):
     env = {e["name"] for e in c.get("env", [])}
     check(picks(svc["spec"]["selector"]), f"{variant}: the Service selects the pod")
     check(picks(np_["spec"]["podSelector"]["matchLabels"]), f"{variant}: the NetworkPolicy selects the pod")
-    check(not env & {"NODEUL_BROWSER_DEV_CDP", "NODEUL_BROWSER_ALLOW_LOOPBACK", "NODEUL_BROWSER_ALLOW_PRIVATE"},
+    check(not env & {"BUDEUL_BROWSER_DEV_CDP", "BUDEUL_BROWSER_ALLOW_LOOPBACK", "BUDEUL_BROWSER_ALLOW_PRIVATE"},
           f"{variant}: no raw CDP, loopback or removed setting")
     check(psc["runAsNonRoot"] and psc["runAsUser"] == 1000, f"{variant}: non-root, uid 1000")
     check(csc["allowPrivilegeEscalation"] is False and csc["capabilities"]["drop"] == ["ALL"]
@@ -61,11 +61,11 @@ for variant in ("plain", "localhost"):
     check(not any(pod.get(k) for k in ("hostNetwork", "hostPID", "hostIPC"))
           and all("hostPath" not in v for v in pod["volumes"]), f"{variant}: no host namespaces or hostPath")
     check(pod["terminationGracePeriodSeconds"] > 9, f"{variant}: grace above the daemon's 9 s stop")
-    want = None if variant == "plain" else {"type": "Localhost", "localhostProfile": "nodeul-browser.json"}
+    want = None if variant == "plain" else {"type": "Localhost", "localhostProfile": "budeul-browser.json"}
     check(psc.get("seccompProfile") == want, f"{variant}: seccomp profile {want}")
     spec = np_["spec"]
     check(spec["policyTypes"] == ["Ingress", "Egress"], f"{variant}: both directions are policed")
-    check(spec["ingress"] == [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "nodeul-prod"}}}],
+    check(spec["ingress"] == [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "budeul-prod"}}}],
                                "ports": [{"protocol": "TCP", "port": 7310}]}], f"{variant}: in: the app's namespace, TCP 7310 only")
     blocks = [p["ipBlock"] for r in spec["egress"] for p in r["to"] if "ipBlock" in p]
     def reachable(address):
@@ -80,7 +80,7 @@ for variant in ("plain", "localhost"):
         check(reachable(address), f"{variant}: out to {address} is allowed")
 
 for arch, native in (("amd64", "SCMP_ARCH_X86_64"), ("arm64", "SCMP_ARCH_AARCH64")):
-    profile = json.loads((Path(sys.argv[2]) / f"nodeul-browser-{arch}.json").read_text())
+    profile = json.loads((Path(sys.argv[2]) / f"budeul-browser-{arch}.json").read_text())
     allowed, refused = set(), set()
     for rule in profile["syscalls"]:
         if not rule.get("args"):

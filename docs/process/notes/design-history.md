@@ -62,7 +62,7 @@ viewer는 M2 live 구현자가 만들고 R2 live fixer가 고쳤다. 확인: liv
 
 ### §6.5 소유자의 시험
 
-소유자가 17:28에 자기 Mac의 기본 브라우저에서 `dev/live.sh`로 `nodeul-browser-dev`(이미지 `:m3`, 입력기 고침과 붙여넣기가 들어 있다)의 라이브 뷰를 열고, 17:29:11~17:30:21 제어를 쥐었다가 돌려주었다. "잘 된다"는 17:30의 답이다. 입력의 증거는 주 세션이 보았다: 탭이 Naver 검색에 있었고 검색어가 조합된 음절이었다. 앞 빌드에서는 같은 길에서 낱자모가 남았다.
+소유자가 17:28에 자기 Mac의 기본 브라우저에서 `dev/live.sh`로 `budeul-browser-dev`(이미지 `:m3`, 입력기 고침과 붙여넣기가 들어 있다)의 라이브 뷰를 열고, 17:29:11~17:30:21 제어를 쥐었다가 돌려주었다. "잘 된다"는 17:30의 답이다. 입력의 증거는 주 세션이 보았다: 탭이 Naver 검색에 있었고 검색어가 조합된 음절이었다. 앞 빌드에서는 같은 길에서 낱자모가 남았다.
 
 ### §6.5 붙여넣기의 발견
 
@@ -110,11 +110,11 @@ M2 전까지 `POST /v1/tools/request_help`는 404였다(D11). M2에서 만들었
 
 ### §8.5 ALLOW_PRIVATE
 
-`NODEUL_BROWSER_ALLOW_PRIVATE`는 M0 뒤에 정했고(loopback과 사설 주소를 열었다), R1에서 없애고 `NODEUL_BROWSER_ALLOW_LOOPBACK`으로 바꿨다.
+`BUDEUL_BROWSER_ALLOW_PRIVATE`는 M0 뒤에 정했고(loopback과 사설 주소를 열었다), R1에서 없애고 `BUDEUL_BROWSER_ALLOW_LOOPBACK`으로 바꿨다.
 
 ### §8.6 URL 규칙
 
-M0 뒤의 결정은 loopback, 사설, link-local 주소를 `NODEUL_BROWSER_ALLOW_PRIVATE=1`이 아니면 거절하는 것이었다. R1이 그것을 지금 규칙으로 바꿨다(`decisions-after-m0.md`의 R1 harness 절, C2, A11).
+M0 뒤의 결정은 loopback, 사설, link-local 주소를 `BUDEUL_BROWSER_ALLOW_PRIVATE=1`이 아니면 거절하는 것이었다. R1이 그것을 지금 규칙으로 바꿨다(`decisions-after-m0.md`의 R1 harness 절, C2, A11).
 
 ### §8.7 CLI 한도
 
@@ -176,11 +176,11 @@ M2 뒤에 harness가 `dev/e2e.sh`를 세 단계로 만들었다(`m2-harness.md` 
 - 기록된 마지막 결과(2026-12-04):
   - harness, 13:43의 tree: 162/163(main 152/153, restart 4/4, settings 6/6). 떨어진 하나는 hover 메뉴 경우였다. closer가 원인(R2 B4의 스크롤이 일부 보이는 대상도 움직였다)을 고친 뒤 20/20이다. smoke 56/56.
   - closer, R2를 마친 tree: `cargo test --workspace` 559개 통과, main 152/153, restart 4/4, settings 6/6. 떨어진 하나는 긴 실행 뒤의 `live::the_clipboard_goes_in_and_never_out`이었고 새 컨테이너에서 10/10이다. 14:34 판정을 넣은 뒤 새 컨테이너에서 main 153/153이다.
-  - 주 세션의 gate(`m2.sh`, 14:51~15:07: fmt, taplo, clippy, test, deny, shellcheck, 두 musl 빌드, e2e, smoke): 모두 통과. `cargo test --workspace --no-fail-fast` 559개, e2e main 153/153(578초), restart 4/4, settings 6/6, smoke 통과. gate가 남긴 것은 없다. 이 tree를 `.dev-notes/checkpoints/m2.tgz`로 묶었고, gate가 만든 이미지를 `localhost/nodeul-browser:m2`로 tag했다(15:08).
+  - 주 세션의 gate(`m2.sh`, 14:51~15:07: fmt, taplo, clippy, test, deny, shellcheck, 두 musl 빌드, e2e, smoke): 모두 통과. `cargo test --workspace --no-fail-fast` 559개, e2e main 153/153(578초), restart 4/4, settings 6/6, smoke 통과. gate가 남긴 것은 없다. 이 tree를 `.dev-notes/checkpoints/m2.tgz`로 묶었고, gate가 만든 이미지를 `localhost/budeul-browser:m2`로 tag했다(15:08).
   - closer, M1과 도움 문구를 넣은 tree(17:09): `cargo test --workspace` 563개, 자기 이미지에서 e2e 155 + 4 + 6 = 165/165. smoke는 돌리지 않았다. M6을 넣은 뒤(17:23): `cargo test --workspace` 566개, 새 e2e case 하나. e2e 전체는 돌리지 않았다.
-  - 주 세션의 마지막 gate, 첫 실행(`scratchpad/verify/final.sh`, 17:23:47~17:39, 이미지 tag `final`, `final.log`): M4, 입력기, 붙여넣기, M1, 도움 문구, M6이 든 tree다. fmt, taplo, clippy `-D warnings` 통과. `cargo test --workspace --no-fail-fast` 566개 통과, ignored 166(e2e main 156, restart 4, settings 6). viewer의 Node 시험 23/23. `cargo deny check` 통과. `shellcheck -x dev/*.sh qa/run.sh` 통과. `dev/k8s-check.sh` "all checks passed". 두 musl 빌드(크기는 구현 계획의 측정값). **e2e main 155/156**: `live::a_controller_clicks_and_types_through_the_live_view_and_nobody_else_can`이 `crates/nb-e2e/src/session.rs:363`에서 panic했다(결과 글의 "X,Y"에서 y 좌표를 읽는 줄. log에는 panic의 글이 없다). restart 4/4, settings 6/6. smoke "all checks passed". gate가 남긴 컨테이너, volume, secret은 없다(일부러 둔 `nodeul-browser-dev`와 소유자의 volume과 secret만 남았다).
+  - 주 세션의 마지막 gate, 첫 실행(`scratchpad/verify/final.sh`, 17:23:47~17:39, 이미지 tag `final`, `final.log`): M4, 입력기, 붙여넣기, M1, 도움 문구, M6이 든 tree다. fmt, taplo, clippy `-D warnings` 통과. `cargo test --workspace --no-fail-fast` 566개 통과, ignored 166(e2e main 156, restart 4, settings 6). viewer의 Node 시험 23/23. `cargo deny check` 통과. `shellcheck -x dev/*.sh qa/run.sh` 통과. `dev/k8s-check.sh` "all checks passed". 두 musl 빌드(크기는 구현 계획의 측정값). **e2e main 155/156**: `live::a_controller_clicks_and_types_through_the_live_view_and_nobody_else_can`이 `crates/nb-e2e/src/session.rs:363`에서 panic했다(결과 글의 "X,Y"에서 y 좌표를 읽는 줄. log에는 panic의 글이 없다). restart 4/4, settings 6/6. smoke "all checks passed". gate가 남긴 컨테이너, volume, secret은 없다(일부러 둔 `budeul-browser-dev`와 소유자의 volume과 secret만 남았다).
   - 첫 실행의 실패 원인(harness가 재현함, `m4-harness.md`의 마지막 절): 새 탭에서 Chromium이 창의 자리를 페이지에 알리기 전에 script가 돌 수 있다. 화면 점을 한 번만 계산한 라이브 뷰 fixture 페이지가 틀린 점(`0,-455`)을 두었고 시험 helper가 그것을 한 번만 읽었다. 라이브 뷰, 로그인 도움, 전체 화면 fixture 페이지 셋이 다시 계산하고, `Session::page_when`이 200 ms마다 10초까지 다시 읽게 고쳤다. 같은 한 번 읽기를 다른 case 넷에서도 뺐다. 고친 case는 새 컨테이너에서 20/20이었다. 도구의 잘못이 아니다(창의 자리는 `load` 때 있고, daemon은 그 뒤에 navigation이 끝났다고 알린다). 관찰 자체는 §16이다.
-  - 주 세션의 마지막 gate, 둘째 실행(같은 script, 17:57~18:11, 이미지 tag `final`, `final2.log`): 모든 단계 rc 0. fmt, taplo, clippy `-D warnings`, `cargo deny check`, `shellcheck -x`, `dev/k8s-check.sh` 통과. `cargo test --workspace --no-fail-fast` 567개 통과, 실패 0, ignored 166(e2e case). viewer의 Node 시험 23/23. 두 musl 빌드는 첫 실행과 같은 크기. **e2e main 156/156(588초), restart 4/4, settings 6/6, 모두 166/166.** smoke "all checks passed". gate가 남긴 것은 없다. 이 tree를 `.dev-notes/checkpoints/final.tgz`로 묶고 이미지는 `localhost/nodeul-browser:final`이다(주 세션, 이 문서 작업 뒤).
+  - 주 세션의 마지막 gate, 둘째 실행(같은 script, 17:57~18:11, 이미지 tag `final`, `final2.log`): 모든 단계 rc 0. fmt, taplo, clippy `-D warnings`, `cargo deny check`, `shellcheck -x`, `dev/k8s-check.sh` 통과. `cargo test --workspace --no-fail-fast` 567개 통과, 실패 0, ignored 166(e2e case). viewer의 Node 시험 23/23. 두 musl 빌드는 첫 실행과 같은 크기. **e2e main 156/156(588초), restart 4/4, settings 6/6, 모두 166/166.** smoke "all checks passed". gate가 남긴 것은 없다. 이 tree를 `.dev-notes/checkpoints/final.tgz`로 묶고 이미지는 `localhost/budeul-browser:final`이다(주 세션, 이 문서 작업 뒤).
 
 ### §14.4 QA의 방향
 
@@ -188,7 +188,7 @@ QA를 실제 한국어 페이지로 판단하기로 한 것은 소유자가 2026
 
 ### §14.4 Gmarket
 
-nodeul-browser가 막힌 세 번은 시험 실행 11:2x, 측정 실행 15:31, 다시 돌림 17:16이고, agent-browser가 막히지 않은 것은 15:52다. 실제 페이지 지적 M2.
+budeul-browser가 막힌 세 번은 시험 실행 11:2x, 측정 실행 15:31, 다시 돌림 17:16이고, agent-browser가 막히지 않은 것은 15:52다. 실제 페이지 지적 M2.
 
 ### §14.4 httpbin-form
 
@@ -314,7 +314,7 @@ Gmarket 행은 실제 페이지 지적 M2(주 세션 16:30, 17:19), 쇼핑 페�
 - 8.4 소켓, 포트, token: D6, R1, M0, D12
 - 8.5 설정: M2, `m2-control.md`, M0, R1
 - 8.6 URL 규칙: M0, R1, `decisions-after-m0.md`, C2, A11
-- 8.7 CLI `nodeul-browser`: M1, M2
+- 8.7 CLI `budeul-browser`: M1, M2
 - 9.1 이미지: M0, C2, M4, R1, D1, D2
 - 9.2 Chromium 플래그와 정책: M0, R2 live 지적 1
 - 9.3 시작, 충돌, 정지: M0, M1, R5, D8, R1

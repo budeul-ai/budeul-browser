@@ -1,6 +1,6 @@
 [package]
 name = "nb-cli"
-description = "nodeul-browser: the command line client of the browser daemon, and its MCP server over stdio"
+description = "budeul-browser: the command line client of the browser daemon, and its MCP server over stdio"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,11 +13,11 @@ name = "nb_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "nodeul-browser"
+name = "budeul-browser"
 path = "src/main.rs"
 
 [[bin]]
-name = "nodeul-browser-desktop"
+name = "budeul-browser-desktop"
 path = "src/desktop/main.rs"
 
 [dependencies]

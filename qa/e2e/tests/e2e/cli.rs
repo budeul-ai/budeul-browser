@@ -32,9 +32,9 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// `nodeul-browser ARGS` as the daemon's user, checked to exit with `code`.
+/// `budeul-browser ARGS` as the daemon's user, checked to exit with `code`.
 async fn cli(code: i32, args: &[&str]) -> Output {
-    let output = exec(None, &[&["nodeul-browser"], args].concat()).await;
+    let output = exec(None, &[&["budeul-browser"], args].concat()).await;
     assert_eq!(
         output.status.code(),
         Some(code),
@@ -46,7 +46,7 @@ async fn cli(code: i32, args: &[&str]) -> Output {
 
 /// The same for a command whose output may hold a token: a wrong exit shows nothing else.
 async fn cli_with_token(code: i32, args: &[&str]) -> Output {
-    let output = exec(None, &[&["nodeul-browser"], args].concat()).await;
+    let output = exec(None, &[&["budeul-browser"], args].concat()).await;
     assert_eq!(output.status.code(), Some(code), "{:?}", args.first());
     output
 }
@@ -99,7 +99,7 @@ async fn approve_and_pay(s: &Session) -> CallId {
     let verdict = stdout(&preflight);
     assert!(
         verdict.starts_with("1 approval_required ")
-            && verdict.contains(" · payment · button \"결제하기\" · page \"주문/결제 - 노들마켓\""),
+            && verdict.contains(" · payment · button \"결제하기\" · page \"주문/결제 - 부들마켓\""),
         "{}",
         shown(&preflight)
     );
@@ -160,7 +160,7 @@ async fn approve_and_pay(s: &Session) -> CallId {
     let paid = exec(
         None,
         &[
-            "nodeul-browser",
+            "budeul-browser",
             "act",
             "--call-id",
             call_id.as_str(),
@@ -238,7 +238,7 @@ async fn take_and_hand_back() {
         shown(&state)
     );
     let mut events = Command::new("podman")
-        .args(["exec", &container(), "nodeul-browser", "events"])
+        .args(["exec", &container(), "budeul-browser", "events"])
         .args(["--until", "control_changed", "--timeout", "20"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -252,7 +252,7 @@ async fn take_and_hand_back() {
         .expect("events' stderr")
         .unwrap_or_default();
     assert!(
-        subscribed.starts_with("nodeul-browser: subscribed to the events of "),
+        subscribed.starts_with("budeul-browser: subscribed to the events of "),
         "{subscribed}"
     );
     let held = cli(0, &["control", "take", "--by", "김철수"]).await;

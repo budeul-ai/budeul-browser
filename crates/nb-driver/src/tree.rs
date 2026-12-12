@@ -538,7 +538,7 @@ impl<'a> Builder<'_, 'a> {
             return;
         };
         for child in &root.child_ids {
-            self.collect(frame, child, depth + 1, false, out);
+            self.collect(frame, child, depth + 1, false, None, out);
         }
     }
 
@@ -553,6 +553,7 @@ impl<'a> Builder<'_, 'a> {
         id: &str,
         depth: u32,
         in_control: bool,
+        mut menu_options: Option<&mut usize>,
         out: &mut Vec<Piece>,
     ) {
         let frames = self.frames;
@@ -570,6 +571,22 @@ impl<'a> Builder<'_, 'a> {
             .as_ref()
             .and_then(|role| role.text())
             .unwrap_or("");
+        // Count option leaves, including those inside optgroups or wrappers Chromium
+        // adds. Share one limit across the whole menu, not one limit per group.
+        if let Some(count) = menu_options.as_deref_mut() {
+            if role == "option" && !node.ignored {
+                *count += 1;
+                if *count > MAX_OPTIONS {
+                    return;
+                }
+            } else if *count >= MAX_OPTIONS {
+                // Walk omitted groups only to count the options beyond the limit.
+                for child in &node.child_ids {
+                    self.collect(frame, child, depth + 1, true, Some(count), out);
+                }
+                return;
+            }
+        }
         let backend = node.backend_dom_node_id.unwrap_or(0);
         let frame_index = u16::try_from(frame).unwrap_or(u16::MAX);
         match role {
@@ -590,7 +607,14 @@ impl<'a> Builder<'_, 'a> {
         }
         if node.ignored || is_inline(role) || matches!(role, "Legend" | "LayoutTable") {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, out);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    out,
+                );
             }
             return;
         }
@@ -598,7 +622,14 @@ impl<'a> Builder<'_, 'a> {
             // The control's name already says what its label says.
             let mut inner = Vec::new();
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, &mut inner);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    &mut inner,
+                );
             }
             if context.labels.contains(&backend) {
                 for piece in &mut inner {
@@ -655,7 +686,14 @@ impl<'a> Builder<'_, 'a> {
         }
         if is_wrapper(role) && !keeps && name.is_empty() {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, out);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    out,
+                );
             }
             return;
         }
@@ -800,7 +838,14 @@ impl<'a> Builder<'_, 'a> {
             build.node.options = u16::try_from(options).unwrap_or(u16::MAX);
         } else if !kind.is(Kind::ATOMIC) {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, inside, &mut build.children);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    inside,
+                    menu_options.as_deref_mut(),
+                    &mut build.children,
+                );
             }
         }
         self.finish(&mut build, &mut name, inside);
@@ -851,25 +896,18 @@ impl<'a> Builder<'_, 'a> {
             });
         let mut count = 0;
         for popup in popups {
-            let total = popup.child_ids.len();
-            count += total;
-            for id in popup.child_ids.iter().take(MAX_OPTIONS) {
-                let before = out.len();
-                self.collect(frame, id, depth + 2, true, out);
-                // The popup is a window of its own: its options are picked with `select`.
-                for piece in &mut out[before..] {
-                    if let Piece::Node(option) = piece {
-                        option.node.flags &= !(flag::REFABLE | flag::CONTROL);
-                    }
-                }
+            for id in &popup.child_ids {
+                self.collect(frame, id, depth + 2, true, Some(&mut count), out);
             }
-            if total > MAX_OPTIONS {
-                out.push(Piece::text(
-                    format!("… {} more options", total - MAX_OPTIONS),
-                    0,
-                    u16::try_from(frame).unwrap_or(u16::MAX),
-                ));
-            }
+        }
+        // Every option, including one under an optgroup, is chosen via the select.
+        without_refs(out);
+        if count > MAX_OPTIONS {
+            out.push(Piece::text(
+                format!("… {} more options", count - MAX_OPTIONS),
+                0,
+                u16::try_from(frame).unwrap_or(u16::MAX),
+            ));
         }
         count
     }
@@ -1173,7 +1211,7 @@ fn says_ad(children: &[Piece], depth: u8) -> bool {
     })
 }
 
-/// Takes the refs from everything in `pieces`: what is in a bot check is not for a step.
+/// Takes the refs from every descendant in a bot check or a native select menu.
 fn without_refs(pieces: &mut [Piece]) {
     for piece in pieces {
         if let Piece::Node(build) = piece {
@@ -1544,23 +1582,30 @@ fn squeezed(text: &str, max: usize) -> String {
 
 /// A text to look for, ignoring case and how white space runs.
 pub(crate) struct Needle {
-    /// Lower case, white space collapsed, and without the marks an outline puts between the
-    /// parts of a name ([`PART`]): a text copied from a line is found in the name itself.
+    /// The page may itself contain the middle dots a model copied from the outline.
     folded: String,
+    /// A second spelling for names where the outline inserted the separators.
+    unmarked: Option<String>,
     chars: usize,
 }
 
 impl Needle {
     pub fn new(text: &str) -> Self {
+        let folded = clean(text).to_lowercase();
         let mark = PART.trim();
-        let words: Vec<&str> = text.split_whitespace().collect();
-        // A text of nothing but the mark is looked for as it is.
-        let unmarked: Vec<&str> = words.iter().copied().filter(|word| *word != mark).collect();
-        let words = if unmarked.is_empty() { words } else { unmarked };
-        let folded = clean(&words.join(" ")).to_lowercase();
+        let unmarked = if folded.split_whitespace().any(|word| word == mark) {
+            let words = folded
+                .split_whitespace()
+                .filter(|word| *word != mark)
+                .collect::<Vec<_>>();
+            (!words.is_empty()).then(|| words.join(" "))
+        } else {
+            None
+        };
         Self {
             chars: folded.chars().count(),
             folded,
+            unmarked,
         }
     }
 
@@ -1575,26 +1620,32 @@ impl Needle {
 
     /// Where `text` holds the needle, counted in characters.
     pub fn found_in(&self, text: &str) -> Option<usize> {
-        // Most text has no upper case to fold: look first, copy only when that fails.
+        // Avoid allocating a lowercase copy for the usual case.
         if let Some(at) = text.find(&self.folded) {
             return Some(text[..at].chars().count());
         }
-        if !text.chars().any(char::is_uppercase) {
-            return None;
-        }
-        let lower = text.to_lowercase();
-        lower
-            .find(&self.folded)
-            .map(|at| lower[..at].chars().count())
+        let lower;
+        let haystack = if text.chars().any(char::is_uppercase) {
+            lower = text.to_lowercase();
+            if let Some(at) = lower.find(&self.folded) {
+                return Some(lower[..at].chars().count());
+            }
+            &lower
+        } else {
+            text
+        };
+        let at = haystack.find(self.unmarked.as_deref()?)?;
+        Some(haystack[..at].chars().count())
     }
 
     pub fn is_in(&self, text: &str) -> bool {
         self.found_in(text).is_some()
     }
 
-    /// Whether `text` is the needle and nothing more.
+    /// Whether either spelling is the entire name.
     pub fn is(&self, text: &str) -> bool {
-        self.found_in(text) == Some(0) && text.chars().count() == self.chars
+        let matches = |name: &str| name == self.folded || Some(name) == self.unmarked.as_deref();
+        matches(text) || (text.chars().any(char::is_uppercase) && matches(&text.to_lowercase()))
     }
 
     /// Whether the page shows the text: in one line of the outline, or across lines when its
@@ -2052,6 +2103,57 @@ mod tests {
         spaced,
     };
 
+    #[test]
+    fn a_select_counts_options_across_groups_and_limits_the_whole_menu() {
+        use super::{Answered, AxTree, FrameSource, MAX_OPTIONS, Rect, build, flag};
+        use crate::find::{Query, search};
+        use nb_api::tools::ExtractWhat;
+        use serde_json::json;
+
+        let options: Vec<_> = (0..MAX_OPTIONS).map(|i| format!("option{i}")).collect();
+        let mut nodes = vec![
+            json!({"nodeId":"root","childIds":["menu"]}),
+            json!({"nodeId":"menu","role":{"value":"combobox"},"backendDOMNodeId":1,"childIds":["popup"]}),
+            json!({"nodeId":"popup","role":{"value":"MenuListPopup"},"childIds":["first","group","last"]}),
+            json!({"nodeId":"first","role":{"value":"option"},"name":{"value":"First"}}),
+            json!({"nodeId":"group","role":{"value":"group"},"name":{"value":"Fruit"},"childIds":options}),
+            json!({"nodeId":"last","role":{"value":"option"},"name":{"value":"Last"}}),
+        ];
+        for (index, id) in options.iter().enumerate() {
+            nodes.push(json!({"nodeId":id,"role":{"value":"option"},"name":{"value":id},"backendDOMNodeId":index+2}));
+        }
+        let raw = json!({"nodes":nodes}).to_string();
+        let ax: AxTree<'_> = serde_json::from_str(&raw).unwrap();
+        let tree = build(
+            &[FrameSource {
+                id: "page".into(),
+                doc: 1,
+                ax: Some(&ax),
+                dom: None,
+                layout: None,
+                children: Vec::new(),
+                left_out: Vec::new(),
+            }],
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            Answered::default(),
+        );
+        assert_eq!(usize::from(tree.nodes[0].options), MAX_OPTIONS + 2);
+        let query = Query::new(&serde_json::from_value(json!({"role":"option"})).unwrap());
+        let matches = search(&tree, &query, MAX_OPTIONS + 2);
+        assert_eq!(matches.hits.len(), MAX_OPTIONS);
+        for hit in matches.hits {
+            assert_eq!(hit.target, 0);
+            assert!(!tree.nodes[hit.node as usize].has(flag::REFABLE | flag::CONTROL));
+        }
+        let form =
+            crate::extract::content(&tree, 0..tree.nodes.len(), ExtractWhat::Form, &mut |_| {
+                nb_api::Ref(1)
+            });
+        assert_eq!(form.matches("- option ").count(), MAX_OPTIONS);
+        assert!(form.contains("group \"Fruit\"") && form.contains("… 2 more options"));
+        assert!(!form.contains("Last"));
+    }
+
     /// A hint is a word an author chose, never the name of a file or an id a machine made.
     /// The cases are hints real pages gave.
     #[test]
@@ -2148,6 +2250,12 @@ mod tests {
             assert!(Needle::new(text).is_in(name), "{text}");
         }
         assert!(Needle::new("모래내 커피로스터스 역삼점 · 간편결제 · 주문 · 카페,디저트").is(name));
+        // A site can itself use a middle dot in a status line. Preserve that spelling.
+        let status = Needle::new("오전 · 이벤트 INPUT");
+        assert_eq!(status.found_in("선택: 오전 · 이벤트 input"), Some(4));
+        assert!(status.is("오전 · 이벤트 input"));
+        assert!(status.is("오전 이벤트 input"));
+        assert!(!status.is("오전 이벤트 input X"));
         // The mark alone is looked for as it is.
         assert!(Needle::new("·").is_in("가 · 나") && !Needle::new("·").is_in(name));
     }

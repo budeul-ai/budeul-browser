@@ -36,13 +36,13 @@ class TakeoverTest(unittest.TestCase):
     def test_interruption_stops_cohort_without_reset_or_finish(self):
         # The real adapter and model loop see a takeover at the first tool call. A
         # subsequent process invocation (including during ExitStack cleanup) is a failure.
-        name = "Nodeul browser comparison fake"
+        name = "Budeul browser comparison fake"
         patch.dict(
             "os.environ",
             {
-                "NODEUL_BENCH_EGO_SPACE_ID": "12",
-                "NODEUL_BENCH_EGO_SPACE_NAME": name,
-                "NODEUL_BENCH_EGO_KEEP_FOR_NEXT": "",
+                "BUDEUL_BENCH_EGO_SPACE_ID": "12",
+                "BUDEUL_BENCH_EGO_SPACE_NAME": name,
+                "BUDEUL_BENCH_EGO_KEEP_FOR_NEXT": "",
             },
         ).start()
         reply = subprocess.CompletedProcess(

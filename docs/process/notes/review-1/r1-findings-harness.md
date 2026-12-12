@@ -6,7 +6,7 @@ Reviewer: independent review (round 1), 2026-12-04. Scope: `crates/nb-cli/`, `cr
 `fixtures/README.md`; `qa/README.md`; MCP 2026-07-28 for the stdio server.
 
 No source file was edited. Scratch builds went to `target/review`. Two throwaway containers
-(`nodeul-browser-review-net`, `nodeul-browser-review-env`, both from the project's own base image
+(`budeul-browser-review-net`, `budeul-browser-review-env`, both from the project's own base image
 `docker.io/library/debian:trixie-slim`, already present) were run and removed; one host listener
 on 127.0.0.1:17330 was started and stopped. Host port 9222 was not touched.
 
@@ -20,7 +20,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 
 ## 1. Host loopback is reachable from the harness containers; `ALLOW_PRIVATE=1` opens it to the browser
 
-- Where: `qa/lib/qa.py:279-280` (QA fixture tasks set `NODEUL_BROWSER_ALLOW_PRIVATE=1`),
+- Where: `qa/lib/qa.py:279-280` (QA fixture tasks set `BUDEUL_BROWSER_ALLOW_PRIVATE=1`),
   `qa/lib/qa.py:326-327` (agent-browser containers: default network, no URL guard at all, every
   task), `dev/e2e.sh:56`, `dev/run.sh:47-48` (`--allow-private`).
 - Severity: risk.
@@ -33,7 +33,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
   the public-task baseline runs are exposed to prompt injection that points at the host.
 - Smallest fix:
   - QA fixture tasks, both tools: add `--network none` to the `podman run` in
-    `NodeulBrowser.start` and `AgentBrowser.start`. Nothing there needs a network: the fixture
+    `BudeulBrowser.start` and `AgentBrowser.start`. Nothing there needs a network: the fixture
     is on in-container loopback, and readiness, fixture install and MCP all go through
     `podman exec`/`podman cp`.
   - e2e and `dev/run.sh --allow-private` need the published port, so the fix is daemon-side
@@ -42,11 +42,11 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
   - agent-browser public runs: no harness-only fix short of a firewall rule in the podman VM;
     record it as a known limit in qa/README.md.
 - Verified: partly. A `debian:trixie-slim` container on the default network
-  (`nodeul-browser-review-net`) fetched a page from a listener bound to the Mac's
+  (`budeul-browser-review-net`) fetched a page from a listener bound to the Mac's
   127.0.0.1:17330 through `host.containers.internal` (192.168.127.254). Not verified through
   Chromium inside the daemon container; 9222 itself was not probed.
 
-## 2. `nodeul-browser mcp` keeps running calls after its client has gone
+## 2. `budeul-browser mcp` keeps running calls after its client has gone
 
 - Where: `crates/nb-cli/src/mcp/mod.rs:86-90`; documented at AGENTS.md:131-132 ("When stdin
   closes it answers the calls still running and exits"); test
@@ -103,7 +103,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
   - Two `harness_error` runs out of five show as `3/5`, which reads as two model failures. The
     footer says "success counts every run", but the column is still read as a model rate.
   - When the daemon dies or the socket is gone mid-run, the MCP server returns
-    `isError: true` with text such as `cannot connect to /run/nodeul-browser/agent.sock`,
+    `isError: true` with text such as `cannot connect to /run/budeul-browser/agent.sock`,
     `the daemon answered 404 Not Found to /v1/tools/...` (`crates/nb-cli/src/reply.rs:71`) or
     `mcp stopped`. The model gives up, and the run is `completed` with `success: false`. It is
     then indistinguishable from a model that could not do the task.
@@ -130,7 +130,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
   own name (`cli_turns`). Drop the fallback.
 - Verified: yes, on the 15 recorded runs.
 
-## 7. `podman exec … nodeul-browser mcp` runs as the daemon's user, against §9.1
+## 7. `podman exec … budeul-browser mcp` runs as the daemon's user, against §9.1
 
 - Where: `image/Containerfile:33` (`USER browser`); `qa/lib/qa.py:316`; AGENTS.md:139-140 (the
   `.mcp.json` example); `dev/run.sh:9`.
@@ -138,10 +138,10 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 - Scenario: `podman exec` without `--user` runs as `browser` (uid 1000), the user of the daemon
   and Chromium. §9.1 says nothing else runs as that user. The MCP server, which takes input
   from an LLM client, can then open `control.sock` (0600, owned by `browser`). Setting
-  `NODEUL_BROWSER_SOCKET` to it is enough, because `--socket` applies to every command
+  `BUDEUL_BROWSER_SOCKET` to it is enough, because `--socket` applies to every command
   (AGENTS.md:116). It can also read the daemon's and Chromium's `/proc/<pid>/environ` and the
   profile on `/data`.
-- Smallest fix: `podman exec -i --user 65534:65534 <container> nodeul-browser mcp` in
+- Smallest fix: `podman exec -i --user 65534:65534 <container> budeul-browser mcp` in
   `qa/lib/qa.py:316` and the AGENTS.md example. `agent.sock` is 0666, so the tools still work.
   The fixture already runs as 65534 (`dev/common.sh:95`).
 - Verified: by reading. Not run.
@@ -151,15 +151,15 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 - Where: `dev/run.sh:47`, `dev/e2e.sh:56`; the fixture start at `dev/common.sh:95`.
 - Severity: risk.
 - Scenario: `podman exec` children get the container's configured environment, whatever
-  `--user` they run as. The fixture server (as nobody), an exec'd `nodeul-browser mcp` and any
-  `podman exec … sh` therefore hold `NODEUL_BROWSER_CONTROL_TOKEN` and
-  `NODEUL_BROWSER_AGENT_TOKEN` in their environment. The agent-only MCP server carries the
+  `--user` they run as. The fixture server (as nobody), an exec'd `budeul-browser mcp` and any
+  `podman exec … sh` therefore hold `BUDEUL_BROWSER_CONTROL_TOKEN` and
+  `BUDEUL_BROWSER_AGENT_TOKEN` in their environment. The agent-only MCP server carries the
   control token. QA is not affected, because it passes no tokens.
 - Smallest fix: start the fixture with
-  `env -u NODEUL_BROWSER_CONTROL_TOKEN -u NODEUL_BROWSER_AGENT_TOKEN` in `start_fixture`, and do
+  `env -u BUDEUL_BROWSER_CONTROL_TOKEN -u BUDEUL_BROWSER_AGENT_TOKEN` in `start_fixture`, and do
   the same in the MCP example. Longer term, the daemon reads tokens from a file mounted for
   uid 1000 only (daemon side).
-- Verified: yes. A probe container (`nodeul-browser-review-env`, `--env REVIEW_PROBE=set`)
+- Verified: yes. A probe container (`budeul-browser-review-env`, `--env REVIEW_PROBE=set`)
   showed the variable in a `podman exec --user 65534:65534` child. The container was removed.
 
 ## 9. QA checkout check passes without the approval guard ever firing
@@ -214,7 +214,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 - Severity: risk.
 - Scenario:
   - `subprocess.TimeoutExpired` from `run()` has the whole command in its repr. With
-    `--mount-cli` that includes `--volume /Users/<name>/…/nodeul-browser:/usr/local/bin/…`,
+    `--mount-cli` that includes `--volume /Users/<name>/…/budeul-browser:/usr/local/bin/…`,
     which then goes into `runs.jsonl`. podman's stderr in `RuntimeError` can also name host
     paths.
   - `qa/` is untracked today, and only transcripts and handshake `transcript.jsonl` are
@@ -238,8 +238,8 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
   or unreadable". No token is printed.
 - Smallest fix: map `ClientError::Request` to `Exit::Usage`. It can only come from the token or
   the address, because the paths are constants.
-- Verified: yes. `target/review/debug/nodeul-browser --tcp 127.0.0.1:17339 info` with
-  `NODEUL_BROWSER_TOKEN=$'fake\x01value'` exited 3 before any connection.
+- Verified: yes. `target/review/debug/budeul-browser --tcp 127.0.0.1:17339 info` with
+  `BUDEUL_BROWSER_TOKEN=$'fake\x01value'` exited 3 before any connection.
 
 ## 14. e2e busy-page test does not check that the step reports "not quiet"
 
@@ -287,7 +287,7 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 
 - Where: `crates/nb-cli/src/client.rs:150-193`.
 - Severity: risk (low).
-- Scenario: a daemon that accepts the connection and never answers holds `nodeul-browser act`
+- Scenario: a daemon that accepts the connection and never answers holds `budeul-browser act`
   and an MCP `tools/call` forever. The e2e helper has its own 150 s limit
   (`crates/nb-e2e/src/session.rs:29`), and QA has its wall limit. Plain CLI and MCP users have
   neither.
@@ -320,20 +320,20 @@ harm, wrong numbers or a silent regression; **waste** = time or resources spent 
 
 - Where: `dev/image.sh:38`.
 - Severity: waste.
-- Scenario: `podman build --tag localhost/nodeul-browser:dev` moves the tag, and the old image
+- Scenario: `podman build --tag localhost/budeul-browser:dev` moves the tag, and the old image
   stays as `<none>`. The machine has 6 dangling images now. Which of them came from this
   project was not checked.
 - Smallest fix: after a successful build, `podman image rm` the previous image id of that tag
   when no container uses it. That id is read before the build.
 - Verified: partly (the count only).
 
-## 21. `mcp` refusal blames `--tcp` when only `NODEUL_BROWSER_TCP` is set
+## 21. `mcp` refusal blames `--tcp` when only `BUDEUL_BROWSER_TCP` is set
 
 - Where: `crates/nb-cli/src/main.rs:380-383`.
 - Severity: cleanup.
-- Scenario: in a shell where `NODEUL_BROWSER_TCP` is exported for other commands,
-  `nodeul-browser mcp` exits 2 with "leave out --tcp", a flag the user did not give.
-- Smallest fix: the message says "--tcp / NODEUL_BROWSER_TCP".
+- Scenario: in a shell where `BUDEUL_BROWSER_TCP` is exported for other commands,
+  `budeul-browser mcp` exits 2 with "leave out --tcp", a flag the user did not give.
+- Smallest fix: the message says "--tcp / BUDEUL_BROWSER_TCP".
 - Verified: by reading.
 
 ## 22. `dev/fixture.sh` needs cargo for `--stop`, `--restart` and copy
@@ -417,7 +417,7 @@ test, and no unit test in this scope:
 - The agent-browser side of QA beyond `AgentBrowser.start` and `mcp_command`: the probe image,
   its MCP profile, and its CDP attach.
 - Whether `dev/e2e.sh`'s EXIT trap runs on SIGTERM or SIGHUP. If it does not, the
-  `nodeul-browser-e2e` container and volume stay behind.
+  `budeul-browser-e2e` container and volume stay behind.
 - `docs/process/notes/m3/qa-notes.md`, `docs/process/notes/m1/m1-*.md`: not read, as the brief asked.
 - The four crates out of scope (nb-driver, nb-daemon, nb-api, nb-cdp), except one route lookup
   for finding 18. Daemon-side claims in findings 1, 2 and 8 rest on the design text.

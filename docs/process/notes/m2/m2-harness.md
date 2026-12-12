@@ -6,7 +6,7 @@ add pages under `fixtures/real/` and `fixtures/r2/`), `dev/`, `image/openbox.xml
 (CLI, MCP, e2e for M2, the openbox fix, `dev/build.sh`). Written 2026-12-04, before the R2
 fix round's changes (11:26) reached anything tested here: everything below was built and run
 against the M2 tree as of 10:31 (the snapshot `scratchpad/m2base`, nb-driver of 10:31, my
-paths laid over it), image `localhost/nodeul-browser:harness` (fab0c5a3b5e5, arm64), never
+paths laid over it), image `localhost/budeul-browser:harness` (fab0c5a3b5e5, arm64), never
 against `:realsite` except for one negative control (below). Part 3 (e2e for the R2 fixes,
 the live view, the browser's policy, the real-site pages, finding Q) ran against the live
 checkout: see "Part 3" below, which supersedes "Status" for the tree of 13:43.
@@ -23,7 +23,7 @@ Done, all green on `:harness` (logs under `scratchpad/h2/`):
   `full1.log`), run 2 132 of 132 (122, 4, 6; `full2.log`). After the last edits (token-safe
   refusals, below) the cases they touch ran once more: approvals 5, cli 1, restart 1, pass
   (`after-safety.log`).
-- `dev/smoke.sh --no-build` on 17319 (`nodeul-browser-smoke-h`): all checks passed
+- `dev/smoke.sh --no-build` on 17319 (`budeul-browser-smoke-h`): all checks passed
   (`smoke.log`).
 - In the snapshot: `cargo clippy --workspace --all-targets -- -D warnings` clean;
   `cargo test --workspace` 446 passed, 132 ignored (the e2e cases); rustfmt on my files,
@@ -31,7 +31,7 @@ Done, all green on `:harness` (logs under `scratchpad/h2/`):
 - Not run against the live checkout, where nb-guard, nb-live, nb-daemon and nb-driver change
   in the R2 fix round since 11:26. My files in the checkout equal those in the snapshot;
   only pages the reader fixer added under `fixtures/real/` after my last sync differ.
-- My containers, volumes and secrets (`nodeul-browser-e2e-h`, `nodeul-browser-smoke-h`) are
+- My containers, volumes and secrets (`budeul-browser-e2e-h`, `budeul-browser-smoke-h`) are
   gone; the image tag `:harness` stays for part 3.
 
 ## Part 3 (R2 fixes, the live view, the policy, the real-site pages)
@@ -203,7 +203,7 @@ empty.
     means too many calls at once: wait a second and send the same call again."
   - The error sentences of `busy` and `bot_check` are already in `nb-api/src/error.rs`.
 - The 16-call limit is the agent scope's on TCP (`http/access.rs`); the sockets the CLI and
-  `nodeul-browser mcp` use by default are not under it. A CLI tool call over `--tcp` refused
+  `budeul-browser mcp` use by default are not under it. A CLI tool call over `--tcp` refused
   `busy` exits 3 like any refusal; no case covers the CLI over TCP.
 
 ### Not verified
@@ -239,7 +239,7 @@ empty.
    musl): daemon 4,526,760, CLI 1,921,848, fixture server 1,020,896 bytes.
 3. CLI: `state`, `control take|release|pause|resume`, `live-token`, `preflight`, `approve`,
    `events`, `trace`, `screenshot`, `act --approval | --approval-file`; `request-help` with no
-   client limit. AGENTS.md "The `nodeul-browser` CLI" lists them with their exit codes.
+   client limit. AGENTS.md "The `budeul-browser` CLI" lists them with their exit codes.
 4. MCP: `request_help` is a real, unlimited call; `act` passes `approval` on; the new error
    codes come back as tool errors; a loose refusal is shown as `code: message` with both
    escaped (`PageText`), so a page's text cannot open a line of its own. Only the daemon's
@@ -261,10 +261,10 @@ empty.
   stop at `approval_required`, approve the id bound to the next call and step, act again
   with the token, return the data and the facts). The short limits live only in the
   settings phase; the main phase keeps 600 / 600 / 300 s, so no main case races a limit.
-- **Settings phase**: `NODEUL_BROWSER_GUARD_DESTRUCTIVE=deny`,
-  `NODEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost` (ORIGIN_B, every port; G's hosts match any
+- **Settings phase**: `BUDEUL_BROWSER_GUARD_DESTRUCTIVE=deny`,
+  `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS=localhost` (ORIGIN_B, every port; G's hosts match any
   port, so no `/etc/hosts` name is needed), `HELP_TIMEOUT=15`, `CONTROL_IDLE=20`,
-  `APPROVAL_TTL=10`. Each case asserts `NODEUL_BROWSER_E2E_PHASE=settings` first, so it fails
+  `APPROVAL_TTL=10`. Each case asserts `BUDEUL_BROWSER_E2E_PHASE=settings` first, so it fails
   at once against a default daemon instead of waiting 10 min.
 - **Tokens**: `approve` and `live-token` print the token alone on stdout (details on stderr),
   or with `--out FILE` write it to a new 0600 file (`create_new`, made before the daemon is
@@ -273,7 +273,7 @@ empty.
   the daemon over HTTP and keeps tokens in memory, never in a message or a log.
 - `trace` saves pictures with `--before FILE` and `--after FILE` (new files), not a
   directory. `screenshot --out -` writes to stdout unless it is a terminal.
-- `events` prints `nodeul-browser: subscribed to the events of …` on stderr when the
+- `events` prints `budeul-browser: subscribed to the events of …` on stderr when the
   daemon's `: subscribed` comment arrives, so a script knows when to act; `--timeout` ends
   with exit 1, the end of the stream with exit 3.
 - Exit codes: 409 and the daemon's own 404 (an approval or trace not there) are 1, "it did
@@ -290,7 +290,7 @@ empty.
 - Approving an id that was approved and not used yet gives a new token and **replaces** the
   old one: the old token is then refused with "the approval token was replaced by a newer
   approval". D's route table says 404 for "used"; an approved but unused id is not used.
-- A pending approval lives 24 h (`PENDING_LIFE`); `NODEUL_BROWSER_APPROVAL_TTL` is the
+- A pending approval lives 24 h (`PENDING_LIFE`); `BUDEUL_BROWSER_APPROVAL_TTL` is the
   token's time only. `settings::an_approval_expires_after_its_time` pins both: the token is
   refused after 11 s ("the approval token expired; step 1 is payment …"), and an id asked
   for before the wait can still be approved and its token pays.
@@ -318,7 +318,7 @@ Results: run 1 / run 2 of the whole suite.
 | `the_state_names_the_holder_the_tabs_and_the_last_time_a_person_had_it` | main | `/v1/state` fields after a take and release with two tabs | pass / pass |
 | `the_control_plane_takes_the_control_scope_or_a_controller_token_only` | main | on nine control routes: the agent token 403, no token 401, a viewer's live token 401 (403 on take); a controller's token takes and releases and is the holder, is 401 elsewhere, and only the holder's token releases | pass / pass |
 | **help** (`tests/e2e/help.rs`) | | | |
-| `a_person_signs_in_through_the_live_view_where_the_agent_may_not` | main | the agent's fill of the password is `secret_field` with no approval facts; `request_help` blocks; only snapshot works meanwhile; a controller takes, clicks and types id, password and code through RFB, releases with a note; the help result is `handed_back` with by, note, waited; the page says `로그인했습니다: nodeul-user (비밀번호 8자, 인증번호 6자)` | pass / pass |
+| `a_person_signs_in_through_the_live_view_where_the_agent_may_not` | main | the agent's fill of the password is `secret_field` with no approval facts; `request_help` blocks; only snapshot works meanwhile; a controller takes, clicks and types id, password and code through RFB, releases with a note; the help result is `handed_back` with by, note, waited; the page says `로그인했습니다: budeul-user (비밀번호 8자, 인증번호 6자)` | pass / pass |
 | `a_cancelled_help_request_is_withdrawn_and_its_id_answers_from_the_journal` | main | `/v1/cancel` -> `cancelled`, back to agent; the same call id answers from the journal and asks nobody | pass / pass |
 | `a_client_that_hangs_up_withdraws_its_help_request` | main | closing the connection withdraws it (the MCP cancel path) | pass / pass |
 | **approvals** (`tests/e2e/approvals.rs`) | | | |
@@ -391,7 +391,7 @@ person's refusals as tool errors; escaped refusals).
   only against nb-cli's fake daemon.
 - **Real MCP clients and `request_help`**: whether Claude Code (or another client) gives up
   on a tool call before the daemon's help timeout. No progress notifications are sent; a
-  client with a shorter tool timeout than `NODEUL_BROWSER_HELP_TIMEOUT` will cancel the
+  client with a shorter tool timeout than `BUDEUL_BROWSER_HELP_TIMEOUT` will cancel the
   request, which withdraws it. QA should set `MCP_TOOL_TIMEOUT` above the help timeout.
 - **Korean through the live view**: every key the e2e cases type through RFB is ASCII
   (keysyms for Hangul, an input method in the container, and Korean pastes are untested).
@@ -406,14 +406,14 @@ person's refusals as tool errors; escaped refusals).
 
 ```sh
 S=/private/tmp/claude-501/s/554881358648/scratchpad   # my snapshot and target dir
-cd $S/m2base && CARGO_TARGET_DIR=$S/target-h NODEUL_BROWSER_IMAGE_TAG=harness \
-  NODEUL_BROWSER_E2E_NAME=nodeul-browser-e2e-h NODEUL_BROWSER_E2E_PORT=17318 \
+cd $S/m2base && CARGO_TARGET_DIR=$S/target-h BUDEUL_BROWSER_IMAGE_TAG=harness \
+  BUDEUL_BROWSER_E2E_NAME=budeul-browser-e2e-h BUDEUL_BROWSER_E2E_PORT=17318 \
   dev/e2e.sh --no-build [NAME...]
 ```
 
 `dev/e2e.sh NAME...` skips a test file, or a whole phase, with no matching case; the settings
 phase alone takes about 100 s. Part 3 ran the same from the checkout itself (`cd
-nodeul-browser`), after `dev/build.sh --fixture && dev/image.sh --no-build` with the same
+budeul-browser`), after `dev/build.sh --fixture && dev/image.sh --no-build` with the same
 `CARGO_TARGET_DIR` and tag; the whole suite takes about 12 min, `guard::past_16…` alone
-about 70 s. Smoke: `NODEUL_BROWSER_IMAGE_TAG=harness NODEUL_BROWSER_SMOKE_NAME=nodeul-browser-smoke-h
-NODEUL_BROWSER_SMOKE_PORT=17319 dev/smoke.sh --no-build` (about 2 min).
+about 70 s. Smoke: `BUDEUL_BROWSER_IMAGE_TAG=harness BUDEUL_BROWSER_SMOKE_NAME=budeul-browser-smoke-h
+BUDEUL_BROWSER_SMOKE_PORT=17319 dev/smoke.sh --no-build` (about 2 min).

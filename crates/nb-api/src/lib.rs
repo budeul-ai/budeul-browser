@@ -1,4 +1,4 @@
-//! The contract of the nodeul-browser daemon: what callers send, what comes back, the stable
+//! The contract of the budeul-browser daemon: what callers send, what comes back, the stable
 //! error codes, and the five tools as a model sees them.
 //!
 //! Tool calls go to `POST /v1/tools/{tool}` as a [`ToolRequest`] and come back as a

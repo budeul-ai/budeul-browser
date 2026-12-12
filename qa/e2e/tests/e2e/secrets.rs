@@ -106,7 +106,7 @@ async fn secret_values_never_appear_in_results() {
     }
     // Ordinary fields keep their values.
     for (field, value) in [
-        ("아이디", "nodeul_user"),
+        ("아이디", "budeul_user"),
         ("카드 소유자 이름", "HONG GILDONG"),
         ("유효기간 (MM/YY)", "12/29"),
     ] {
@@ -219,7 +219,7 @@ async fn a_focus_that_moves_into_a_secret_field_stops_the_typing() {
     let s = Session::open("/secrets/secret-enter.html").await;
     let id = s.ref_of("textbox", "아이디").await;
     let typed = s
-        .steps(json!([{"do": "click", "ref": id}, {"do": "type", "text": "nodeul\nEnter-Pass-3"}]))
+        .steps(json!([{"do": "click", "ref": id}, {"do": "type", "text": "budeul\nEnter-Pass-3"}]))
         .await;
     kept_out(&typed, "Enter-Pass-3");
     s.sees("비밀번호 입력란에 들어온 글자 수: 0").await;

@@ -1,4 +1,4 @@
-//! `nodeul-browser mcp` started the way an agent's MCP client starts it: `podman exec -i` as
+//! `budeul-browser mcp` started the way an agent's MCP client starts it: `podman exec -i` as
 //! nobody. It serves the tools through `agent.sock`, passes the daemon's refusals on as tool
 //! errors, and stops a call in the daemon when the client cancels it or goes away.
 
@@ -28,7 +28,7 @@ impl Mcp {
     async fn start() -> Self {
         let mut child = Command::new("podman")
             .args(["exec", "-i", "--user", AGENT_USER, &container()])
-            .args(["nodeul-browser", "mcp"])
+            .args(["budeul-browser", "mcp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -192,7 +192,7 @@ async fn external_mcp_client_changes_the_tab_opened_by_the_in_container_cli() {
     let opened = crate::exec(
         Some(AGENT_USER),
         &[
-            "nodeul-browser",
+            "budeul-browser",
             "act",
             "goto",
             &nb_e2e::a("/guard/search.html"),
@@ -214,7 +214,7 @@ async fn external_mcp_client_changes_the_tab_opened_by_the_in_container_cli() {
         "{}",
         String::from_utf8_lossy(&client.stderr)
     );
-    let extracted = crate::exec(Some(AGENT_USER), &["nodeul-browser", "extract", "text"]).await;
+    let extracted = crate::exec(Some(AGENT_USER), &["budeul-browser", "extract", "text"]).await;
     assert!(
         extracted.status.success()
             && String::from_utf8_lossy(&extracted.stdout).contains("추천 상품 10개 표시 중"),

@@ -20,7 +20,7 @@ SPEC.loader.exec_module(runner)
 class RunnerTest(unittest.TestCase):
     def test_pin_requires_compatible_image_prompts_and_guides(self):
         c = {"id": "a", "prompt": "choose", "fixture": True}
-        backends = {"nodeul": "image1", "ego": {"guide": "h1"}}
+        backends = {"budeul": "image1", "ego": {"guide": "h1"}}
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             runner.pin_cohort(out, [c], "base", "dev", backends, [])
@@ -30,7 +30,7 @@ class RunnerTest(unittest.TestCase):
                 ({**c, "prompt": "changed"}, "base", "dev", backends),
                 (c, "new", "dev", backends),
                 (c, "base", "new", backends),
-                (c, "base", "dev", {"nodeul": "changed"}),
+                (c, "base", "dev", {"budeul": "changed"}),
                 (c, "base", "dev", {"ego": {"guide": "h2"}}),
             ]:
                 with self.subTest(task=task, backend=backend), self.assertRaises(ValueError):

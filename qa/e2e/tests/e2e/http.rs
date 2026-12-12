@@ -213,13 +213,13 @@ async fn clients_that_send_half_a_head_neither_keep_others_out_nor_stay() {
 
 /// The agent token as the token file holds it, for a request written by hand. Never shown.
 fn agent_token() -> String {
-    let file = std::env::var_os("NODEUL_BROWSER_E2E_TOKENS")
-        .unwrap_or_else(|| panic!("NODEUL_BROWSER_E2E_TOKENS is not set"));
+    let file = std::env::var_os("BUDEUL_BROWSER_E2E_TOKENS")
+        .unwrap_or_else(|| panic!("BUDEUL_BROWSER_E2E_TOKENS is not set"));
     let tokens = std::fs::read_to_string(file)
         .unwrap_or_else(|error| panic!("cannot read the token file: {error}"));
     tokens
         .lines()
-        .find_map(|line| line.strip_prefix("NODEUL_BROWSER_AGENT_TOKEN="))
+        .find_map(|line| line.strip_prefix("BUDEUL_BROWSER_AGENT_TOKEN="))
         .unwrap_or_else(|| panic!("the token file has no agent token"))
         .to_owned()
 }

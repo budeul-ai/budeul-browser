@@ -38,7 +38,7 @@ for variant in SHADOW:
 def act(browser, steps, **options):
     started = time.monotonic()
     proc = subprocess.run([browser.podman, "exec", "-i", "--user", "65534:65534",
-                           browser.container, "nodeul-browser", "--json", "act", "-"],
+                           browser.container, "budeul-browser", "--json", "act", "-"],
                           input=json.dumps({"steps": steps, **options}), capture_output=True,
                           text=True, timeout=35)
     if proc.returncode:
@@ -107,7 +107,7 @@ def main():
     podman = qa.which("podman")
     args.target = qa.container_target(podman)
     cleanup = qa.Cleanup(podman)
-    browser = qa.NodeulBrowser(podman, cleanup, args)
+    browser = qa.BudeulBrowser(podman, cleanup, args)
     rows = []
     try:
         with (args.out / "samples.jsonl").open("x") as ledger:

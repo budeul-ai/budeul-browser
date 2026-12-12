@@ -5,9 +5,9 @@ import os
 import re
 from pathlib import Path
 
-address = os.environ["NODEUL_BROWSER_E2E_URL"]
-tokens = dict(line.split("=", 1) for line in Path(os.environ["NODEUL_BROWSER_E2E_TOKENS"]).read_text().splitlines())
-token = tokens["NODEUL_BROWSER_AGENT_TOKEN"]
+address = os.environ["BUDEUL_BROWSER_E2E_URL"]
+tokens = dict(line.split("=", 1) for line in Path(os.environ["BUDEUL_BROWSER_E2E_TOKENS"]).read_text().splitlines())
+token = tokens["BUDEUL_BROWSER_AGENT_TOKEN"]
 legacy = "2025-11-25"
 modern = "2026-07-28"
 

@@ -1,6 +1,8 @@
 //! Per-profile operations for the native profile windows. The daemon owns Chromium. This
 //! short-lived launcher serializes concurrent opens, waits for readiness, then disconnects.
+mod bridge;
 mod session;
+mod workspaces;
 
 use std::error::Error;
 use std::io;
@@ -23,6 +25,12 @@ struct Target {
 #[derive(Subcommand)]
 enum Action {
     List,
+    /// Read the current workspace of every local profile without opening a browser.
+    Workspaces,
+    /// Request one set of eligible page previews when the user opens the overview.
+    Overview,
+    /// Serve the native window's frame and input messages on a private pipe.
+    Bridge(Target),
     Create(Target),
     Open(Target),
     Focus(Target),
@@ -35,7 +43,7 @@ enum Action {
 }
 
 #[derive(Parser)]
-#[command(version, about = "Manage local Nodeul Browser desktop windows")]
+#[command(version, about = "Manage local Budeul Browser desktop windows")]
 struct Desktop {
     #[command(subcommand)]
     action: Action,
@@ -50,7 +58,9 @@ fn main() -> ExitCode {
         .and_then(|rt| rt.block_on(run(args.action)));
     match result {
         Ok(value) => {
-            println!("{value}");
+            if !value.is_null() {
+                println!("{value}");
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -75,6 +85,12 @@ fn check(answer: &Answer) -> Result<()> {
 async fn run(action: Action) -> Result<Value> {
     match action {
         Action::List => Ok(json!(profiles::list()?)),
+        Action::Workspaces => Ok(serde_json::to_value(workspaces::list().await?)?),
+        Action::Overview => workspaces::overview().await,
+        Action::Bridge(target) => {
+            bridge::serve(&target.endpoint()?).await?;
+            Ok(Value::Null)
+        }
         Action::Create(target) => {
             Profile::create(&target.profile)?;
             Ok(json!({"profile": target.profile}))
@@ -96,19 +112,12 @@ async fn run(action: Action) -> Result<Value> {
             session::quit_all().await?;
             Ok(json!({"open": false}))
         }
-        Action::State(target) => {
-            let endpoint = target.endpoint()?;
-            let answer = match endpoint.get("/v1/state").await {
-                Ok(answer) => answer,
-                Err(error) if disconnected(&error) => return Ok(json!({"open": false})),
-                Err(error) => return Err(error.into()),
-            };
-            check(&answer)?;
-            let state: StateResponse = serde_json::from_slice(&answer.body)?;
-            Ok(
-                json!({"open": true, "control": state.control, "help": state.help.map(|h| h.message)}),
-            )
-        }
+        Action::State(target) => Ok(match target.state().await? {
+            Some(state) => {
+                json!({"open": true, "control": state.control, "help": state.help.map(|h| h.message)})
+            }
+            None => json!({"open": false}),
+        }),
         Action::Take(target) => {
             target
                 .post("/v1/control/take", br#"{"by":"desktop"}"#)
@@ -124,6 +133,17 @@ async fn run(action: Action) -> Result<Value> {
 }
 
 impl Target {
+    async fn state(&self) -> Result<Option<StateResponse>> {
+        let endpoint = self.endpoint()?;
+        let answer = match endpoint.get("/v1/state").await {
+            Ok(answer) => answer,
+            Err(error) if disconnected(&error) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        check(&answer)?;
+        Ok(Some(serde_json::from_slice(&answer.body)?))
+    }
+
     fn endpoint(&self) -> Result<Endpoint> {
         let dir = Profile::existing(&self.profile)?.run_dir()?;
         Ok(Endpoint::Unix(dir.join("control.sock")))

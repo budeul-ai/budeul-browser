@@ -236,7 +236,7 @@ impl Recorded {
         browser.respond("Runtime.callFunctionOn", move |request: &Request| {
             let declared = request.params["functionDeclaration"].as_str().unwrap();
             let helper = declared
-                .split_once("__nodeulBrowser.")
+                .split_once("__budeulBrowser.")
                 .and_then(|(_, rest)| rest.split_once(".apply"))
                 .map_or("", |(helper, _)| helper);
             let said = script(helper, node_of(&request.params["objectId"]), request);

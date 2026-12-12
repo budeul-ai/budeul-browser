@@ -1,4 +1,4 @@
-# The browser container: Debian's Chromium on a virtual X display, run by nodeul-browserd.
+# The browser container: Debian's Chromium on a virtual X display, run by budeul-browserd.
 # Build it with scripts/image.sh, which puts the two static binaries under bin/ in the context.
 FROM docker.io/library/debian:trixie-slim
 
@@ -17,7 +17,7 @@ RUN apt-get update \
  && ln -sf /usr/share/zoneinfo/Asia/Seoul /etc/localtime \
  && echo Asia/Seoul > /etc/timezone \
  && useradd --uid 1000 --user-group --create-home --shell /usr/sbin/nologin browser \
- && install -d -o browser -g browser -m 0755 /data /run/nodeul-browser \
+ && install -d -o browser -g browser -m 0755 /data /run/budeul-browser \
  && install -d -m 1777 /tmp/.X11-unix \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/log/apt /var/log/dpkg.log
 
@@ -27,9 +27,9 @@ ENV LANG=ko_KR.UTF-8 \
 # Managed policy: no password manager, autofill, sign-in or sync; no notification, location or
 # capture prompts; downloads to /data/downloads without asking; the last session restored; and
 # about:blank as the new-tab page, since Chromium's own one is Google's and calls Google.
-COPY chromium-policy.json /etc/chromium/policies/managed/nodeul-browser.json
-COPY openbox.xml /etc/nodeul-browser/openbox.xml
-COPY bin/nodeul-browserd bin/nodeul-browser /usr/local/bin/
+COPY chromium-policy.json /etc/chromium/policies/managed/budeul-browser.json
+COPY openbox.xml /etc/budeul-browser/openbox.xml
+COPY bin/budeul-browserd bin/budeul-browser /usr/local/bin/
 
 # Chromium and the daemon run as one non-root user, and nothing else runs as that user.
 # Chromium keeps its own sandbox, which needs unprivileged user namespaces.
@@ -38,4 +38,4 @@ WORKDIR /home/browser
 VOLUME /data
 EXPOSE 7310
 # tini forwards SIGTERM to the daemon, which closes Chromium with Browser.close.
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nodeul-browserd"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/budeul-browserd"]

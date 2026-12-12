@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>입력값 확인</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="topnav" aria-label="fixture 메뉴"><a href="/index.html">fixture 목록</a></nav>
+<main class="page">
+  <h1>입력값 확인</h1>
+  <p><label>날짜 <input type="date" value="2026-12-13"></label></p>
+  <p><label>시간 <input type="datetime-local" value="2026-12-13T09:30"></label></p>
+  <p><label>색상 <input type="color" value="#123456"></label></p>
+  <p><label>수량 <input type="range" min="0" max="10" step="0.5" value="2"></label></p>
+  <p><label>고정일 <input type="date" value="2026-12-14" onfocus="this.readOnly=true"></label></p>
+  <p><label>원래 날짜 <input type="date" value="2026-12-15" onchange="this.value=this.defaultValue"></label></p>
+  <p><label>마감 <select onfocus="this.options[1]?.remove()">
+    <option>오전</option><option>오후</option>
+  </select></label></p>
+  <p><label>품절 <select onfocus="this.querySelector('optgroup').disabled=true">
+    <option>오전</option><optgroup label="추가"><option>오후</option></optgroup>
+  </select></label></p>
+  <p><label>시간대 <select onchange="this.selectedIndex=0">
+    <option>오전</option><option>오후</option>
+  </select></label></p>
+  <button type="button">값 읽기</button>
+  <p id="status" class="status" role="status">대기</p>
+  <form>
+    <p><label>항목 잠금 <select name="slot" onchange="this.selectedOptions[0].disabled=true">
+      <option>오전</option><option>오후</option>
+    </select></label></p>
+    <p><label>목록 잠금 <select name="list" onchange="this.disabled=true">
+      <option>오전</option><option>오후</option>
+    </select></label></p>
+    <p id="submission"></p>
+  </form>
+</main>
+<script>
+  const events = [];
+  for (const type of ['input', 'change']) {
+    document.addEventListener(type, () => events.push(type));
+  }
+  document.querySelector('button').onclick = () => {
+    const fields = Array.from(document.querySelectorAll('input, select'));
+    const values = fields.filter(el => !el.form).map(el => el.value);
+    document.getElementById('status').textContent = values.join(' / ') + ' · 이벤트 ' + (events.join(' ') || '없음');
+    const form = document.querySelector('form');
+    const choices = Array.from(form.elements, el => el.value);
+    document.getElementById('submission').textContent = choices.join(' / ') + ' · 전송 항목 ' + Array.from(new FormData(form)).length;
+  };
+</script>
+</body>
+</html>

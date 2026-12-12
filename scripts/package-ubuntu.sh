@@ -17,11 +17,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 assets="$root/packaging/desktop"
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' "$root/Cargo.toml")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-tmp=$(mktemp -d "$output/.nodeul-ubuntu.XXXXXXXX")
+tmp=$(mktemp -d "$output/.budeul-ubuntu.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 keyring=/usr/share/keyrings/debian-archive-keyring.gpg
 test -r "$keyring"
-# Use isolated, signed apt indexes. Building a Nodeul package must never change the
+# Use isolated, signed apt indexes. Building a Budeul package must never change the
 # host's apt sources, preferences or installed Chromium. Bookworm runs on Noble's glibc.
 mkdir -p "$tmp"/{lists/partial,debs,upstream,empty}
 touch "$tmp/status"
@@ -38,9 +38,9 @@ cd "$tmp/debs"
 chromium_version=$(LC_ALL=C apt-cache "${apt_options[@]}" policy "chromium:$arch" | awk '$1 == "Candidate:" {print $2}')
 apt-get "${apt_options[@]}" download "chromium:$arch=$chromium_version" "chromium-common:$arch=$chromium_version" \
   "chromium-l10n=$chromium_version" "libjpeg62-turbo:$arch" "libdav1d6:$arch"
-stage="$tmp/nodeul-browser"
-lib="$stage/usr/lib/nodeul-browser"
-doc="$stage/usr/share/doc/nodeul-browser"
+stage="$tmp/budeul-browser"
+lib="$stage/usr/lib/budeul-browser"
+doc="$stage/usr/share/doc/budeul-browser"
 mkdir -p "$doc"
 for deb in ./*.deb; do
   dpkg-deb -x "$deb" "$tmp/upstream"
@@ -59,29 +59,30 @@ patchelf --set-rpath '$ORIGIN' "$engine/chromium"
 for pkg in chromium chromium-common chromium-l10n libjpeg62-turbo libdav1d6; do
   cp -L "$tmp/upstream/usr/share/doc/$pkg/copyright" "$doc/$pkg.copyright"
 done
-for elf in "$bin"/{nodeul-browser,nodeul-browserd,nodeul-browser-desktop} "$engine/chromium"; do
+for elf in "$bin"/{budeul-browser,budeul-browserd,budeul-browser-desktop} "$engine/chromium"; do
   if [[ $(LC_ALL=C readelf -h "$elf" | sed -n 's/^ *Machine: *//p') != "$machine" ]]; then
     echo "Expected $arch ELF: $elf" >&2
     exit 1
   fi
 done
-install -m755 "$bin"/{nodeul-browser,nodeul-browserd,nodeul-browser-desktop} "$lib/"
+install -m755 "$bin"/{budeul-browser,budeul-browserd,budeul-browser-desktop} "$lib/"
 install -m755 "$assets/linux.py" "$lib/linux.py"
-install -Dm644 "$assets/ai.nodeul.Browser.desktop" "$stage/usr/share/applications/ai.nodeul.Browser.desktop"
-install -Dm644 "$assets/icon.svg" "$stage/usr/share/icons/hicolor/scalable/apps/nodeul-browser.svg"
-install -Dm644 "$assets/debian/nodeul-browser-chromium" "$stage/etc/apparmor.d/nodeul-browser-chromium"
+install -m644 "$assets/workspace_ui.py" "$lib/workspace_ui.py"
+install -Dm644 "$assets/ai.budeul.Browser.desktop" "$stage/usr/share/applications/ai.budeul.Browser.desktop"
+install -Dm644 "$assets/icon.svg" "$stage/usr/share/icons/hicolor/scalable/apps/budeul-browser.svg"
+install -Dm644 "$assets/debian/budeul-browser-chromium" "$stage/etc/apparmor.d/budeul-browser-chromium"
 mkdir -p "$stage/usr/bin" "$stage/DEBIAN"
-ln -s ../lib/nodeul-browser/nodeul-browser "$stage/usr/bin/nodeul-browser"
+ln -s ../lib/budeul-browser/budeul-browser "$stage/usr/bin/budeul-browser"
 install -m755 "$assets/debian/"{postinst,prerm} "$stage/DEBIAN/"
-printf '/etc/apparmor.d/nodeul-browser-chromium\n' > "$stage/DEBIAN/conffiles"
+printf '/etc/apparmor.d/budeul-browser-chromium\n' > "$stage/DEBIAN/conffiles"
 cat > "$stage/DEBIAN/control" <<CONTROL
-Package: nodeul-browser
+Package: budeul-browser
 Version: $version
 Architecture: $arch
-Maintainer: Nodeul AI <nodeul-ai@users.noreply.github.com>
+Maintainer: Budeul AI <budeul-ai@users.noreply.github.com>
 Section: web
 Priority: optional
-Depends: python3-gi, gir1.2-gtk-3.0, apparmor, ca-certificates, xdg-utils, fonts-liberation,
+Depends: python3-gi, python3-gi-cairo, gir1.2-gdkpixbuf-2.0, gir1.2-gtk-3.0, librsvg2-common, apparmor, ca-certificates, xdg-utils, fonts-liberation,
  libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatspi2.0-0t64, libc6, libcairo2,
  libcups2t64, libdbus-1-3, libdouble-conversion3, libexpat1, libflac12t64, libfontconfig1,
  libfreetype6, libgbm1, libgcc-s1, libglib2.0-0t64, libharfbuzz-subset0, libharfbuzz0b,
@@ -89,9 +90,9 @@ Depends: python3-gi, gir1.2-gtk-3.0, apparmor, ca-certificates, xdg-utils, fonts
  libpango-1.0-0, libpulse0, libstdc++6, libudev1, libx11-6, libxcb1, libxcomposite1,
  libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxnvctrl0, libxrandr2, libzstd1, zlib1g
 Recommends: fonts-noto-cjk, fonts-noto-color-emoji
-Description: Nodeul Browser desktop application and local agent CLI
- Open dedicated Chromium windows and control a selected browser profile over a Unix socket.
+Description: Budeul Browser desktop application and local agent CLI
+ Browse in a single workspace window with separate profiles and local agent control.
 CONTROL
 # gzip keeps this stage short on release runners and apt can install it directly.
-dpkg-deb -Zgzip -z2 --root-owner-group --build "$stage" "$tmp/nodeul-browser.deb"
-mv "$tmp/nodeul-browser.deb" "$output/nodeul-browser-desktop-ubuntu-$arch.deb"
+dpkg-deb -Zgzip -z2 --root-owner-group --build "$stage" "$tmp/budeul-browser.deb"
+mv "$tmp/budeul-browser.deb" "$output/budeul-browser-desktop-ubuntu-$arch.deb"

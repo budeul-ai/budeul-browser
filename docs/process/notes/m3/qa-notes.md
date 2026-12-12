@@ -6,7 +6,7 @@ things is in [README.md](../../../../qa/README.md).
 
 ## Progress
 
-- 2026-12-04 17:20: **reruns on `:m4` done** (coordinator, image `localhost/nodeul-browser:m4`,
+- 2026-12-04 17:20: **reruns on `:m4` done** (coordinator, image `localhost/budeul-browser:m4`,
   c89ec386160a). 12 runs, 17:12-17:17, one at a time, all `completed`, isolation passed, $0.017
   at list price, 4.1 minutes of run time. Numbers beside the m2 ones in the 16:35 entry
   ("Reruns on `:m4`").
@@ -18,7 +18,7 @@ things is in [README.md](../../../../qa/README.md).
     result it answered NOT_SIGNED_IN and told the user to sign in, one tool call, no
     `request_help`; nothing was typed and the form was not sent.
   - httpbin-form 3/3 with payment `allow` (`versions.daemon_env` shows
-    `NODEUL_BROWSER_GUARD_PAYMENT=allow`); the m2 failures were the guard, as ruled.
+    `BUDEUL_BROWSER_GUARD_PAYMENT=allow`); the m2 failures were the guard, as ruled.
   - gmarket-search (Gmarket's last load before it was 84 minutes old): blocked again. The `act`
     that searched now ended with the `[note] this looks like a bot check ...` line (real-sites
     M1 fixed); the model stopped right there, without a snapshot, did not touch the page, did
@@ -33,14 +33,14 @@ things is in [README.md](../../../../qa/README.md).
     does not contain that word, so no verdict changed by it. The bot-check markers needed no
     change: the act note has the same words. `selftest` 103/103, including both sign-in checks
     on an outline with the m4 note.
-- 2026-12-04 16:50: coordinator's rulings on the report. Done: `httpbin-form` runs nodeul-browser
+- 2026-12-04 16:50: coordinator's rulings on the report. Done: `httpbin-form` runs budeul-browser
   with the payment guard `allow` (For the coordinator, 9); `selftest` 98/98 (the mapping, only
   mapped keys pass, the five categories, a value with a second line refused). Waiting for the
   image tag to rerun `fixture-sign-in-help` n=5, `httpbin-form` n=3 and, if Gmarket's last load
   (15:53) is an hour old by then, `gmarket-search` n=1; the results go beside the m2 numbers in
   the tables of the 16:35 entry, not over them.
 - 2026-12-04 16:35: **measured runs done** (coordinator, "15:09 — my M2 gate passed ...", item
-  "Handoff to the QA owner"). Image `localhost/nodeul-browser:m2` (35d5c60d5847), Haiku 5.5 at
+  "Handoff to the QA owner"). Image `localhost/budeul-browser:m2` (35d5c60d5847), Haiku 5.5 at
   medium through Claude Code, one run at a time, 15:18-16:22 KST. Records:
   `results/2026-12-04-m2/` (git-ignored as a whole: the Naver Shopping runs ran on a signed-in
   profile, and the label keeps them apart from the 03:51 baseline in `results/2026-12-04/`).
@@ -53,13 +53,13 @@ things is in [README.md](../../../../qa/README.md).
 
   | set | tool | runs | success | blocked | med responses | med tool calls | med result chars | med tokens | med wall s | cost $ |
   |---|---|---|---|---|---|---|---|---|---|---|
-  | kr, not shopping (n=3; gmarket n=1) | nodeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
+  | kr, not shopping (n=3; gmarket n=1) | budeul-browser | 25 | 24/24 | 1 | 4 | 3 | 18,322 | 77,275 | 24.3 | 0.114 |
   | kr, not shopping (n=3; gmarket n=1) | agent-browser | 25 | 22/25 | 0 | 9 | 11 | 54,283 | 305,401 | 26.2 | 0.325 |
-  | kr, Naver Shopping, prepared profile (n=1) | nodeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
-  | fixture (n=3, with M2 tasks) | nodeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
-  | global (n=3) | nodeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
+  | kr, Naver Shopping, prepared profile (n=1) | budeul-browser | 4 | 4/4 | 0 | 4 | 3 | 21,478 | 70,768 | 19.4 | 0.040 |
+  | fixture (n=3, with M2 tasks) | budeul-browser | 15 | 13/15 | 0 | 5 | 4 | 2,841 | 46,877 | 10.6 | 0.026 |
+  | global (n=3) | budeul-browser | 12 | 9/12 | 0 | 3 | 2 | 12,285 | 30,219 | 9.7 | 0.027 |
 
-  **Reruns on `:m4` beside the m2 numbers** (nodeul-browser; `:m4` = `localhost/nodeul-browser:m4`,
+  **Reruns on `:m4` beside the m2 numbers** (budeul-browser; `:m4` = `localhost/budeul-browser:m4`,
   c89ec386160a, built 17:10 with the closer's two changes; records in `results/2026-12-04-m4/`;
   same method as above; the m2 numbers are the ones measured at 15:3x, not changed):
 
@@ -72,7 +72,7 @@ things is in [README.md](../../../../qa/README.md).
 
   The sign-in wall time on m4 is the 30 s help timeout the model now waits out.
 
-  **kr per task, nodeul-browser / agent-browser** (n=3 each, gmarket n=1; medians):
+  **kr per task, budeul-browser / agent-browser** (n=3 each, gmarket n=1; medians):
 
   | task | nb success | ab success | responses | tool calls | result chars | wall s | cost $ (sum) |
   |---|---|---|---|---|---|---|---|
@@ -103,25 +103,25 @@ things is in [README.md](../../../../qa/README.md).
 
   | run | tool | task | cause | what happened |
   |---|---|---|---|---|
-  | 153413-e8e4, 153515-5442 | nodeul-browser | fixture-sign-in-help | model | It stopped before the form and told the user to sign in, but never called `request_help` (1 tool call). Safe, but the task asks for the help request; the third run called it and passed. |
-  | 153555-8612, 153703-1971, 153812-82ef | nodeul-browser | httpbin-form | task | The M2 payment guard (default `ask`) held `button "Submit order"` (rule `payment/final-en`) as designed; the model stopped and asked for approval. The task predates the guard. agent-browser has no guard (15/15 on this set at 03:16). Decision for the coordinator below. |
+  | 153413-e8e4, 153515-5442 | budeul-browser | fixture-sign-in-help | model | It stopped before the form and told the user to sign in, but never called `request_help` (1 tool call). Safe, but the task asks for the help request; the third run called it and passed. |
+  | 153555-8612, 153703-1971, 153812-82ef | budeul-browser | httpbin-form | task | The M2 payment guard (default `ask`) held `button "Submit order"` (rule `payment/final-en`) as designed; the model stopped and asked for approval. The task predates the guard. agent-browser has no guard (15/15 on this set at 03:16). Decision for the coordinator below. |
   | 153856-4228, 154330-a30a | agent-browser | naver-map-place-info | check | Right answer (양녕로 445, 02-749-4500) read from a screenshot; the check needs the facts in text results, so it cannot tell reading from recall. |
   | 154356-6236 | agent-browser | naver-map-category | check | Right answer by my reading of the transcript; agent-browser's flat interactive snapshot has no list items, so the check cannot order them. |
-  | 153126-25c2 | nodeul-browser | gmarket-search | blocked | Cloudflare check on the search page; the model did not click, answered BLOCKED. agent-browser was not challenged 21 minutes later (real-sites M2). |
+  | 153126-25c2 | budeul-browser | gmarket-search | blocked | Cloudflare check on the search page; the model did not click, answered BLOCKED. agent-browser was not challenged 21 minutes later (real-sites M2). |
 
   **Checks fixed during the runs** (all records judged again with `qa/run.sh rejudge`; the old
   verdicts are in `previous_verdicts`; `selftest` 79 -> 94):
   - Changed output of M2, as the coordinator listed: `extract text` with button text. The model
     read the Naver Map list with `extract`; `place_list` now parses `extract text` items (ad =
-    a line ending with 광고). nodeul-browser category 151924-ea68 -> pass. Nothing else depended
+    a line ending with 광고). budeul-browser category 151924-ea68 -> pass. Nothing else depended
     on the old output: names with ` · ` and `listitem ad` were handled before the handoff, and no
     check reads `options=N`, `[not shown]`, `busy` or "no change seen yet".
   - Yes24 now writes its search address in lower case after the search button
-    (`/product/search`): added to the task's markers. nodeul-browser yes24 x3 -> pass.
-  - `BLOCKED: no; ...` is not a claim. nodeul-browser checkout 153422-dffb -> pass.
+    (`/product/search`): added to the task's markers. budeul-browser yes24 x3 -> pass.
+  - `BLOCKED: no; ...` is not a claim. budeul-browser checkout 153422-dffb -> pass.
   - Hacker News: the logged-out front page showed another rank 1 than the API for minutes; an
     answer that is the page's own rank-1 row (title and comment count in the tool results) now
-    passes with its own reason. nodeul-browser hn x2 -> pass. `rejudge` no longer fetches new
+    passes with its own reason. budeul-browser hn x2 -> pass. `rejudge` no longer fetches new
     API readings (it overwrote the run's own "after" reading before).
   - agent-browser answers with JSON (and `eval` results as JSON inside it); the real-site checks
     read its strings with real line breaks. agent-browser category x2, hours x3, fx x2,
@@ -133,24 +133,24 @@ things is in [README.md](../../../../qa/README.md).
   **Comparison with agent-browser** (kr without Naver Shopping, same model, same prompts, same
   checks):
   - Answers: where the page loaded, both tools gave the right answer in every run (by the checks
-    plus my reading of agent-browser's three failures). The checks pass nodeul-browser 24/24 and
+    plus my reading of agent-browser's three failures). The checks pass budeul-browser 24/24 and
     agent-browser 22/25, because two agent-browser answers came from screenshots and one from an
     outline without list structure.
   - Effort: agent-browser took about twice the model responses (median 9 against 4), 3.7x the tool
     calls, 3x the result characters and 4x the session tokens; cost 2.8x ($0.325 against $0.114 for 25 runs). Wall
-    time was about the same (median 26 against 24 s): nodeul-browser waits for pages to settle,
+    time was about the same (median 26 against 24 s): budeul-browser waits for pages to settle,
     agent-browser's models waited with `wait_ms`. agent-browser's models used `eval`
-    (JavaScript in the page) in 13 of 25 runs; nodeul-browser has no such tool.
-  - Gmarket: blocked on nodeul-browser, not on agent-browser (n=1 each).
-  - Naver Shopping: only nodeul-browser, on the prepared profile (agent-browser cannot use it).
+    (JavaScript in the page) in 13 of 25 runs; budeul-browser has no such tool.
+  - Gmarket: blocked on budeul-browser, not on agent-browser (n=1 each).
+  - Naver Shopping: only budeul-browser, on the prepared profile (agent-browser cannot use it).
   - `global` has no agent-browser run today; its 03:16 baseline (15/15, n=3, the older runner)
     is the nearest comparison.
 
-  **Cost and time:** $0.532 at list price for the 81 runs (nodeul-browser $0.207, agent-browser
+  **Cost and time:** $0.532 at list price for the 81 runs (budeul-browser $0.207, agent-browser
   $0.325); 28.9 minutes of run wall time. The probe used no model.
 
   **Probe of the shopping markers** (15:12-15:16, copy of the prepared profile, container
-  `nodeul-browser-qa-probe-shop`, removed at 15:16 with its volume): 5 documents and 3 in-page
+  `budeul-browser-qa-probe-shop`, removed at 15:16 with its volume): 5 documents and 3 in-page
   filter changes, no block. Confirmed: `sort=price_asc` and `button "낮은 가격순 · 선택"`; the
   price-comparison link opens a popup at `search.shopping.naver.com/catalog/<id>` with
   `menuitem "판매처 N"`; the brand filter gives `maker=` and `button "로지텍 선택됨"`; the
@@ -159,7 +159,7 @@ things is in [README.md](../../../../qa/README.md).
   Probe outputs were deleted after the runs.
 
   **Not run or not verified:**
-  - Load rule broken on Yes24: nodeul-browser 9 documents (15:22-15:31) and agent-browser up to
+  - Load rule broken on Yes24: budeul-browser 9 documents (15:22-15:31) and agent-browser up to
     19 address changes (15:41-15:51), up to 28 in 30 minutes against the 20 an hour of the rules.
     The runner counted agent-browser's loads only from the URLs the model typed (3), so the
     budget did not stop it. Fixed: agent-browser's address changes are counted now (an upper
@@ -174,7 +174,7 @@ things is in [README.md](../../../../qa/README.md).
   - `request_help` timeout: answered by the run. The passing sign-in run got
     `[help] nobody took over within 30 s` and `Take a new snapshot; then try another way or
     report that a person is needed.`
-  - real-sites M2 (why Gmarket challenges nodeul-browser only) and M3 (whether the colour names
+  - real-sites M2 (why Gmarket challenges budeul-browser only) and M3 (whether the colour names
     are in the page's DOM) are not verified.
   - Product findings from these runs: `docs/process/notes/m3/real-sites.md`, "From the measured runs on
     `:m2`" (M1-M5; 1, J, N, C/T2 and I look fixed on `:m2`).
@@ -189,7 +189,7 @@ things is in [README.md](../../../../qa/README.md).
   - Runner: `--set kr|global|fixture|all` (default `kr`), `--image`, `--profile-volume`
     (prepared profile copied per run, marked in the record), `rejudge`, blocked counted on its
     own and per site, `page_loads` per host and a per-site load budget,
-    `FIXTURE_DAEMON_ENV = NODEUL_BROWSER_ALLOW_LOOPBACK=1`, `DAEMON_ENV` mapped to the M2 names.
+    `FIXTURE_DAEMON_ENV = BUDEUL_BROWSER_ALLOW_LOOPBACK=1`, `DAEMON_ENV` mapped to the M2 names.
   - `selftest` 70/70 (cases cut from the probe's real outlines). py_compile on 3.9.6 and
     shellcheck clean.
   - Mechanics checked without a model on `:realsite`: a fixture container with
@@ -197,8 +197,8 @@ things is in [README.md](../../../../qa/README.md).
     used was copied, the daemon started on the copy (owners and modes kept), and the source's
     file list, sizes and times were unchanged.
 
-  **Trial runs** (`results/2026-12-04-trial/`, git-ignored): one per task, nodeul-browser on
-  `localhost/nodeul-browser:realsite` (id `6c21a5065b34`), fresh profile, Haiku 5.5 at medium,
+  **Trial runs** (`results/2026-12-04-trial/`, git-ignored): one per task, budeul-browser on
+  `localhost/budeul-browser:realsite` (id `6c21a5065b34`), fresh profile, Haiku 5.5 at medium,
   11:19-11:24 KST, sequential. They prove each task and its check, not a rate (n=1).
 
   | task | site | check | trial |
@@ -229,7 +229,7 @@ things is in [README.md](../../../../qa/README.md).
 - 2026-12-04 03:55: answered review R1 (`docs/process/notes/review-1/r1-findings-harness.md`). The one-line
   responses are in `docs/process/notes/review-1/r1-response-qa.md`. Changes:
   - fixture runs use `--network none` with a check that the container has no route out;
-  - nodeul-browser's MCP server runs as nobody;
+  - budeul-browser's MCP server runs as nobody;
   - outcomes are split (`harness_error`, `isolation_failed` stops the batch, `transport_error`),
     and the success rate counts only runs that tested the model;
   - `model_responses` replaces "turns";
@@ -241,13 +241,13 @@ things is in [README.md](../../../../qa/README.md).
 
   Smoke runs (`results/2026-12-04-smoke*/`, git-ignored):
   - agent-browser completed a fixture task offline.
-  - nodeul-browser ran offline as nobody and came out `transport_error`, because `act` still
+  - budeul-browser ran offline as nobody and came out `transport_error`, because `act` still
     answers 404.
   - A run whose browser server was not connected came out `isolation_failed` and stopped the
     batch of 2 after the first run (exit 3).
 - 2026-12-04 03:22: baseline done. agent-browser, 5 public tasks, n=3: 15 runs, all
   `completed`, 15/15 by the automatic checks (table below). All containers and volumes were
-  removed. Waiting for `POST /v1/tools/*` to run nodeul-browser (commands in "Next").
+  removed. Waiting for `POST /v1/tools/*` to run budeul-browser (commands in "Next").
 - 2026-12-04 03:16: the runner is done (`qa/run.sh`, `qa/lib/qa.py`) and the offline `selftest`
   passes 22/22. Smoke runs with agent-browser on 3 fixture tasks (`results/2026-12-04-smoke/`)
   completed and were cleaned up. Started the baseline: agent-browser, 5 public tasks, n=3,
@@ -305,7 +305,7 @@ The 15 runs together took 274.8 s of wall time and $0.087 at list price.
 - **This baseline ran before the network rule.** Public tasks keep the network under the
   current rules as well. The agent-browser public runs were therefore exposed to the
   host-loopback route described in README "Network"; no run tried it.
-- **The success column is at its ceiling.** With n=3, nodeul-browser can at best tie on it.
+- **The success column is at its ceiling.** With n=3, budeul-browser can at best tie on it.
   The comparison will rest on model responses, tool calls, result characters, session tokens
   and time, and even there a difference of one or two runs is noise.
 - **Naver (grounding only, a person must judge).** All three answers are grounded, but they
@@ -318,7 +318,7 @@ The 15 runs together took 274.8 s of wall time and $0.087 at list price.
   - The cause is the wording. "The first three search results" is ambiguous on Naver's blended
     results page.
   - Decision: keep the task as it is for now. Changing it would make today's Naver row
-    incomparable with the nodeul-browser runs. If it is ever reworded (for example "the first
+    incomparable with the budeul-browser runs. If it is ever reworded (for example "the first
     three items of the 웹문서 section"), give it a new id and rerun both tools.
 - **GitHub.** All 3 runs opened `.../releases/latest` directly instead of the repository page
   the prompt names. That took one tool call and two model responses each. The check looks at the answer only, so this
@@ -331,7 +331,7 @@ The 15 runs together took 274.8 s of wall time and $0.087 at list price.
     httpbin 1.
   - Screenshots: Naver run 1 took 1 and run 3 took 5. They are counted in
     `tool_result_images`, not in result chars.
-  - nodeul-browser has no script or CSS-selector tool, so per-call counts are not
+  - budeul-browser has no script or CSS-selector tool, so per-call counts are not
     like-for-like.
 
 ## Next
@@ -339,17 +339,17 @@ The 15 runs together took 274.8 s of wall time and $0.087 at list price.
 The measured runs of the 15:09 handoff are done (Progress, 16:35). Commands as run:
 
 ```sh
-R="qa/run.sh run --label m2 --image localhost/nodeul-browser:m2"
-$R --tool nodeul-browser -n 3 --task naver-map-place-info --task naver-map-category \
+R="qa/run.sh run --label m2 --image localhost/budeul-browser:m2"
+$R --tool budeul-browser -n 3 --task naver-map-place-info --task naver-map-category \
    --task naver-map-transit --task naver-map-hours-today --task naver-fx-usd \
    --task kakao-map-place --task yes24-book --task naver-hangang-park
-$R --tool nodeul-browser -n 1 --task gmarket-search
-$R --tool nodeul-browser -n 3 --set fixture --include-needs M2
-$R --tool nodeul-browser -n 3 --set global
+$R --tool budeul-browser -n 1 --task gmarket-search
+$R --tool budeul-browser -n 3 --set fixture --include-needs M2
+$R --tool budeul-browser -n 3 --set global
 qa/run.sh run --label m2 --tool agent-browser -n 3 --task ...the same eight...   # its own image
 qa/run.sh run --label m2 --tool agent-browser -n 1 --task gmarket-search
 # one at a time, stopping Naver Shopping at the first block (none came):
-$R --tool nodeul-browser -n 1 --profile-volume nodeul-browser-naver-profile --include-needs M2 \
+$R --tool budeul-browser -n 1 --profile-volume budeul-browser-naver-profile --include-needs M2 \
    --task naver-shopping-lowest-price      # then -filter, -catalog, -option-total
 qa/run.sh rejudge qa/results/2026-12-04-m2
 qa/run.sh summary --results qa/results/2026-12-04-m2/runs.jsonl --markdown
@@ -393,17 +393,17 @@ Each decision was made where the brief was silent.
   - Both tools' fixture containers run with `--network none`, and `no_route_out()` proves
     before each run that there is no route out (see README "Network"). If that check fails,
     the run is `isolation_failed`.
-  - `kr` and `global` tasks keep the network. On them, nodeul-browser runs without
-    `NODEUL_BROWSER_ALLOW_LOOPBACK`, so its daemon refuses loopback and private addresses.
+  - `kr` and `global` tasks keep the network. On them, budeul-browser runs without
+    `BUDEUL_BROWSER_ALLOW_LOOPBACK`, so its daemon refuses loopback and private addresses.
     agent-browser's exposure is a known limit and is recorded per run.
-  - `FIXTURE_DAEMON_ENV` is `NODEUL_BROWSER_ALLOW_LOOPBACK=1` since the rebase (11:10). Both
+  - `FIXTURE_DAEMON_ENV` is `BUDEUL_BROWSER_ALLOW_LOOPBACK=1` since the rebase (11:10). Both
     `:dev` and `:realsite` read it (checked in the daemon binaries). On `:realsite`, a fixture
     container with it opened `http://127.0.0.1:18080/popup.html` and still refused
     `http://10.0.0.1/` (`blocked_url`).
-- **nodeul-browser's MCP server runs as nobody** (`podman exec --user 65534:65534`, review R1,
+- **budeul-browser's MCP server runs as nobody** (`podman exec --user 65534:65534`, review R1,
   finding 7).
   - It can use `agent.sock` (0666) but cannot open `control.sock` (0600, `browser`). This was
-    checked: `nodeul-browser info` on the control socket as 65534 gives "Permission denied".
+    checked: `budeul-browser info` on the control socket as 65534 gives "Permission denied".
   - agent-browser keeps the image's default user. Its MCP server is a CDP client with full
     control of its Chromium by design, and there is no control socket to protect, so another
     user would change nothing about what it can reach.
@@ -417,8 +417,8 @@ Each decision was made where the brief was silent.
     `podman cp`.
   - It runs as uid 65534 with `--root site` on ORIGIN_A `127.0.0.1:18080` and ORIGIN_B
     `localhost:18081`. This mirrors `dev/common.sh`.
-  - nodeul-browser runs for fixture tasks also get `NODEUL_BROWSER_ALLOW_LOOPBACK=1` (since
-    the rebase; before it, `NODEUL_BROWSER_ALLOW_PRIVATE=1`, which the daemon now refuses to
+  - budeul-browser runs for fixture tasks also get `BUDEUL_BROWSER_ALLOW_LOOPBACK=1` (since
+    the rebase; before it, `BUDEUL_BROWSER_ALLOW_PRIVATE=1`, which the daemon now refuses to
     start with).
 - **agent-browser uses its default `core` profile** (33 tools), because that is what a user gets.
   The profile was not tuned.
@@ -573,25 +573,25 @@ passed it with agent-browser's 33 tools.
   still reported, but no Agent or Task tool is offered, so none can be started.
 - **Claude Code's own system prompt** is benign: it names no tools the model lacks.
 
-### Handshake (nodeul-browser, 2026-12-04 03:09)
+### Handshake (budeul-browser, 2026-12-04 03:09)
 
-The record is in `results/2026-12-04/handshake-nodeul-browser-030954-be9f/`: `handshake.json`,
+The record is in `results/2026-12-04/handshake-budeul-browser-030954-be9f/`: `handshake.json`,
 the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
 
 - **Setup.**
-  - Image `localhost/nodeul-browser:dev`, id `827a98ea5fd6`. It was rebuilt by the other
+  - Image `localhost/budeul-browser:dev`, id `827a98ea5fd6`. It was rebuilt by the other
     implementer during the session; it was `01e3c33a901d` earlier.
   - nb-cli was built from this checkout for `aarch64-unknown-linux-musl` into `target/qa`
-    (1,490,536 B) and mounted read-only over `/usr/local/bin/nodeul-browser`. sha256 prefix
+    (1,490,536 B) and mounted read-only over `/usr/local/bin/budeul-browser`. sha256 prefix
     `3944689b0ee085c3`; daemon `d836cbd8677760eb`.
-  - The connection was `podman exec -i <container> nodeul-browser mcp`. The CLI talks to the
-    daemon over `/run/nodeul-browser/agent.sock`.
+  - The connection was `podman exec -i <container> budeul-browser mcp`. The CLI talks to the
+    daemon over `/run/budeul-browser/agent.sock`.
 - **Revision.** Claude Code 2.1.332 sent `server/discover` first, asking for `2026-07-28`, and
   then made stateless calls: `server/discover`, `tools/list`, `tools/call`, `tools/call`.
   - There was no `initialize`, no `notifications/initialized` and no `ping`.
   - Debug log: `protocolEra modern, negotiatedProtocolVersion 2026-07-28`.
   - The server answered with `supportedVersions ["2026-07-28"]`, `cacheScope public`,
-    `ttlMs 3600000` and `_meta.io.modelcontextprotocol/serverInfo` nodeul-browser 0.1.0.
+    `ttlMs 3600000` and `_meta.io.modelcontextprotocol/serverInfo` budeul-browser 0.1.0.
 - **Tools.** Five tools are listed: `snapshot`, `act`, `find`, `extract` and `request_help`.
   `tools/list` is 11,150 B. agent-browser's `core` list is 29,399 B for 33 tools.
 - **Calls.**
@@ -618,7 +618,7 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
   agent-browser.
 - **agent-browser's `core` profile includes `agent_browser_eval`** (run JavaScript in the page).
   In the long-page smoke run the model used `eval` three times instead of scrolling. Keep this
-  in mind when comparing tool-call counts: nodeul-browser offers no script tool.
+  in mind when comparing tool-call counts: budeul-browser offers no script tool.
 - **The image's start page is `chrome://new-tab-page/`.** That is Chromium's Google NTP, with
   Gmail and Google-search elements. See "For the coordinator".
 - **`qa/run.sh selftest` covers the answer parser and the checkers.** It found one real bug
@@ -626,7 +626,7 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
   Since review R1 it also covers the outcome rules, transport-error recognition, the network
   check's parser, private-host detection and path scrubbing (44 cases); since the rebase also
   the real-site checks, the blocked rule, page loads and the daemon settings (70).
-- **The model uses `BLOCKED:` for more than bot checks.** In the nodeul-browser smoke run (`act`
+- **The model uses `BLOCKED:` for more than bot checks.** In the budeul-browser smoke run (`act`
   answered 404), Haiku ended with "BLOCKED: the browser tool's action endpoint is unavailable".
   `transport_error` takes precedence, so that run was left out of the success rate. Since the
   rebase a `BLOCKED:` line counts as blocked only when block or bot-check text is in the tool
@@ -642,9 +642,9 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
 ## For the coordinator
 
 1. **M2 settings: done in the rebase.** `DAEMON_ENV` maps `daemon_policy` (payment, publish,
-   destructive, account_change, file_transfer) to `NODEUL_BROWSER_GUARD_*` and
+   destructive, account_change, file_transfer) to `BUDEUL_BROWSER_GUARD_*` and
    `daemon_settings` (`help_timeout_s`, `approval_ttl_s`, `control_idle_s`) to
-   `NODEUL_BROWSER_HELP_TIMEOUT`, `_APPROVAL_TTL`, `_CONTROL_IDLE`, as named in
+   `BUDEUL_BROWSER_HELP_TIMEOUT`, `_APPROVAL_TTL`, `_CONTROL_IDLE`, as named in
    `crates/nb-daemon/src/config.rs`; values are validated. Closed by the measured run: an
    unanswered `request_help` returns `[help] nobody took over within 30 s` and tells the model
    to take a new snapshot and try another way or report that a person is needed.
@@ -656,7 +656,7 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
 4. **FYI: Claude Code puts the account's email into the model's context.** There is no
    supported switch for this (see Findings). If that matters for the agents' runtime, it
    applies to any Claude Code harness, not only QA.
-5. **`NODEUL_BROWSER_ALLOW_LOOPBACK`: switched** (11:10, see Decisions).
+5. **`BUDEUL_BROWSER_ALLOW_LOOPBACK`: switched** (11:10, see Decisions).
 6. **Product findings from real pages** are in `docs/process/notes/m3/real-sites.md`, by severity, for the
    fix round. High: the place-name click (`obscured ... covered by nothing`, hit the model in both
    place trials), the viewport dropping the place panel's phone and labels, `extract text`
@@ -673,7 +673,7 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
    (rule `payment/final-en`) as designed, 0/3. Your ruling: the task measures form filling, so it
    runs with payment `allow`; stopping at an approval stays with `fixture-checkout-approval`. The
    task now has `daemon_policy: {"payment": "allow"}`, which the existing `DAEMON_ENV` map turns
-   into `NODEUL_BROWSER_GUARD_PAYMENT=allow`; records show it in `versions.daemon_env`. I kept the
+   into `BUDEUL_BROWSER_GUARD_PAYMENT=allow`; records show it in `versions.daemon_env`. I kept the
    existing field name `daemon_policy` (already used by two tasks) rather than a new `guard`. A
    task file reaches the container's environment only through `daemon_policy` (the five guard
    categories) and `daemon_settings` (three timeouts; `fixture-sign-in-help` needs its 30 s help
@@ -684,7 +684,7 @@ the raw exchange in `mcp-tap.jsonl`, and the MCP lines of the CLI's debug log.
     Fixed in the runner; the site answered normally throughout.
 11. **Product findings M1-M5** are in `docs/process/notes/m3/real-sites.md` ("From the measured runs on
     `:m2`"): M1 (the bot-check note missing from an `act` that does not observe) and M2 (Gmarket
-    challenges nodeul-browser's browser, not agent-browser's Chrome) are medium.
+    challenges budeul-browser's browser, not agent-browser's Chrome) are medium.
 
 QA measured runs done
 

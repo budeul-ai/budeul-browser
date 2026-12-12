@@ -43,7 +43,7 @@ nb-daemon `http/access.rs`, `http/serve.rs` (tests only), `http/people.rs` (test
    every 1 s), and `opened`/`closed` still fire once per token (first and last connection).
 5. **An expired holder whose last connection closed** cannot hand back with its link (401:
    release takes an expired token only while one of its connections is open). The browser
-   then stays HUMAN until `NODEUL_BROWSER_CONTROL_IDLE` (600 s) or a control-scope release.
+   then stays HUMAN until `BUDEUL_BROWSER_CONTROL_IDLE` (600 s) or a control-scope release.
    Seen on the built daemon (below). Option for D: in `gate.rs::closed`, hand back when the
    token is past expiry and holds control. Not done: the ruling says "then at release or
    idle".
@@ -200,7 +200,7 @@ Who has to follow:
 
 ## Not verified
 
-- amd64; the image was not rebuilt. Proofs ran on `localhost/nodeul-browser:dev` (built
+- amd64; the image was not rebuilt. Proofs ran on `localhost/budeul-browser:dev` (built
   2026-12-03 23:05 UTC) with my policy and the serve/probe examples copied in, and on a
   second box with the daemon cross-built from the tree at 12:19 KST (others' work in progress
   included).
@@ -269,7 +269,7 @@ the new file):
     method, which Chromium refuses.
   - **Not in any gate yet:** cargo does not run it. The harness or the coordinator should add
     the line above to the gate.
-- **Container proof** (`nodeul-browser-live`, image `:dev` = `:m2` 35d5c60d5847, the image's
+- **Container proof** (`budeul-browser-live`, image `:dev` = `:m2` 35d5c60d5847, the image's
   daemon and policy, the example server rebuilt with the new viewer, n=1):
   - Setup: the real viewer page runs in a background tab of the box's own Chromium. The field
     page is in front, so what the relay types lands there. The person's input method is
@@ -417,7 +417,7 @@ Ctrl+V elsewhere paste the person's clipboard text into the remote browser.
   - KeySender mutations: announce outside the queue; no release of the other modifiers; no
     second press; Control always pressed; held modifiers kept at `clear()`; held not deleted
     on key up; non-modifiers tracked; release before the Control press.
-- **Container** (`nodeul-browser-live`, image `:dev`, examples built from this tree;
+- **Container** (`budeul-browser-live`, image `:dev`, examples built from this tree;
   scratch `r2/paste-proof.py`).
   - Setup: the real viewer in a background tab of the box's Chromium (CDP with focus
     emulation, clipboard permission granted to the viewer's origin) and the field page in

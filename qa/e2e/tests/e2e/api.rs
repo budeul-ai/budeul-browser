@@ -153,7 +153,7 @@ async fn a_call_running_when_chromium_dies_ends_with_browser_restarted() {
     drop(s);
     // The browser the daemon started again takes the next session.
     let s = Session::open("/index.html").await;
-    s.sees("nodeul-browser fixture 사이트").await;
+    s.sees("budeul-browser fixture 사이트").await;
 }
 
 #[tokio::test]

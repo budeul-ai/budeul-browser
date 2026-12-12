@@ -1,9 +1,32 @@
-//! forms/selects.html and outline/scroll.html: native and built selects, hover menus, scrolling
-//! inside a container and a feed that loads on scroll.
+//! Native selects and option groups, custom listboxes, hover menus and scrolling.
 
 use nb_api::ErrorCode;
 use nb_e2e::Session;
 use serde_json::json;
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn grouped_options_are_counted_listed_and_selected_through_their_combobox() {
+    let s = Session::open("/forms/grouped-options.html").await;
+    let page = s.page_text().await;
+    assert!(
+        page.contains("options=5") && !page.contains("- option "),
+        "{page}"
+    );
+    let fruit = s.ref_of("combobox", "과일").await;
+    let form = s.extract(json!({"what":"form"})).await;
+    let text = form.text();
+    assert_eq!(text.matches("- option ").count(), 5, "{text}");
+    for name in ["선택하세요", "품절 수박", "복숭아", "사과", "배"] {
+        assert!(text.contains(&format!("option \"{name}\"")), "{text}");
+        assert_eq!(s.ref_of("option", name).await, fruit, "{name}");
+    }
+    assert!(text.contains("option \"품절 수박\" disabled"), "{text}");
+    let target = s.ref_of("option", "복숭아").await;
+    s.run(json!([{"do": "select","ref":target,"option":"복숭아"}]))
+        .await;
+    s.sees("선택 값 peach").await;
+}
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]

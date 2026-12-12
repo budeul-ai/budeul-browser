@@ -2,7 +2,7 @@
 //! relay can be tried against a real display before the daemon serves it. A test tool.
 //!
 //! ```text
-//! serve --display /run/nodeul-browser/vnc.sock --listen 127.0.0.1:7316 --tokens DIR
+//! serve --display /run/budeul-browser/vnc.sock --listen 127.0.0.1:7316 --tokens DIR
 //!       [--stall SECONDS] [--dev-links]
 //! ```
 //!

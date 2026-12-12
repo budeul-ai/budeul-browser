@@ -132,11 +132,11 @@ def potential_documents(arguments):
     )
 
 
-class NodeulBackend:
+class BudeulBackend:
     def __init__(self, stack, options, case, rid):
         cleanup = qa.Cleanup(options.podman)
         stack.callback(cleanup.all)
-        browser = qa.NodeulBrowser(options.podman, cleanup, options)
+        browser = qa.BudeulBrowser(options.podman, cleanup, options)
         self.versions = browser.start("workflow-" + rid, case)
         self.container = browser.container
         pinned = (
@@ -157,7 +157,7 @@ class NodeulBackend:
             {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": {"name": "nodeul-workflow-eval", "version": "1"},
+                "clientInfo": {"name": "budeul-workflow-eval", "version": "1"},
             },
             mcp=True,
         )

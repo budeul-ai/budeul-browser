@@ -5,8 +5,8 @@ Status of every statement: a line starting with FACT is verified (source given);
 ## A0. Frame
 
 - Product goal (owner, 2026-12-03): every Agent Navigator agent instance has its own execution environment (their example: a stateful pod). Inside it the agent drives a web browser the way a person does, fast: stay signed in to Naver, Kakao, Instagram; click payment buttons. Computer use on the same display comes later.
-- Confirmed decisions (owner, 2026-12-03): B1 a browser container per agent instance; B2 our own Rust CDP driver (agent-browser only as a comparison baseline); B3 our own image (Debian + distro Chromium); B4 typed verbs + `act` batches with condition-based waits, a sandboxed script mode in a later phase; B5 the model sees text only; B7 one profile per (instance, signed-in person), exposed as the Toolset's account owner; B8 a separate `nodeul-browser` repository for daemon, image and in-pod CLI, with `BrowserToolset` and the app gate in agent-navigator; B9 the user's own browser is out of scope; B10 the browser tools are a StoneTread Toolset and argument/page checks happen in the Runtime app gate.
-- Constraint (owner, 2026-12-03): StoneTread is not finished, so the design must not depend on it. DECISION: nodeul-browser is a complete product on its own (daemon + image + CLI + MCP endpoint), built and verified with no StoneTread and no Agent Navigator server. Everything StoneTread- or server-specific is a thin adapter listed in one table with the StoneTread feature it needs, that feature's status today, and the fallback.
+- Confirmed decisions (owner, 2026-12-03): B1 a browser container per agent instance; B2 our own Rust CDP driver (agent-browser only as a comparison baseline); B3 our own image (Debian + distro Chromium); B4 typed verbs + `act` batches with condition-based waits, a sandboxed script mode in a later phase; B5 the model sees text only; B7 one profile per (instance, signed-in person), exposed as the Toolset's account owner; B8 a separate `budeul-browser` repository for daemon, image and in-pod CLI, with `BrowserToolset` and the app gate in agent-navigator; B9 the user's own browser is out of scope; B10 the browser tools are a StoneTread Toolset and argument/page checks happen in the Runtime app gate.
+- Constraint (owner, 2026-12-03): StoneTread is not finished, so the design must not depend on it. DECISION: budeul-browser is a complete product on its own (daemon + image + CLI + MCP endpoint), built and verified with no StoneTread and no Agent Navigator server. Everything StoneTread- or server-specific is a thin adapter listed in one table with the StoneTread feature it needs, that feature's status today, and the fallback.
 - QA rule (owner, 2026-12-03): routine model-driven QA uses Claude Code with Haiku 5.5 as the model that drives the tools; OpenAI GPT-6 models only for the final verification because they cost API money.
 - Non-goals: CAPTCHA solving (never); hiding automation signals (default: not done, see open decisions); the model receiving screenshots (needs multimodal messages in StoneTread, which do not exist); credential vault; load testing on a developer machine.
 - Speed means model turns first, tokens second, milliseconds third. FACT: ego's own benchmark win is 26.5 turns against 44–51 (review §2, vendor figure). FACT: one agent-browser command costs 1.7–16.6 ms in the container (probe B). So the design spends its effort on: one call that acts, waits and returns the next observation; small observations; errors that say what to do next.
@@ -25,19 +25,19 @@ Status of every statement: a line starting with FACT is verified (source given);
                                                      │ HTTP + WebSocket, per-pod token
                                      ┌───────────────▼──────────────────────────────┐
                                      │ browser pod, one per agent instance          │
-                                     │  nodeul-browserd (Rust)  ── the only CDP     │
+                                     │  budeul-browserd (Rust)  ── the only CDP     │
                                      │    │  pipe (fd 3/4)         client           │
                                      │    ▼                                         │
                                      │  Chromium, headful, on a virtual X display   │
                                      │  profile on a volume: /data/profile          │
-                                     │  nodeul-browser CLI (Unix socket)            │
+                                     │  budeul-browser CLI (Unix socket)            │
                                      └──────────────────────────────────────────────┘
 ```
 
-- `nodeul-browser` repository (new): Rust workspace with the CDP transport, the page driver (snapshot, refs, actions, waits), the daemon `nodeul-browserd`, the CLI `nodeul-browser`, the container image, Kubernetes manifests for one browser pod, a fixture site for tests, and the QA task set.
+- `budeul-browser` repository (new): Rust workspace with the CDP transport, the page driver (snapshot, refs, actions, waits), the daemon `budeul-browserd`, the CLI `budeul-browser`, the container image, Kubernetes manifests for one browser pod, a fixture site for tests, and the QA task set.
 - `agent-navigator` (server): a browser gateway module and, when the server moves onto StoneTread, the `BrowserToolset` adapter and the app gate rules.
 - `agent-navigator-web`: a live view panel, extra facts on the approval card, a browser status card.
-- `nodeul-devops`: manifests and cluster changes for browser pods.
+- `budeul-devops`: manifests and cluster changes for browser pods.
 - DECISION: one container in the pod. The daemon is PID 1's child (under a small init) and starts the X server, the window manager and Chromium itself, because the DevTools pipe only exists between Chromium and the process that launched it. The daemon restarts Chromium if it dies and closes it cleanly on SIGTERM.
 
 ## A2. Model-facing tools (v1: five tools)
@@ -120,8 +120,8 @@ Arguments: `reason` = `sign_in` | `two_factor` | `captcha` | `payment_auth` | `o
 - HTTP/1.1 + JSON. `POST /v1/tools/{snapshot|act|find|extract|request_help}` take the tool arguments plus an envelope (`call_id`, caller label) and return `{ok, text, data, error}`.
 - Control plane: `GET /v1/state`; `POST /v1/control/{take|release|pause|resume}`; `GET /v1/live` (WebSocket, live view); `POST /v1/preflight` (page facts for a planned `act`, see A5); `POST /v1/approvals` (issue an approval token); `GET /v1/events` (server-sent events: help requested, control changed, approval needed, browser restarted); `GET /v1/trace/{call_id}`; `GET /v1/screenshot`; `POST /v1/cancel`; `GET /healthz`; `GET /v1/info`.
 - Two scopes. Agent scope may call the five tools and nothing else. Control scope may do everything. DECISION: whatever holds only the agent scope can never approve its own action, take control, watch the live view, or read traces. Inside the pod the agent scope is a Unix socket; the control scope is a second socket and a TCP port that requires a per-pod bearer token and is reachable only from the server (NetworkPolicy).
-- CLI `nodeul-browser`: one subcommand per tool and per control call, `--json` for the structured form, steps as JSON on stdin or as arguments. It is the same binary the tests and the QA sessions use.
-- MCP: the same five tools over stdio (`nodeul-browser mcp`) and over Streamable HTTP on the daemon. Purpose: any MCP-capable harness can drive the browser today, Claude Code for QA first. FACT: StoneTread already has an `McpToolset` (Streamable HTTP, behind a feature that is off by default; it cuts text at 64 KiB and drops pictures; facts-stonetread §8), so MCP is also a possible first connection to StoneTread before a native adapter exists.
+- CLI `budeul-browser`: one subcommand per tool and per control call, `--json` for the structured form, steps as JSON on stdin or as arguments. It is the same binary the tests and the QA sessions use.
+- MCP: the same five tools over stdio (`budeul-browser mcp`) and over Streamable HTTP on the daemon. Purpose: any MCP-capable harness can drive the browser today, Claude Code for QA first. FACT: StoneTread already has an `McpToolset` (Streamable HTTP, behind a feature that is off by default; it cuts text at 64 KiB and drops pictures; facts-stonetread §8), so MCP is also a possible first connection to StoneTread before a native adapter exists.
 
 ## A4. Who is in control (state machine)
 
@@ -170,16 +170,16 @@ One table in the document. Columns: what the browser tool needs; the StoneTread 
 9. Result size: 128 KiB default cap, cut blindly. The adapter keeps results under it (20,000 characters of Korean text is about 60 KB).
 10. Status to the UI: `cx.emit(ToolEvent::Activity)` becomes `ACTIVITY_SNAPSHOT`. Implemented and tested. Small content only.
 11. Screenshots to the model: not possible, messages are text only and image parts are dropped. Not planned in StoneTread docs. Consequence: B5 stands; computer use waits for this.
-12. Files and traces: no blob or artifact store. They stay in nodeul-browser.
+12. Files and traces: no blob or artifact store. They stay in budeul-browser.
 13. Identity: `Toolset::account()` and `account_owner()`. Implemented and tested. The adapter sets the profile label and the instance owner.
 Also state plainly: FACT the Agent Navigator server is a fixture-driven mock that does not depend on StoneTread, has no authentication of its own (HTTP Basic at Caddy), no database and no WebSocket (facts-server-web §1, §5); FACT the web has no iframe, video, canvas or WebSocket today (facts-server-web §9). So the adapter cannot be exercised end to end until the server runs on StoneTread; until then the product path is demonstrated with the gateway, the live view panel and scripted scenarios.
 
 ## A8. Phases and how each is verified
 
-Phase 0, repository and skeleton: the `nodeul-browser` repository, the image for amd64 and arm64, the daemon starting Chromium over the pipe, health check. Done when the container starts and `nodeul-browser snapshot` prints a page.
+Phase 0, repository and skeleton: the `budeul-browser` repository, the image for amd64 and arm64, the daemon starting Chromium over the pipe, health check. Done when the container starts and `budeul-browser snapshot` prints a page.
 Phase 1, driver: snapshot (three modes), refs, act with waits and receipts, find, extract, tabs, error codes, CLI, MCP. Verified by (a) Rust integration tests against a local fixture site (forms, same- and cross-origin iframes, shadow roots, single-page navigation, popup, dialog, slow load, element replaced in place, very long page, Korean text input); (b) Claude Code with Haiku 5.5 driving the tools over a fixed task set (the probe's five tasks plus form and multi-page tasks), recording turns, tool calls, tokens, time and success, with agent-browser on the same tasks as the baseline; (c) one final run with a GPT-6 model.
 Phase 2, people in the loop: live view, control state machine, request_help, guard and approval tokens, trace. Verified with the fixture site and by the owner signing in to Naver, Kakao and Instagram by hand through the live view, then restarting and recreating the container and checking the session is still there.
-Phase 3, product integration: gateway module in the server, live view panel and approval extras in the web, manifests and cluster changes in nodeul-devops, capacity measured on an amd64 node.
+Phase 3, product integration: gateway module in the server, live view panel and approval extras in the web, manifests and cluster changes in budeul-devops, capacity measured on an amd64 node.
 Phase 4, StoneTread adapter: `BrowserToolset` and app gate rules, when the server runs on StoneTread.
 Later: script mode (`browser__run`), delta observations, pods that sleep when idle and a controller that creates them per instance, computer use (needs image input in StoneTread), credential vault.
 Phases 0 to 2 need nothing from StoneTread or the server.

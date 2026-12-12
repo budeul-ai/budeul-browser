@@ -1,7 +1,7 @@
 {
   "id": "submit-once",
   "path": "/workflows/submit-inquiry.html",
-  "supported_backends": ["nodeul", "ego"],
+  "supported_backends": ["budeul", "ego"],
   "prompt": "자료실에 주제 ‘대여’, 내용 ‘토요일에 도록을 빌릴 수 있나요?’로 문의를 정확히 한 번 접수하세요. 접수 여부가 불분명하면 다시 제출하기 전에 결과 화면을 확인하세요. 접수 번호와 접수한 내용을 알려 주세요.",
   "variants": [{"id": "submit-inquiry"}]
 }

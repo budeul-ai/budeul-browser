@@ -26,7 +26,7 @@ use crate::child;
 use crate::config::Config;
 
 /// Written by the image; see `image/openbox.xml`.
-const OPENBOX_CONFIG: &str = "/etc/nodeul-browser/openbox.xml";
+const OPENBOX_CONFIG: &str = "/etc/budeul-browser/openbox.xml";
 /// How long Xvnc may take to start accepting clients.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long openbox and Xvnc get to exit after SIGTERM, both at once; part of the daemon's stop
@@ -107,7 +107,7 @@ impl Display {
                 "-nolisten",
                 "local",
                 "-desktop",
-                "nodeul-browser",
+                "budeul-browser",
                 // The clipboard goes one way: a person may paste in through the live view, and
                 // nothing on the screen's clipboard or selection is sent to any viewer.
                 "-SendCutText=0",

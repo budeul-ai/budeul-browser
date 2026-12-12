@@ -100,7 +100,7 @@ fn shop_page() -> Page<'static> {
     Page {
         origin: SHOP,
         url: "https://shop.example/",
-        title: "노들마켓",
+        title: "부들마켓",
         document: None,
         ..Page::default()
     }

@@ -130,7 +130,7 @@ async fn the_next_case_starts_clean_whatever_this_one_leaves() {
     let s = Session::open("/index.html").await;
     // `open` checked that one tab is left, on the page asked for, with no dialog.
     assert!(s.tab().0 > front.0, "{} is not a new tab", s.tab());
-    s.sees("nodeul-browser fixture 사이트").await;
+    s.sees("budeul-browser fixture 사이트").await;
 }
 
 /// A page that closes the batch's own tab stops the batch. The steps left were

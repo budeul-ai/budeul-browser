@@ -93,7 +93,7 @@ first state arrived); a 4xx body's `error.message` is shown to the person.
    or Bearer; offering subprotocol `binary` is optional (noVNC offers it; it is then selected).
    RFB as the e2e client plans: the server side sends `RFB 003.008\n`; the client sends the
    same; then gets `[1, 1]` (one type, None), sends `[1]`, gets `[0,0,0,0]`, sends ClientInit
-   (any shared value; forced to 1), gets Xvnc's ServerInit (1280x800, name `nodeul-browser`).
+   (any shared value; forced to 1), gets Xvnc's ServerInit (1280x800, name `budeul-browser`).
    The relay answers the handshake itself (Xvnc's half was done before the 101; see
    Decisions), so the bytes are as Xvnc's, without a server round trip. Messages may be split
    over or packed into WebSocket messages freely.
@@ -210,11 +210,11 @@ display closing, Xvnc-side handshake incl. the blacklist answer, one-at-a-time w
 fake Xvnc, timeout; tokens 4 incl. a 1 s ttl; viewer table 3; token from header or query 1)
 + 7 integration (`tests/router.rs`, real axum server, tokio-tungstenite client, fake Xvnc).
 
-Real thing, container `nodeul-browser-live` from `localhost/nodeul-browser:dev`, daemon from
+Real thing, container `budeul-browser-live` from `localhost/budeul-browser:dev`, daemon from
 the M1 checkpoint with only the two Xvnc flags added, example server as uid 1000 on 7316,
 probe as uid 1000, agent tools as 65534:
 
-- Handshake + full 1280x800 update through the relay; name "nodeul-browser".
+- Handshake + full 1280x800 update through the relay; name "budeul-browser".
 - Input, field page `/dev/field` opened with `act goto`, value read with `extract form`:
   viewer typing with gate off and on: nothing; controller with gate off: nothing; controller
   after take: `controllertwo` arrived; after release: nothing. Viewer token's take: 403
@@ -222,7 +222,7 @@ probe as uid 1000, agent tools as 65534:
 - Clipboard in: controller holding input pasted `relaypaste` (ClientCutText, Ctrl+A, Ctrl+V)
   and the field showed it; viewer and gate-off pastes changed nothing and were not counted.
 - Clipboard out: Ctrl+A, Ctrl+C on the field: no ServerCutText in 3 s through the relay or
-  straight to vnc.sock. Baseline container `nodeul-browser-live-base` with the stock daemon:
+  straight to vnc.sock. Baseline container `budeul-browser-live-base` with the stock daemon:
   ServerCutText (6 bytes) through the relay and straight. Xvnc command line shows both flags.
 - Types 1, 7, 8, 150, 248, 250, 251, 252, 255 from controller and viewer: 1008 with the
   reason; screen still 1280x800 after 251. Straight to Xvnc, 251 with zero bytes made Xvnc
@@ -254,7 +254,7 @@ a proxy; the daemon serving the router (D's wiring); x86_64.
 Gates, run last on the final tree: `cargo fmt --all --check` (no diff in nb-live or
 display.rs; others' files had diffs), `taplo fmt --check` ok, `cargo clippy -p nb-live
 --all-targets --all-features -- -D warnings` ok, `cargo test -p nb-live` 29 + 7 pass,
-`cargo deny check` ok. Containers `nodeul-browser-live` and `-base`, their volumes and
+`cargo deny check` ok. Containers `budeul-browser-live` and `-base`, their volumes and
 secrets removed; no token file left in the scratch directory.
 
 ## Files

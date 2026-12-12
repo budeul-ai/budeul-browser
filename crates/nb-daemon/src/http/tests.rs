@@ -34,7 +34,7 @@ impl Daemon {
     fn on(volume: Scratch) -> Self {
         let data = volume.0.to_string_lossy().into_owned();
         let config =
-            Config::from_lookup(|name| (name == "NODEUL_BROWSER_DATA_DIR").then(|| data.clone()))
+            Config::from_lookup(|name| (name == "BUDEUL_BROWSER_DATA_DIR").then(|| data.clone()))
                 .unwrap();
         std::fs::create_dir_all(config.journal_dir()).unwrap();
         let (browser, state) = watch::channel(BrowserState::default());
@@ -760,8 +760,8 @@ async fn desktop_start_preserves_a_non_socket_and_rolls_back_the_first_bind() {
     let scratch = Scratch::new();
     let path = scratch.0.to_str().unwrap();
     let config = Config::from_lookup(|name| match name {
-        "NODEUL_BROWSER_DESKTOP" => Some("1".to_owned()),
-        "NODEUL_BROWSER_DATA_DIR" | "NODEUL_BROWSER_RUN_DIR" => Some(path.to_owned()),
+        "BUDEUL_BROWSER_DESKTOP" => Some("1".to_owned()),
+        "BUDEUL_BROWSER_DATA_DIR" | "BUDEUL_BROWSER_RUN_DIR" => Some(path.to_owned()),
         _ => None,
     })
     .unwrap();

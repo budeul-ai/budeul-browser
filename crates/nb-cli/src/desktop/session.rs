@@ -102,7 +102,7 @@ fn launch_lock(dir: &Path, create: bool) -> io::Result<File> {
 }
 
 fn chromium(bin: &Path) -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("NODEUL_BROWSER_CHROMIUM") {
+    if let Some(path) = std::env::var_os("BUDEUL_BROWSER_CHROMIUM") {
         return Ok(PathBuf::from(path));
     }
     let path = if cfg!(target_os = "macos") {
@@ -141,11 +141,11 @@ pub(super) async fn open(profile: &Profile) -> Result<()> {
         .write(true)
         .mode(0o600)
         .open(&log_path)?;
-    let mut child = Command::new(bin.join("nodeul-browserd"))
-        .env("NODEUL_BROWSER_DESKTOP", "1")
-        .env("NODEUL_BROWSER_CHROMIUM", chromium(&bin)?)
-        .env("NODEUL_BROWSER_DATA_DIR", &profile.data)
-        .env("NODEUL_BROWSER_RUN_DIR", dir)
+    let mut child = Command::new(bin.join("budeul-browserd"))
+        .env("BUDEUL_BROWSER_DESKTOP", "1")
+        .env("BUDEUL_BROWSER_CHROMIUM", chromium(&bin)?)
+        .env("BUDEUL_BROWSER_DATA_DIR", &profile.data)
+        .env("BUDEUL_BROWSER_RUN_DIR", dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)

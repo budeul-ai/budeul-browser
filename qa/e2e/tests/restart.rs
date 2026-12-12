@@ -30,7 +30,7 @@ fn container() -> String {
     env()
         .container
         .clone()
-        .expect("NODEUL_BROWSER_E2E_CONTAINER names the container to restart")
+        .expect("BUDEUL_BROWSER_E2E_CONTAINER names the container to restart")
 }
 
 /// The container's log, from every start it had.

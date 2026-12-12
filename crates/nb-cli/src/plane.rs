@@ -406,7 +406,7 @@ pub async fn events(global: &Global, events: Events) -> Result<Exit, Failure> {
                 if let Ok(next) = tokio::time::timeout_at(deadline, stream.next()).await {
                     next
                 } else {
-                    eprintln!("nodeul-browser: the time given with --timeout is up");
+                    eprintln!("budeul-browser: the time given with --timeout is up");
                     return Ok(Exit::ToolFailed);
                 }
             }
@@ -420,7 +420,7 @@ pub async fn events(global: &Global, events: Events) -> Result<Exit, Failure> {
             }
             Some(StreamItem::Comment(comment)) => {
                 if comment == "subscribed" {
-                    eprintln!("nodeul-browser: subscribed to the events of {endpoint}");
+                    eprintln!("budeul-browser: subscribed to the events of {endpoint}");
                 }
             }
             Some(StreamItem::Event { name, data }) => {

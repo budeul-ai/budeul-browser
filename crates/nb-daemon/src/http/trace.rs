@@ -40,7 +40,7 @@ fn unknown(message: impl Into<String>) -> Response {
 fn named(app: &AppState, call_id: String) -> Result<(&Trace, CallId), Response> {
     let Some(trace) = &app.trace else {
         return Err(unknown(
-            "this browser keeps no trace (NODEUL_BROWSER_TRACE=0)",
+            "this browser keeps no trace (BUDEUL_BROWSER_TRACE=0)",
         ));
     };
     let call = CallId::try_from(call_id).map_err(|_| unknown("that is not a call_id"))?;

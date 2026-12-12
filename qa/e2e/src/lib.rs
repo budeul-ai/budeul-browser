@@ -1,5 +1,5 @@
 //! End-to-end test support. `scripts/e2e.sh` starts the daemon's image as the container
-//! `nodeul-browser-e2e` on 127.0.0.1:17312 with the fixture server inside it, then runs the tests
+//! `budeul-browser-e2e` on 127.0.0.1:17312 with the fixture server inside it, then runs the tests
 //! of this crate against the daemon's HTTP API. The tests check the structured `data` of each
 //! answer, and the `text` only where a case pins it. `tests/e2e/` and `tests/restart.rs` run
 //! against a daemon with the default settings; `tests/settings.rs` against a second one with

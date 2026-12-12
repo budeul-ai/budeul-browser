@@ -27,7 +27,7 @@ use nb_api::control::{
 use nb_api::tools::{HelpData, HelpReason};
 use nb_api::{ApiError, ErrorCode, PageText, ToolName};
 use nb_driver::{Cancel, People};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
@@ -113,8 +113,9 @@ struct Detail {
     open: Option<(u64, bool)>,
     help: Option<Help>,
     helps: u64,
-    /// How a help request ended, until its call has read it.
-    answered: Option<(u64, HelpData)>,
+    /// The help answer reports the hand-back. The next browser turn must still
+    /// discard old refs and allow the person's final input to arrive.
+    helped_at: Option<Instant>,
     last_human: Option<HumanSpan>,
     /// The time without the agent that no call has been told of.
     back: Option<HumanSpan>,
@@ -124,6 +125,19 @@ struct Help {
     number: u64,
     request: HelpRequest,
     asked: Instant,
+    answer: oneshot::Sender<Answer>,
+}
+
+/// A completed answer belongs to this call even if another hand-off has already ended.
+pub struct PendingHelp {
+    number: u64,
+    asked: Instant,
+    answer: oneshot::Receiver<Answer>,
+}
+
+pub struct Answer {
+    pub data: HelpData,
+    pub span: Option<HumanSpan>,
 }
 
 /// The state for `GET /v1/state` and the viewer page.
@@ -392,9 +406,8 @@ impl Control {
         Ok(())
     }
 
-    /// The agent asks for a person: from AGENT only. The number names the request for
-    /// [`Control::helped`].
-    pub fn ask_for_help(&self, reason: HelpReason, message: &str) -> Result<u64, ApiError> {
+    /// The agent asks for a person: from AGENT only. [`Control::helped`] waits for the answer.
+    pub fn ask_for_help(&self, reason: HelpReason, message: &str) -> Result<PendingHelp, ApiError> {
         let shared = &*self.shared;
         let mut detail = shared.lock();
         admitted(shared.state.load(Ordering::Acquire), ToolName::RequestHelp)?;
@@ -405,10 +418,13 @@ impl Control {
         };
         detail.helps += 1;
         let number = detail.helps;
+        let asked = Instant::now();
+        let (answer, receive) = oneshot::channel();
         detail.help = Some(Help {
             number,
             request: request.clone(),
-            asked: Instant::now(),
+            asked,
+            answer,
         });
         shared.events.publish(DaemonEvent::HelpRequested {
             reason,
@@ -421,49 +437,44 @@ impl Control {
             None,
             ControlReason::HelpRequested,
         );
-        Ok(number)
+        Ok(PendingHelp {
+            number,
+            asked,
+            answer: receive,
+        })
     }
 
-    /// Waits for the end of help request `number`: a person took the browser and it came
+    /// Waits for the end of a help request: a person took the browser and it came
     /// back, or nobody took it within `limit`. `None` when `cancel` stopped the wait: the
     /// request is then withdrawn, and a person who has the browser by then keeps it.
-    pub async fn helped(&self, number: u64, limit: Duration, cancel: &Cancel) -> Option<HelpData> {
-        let shared = &*self.shared;
+    pub async fn helped(
+        &self,
+        mut pending: PendingHelp,
+        limit: Duration,
+        cancel: &Cancel,
+    ) -> Option<Answer> {
+        let mut wait_for_arrival = true;
         loop {
-            // Listened for before the look, so that a change in between is not missed.
-            let changed = shared.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let waits_until = {
-                let mut detail = shared.lock();
-                if let Some((_, data)) = detail.answered.take_if(|(of, _)| *of == number) {
-                    return Some(data);
-                }
-                match &detail.help {
-                    Some(help) if help.number == number => {
-                        // The limit is for somebody to come. Who came has their own.
-                        let nobody = shared.state.load(Ordering::Acquire) == HELP_REQUESTED;
-                        nobody.then_some(help.asked + limit)
-                    }
-                    // Neither waiting nor answered: the request is not known any more.
-                    _ => return None,
-                }
-            };
-            let limit_passed = async {
-                match waits_until {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            };
             tokio::select! {
-                () = &mut changed => {}
-                () = limit_passed => shared.nobody_came(number),
+                answer = &mut pending.answer => return answer.ok(),
+                () = tokio::time::sleep_until(pending.asked + limit), if wait_for_arrival => {
+                    // The limit is only for somebody to come. Who came has their own.
+                    wait_for_arrival = false;
+                    self.shared.nobody_came(pending.number);
+                }
                 () = cancel.cancelled() => {
-                    shared.withdraw(number);
-                    return None;
+                    // Withdrawal drops the sender. If release acquired the lock first,
+                    // the answer already belongs to this request and is still there.
+                    self.shared.withdraw(pending.number);
+                    return pending.answer.await.ok();
                 }
             }
         }
+    }
+
+    /// Claimed once by the driver when a call has the browser's turn.
+    pub fn take_help_return(&self) -> Option<Instant> {
+        self.shared.lock().helped_at.take()
     }
 
     /// The time a person had the browser, or had paused the agent, that no call of the agent
@@ -563,7 +574,7 @@ impl Shared {
     ) {
         let holder = detail.by.clone();
         self.close_span(detail, why);
-        if let Some(help) = detail.help.take() {
+        let answered = detail.help.take().map(|help| {
             let by = by.or(holder.as_deref()).unwrap_or("a person").to_owned();
             let waited_ms = millis(help.asked.elapsed());
             // The person did not hand it back: the limit without input passed, or their
@@ -588,9 +599,15 @@ impl Shared {
                     note: note.map(str::to_owned),
                 }
             };
-            detail.answered = Some((help.number, data));
-        }
+            let span = detail.back.take();
+            self.untold.store(false, Ordering::Release);
+            detail.helped_at = Some(Instant::now());
+            (help.answer, Answer { data, span })
+        });
         self.become_state(detail, AGENT, by, why);
+        if let Some((sender, answer)) = answered {
+            let _ = sender.send(answer);
+        }
     }
 
     /// The limit of help request `number` passed. Nothing happens if somebody took the
@@ -604,8 +621,11 @@ impl Shared {
             return;
         };
         let waited_ms = millis(help.asked.elapsed());
-        detail.answered = Some((number, HelpData::NobodyCame { waited_ms }));
         self.become_state(&mut detail, AGENT, None, ControlReason::HelpTimeout);
+        let _ = help.answer.send(Answer {
+            data: HelpData::NobodyCame { waited_ms },
+            span: None,
+        });
     }
 
     /// The call that asked for help `number` was cancelled. Before anybody came, the state
@@ -764,7 +784,7 @@ mod tests {
         settle().await;
     }
 
-    fn ask(control: &Control) -> Result<u64, ApiError> {
+    fn ask(control: &Control) -> Result<PendingHelp, ApiError> {
         control.ask_for_help(HelpReason::SignIn, "로그인해 주세요")
     }
 
@@ -910,12 +930,64 @@ mod tests {
     fn waiting(
         control: &Control,
         limit: Duration,
-    ) -> (tokio::task::JoinHandle<Option<HelpData>>, Cancel) {
-        let number = ask(control).unwrap();
+    ) -> (tokio::task::JoinHandle<Option<Answer>>, Cancel) {
+        let pending = ask(control).unwrap();
         let cancel = Cancel::new();
         let (control, stop) = (control.clone(), cancel.clone());
-        let call = tokio::spawn(async move { control.helped(number, limit, &stop).await });
+        let call = tokio::spawn(async move { control.helped(pending, limit, &stop).await });
         (call, cancel)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consecutive_handoffs_keep_their_own_answers_until_each_call_wakes() {
+        let (control, _) = control();
+        let first = ask(&control).unwrap();
+        control.take(Some("Ada"), None).unwrap();
+        control
+            .release(Releaser::Scope(None), Some("first"))
+            .unwrap();
+        let second = ask(&control).unwrap();
+        control.take(Some("Bea"), None).unwrap();
+        control
+            .release(Releaser::Scope(None), Some("second"))
+            .unwrap();
+
+        // Neither waiting task has run between the two hand-offs.
+        for (request, by, note) in [(second, "Bea", "second"), (first, "Ada", "first")] {
+            let answer = control.helped(request, IDLE, &Cancel::new()).await.unwrap();
+            assert_eq!(answer.span.unwrap().by.as_deref(), Some(by));
+            assert_eq!(
+                answer.data,
+                HelpData::HandedBack {
+                    by: by.to_owned(),
+                    waited_ms: 0,
+                    note: Some(note.to_owned()),
+                }
+            );
+        }
+        assert!(control.handed_back().is_none());
+        assert_eq!(control.take_help_return(), Some(Instant::now()));
+        assert!(control.take_help_return().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_after_release_keeps_the_completed_answer() {
+        let (control, _) = control();
+        let (call, cancel) = waiting(&control, IDLE);
+        settle().await;
+        control.take(Some("Ada"), None).unwrap();
+        control
+            .release(Releaser::Scope(None), Some("done"))
+            .unwrap();
+        // The waiting task has not run yet. Its caller cancels while the answer is ready.
+        assert!(cancel.cancel());
+        let answer = call.await.unwrap().unwrap();
+        assert_eq!(answer.span.unwrap().by.as_deref(), Some("Ada"));
+        assert!(matches!(
+            answer.data,
+            HelpData::HandedBack { note: Some(note), .. } if note == "done"
+        ));
+        assert!(control.handed_back().is_none());
     }
 
     #[tokio::test(start_paused = true)]
@@ -933,7 +1005,7 @@ mod tests {
         control
             .release(Releaser::Token(HOLDER), Some("로그인했어요"))
             .unwrap();
-        let data = call.await.unwrap().unwrap();
+        let Answer { data, span } = call.await.unwrap().unwrap();
         assert_eq!(
             data,
             HelpData::HandedBack {
@@ -952,7 +1024,7 @@ mod tests {
         );
         assert_eq!(control.view().help, None);
         // The time is told once.
-        let span = control.handed_back().unwrap();
+        let span = span.unwrap();
         assert_eq!((span.held, span.to_ms - span.from_ms), (true, 30_000));
         assert_eq!(control.handed_back(), None);
     }
@@ -962,7 +1034,8 @@ mod tests {
         let (control, mut heard) = control();
         let (call, _cancel) = waiting(&control, Duration::from_secs(10));
         // Nothing else can run: the clock goes on to the limit.
-        let data = call.await.unwrap().unwrap();
+        let Answer { data, span } = call.await.unwrap().unwrap();
+        assert!(span.is_none());
         assert_eq!(data, HelpData::NobodyCame { waited_ms: 10_000 });
         assert_eq!(control.state(), ControlState::Agent);
         assert_eq!(
@@ -974,7 +1047,7 @@ mod tests {
         let (call, _cancel) = waiting(&control, Duration::from_secs(10));
         pass(Duration::from_secs(9)).await;
         control.take(Some("김철수"), Some(link())).unwrap();
-        let data = call.await.unwrap().unwrap();
+        let Answer { data, span } = call.await.unwrap().unwrap();
         assert_eq!(
             data,
             HelpData::LeftIdle {
@@ -983,7 +1056,8 @@ mod tests {
                 idle_ms: 60_000,
             }
         );
-        assert_eq!(control.handed_back().unwrap().ended, ControlReason::Idle);
+        assert_eq!(span.unwrap().ended, ControlReason::Idle);
+        assert_eq!(control.handed_back(), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -992,7 +1066,7 @@ mod tests {
         let (call, cancel) = waiting(&control, Duration::from_secs(10));
         settle().await;
         assert!(cancel.cancel());
-        assert_eq!(call.await.unwrap(), None);
+        assert!(call.await.unwrap().is_none());
         assert_eq!(control.state(), ControlState::Agent);
         assert_eq!(
             changes(&mut heard).last().unwrap().2,
@@ -1005,7 +1079,7 @@ mod tests {
         control.take(Some("김철수"), Some(link())).unwrap();
         changes(&mut heard);
         assert!(cancel.cancel());
-        assert_eq!(call.await.unwrap(), None);
+        assert!(call.await.unwrap().is_none());
         assert_eq!(control.state(), ControlState::Human);
         assert!(control.may_send(HOLDER));
         // The state stays, and whoever follows the events is told that the request is gone.
@@ -1018,11 +1092,14 @@ mod tests {
             )]
         );
         assert_eq!(control.view().help, None);
-        // Their hand-back answers no call any more; the next request starts clean.
+        // This hand-back goes to the next browser call, not to the cancelled help request.
         control.release(Releaser::Token(HOLDER), None).unwrap();
+        assert!(control.take_help_return().is_none());
+        assert_eq!(control.handed_back().unwrap().ended, ControlReason::Release);
+        assert!(control.handed_back().is_none());
         let (call, _cancel) = waiting(&control, Duration::from_secs(10));
         assert_eq!(
-            call.await.unwrap(),
+            call.await.unwrap().map(|answer| answer.data),
             Some(HelpData::NobodyCame { waited_ms: 10_000 })
         );
     }
@@ -1180,7 +1257,7 @@ mod tests {
             ControlReason::Revoked
         );
         assert_eq!(
-            call.await.unwrap(),
+            call.await.unwrap().map(|answer| answer.data),
             Some(HelpData::LeftIdle {
                 by: "김철수".to_owned(),
                 waited_ms: 4_000,

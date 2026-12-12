@@ -45,7 +45,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_GRACE: Duration = Duration::from_secs(7);
 /// A session id Chromium never gives (its ids are 32 hex digits): subscribed to, it delivers no
 /// event and ends when the connection does.
-const NO_SESSION: &str = "nodeul-browser:connection";
+const NO_SESSION: &str = "budeul-browser:connection";
 
 /// What the rest of the daemon may know about the browser.
 #[derive(Clone)]
@@ -249,14 +249,17 @@ fn launch(config: &Config, display: Option<&Client>) -> io::Result<(Child, Cdp)>
             .env("TZ", &config.time_zone);
         display.grant(&mut command);
     } else {
-        // Native Chromium uses the user's WindowServer / Wayland / X11 and keychain.
-        // Snapshot and the person see the same selected tab when a profile reopens.
-        command.arg("--restore-last-session");
-        // Match the packaged GTK launcher on both X11 (WM_CLASS) and Wayland (app_id).
-        #[cfg(target_os = "linux")]
-        command
-            .arg("--class=ai.nodeul.Browser")
-            .env("CHROME_DESKTOP", "ai.nodeul.Browser.desktop");
+        // Only the Workspaces window is visible. Chromium owns profile storage and
+        // renders the same tabs that the local driver exposes to the CLI and MCP.
+        command.args([
+            "--headless",
+            "--force-device-scale-factor=1",
+            "--restore-last-session",
+        ]);
+        command.arg(format!(
+            "--window-size={},{}",
+            config.screen.width, config.screen.height
+        ));
         child::desktop_environment(&mut command);
     }
     let pipe = ChromiumPipe::attach(&mut command)?;

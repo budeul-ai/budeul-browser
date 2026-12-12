@@ -444,7 +444,7 @@ mod tests {
             let volume = Scratch::new();
             let data = volume.0.to_string_lossy().into_owned();
             let config = Config::from_lookup(|name| {
-                (name == "NODEUL_BROWSER_DATA_DIR").then(|| data.clone())
+                (name == "BUDEUL_BROWSER_DATA_DIR").then(|| data.clone())
             })
             .unwrap();
             let journal = config.journal_dir();

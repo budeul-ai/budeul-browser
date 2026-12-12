@@ -1,7 +1,7 @@
 # Design spec, part C: live view, image, pod, security, scope of this build, open decisions (main session decisions)
 
 Labels as before: FACT (verified, source), DECISION, OPEN, TARGET, RISK. FACT sources here: research-platform.md, research-cdp.md, facts-*.md in this directory, the probe page.
-Owner direction, 2026-12-03/04: finish design, implementation and verification of nodeul-browser in one go, with self-review passes (bugs, refactoring, dead code, performance and efficiency); fix goal and design in files first because context is compacted often; StoneTread and the cloud environment are early, so they must not constrain the nodeul-browser design.
+Owner direction, 2026-12-03/04: finish design, implementation and verification of budeul-browser in one go, with self-review passes (bugs, refactoring, dead code, performance and efficiency); fix goal and design in files first because context is compacted often; StoneTread and the cloud environment are early, so they must not constrain the budeul-browser design.
 
 ## C1. Live view and take-control (changes B6)
 
@@ -26,13 +26,13 @@ Owner direction, 2026-12-03/04: finish design, implementation and verification o
 - Other flags: `--remote-debugging-pipe`, `--user-data-dir=/data/profile`, `--no-first-run`, `--no-default-browser-check`, `--hide-crash-restore-bubble`, `--password-store=basic`, window size and position. No flag whose purpose is to hide automation.
 - Managed policy file: password manager off, card and address autofill off, browser sign-in and sync off, notifications, location, camera and microphone denied, translate prompt off, no download prompt with downloads going to `/data/downloads`, background mode off, metrics off.
 - Chromium sandbox stays on; Chromium and the daemon run as one non-root user; nothing else runs under that user. FACT: the probe image already ran Chromium as non-root without `--no-sandbox` under podman (probe A).
-- Binaries `nodeul-browserd` and `nodeul-browser` are static and copied in. Image name `ghcr.io/nodeul-ai/nodeul-browser`, built for linux/amd64 and linux/arm64. FACT: production nodes and the existing published images are amd64 only (facts-devops §1, §9); developer Macs are arm64.
+- Binaries `budeul-browserd` and `budeul-browser` are static and copied in. Image name `ghcr.io/budeul-ai/budeul-browser`, built for linux/amd64 and linux/arm64. FACT: production nodes and the existing published images are amd64 only (facts-devops §1, §9); developer Macs are arm64.
 - TARGET: idle memory in the region measured for the probe image (about 220 MB, probe A) plus Xvnc, openbox and the daemon; start to ready in about a second or two. Both to be measured.
 
 ## C3. Paths, ports, configuration
 
 - Data volume `/data`: `profile/`, `downloads/`, `trace/`, `journal/`.
-- Sockets: `/run/nodeul-browser/agent.sock` (the five tools only) and `/run/nodeul-browser/control.sock` (everything). One TCP listener (default port 7310): tools accept the agent token or the control token, everything else needs the control token. Tokens come from environment or files (a Kubernetes Secret in a cluster).
+- Sockets: `/run/budeul-browser/agent.sock` (the five tools only) and `/run/budeul-browser/control.sock` (everything). One TCP listener (default port 7310): tools accept the agent token or the control token, everything else needs the control token. Tokens come from environment or files (a Kubernetes Secret in a cluster).
 - Settings by environment variable with an optional policy file: screen size, language, time zone, limits (tabs, step and batch time), guard policy per category (`ask`, `allow`, `deny`), strict origins, whether private and loopback hosts may be opened (off by default, on for the fixture tests).
 - URL rule for `goto` and `tab new`: only http and https; loopback, private and link-local addresses refused with `blocked_url` unless allowed by configuration.
 
@@ -54,7 +54,7 @@ Owner direction, 2026-12-03/04: finish design, implementation and verification o
 
 ## C6. Scope of this build
 
-In: the `nodeul-browser` repository with the driver, daemon, CLI, MCP over stdio, image, fixture site, tests, live view relay with the built-in viewer, control state machine, help requests, guard and approval tokens, trace, example manifests, QA runs and measured numbers.
+In: the `budeul-browser` repository with the driver, daemon, CLI, MCP over stdio, image, fixture site, tests, live view relay with the built-in viewer, control state machine, help requests, guard and approval tokens, trace, example manifests, QA runs and measured numbers.
 Out, each with the contract it will use: the gateway module in the agent-navigator server (daemon control API); the live view panel and approval extras in the web (live WebSocket, preflight facts); the StoneTread `BrowserToolset` and app gate rules (`nb-api` types, part A7 table); MCP over HTTP (same tools, needed only for `McpToolset`); a controller that creates and sleeps pods per instance; file upload and download; script mode; delta observations; computer use; credential vault; cluster changes.
 
 ## C7. Open decisions (each has a default this build proceeds with)
@@ -63,7 +63,7 @@ Out, each with the contract it will use: the gateway module in the agent-navigat
 2. Whether to work on hiding CDP automation signals. Default: no. FACT: a self-test page flagged the probe browser only while agent-browser was attached (`isAutomatedWithCDP`); what our driver shows is unmeasured and will be measured in QA; nothing is built to change it. Sign-in, two-factor and CAPTCHA steps are done by a person; CAPTCHA solving is not built.
 3. May the agent type into password, one-time-code and card fields. Default: no (`secret_field` is refused).
 4. Who may take control and approve. Default: the instance owner only.
-5. Repository on GitHub and commits. Default: a local repository `nodeul-browser/` in the workspace, nothing committed or pushed until the owner says so.
+5. Repository on GitHub and commits. Default: a local repository `budeul-browser/` in the workspace, nothing committed or pushed until the owner says so.
 6. Browser build: Debian chromium, so no Widevine. Default: accept.
 7. Later, with the cluster: keeping profiles across `terraform destroy`, and node capacity.
 

@@ -11,6 +11,7 @@
 mod act;
 mod address;
 mod capture;
+mod desktop;
 mod dispatch;
 mod element;
 mod extract;
@@ -49,6 +50,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 pub use crate::address::origin;
+pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind};
 use crate::model::State;
 pub use crate::picture::{Picture, Pictures, Traced};
 pub use crate::plan::{Judged, Planned};
@@ -130,8 +132,9 @@ pub(crate) struct Inner {
     state: Mutex<State>,
     /// Wakes the calls that wait for the model to change.
     changed: Notify,
-    /// One tool call at a time, first come first served.
-    turn: tokio::sync::Mutex<()>,
+    /// One call at a time. Keep the deadline for the last human input here so that
+    /// cancelling a call while it waits does not let the next one skip the wait.
+    turn: tokio::sync::Mutex<Option<Instant>>,
     options: Options,
     policy: Arc<dyn Policy>,
 }
@@ -139,7 +142,7 @@ pub(crate) struct Inner {
 /// A call's turn with the browser.
 pub(crate) struct Turn<'a> {
     inner: &'a Inner,
-    _turn: tokio::sync::MutexGuard<'a, ()>,
+    _turn: tokio::sync::MutexGuard<'a, Option<Instant>>,
 }
 
 impl Drop for Turn<'_> {
@@ -162,7 +165,7 @@ impl Driver {
                 options.allow_loopback,
             )),
             changed: Notify::new(),
-            turn: tokio::sync::Mutex::new(()),
+            turn: tokio::sync::Mutex::new(None),
             options,
             policy,
         });
@@ -282,8 +285,8 @@ impl Driver {
         tabs.collect()
     }
 
-    /// A person had the browser and whoever was told of it is not a call of this driver (the
-    /// daemon's `request_help` is): forgets what [`Policy::handed_back`] makes a call forget.
+    /// A person had the browser and an external caller was told of it. For policies that
+    /// report this through [`Policy::take_help_return`], the driver does this on the next turn.
     /// `held` as in [`nb_api::control::HumanSpan::held`].
     pub fn person_had_browser(&self, held: bool) {
         self.inner.lock().person_drove(held);
@@ -388,7 +391,7 @@ impl Inner {
         cancel: &Cancel,
     ) -> Result<Turn<'_>, ApiError> {
         self.policy.admit(tool)?;
-        let turn = tokio::select! {
+        let mut turn = tokio::select! {
             turn = self.turn.lock() => turn,
             () = cancel.cancelled() => return Err(cancel.error()),
             () = tokio::time::sleep(TURN_WAIT) => {
@@ -405,20 +408,30 @@ impl Inner {
         // call's next look, whatever the answer was.
         cancel.admitted(self.policy.people());
         self.policy.admit(tool)?;
+        if let Some(at) = self.policy.take_help_return() {
+            self.lock().person_drove(true);
+            *turn = Some(at + wait::INPUT_TAIL);
+        }
         let came = self.hear_of_a_person(cancel);
-        let turn = Turn {
-            inner: self,
-            _turn: turn,
-        };
         // The person's last keys and clicks may still be on their way through the display
         // to the page: the first call after they held the browser lets them land before it
         // reads or acts. A wait only then, and only for what is left of the moment.
         if let Some(left) = came.and_then(|span| wait::input_tail(&span)) {
+            *turn = (*turn).max(Some(Instant::now() + left));
+        }
+        if let Some(until) = *turn
+            && until > Instant::now()
+        {
             tokio::select! {
-                () = tokio::time::sleep(left) => {}
+                () = tokio::time::sleep_until(until) => {}
                 () = cancel.cancelled() => return Err(cancel.error()),
             }
         }
+        *turn = None;
+        let turn = Turn {
+            inner: self,
+            _turn: turn,
+        };
         let deadline = Instant::now() + BROWSER_WAIT;
         let attached = |state: &mut State| {
             if state.cdp.is_some() {

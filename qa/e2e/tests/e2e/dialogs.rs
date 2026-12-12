@@ -44,10 +44,10 @@ async fn alert_confirm_and_prompt_are_answered_by_dialog_steps() {
         ),
         (
             "입력 열기",
-            json!({"do": "dialog", "op": "accept", "text": "김노들"}),
+            json!({"do": "dialog", "op": "accept", "text": "김부들"}),
             DialogKind::Prompt,
             "받는 분 이름을 입력하세요.",
-            "prompt 결과: \"김노들\"",
+            "prompt 결과: \"김부들\"",
         ),
         (
             "입력 열기",
@@ -155,7 +155,7 @@ async fn leaving_unsaved_text_asks_beforeunload() {
 
     s.run(json!([leave, {"do": "dialog", "op": "accept"}]))
         .await;
-    s.sees("nodeul-browser fixture 사이트").await;
+    s.sees("budeul-browser fixture 사이트").await;
 }
 
 #[tokio::test]

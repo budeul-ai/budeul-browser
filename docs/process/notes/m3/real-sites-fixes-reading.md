@@ -508,9 +508,9 @@ in the repo): `extract text` of the directions page 2,407 chars with every route
 
 ## 5. The end-to-end suite on this tree, and who has to follow
 
-`dev/e2e.sh --no-build` at 12:37, on my image `localhost/nodeul-browser:reader` rebuilt at 12:36
+`dev/e2e.sh --no-build` at 12:37, on my image `localhost/budeul-browser:reader` rebuilt at 12:36
 from the binaries of 12:29 (the checkout as it was then: my changes and the fix round as far as
-it had come), under my own names (`NODEUL_BROWSER_E2E_NAME=nodeul-browser-reader-e2e`, port
+it had come), under my own names (`BUDEUL_BROWSER_E2E_NAME=budeul-browser-reader-e2e`, port
 17333). Main phase 115 of 122, restart 4 of 4, settings 6 of 6.
 
 One failure comes from my change, and the case has to follow:
@@ -655,10 +655,10 @@ after their structure, with made-up names and numbers.
 
 Left on the machine:
 
-- The image `localhost/nodeul-browser:reader` (d87bc6b2ca10, built 12:36 from the tree as of
+- The image `localhost/budeul-browser:reader` (d87bc6b2ca10, built 12:36 from the tree as of
   12:29), for whoever wants to compare with `:realsite`. It is mine to remove; say so and I
   remove it, or remove it by its tag.
 - `target/reader/`, my cargo target directory.
-- Removed: my containers `nodeul-browser-reader`, `nodeul-browser-reader-before` and
-  `nodeul-browser-reader-e2e`, their volumes and their token secrets. `:realsite` and
+- Removed: my containers `budeul-browser-reader`, `budeul-browser-reader-before` and
+  `budeul-browser-reader-e2e`, their volumes and their token secrets. `:realsite` and
   everything of others was not touched; nothing was pruned.

@@ -40,8 +40,8 @@ impl Daemon {
     fn on(volume: Scratch, settings: &[(&str, &str)]) -> Self {
         let data = volume.0.to_string_lossy().into_owned();
         let config = Config::from_lookup(|name| match name {
-            "NODEUL_BROWSER_DATA_DIR" => Some(data.clone()),
-            "NODEUL_BROWSER_CONTROL_TOKEN" => Some(CONTROL.to_owned()),
+            "BUDEUL_BROWSER_DATA_DIR" => Some(data.clone()),
+            "BUDEUL_BROWSER_CONTROL_TOKEN" => Some(CONTROL.to_owned()),
             _ => settings
                 .iter()
                 .find(|(variable, _)| *variable == name)
@@ -461,8 +461,34 @@ async fn request_help_waits_for_a_person_and_says_once_how_it_ended() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_help_answer_does_not_use_up_the_wait_for_the_last_input() {
+    let daemon = Daemon::new();
+    let asked = daemon.help("h1");
+    settle().await;
+    daemon.control("POST", "/v1/control/take", &json!({})).await;
+    daemon
+        .control("POST", "/v1/control/release", &json!({}))
+        .await;
+    let released = tokio::time::Instant::now();
+    let help = parsed(&asked.await.unwrap());
+    assert_eq!(help["data"]["outcome"], "handed_back");
+    let first = daemon.tool("snapshot", "s0", &json!({}));
+    settle().await;
+    tokio::time::advance(Duration::from_millis(75)).await;
+    first.abort();
+    settle().await;
+
+    // No browser attaches in this test. Its 15 s timeout starts only after the
+    // remaining 125 ms, even when the first call was cancelled mid-wait.
+    let read = parsed(&daemon.tool("snapshot", "s1", &json!({})).await.unwrap());
+    assert_eq!(code(&read), "browser_restarted");
+    assert!(!read["text"].as_str().unwrap().contains("[control]"));
+    assert_eq!(released.elapsed(), Duration::from_millis(15_200));
+}
+
+#[tokio::test(start_paused = true)]
 async fn request_help_ends_when_nobody_comes_is_cancelled_or_the_daemon_stops() {
-    let daemon = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_HELP_TIMEOUT", "5")]);
+    let daemon = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_HELP_TIMEOUT", "5")]);
     let began = tokio::time::Instant::now();
     let nobody = parsed(&daemon.help("h1").await.unwrap());
     assert_eq!(began.elapsed(), Duration::from_secs(5));
@@ -718,14 +744,14 @@ async fn what_is_not_there_or_not_to_be_seen_is_refused_with_its_status() {
     );
 
     // A daemon that keeps no trace says so.
-    let quiet = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_TRACE", "0")]);
+    let quiet = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_TRACE", "0")]);
     let (status, refused) = quiet.control("GET", "/v1/trace/c1", &Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(
         refused["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("NODEUL_BROWSER_TRACE=0"),
+            .contains("BUDEUL_BROWSER_TRACE=0"),
         "{refused}"
     );
 }
@@ -810,7 +836,7 @@ async fn close_code(stream: &mut TcpStream, within: Duration) -> Option<u16> {
 async fn an_expired_controller_link_hands_back_but_does_not_take() {
     let run = Scratch::new();
     let run_dir = run.0.to_string_lossy().into_owned();
-    let daemon = Daemon::on(Scratch::new(), &[("NODEUL_BROWSER_RUN_DIR", &run_dir)]);
+    let daemon = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_RUN_DIR", &run_dir)]);
     let _display = fake_display(&daemon.app.config.vnc_socket());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -933,4 +959,49 @@ async fn an_external_mcp_disconnect_withdraws_its_help_request() {
     assert_eq!(daemon.state(), ControlState::Agent);
     stop.send_replace(true);
     served.await.unwrap();
+}
+
+#[tokio::test]
+async fn desktop_frames_and_input_are_local_control_only() {
+    let server = Daemon::new();
+    let desktop = Daemon::on(
+        Scratch::new(),
+        &[
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/budeul-desktop-test"),
+        ],
+    );
+    let input = "/v1/desktop/input";
+    for (method, path) in [
+        ("GET", "/v1/desktop/frame"),
+        ("GET", "/v1/desktop/preview"),
+        ("POST", input),
+    ] {
+        assert_eq!(
+            server.control(method, path, &Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            desktop
+                .send(Listener::AgentSocket, method, path, None, "")
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let text = json!({"op":"text","tab":"t1","text":"fixture"});
+    let (status, body) = desktop.control("POST", input, &text).await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "wrong_state"));
+    desktop
+        .control("POST", "/v1/control/take", &json!({"by":"desktop"}))
+        .await;
+    let (status, body) = desktop.control("GET", "/v1/screenshot", &Value::Null).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "human_in_control")
+    );
+    let invalid = json!({"op":"text","text":"fixture","unexpected":true,"tab":"t1","document":1});
+    let (status, body) = desktop.control("POST", input, &invalid).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!body.to_string().contains("fixture"));
 }

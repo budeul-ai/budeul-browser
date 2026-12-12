@@ -1,4 +1,4 @@
-//! `nodeul-browser`: the command line client of the browser daemon, for use inside the
+//! `budeul-browser`: the command line client of the browser daemon, for use inside the
 //! container. The tools go to the agent socket, the control commands to the control socket, and
 //! `--tcp` talks to the TCP listener with a bearer token instead. A tool's result is printed as
 //! the daemon's `text`, unchanged; `--json` prints the whole answer. `mcp` serves the same tools
@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use hyper::StatusCode;
 use nb_api::control::CancelResponse;
-use nb_api::info::{HealthResponse, InfoResponse};
+use nb_api::info::{BrowserStatus, HealthResponse, InfoResponse};
 use nb_api::{CallId, Elapsed, ToolName};
 use nb_cli::client::{Answer, ClientError, Endpoint, Token};
 use nb_cli::reply::{Outcome, new_call_id, refusal};
@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::args::{Cli, Command, Global};
 
-/// The process's exit code; see `nodeul-browser --help`.
+/// The process's exit code; see `budeul-browser --help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
     Ok = 0,
@@ -93,17 +93,23 @@ fn main() -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("nodeul-browser: cannot start the async runtime: {error}");
+            eprintln!("budeul-browser: cannot start the async runtime: {error}");
             return ExitCode::from(Exit::Unreachable as u8);
         }
     };
+    let is_mcp = matches!(cli.command, Command::Mcp);
     let exit = match runtime.block_on(run(cli)) {
         Ok(exit) => exit,
         Err(Failure(exit, message)) => {
-            eprintln!("nodeul-browser: {message}");
+            eprintln!("budeul-browser: {message}");
             exit
         }
     };
+    if is_mcp && exit == Exit::Unreachable {
+        // serve has already joined the calls and the writer. When stdout breaks, Tokio's
+        // blocking stdin read may still be waiting on a client that keeps its pipe open.
+        runtime.shutdown_background();
+    }
     ExitCode::from(exit as u8)
 }
 
@@ -218,7 +224,7 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
     if let Some(address) = &global.tcp {
         let token = match &global.token_file {
             Some(path) => Some(Token::from_file(path)?),
-            None => std::env::var("NODEUL_BROWSER_TOKEN")
+            None => std::env::var("BUDEUL_BROWSER_TOKEN")
                 .ok()
                 .filter(|token| !token.trim().is_empty())
                 .map(|token| Token::new(&token)),
@@ -380,7 +386,7 @@ fn info_text(info: &InfoResponse) -> String {
     let daemon = &info.daemon;
     let browser = &info.browser;
     let mut text = format!(
-        "daemon     nodeul-browserd {}, up {}\nbrowser    ",
+        "daemon     budeul-browserd {}, up {}\nbrowser    ",
         daemon.version,
         Elapsed(daemon.uptime_ms)
     );
@@ -411,34 +417,35 @@ fn info_text(info: &InfoResponse) -> String {
 async fn health(global: &Global, ready: bool) -> Result<Exit, Failure> {
     let path = if ready { "/readyz" } else { "/healthz" };
     let answer = request(global, Socket::Agent, path, None).await?;
-    let not_ready = ready && answer.status == StatusCode::SERVICE_UNAVAILABLE;
-    if !answer.status.is_success() && !not_ready {
-        return Err(refused(&answer, path));
+    let ok = match (ready, answer.status) {
+        (_, StatusCode::OK) => true,
+        (true, StatusCode::SERVICE_UNAVAILABLE) => false,
+        _ => return Err(Failure::unreachable(refusal(&answer, path))),
+    };
+    let health: HealthResponse = decode(&answer, path)?;
+    let running = health.browser == BrowserStatus::Running;
+    if health.ok != ok || (ready && running != ok) {
+        return Err(Failure::unreachable(format!(
+            "inconsistent response to {path}: HTTP {}, ok {}, browser {}",
+            answer.status, health.ok, health.browser
+        )));
     }
     print_json(global, &answer)?;
     if !global.json {
-        let browser = serde_json::from_slice::<HealthResponse>(&answer.body)
-            .map_or(String::new(), |health| {
-                format!(", browser {}", health.browser)
-            });
-        let word = match (ready, not_ready) {
+        let word = match (ready, ok) {
             (false, _) => "ok",
-            (true, false) => "ready",
-            (true, true) => "not ready",
+            (true, true) => "ready",
+            (true, false) => "not ready",
         };
-        print(&format!("{word}{browser}"))?;
+        print(&format!("{word}, browser {}", health.browser))?;
     }
-    Ok(if not_ready {
-        Exit::ToolFailed
-    } else {
-        Exit::Ok
-    })
+    Ok(if ok { Exit::Ok } else { Exit::ToolFailed })
 }
 
 async fn mcp(global: &Global) -> Result<Exit, Failure> {
     if global.tcp.is_some() {
         return Err(Failure::usage(
-            "mcp talks to the agent socket only; leave out --tcp (or unset NODEUL_BROWSER_TCP)",
+            "mcp talks to the agent socket only; leave out --tcp (or unset BUDEUL_BROWSER_TCP)",
         ));
     }
     let endpoint = endpoint(global, Socket::Agent)?;
