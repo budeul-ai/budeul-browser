@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use nb_api::TabId;
-use nb_cdp::fake::{Answer, FakeEvent};
+use nb_cdp::fake::{Answer, FakeBrowser, FakeEvent};
+use nb_cdp::{CdpError, CdpOptions};
 use serde_json::json;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -11,6 +12,53 @@ use tokio::time::timeout;
 use super::DesktopDialog;
 use super::tests::{send, workspace};
 use crate::testkit::{Recorded, settle};
+use crate::{AgentOnly, Counters, Driver, Options};
+
+#[tokio::test(start_paused = true)]
+async fn desktop_attach_waits_for_a_usable_first_tab_or_a_disconnect() {
+    for close in [false, true] {
+        let driver = Driver::new(
+            Options {
+                desktop: true,
+                ..Options::default()
+            },
+            std::sync::Arc::new(AgentOnly),
+            Counters::default(),
+        );
+        let (cdp, browser) = FakeBrowser::connect(&CdpOptions::default());
+        browser.answer_the_rest(Answer::Result(json!({})));
+        let attach = driver.attach(&cdp);
+        tokio::pin!(attach);
+        let short = Duration::from_millis(50);
+        assert!(timeout(short, &mut attach).await.is_err());
+        if close {
+            browser.close();
+            assert!(matches!(
+                timeout(short, &mut attach).await.unwrap(),
+                Err(CdpError::Closed)
+            ));
+            continue;
+        }
+        browser.emit(
+            None,
+            "Target.attachedToTarget",
+            json!({
+                "sessionId":"page","waitingForDebugger":false,
+                "targetInfo":{"targetId":"first","type":"page","url":"","title":""}
+            }),
+        );
+        assert!(timeout(short, &mut attach).await.is_err());
+        browser.emit(
+            Some("page"),
+            "Page.frameNavigated",
+            json!({
+                "frame":{"id":"first","loaderId":"restore","url":"https://example.org/"}
+            }),
+        );
+        timeout(short, &mut attach).await.unwrap().unwrap();
+        assert!(driver.tabs()[0].active);
+    }
+}
 
 /// Let the waiter subscribe before triggering the event. A stale check only
 /// after the screenshot returns cannot wake this future.

@@ -14,7 +14,7 @@
 
 ## 2. 구조
 
-**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 `budeul Browser` 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
+**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 `budeul Browser` 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 데스크톱 시작 시 CDP 연결 후 활성 탭과 그 탭의 주 프레임이 준비될 때까지 `starting` 상태를 유지한다. 데몬의 시작 제한 시간은 30초다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
 
 ```text
 budeul Workspaces ── bridge work ── control.sock ─┐
