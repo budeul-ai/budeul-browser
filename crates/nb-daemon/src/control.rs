@@ -113,9 +113,9 @@ struct Detail {
     open: Option<(u64, bool)>,
     help: Option<Help>,
     helps: u64,
-    /// The help answer reports the hand-back. The next browser turn must still
-    /// discard old refs and allow the person's final input to arrive.
-    helped_at: Option<Instant>,
+    /// Only the next browser turn may claim this time. A help answer or an
+    /// interrupted call can report the hand-back before that turn begins.
+    released_at: Option<Instant>,
     last_human: Option<HumanSpan>,
     /// The time without the agent that no call has been told of.
     back: Option<HumanSpan>,
@@ -473,8 +473,8 @@ impl Control {
     }
 
     /// Claimed once by the driver when a call has the browser's turn.
-    pub fn take_help_return(&self) -> Option<Instant> {
-        self.shared.lock().helped_at.take()
+    pub fn take_release_time(&self) -> Option<Instant> {
+        self.shared.lock().released_at.take()
     }
 
     /// The time a person had the browser, or had paused the agent, that no call of the agent
@@ -573,6 +573,7 @@ impl Shared {
         why: ControlReason,
     ) {
         let holder = detail.by.clone();
+        detail.released_at = Some(Instant::now());
         self.close_span(detail, why);
         let answered = detail.help.take().map(|help| {
             let by = by.or(holder.as_deref()).unwrap_or("a person").to_owned();
@@ -601,7 +602,6 @@ impl Shared {
             };
             let span = detail.back.take();
             self.untold.store(false, Ordering::Release);
-            detail.helped_at = Some(Instant::now());
             (help.answer, Answer { data, span })
         });
         self.become_state(detail, AGENT, by, why);
@@ -966,8 +966,8 @@ mod tests {
             );
         }
         assert!(control.handed_back().is_none());
-        assert_eq!(control.take_help_return(), Some(Instant::now()));
-        assert!(control.take_help_return().is_none());
+        assert_eq!(control.take_release_time(), Some(Instant::now()));
+        assert!(control.take_release_time().is_none());
     }
 
     #[tokio::test(start_paused = true)]
@@ -1094,7 +1094,7 @@ mod tests {
         assert_eq!(control.view().help, None);
         // This hand-back goes to the next browser call, not to the cancelled help request.
         control.release(Releaser::Token(HOLDER), None).unwrap();
-        assert!(control.take_help_return().is_none());
+        assert_eq!(control.take_release_time(), Some(Instant::now()));
         assert_eq!(control.handed_back().unwrap().ended, ControlReason::Release);
         assert!(control.handed_back().is_none());
         let (call, _cancel) = waiting(&control, Duration::from_secs(10));
@@ -1102,6 +1102,26 @@ mod tests {
             call.await.unwrap().map(|answer| answer.data),
             Some(HelpData::NobodyCame { waited_ms: 10_000 })
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_last_return_of_input_sets_the_wait_for_the_next_turn() {
+        let (control, _) = control();
+        for _ in 0..2 {
+            control.take(None, None).unwrap();
+            pass(Duration::from_millis(25)).await;
+            control.release(Releaser::Scope(None), None).unwrap();
+        }
+        let released = Instant::now();
+        control.pause(None).unwrap();
+        pass(Duration::from_millis(75)).await;
+        control.resume(None).unwrap();
+
+        // The reported span extends to the resume. The input wait still starts
+        // at the last release, even when the span has already been reported.
+        assert_eq!(control.handed_back().unwrap().ended, ControlReason::Resume);
+        assert_eq!(control.take_release_time(), Some(released));
+        assert_eq!(control.take_release_time(), None);
     }
 
     #[tokio::test(start_paused = true)]

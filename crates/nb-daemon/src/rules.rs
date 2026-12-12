@@ -140,8 +140,8 @@ impl Policy for Rules {
         self.control.handed_back()
     }
 
-    fn take_help_return(&self) -> Option<tokio::time::Instant> {
-        self.control.take_help_return()
+    fn take_release_time(&self) -> Option<tokio::time::Instant> {
+        self.control.take_release_time()
     }
 
     fn people(&self) -> People {

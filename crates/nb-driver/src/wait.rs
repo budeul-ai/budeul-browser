@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use nb_api::control::HumanSpan;
 use nb_api::{ApiError, ErrorCode};
@@ -79,24 +79,6 @@ impl People {
 /// For how long after a person handed the browser back their last input may still reach the
 /// page: it went through the live view and the display, which the daemon does not wait for.
 pub(crate) const INPUT_TAIL: Duration = Duration::from_millis(200);
-
-/// What is left of [`INPUT_TAIL`] after the time `span`, if a person held the browser in
-/// it and it ended this moment by the wall clock. A time that ended longer ago, or whose
-/// end is not near this clock's now at all, is waited for no further.
-pub(crate) fn input_tail(span: &HumanSpan) -> Option<Duration> {
-    if !span.held {
-        return None;
-    }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-    let ended = Duration::from_millis(span.to_ms);
-    // The daemon counts its wall clock on from its start; a few milliseconds ahead is the
-    // same moment.
-    let since = now.saturating_sub(ended);
-    if ended > now + Duration::from_millis(50) {
-        return None;
-    }
-    INPUT_TAIL.checked_sub(since).filter(|left| !left.is_zero())
-}
 
 /// What a call says when a person came between it and the browser while it ran and has gone
 /// again: the call ends as if the person were still there. `held` when the person had the

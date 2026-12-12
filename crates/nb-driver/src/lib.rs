@@ -286,7 +286,7 @@ impl Driver {
     }
 
     /// A person had the browser and an external caller was told of it. For policies that
-    /// report this through [`Policy::take_help_return`], the driver does this on the next turn.
+    /// report this through [`Policy::take_release_time`], the driver does this on the next turn.
     /// `held` as in [`nb_api::control::HumanSpan::held`].
     pub fn person_had_browser(&self, held: bool) {
         self.inner.lock().person_drove(held);
@@ -408,17 +408,14 @@ impl Inner {
         // call's next look, whatever the answer was.
         cancel.admitted(self.policy.people());
         self.policy.admit(tool)?;
-        if let Some(at) = self.policy.take_help_return() {
-            self.lock().person_drove(true);
+        let released = self.policy.take_release_time();
+        self.hear_of_a_person(cancel, released.is_some());
+        if let Some(at) = released {
             *turn = Some(at + wait::INPUT_TAIL);
         }
-        let came = self.hear_of_a_person(cancel);
         // The person's last keys and clicks may still be on their way through the display
         // to the page: the first call after they held the browser lets them land before it
         // reads or acts. A wait only then, and only for what is left of the moment.
-        if let Some(left) = came.and_then(|span| wait::input_tail(&span)) {
-            *turn = (*turn).max(Some(Instant::now() + left));
-        }
         if let Some(until) = *turn
             && until > Instant::now()
         {
@@ -460,14 +457,14 @@ impl Inner {
         }
     }
 
-    /// Asks the policy whether a person had the browser since a call was last told. If so,
-    /// everything from before that time is forgotten and the call `cancel` belongs to says
-    /// so at the head of its result. Returns the time for a caller that has more to do
-    /// about it.
-    pub(crate) fn hear_of_a_person(&self, cancel: &Cancel) -> Option<nb_api::control::HumanSpan> {
+    /// A new turn after a release discards old refs even when a help request
+    /// or an interrupted call has already told the agent about the person.
+    fn hear_of_a_person(&self, cancel: &Cancel, input_released: bool) {
         let new = self.policy.handed_back();
         let mut state = self.lock();
-        if let Some(span) = &new {
+        if input_released {
+            state.person_drove(true);
+        } else if let Some(span) = &new {
             state.person_drove(span.held);
         }
         // What a preflight heard and could tell no agent is told now, as one time with what
@@ -478,11 +475,11 @@ impl Inner {
                 held: kept.held || new.held,
                 ..new
             },
-            (kept, new) => new.or(kept)?,
+            (Some(span), None) | (None, Some(span)) => span,
+            (None, None) => return,
         };
         drop(state);
-        cancel.handed_back(span.clone());
-        Some(span)
+        cancel.handed_back(span);
     }
 
     /// A person has the browser now or has paused the agent, or did since the call `cancel`
@@ -495,7 +492,7 @@ impl Inner {
             refused
         } else {
             let held = cancel.person_since(self.policy.people())?;
-            self.hear_of_a_person(cancel);
+            self.hear_of_a_person(cancel, false);
             wait::person_came(held)
         };
         // The call's waits end with it, and whatever is asked next gets the same answer.

@@ -1788,6 +1788,7 @@ mod tests {
         takes: AtomicU32,
         /// A time a person had the browser that no call has been told of yet.
         back: Mutex<Option<HumanSpan>>,
+        released_at: Mutex<Option<Instant>>,
         /// What the driver gave to be told of a change with.
         wake: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// The driver is not told of a change: it finds out at its next look.
@@ -1827,6 +1828,7 @@ mod tests {
         /// The person gives the browser back after two and a half minutes.
         fn release(&self) {
             self.held.store(false, Ordering::Relaxed);
+            *self.released_at.lock().unwrap() = Some(Instant::now());
             *self.back.lock().unwrap() = Some(HumanSpan {
                 from_ms: 1_796_360_590_000,
                 to_ms: 1_796_360_742_000,
@@ -1874,6 +1876,10 @@ mod tests {
             self.back.lock().unwrap().take()
         }
 
+        fn take_release_time(&self) -> Option<Instant> {
+            self.released_at.lock().unwrap().take()
+        }
+
         fn people(&self) -> People {
             People {
                 takes: self.takes.load(Ordering::Relaxed),
@@ -1902,32 +1908,31 @@ mod tests {
     /// wait.
     #[tokio::test(start_paused = true)]
     async fn the_first_call_after_a_hand_back_lets_the_last_input_land() {
-        let now = || {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-            u64::try_from(now.unwrap().as_millis()).unwrap()
-        };
         let mut took = Vec::new();
-        for (held, ago) in [(true, 0), (false, 0), (true, 5_000)] {
+        for (held, ago) in [(true, 0), (false, 0), (true, 5_000), (true, 75)] {
             let policy = Arc::new(Watching::default());
             let recorded = form_under(&policy).await;
+            *policy.released_at.lock().unwrap() = held.then(Instant::now);
             *policy.back.lock().unwrap() = Some(HumanSpan {
-                from_ms: now() - 60_000,
-                to_ms: now() - ago,
+                from_ms: 1_796_360_590_000,
+                to_ms: 1_796_360_742_000,
                 by: None,
                 held,
-                ended: ControlReason::Release,
+                ended: if held {
+                    ControlReason::Release
+                } else {
+                    ControlReason::Resume
+                },
             });
-            let began = tokio::time::Instant::now();
+            tokio::time::advance(Duration::from_millis(ago)).await;
+            let began = Instant::now();
             let outline = recorded.snapshot(json!({})).await;
             assert!(outline.starts_with("[control] a person"), "{outline}");
             took.push(began.elapsed());
         }
-        let waited = took[0].saturating_sub(took[1]);
-        assert!(
-            (Duration::from_millis(150)..=Duration::from_millis(200)).contains(&waited),
-            "{took:?}"
-        );
+        assert_eq!(took[0], took[1] + Duration::from_millis(200));
         assert_eq!(took[1], took[2], "{took:?}");
+        assert_eq!(took[3], took[1] + Duration::from_millis(125));
     }
 
     /// The guard hears of the Enter inside a typed text as a press of its own, and what it is
@@ -2975,6 +2980,8 @@ mod tests {
 
         let policy = Arc::new(Watching::default());
         let recorded = form_under(&policy).await;
+        let outline = recorded.snapshot(json!({"mode": "full"})).await;
+        let (target, _) = recorded.ref_in(&outline, "button \"제출\"");
         let cancel = Cancel::new();
         let act = recorded.act(json!({"steps": steps}), &cancel);
         let (response, ()) = tokio::join!(act, came_and_went(Arc::clone(&policy)));
@@ -2986,6 +2993,17 @@ mod tests {
         );
         assert_eq!(response.text, expected);
         assert!(response.data.unwrap().observation.is_none());
+
+        // Reporting the hand-back on the interrupted batch does not let the next
+        // call skip the input wait or reuse an old ref.
+        let released = Instant::now();
+        let click =
+            json!({"steps": [{"do": "click", "ref": target.to_string()}], "observe": "none"});
+        let next = recorded.act(click, &Cancel::new()).await;
+        assert_eq!(released.elapsed(), Duration::from_millis(200));
+        assert_eq!(next.error.unwrap().code, ErrorCode::StaleRef);
+        assert!(!next.text.contains("[control]"));
+        assert_eq!(recorded.sent("Input.dispatchMouseEvent"), 0);
 
         // A driver that is not told finds out when the step has ended, and says the same.
         let policy = Arc::new(Watching::quiet());

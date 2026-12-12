@@ -461,6 +461,41 @@ async fn request_help_waits_for_a_person_and_says_once_how_it_ended() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_read_interrupted_by_a_person_leaves_the_input_wait_for_the_next_call() {
+    use nb_cdp::CdpOptions;
+    use nb_cdp::fake::{Answer, FakeBrowser};
+
+    let daemon = Daemon::new();
+    let first = daemon.tool("snapshot", "s0", &json!({}));
+    settle().await;
+    // A person takes the browser and hands it back while the read waits for CDP.
+    let by = json!({"by": "Ada"});
+    daemon.control("POST", "/v1/control/take", &by).await;
+    daemon.control("POST", "/v1/control/release", &by).await;
+    let released = tokio::time::Instant::now();
+    tokio::time::advance(Duration::from_millis(75)).await;
+    let (cdp, browser) = FakeBrowser::connect(&CdpOptions::default());
+    browser.answer_the_rest(Answer::Result(json!({})));
+    daemon.app.driver.attach(&cdp).await.unwrap();
+
+    let interrupted = parsed(&first.await.unwrap());
+    assert_eq!(code(&interrupted), "human_in_control");
+    assert!(
+        interrupted["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[control] Ada")
+    );
+    assert_eq!(released.elapsed(), Duration::from_millis(75));
+
+    // No tabs. Even this immediate lookup must wait the remaining 125 ms.
+    let next = parsed(&daemon.tool("snapshot", "s1", &json!({})).await.unwrap());
+    assert_eq!(code(&next), "not_found");
+    assert!(!next["text"].as_str().unwrap().contains("[control]"));
+    assert_eq!(released.elapsed(), Duration::from_millis(200));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_help_answer_does_not_use_up_the_wait_for_the_last_input() {
     let daemon = Daemon::new();
     let asked = daemon.help("h1");
