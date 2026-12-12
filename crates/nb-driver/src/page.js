@@ -83,6 +83,35 @@
     return el.isContentEditable ? 'content' : '';
   };
   const readonly = (el) => el.readOnly === true || attribute(el, 'aria-readonly') === 'true';
+  // Let the browser parse a value on a detached copy with the same constraints. A bad date
+  // clears the field, a bad colour becomes black, and a range clamps and rounds its input.
+  // Accept spelling changes (for example 2.0 to 2) without changing the requested number.
+  const acceptedValue = (el, value) => {
+    const trial = el.cloneNode(false);
+    trial.value = value;
+    if (el.type === 'range') {
+      const number = document.createElement('input');
+      number.type = 'number';
+      number.value = value;
+      if (trial.valueAsNumber !== number.valueAsNumber) return null;
+    } else if (el.type === 'color') {
+      if (trial.value === '#000000' && value !== '#000000') {
+        // Distinguish black from the input's fallback. A canvas ignores invalid colours,
+        // so they stay white, and resolves expressions such as color-mix to a concrete colour.
+        const paint = new OffscreenCanvas(1, 1).getContext('2d');
+        if (!paint || value.trim().toLowerCase() === 'currentcolor') return null;
+        paint.fillStyle = '#ffffff';
+        paint.fillStyle = value;
+        trial.value = paint.fillStyle;
+        if (trial.value !== '#000000') return null;
+      }
+    } else if (value !== '' && trial.value === '') return null;
+    return trial.value;
+  };
+  const notifyChange = (el) => {
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   const checkState = (el) => {
     if (el.localName === 'input' && ['checkbox', 'radio'].includes(attribute(el, 'type'))) {
       return el.checked;
@@ -769,9 +798,9 @@
       return moved;
     },
 
-    // Checks that the field takes text, then gives it the focus with its content selected,
-    // and watches the input of the next `lease` milliseconds as meant for it.
-    focusToFill(lease) {
+    // For a date, a colour or a range, set the value here. For a field that takes text,
+    // select its content and watch the input of the next `lease` milliseconds as meant for it.
+    focusToFill(lease, kind, value) {
       let el = elementOf(this);
       if (!el || !el.isConnected) return { gone: true };
       if (el.localName === 'label' && el.control) el = el.control;
@@ -781,11 +810,25 @@
       if (!how) return { refuse: 'not_editable', tag: el.localName, type: attribute(el, 'type') };
       if (readonly(el)) return { refuse: 'readonly' };
       if (!shown(el)) return { refuse: 'hidden' };
-      if (how === 'value') return { how };
+      if ((how === 'value' ? el.type : undefined) !== kind) return { refuse: 'not_editable' };
       fresh();
       el.focus({ preventScroll: true });
       // Taking the focus may have made a secret field of it, or passed the focus on.
+      if (!el.isConnected) return { gone: true };
       if (secret(el)) return { refuse: 'secret' };
+      if (how === 'value') {
+        if (el.type !== kind) return { refuse: 'not_editable' };
+        if (disabled(el)) return { refuse: 'disabled' };
+        if (readonly(el)) return { refuse: 'readonly' };
+        if (!shown(el)) return { refuse: 'hidden' };
+        const accepted = acceptedValue(el, value);
+        if (accepted === null) return { refuse: 'invalid_value' };
+        el.value = accepted;
+        notifyChange(el);
+        if (!el.isConnected) return { gone: true };
+        if (el.type !== kind || el.value !== accepted) return { refuse: 'reverted' };
+        return { how };
+      }
       if (el.getRootNode().activeElement !== el) return { how, focused: false };
       if (how === 'text') {
         el.select();
@@ -795,19 +838,6 @@
       }
       watch(el, lease);
       return { how, focused: true, empty: how === 'text' ? el.value === '' : el.textContent === '' };
-    },
-
-    // Sets the value of an input a person does not type into (a date, a colour, a range).
-    setValue(value) {
-      const el = elementOf(this);
-      fresh();
-      el.focus({ preventScroll: true });
-      const before = el.value;
-      el.value = value;
-      if (el.value === before && before !== value) return { ok: false, value: el.value };
-      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      return { ok: true, value: el.value };
     },
 
     // Picks an option of a native select by its label or its value, as a person's choice.
@@ -821,15 +851,21 @@
       const label = optionLabel;
       const option = optionOf(el, wanted);
       if (!option) return { refuse: 'no_option', options: options.slice(0, 12).map(label), total: options.length };
-      if (option.disabled || (option.parentElement.localName === 'optgroup' && option.parentElement.disabled)) {
-        return { refuse: 'option_disabled' };
-      }
+      if (disabled(option)) return { refuse: 'option_disabled' };
       if (option.selected && !el.multiple) return { ok: true, changed: false, label: label(option) };
+      const { value, label: name } = option;
+      const same = (item) => item.value === value && item.label === name;
       fresh();
       el.focus({ preventScroll: true });
+      // A focus handler can remove an option or disable an entire group.
+      if (!el.isConnected) return { gone: true };
+      if (disabled(el)) return { refuse: 'disabled' };
+      if (option.closest('select') !== el || !same(option)) return { refuse: 'option_gone' };
+      if (disabled(option)) return { refuse: 'option_disabled' };
       option.selected = true;
-      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
+      notifyChange(el);
+      if (!el.isConnected) return { gone: true };
+      if (!Array.from(el.selectedOptions).some(same)) return { refuse: 'reverted' };
       return { ok: true, changed: true, label: label(option) };
     },
 

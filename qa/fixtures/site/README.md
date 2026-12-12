@@ -224,7 +224,7 @@ The pages sit in folders by what they test, and the sections below are numbered 
 | # | File | Purpose | Design rules exercised |
 |---|---|---|---|
 | 0 | `index.html` | Links to every page; shows both origins | substitution |
-| 1 | `forms/form-post.html`, `forms/form-get.html` | Plain form sent to `/echo` by POST and by GET | `fill`, `check`, `select`, `extract form`, navigation by submit |
+| 1 | `forms/form-post.html`, `forms/form-get.html`, `forms/native-values.html` | Plain form sent to `/echo` by POST and by GET, native fields that change on focus or reject values | `fill`, `check`, `select`, `extract form`, navigation by submit |
 | 2 | `forms/text-input.html`, `forms/fill-keys.html` | Event log, composition gate, search suggestions; a search box that waits for a key | `type`, `fill`, `press`, `Input.insertText` composition risk (§5.5, §16), input as an input method sends it |
 | 3 | `frames/frame-same-origin.html`, `frames/frame-cross-origin.html`, `frames/frame-nested.html`, `frames/child.html`, `frames/child-2.html`, `frames/middle.html`, `frames/many-frames.html`, `frames/slow-frame.html`, `frames/frame-below.html` | iframes: same-origin, cross-site (OOPIF), nested two deep; 24 frames; a slow ad frame; a frame far down a page | snapshot of all frames, OOPIF sessions and offsets (§5.3), frame navigation, refs per frame, `[still loading]`, scrolling through frames |
 | 4 | `outline/shadow-dom.html` | Open and closed shadow roots, slotted custom element | snapshot through shadow roots (§4.2, §16) |
@@ -281,6 +281,14 @@ Titles and h1: "문의 양식 (POST)" and "문의 양식 (GET)". Identical field
 Outcome: navigation to `/echo`, h1 "전송 결과", `방식: POST` or `방식: GET`. Field order is document order: `name`, `email`, `phone`, `member_type`, `interest` (one row per checked box), `region`, `message`, `newsletter` (only if checked). Submitting untouched gives `항목 수: 6`: `name`, `email`, `phone` empty, `member_type` `personal`, `region` empty, `message` empty.
 
 Example: fill 이름 `홍길동`, check IT, select 부산, submit → rows `name=홍길동`, `email=`, `phone=`, `member_type=personal`, `interest=it`, `region=busan`, `message=`, `항목 수: 7`.
+
+**`forms/native-values.html`** exercises direct assignments and synchronous event handlers. The "값 읽기" button replaces "대기" with the current values in page order joined by ` / `, then ` · 이벤트 ` and the space-separated `input` and `change` events or `없음`.
+
+| Field | Initial value | Behaviour |
+|---|---|---|
+| 날짜, 시간, 색상, 수량 | `2026-12-13`, `2026-12-13T09:30`, `#123456`, `2` | Native date, datetime-local, colour and range controls. The range accepts 0 to 10 in steps of 0.5. |
+| 고정일, 원래 날짜 | `2026-12-14`, `2026-12-15` | The first becomes read-only on focus. The second restores its original date on change. |
+| 마감, 품절, 시간대 | 오전 | On focus the first select removes 오후 and the second disables its option group. The third restores 오전 on change. |
 
 ### 2. `forms/text-input.html`, `forms/fill-keys.html`
 

@@ -265,13 +265,6 @@ pub(crate) struct Filled {
     pub empty: bool,
 }
 
-/// What `setValue()` says.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Set {
-    pub ok: bool,
-}
-
 /// What `choose()` says.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -2097,15 +2090,20 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Checks that the element takes text and gives it the focus with its content selected;
-    /// the page script then watches the input that follows (see `page.js`).
+    /// A date, a colour or a range is set and checked in one call. For a text field the
+    /// page script selects its content and watches the input that follows (see `page.js`).
     pub(crate) async fn focus_to_fill(
         &self,
         tab: TabId,
         element: &Element,
+        shape: &Shape,
+        text: &str,
     ) -> Result<Filled, Stop> {
-        self.on(tab, element, "focusToFill", &[json!(millis(WATCH))])
-            .await
+        let mut arguments = vec![json!(millis(WATCH))];
+        if shape.takes == "value" {
+            arguments.extend([json!(shape.kind), json!(text)]);
+        }
+        self.on(tab, element, "focusToFill", &arguments).await
     }
 
     /// Asks the page script of `site` what happened to the input it watched, and with

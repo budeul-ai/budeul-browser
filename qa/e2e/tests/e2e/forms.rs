@@ -1,11 +1,80 @@
-//! forms/form-post.html, forms/form-get.html and forms/text-input.html: fill, check, select,
-//! submit, Hangul.
+//! Form controls, submission, Hangul input and synchronous changes to native values.
 
+use nb_api::ErrorCode;
 use nb_api::tools::StepStatus;
 use nb_e2e::{Session, a};
 use serde_json::json;
 
 use crate::{navigation, page};
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn rejected_values_preserve_the_old_values_and_send_no_events() {
+    let s = Session::open("/forms/native-values.html").await;
+    let read = s.ref_of("button", "값 읽기").await;
+    for (role, name, text) in [
+        ("date", "날짜", "2026-02-30"),
+        ("datetime", "시간", "2026-12-13T24:70"),
+        ("colorpicker", "색상", "inherit"),
+        ("colorpicker", "색상", "var(--missing)"),
+        ("slider", "수량", "99"),
+        ("slider", "수량", "3.25"),
+        ("date", "고정일", "2026-12-24"),
+    ] {
+        let target = s.ref_of(role, name).await;
+        let failed = s
+            .steps(json!([
+                {"do": "fill", "ref": target, "text": text},
+                {"do": "click", "ref": read}
+            ]))
+            .await;
+        failed.failed(ErrorCode::NotEditable);
+        assert_eq!(failed.data().steps[1].status, StepStatus::NotRun);
+    }
+    s.click("button", "값 읽기").await;
+    s.sees("2026-12-13 / 2026-12-13T09:30 / #123456 / 2 / 2026-12-14")
+        .await;
+    s.sees("이벤트 없음").await;
+
+    s.fill("date", "날짜", "2026-02-28").await;
+    s.fill("datetime", "시간", "2026-12-13 12:00:00").await;
+    s.fill("colorpicker", "색상", "#ABCDEF").await;
+    s.fill("slider", "수량", "3.50").await;
+    s.click("button", "값 읽기").await;
+    s.sees("2026-02-28 / 2026-12-13T12:00 / #abcdef / 3.5")
+        .await;
+    s.fill("colorpicker", "색상", "black").await;
+    s.click("button", "값 읽기").await;
+    s.sees("#000000 / 3.5").await;
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn native_controls_that_change_on_focus_or_revert_on_change_stop_the_batch() {
+    let s = Session::open("/forms/native-values.html").await;
+    for (name, code) in [
+        ("마감", ErrorCode::NotFound),
+        ("품절", ErrorCode::Disabled),
+        ("시간대", ErrorCode::NotEditable),
+    ] {
+        let target = s.ref_of("combobox", name).await;
+        let failed = s
+            .steps(json!([
+                {"do": "select", "ref": target, "option": "오후"},
+                {"do": "press", "key": "Enter"}
+            ]))
+            .await;
+        failed.failed(code);
+        assert_eq!(failed.data().steps[1].status, StepStatus::NotRun);
+    }
+    let date = s.ref_of("date", "원래 날짜").await;
+    s.steps(json!([{"do": "fill", "ref": date, "text": "2026-12-24"}]))
+        .await
+        .failed(ErrorCode::NotEditable);
+    s.click("button", "값 읽기").await;
+    s.sees("2026-12-15 / 오전 / 오전 / 오전 · 이벤트 input change input change")
+        .await;
+}
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
