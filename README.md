@@ -93,6 +93,8 @@ scripts/e2e.sh              # 끝에서 끝 시험(약 13분). 쓴 컨테이너�
 
 `scripts/run.sh`는 개발용 token을 `.dev-tokens.env`(mode 600, git이 무시한다)에 한 번 만들고, daemon에는 그 사용자만 읽는 파일로 준다. token은 화면에도 명령줄에도 내지 않는다.
 
+이전 버전의 `.dev-tokens.env`를 쓰려면 값을 유지한 채 키 이름을 `BUDEUL_BROWSER_AGENT_TOKEN`과 `BUDEUL_BROWSER_CONTROL_TOKEN`으로 바꾼다. 두 값은 서로 달라야 하며 각각 공백 없이 32바이트 이상이어야 한다. 검사를 통과해야 기존 개발 컨테이너를 교체한다.
+
 ```sh
 # host에서 HTTP로: token은 header 파일이나 stdin으로
 sed -n 's/^BUDEUL_BROWSER_CONTROL_TOKEN=/Authorization: Bearer /p' .dev-tokens.env |

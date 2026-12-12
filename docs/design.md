@@ -1064,6 +1064,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **[결정, 2026-12-04]** 에이전트 대신 도는 것(MCP 서버, CLI의 도구 subcommand)은 컨테이너 안에서 비특권 사용자(65534)로 돈다. 그 사용자는 `agent.sock`은 열지만 `control.sock`, token 파일, X display는 열지 못한다(§9.1).
 - **[결정, 2026-12-04]** run 디렉터리(`/run/budeul-browser`)는 daemon 사용자의 것이어야 하고, daemon이 만들거나 0755로 맞춘다. 다른 사용자의 것이거나 디렉터리가 아니면 daemon은 누구의 것인지 말하고 시작하지 않는다. X display의 쿠키 파일 `xauthority`(0600)도 여기 있다.
 - token 규칙: 32자 이상이고 공백이 없다. agent token과 control token은 달라야 한다. token이 없으면 TCP 리스너는 `/healthz`와 `/readyz`만 답한다.
+- `scripts/run.sh`는 개발 컨테이너를 교체하기 전에 `.dev-tokens.env`에서 두 키와 값을 확인한다. 키가 누락되거나 중복되거나 토큰 규칙을 만족하지 못하면 기존 컨테이너와 secret을 그대로 두고 중단한다. `--stop`에는 토큰 파일이 필요 없다.
 
 ### 8.5 설정
 

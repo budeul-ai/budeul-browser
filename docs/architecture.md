@@ -313,6 +313,8 @@ daemon은 환경 변수로 설정한다. 값이 잘못됐으면 무엇이 문제
 
 없앤 `BUDEUL_BROWSER_ALLOW_PRIVATE`가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다. 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
 
+개발용 `scripts/run.sh`는 기존 컨테이너와 secret을 교체하기 전에 `.dev-tokens.env`의 두 토큰을 검사한다. 키 이름은 [개발 환경 안내](../README.md#빌드와-실행)에서 확인할 수 있다.
+
 CLI는 이 변수를 읽는다: `BUDEUL_BROWSER_SOCKET`, `BUDEUL_BROWSER_RUN_DIR`, `BUDEUL_BROWSER_TCP`(host에서 HTTP로), `BUDEUL_BROWSER_TOKEN_FILE`이나 `BUDEUL_BROWSER_TOKEN`. 명령과 종료 코드는 `budeul-browser --help`와 [AGENTS.md](../AGENTS.md)에 있다.
 
 ## 8. 문서 지도

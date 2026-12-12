@@ -35,12 +35,25 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$stop" = 0 ]; then
+  [ -f "$tokens" ] || write_tokens "$tokens"
+  chmod 600 "$tokens"
+  # Old checkouts may still have a token file with different key names. Check the
+  # same two lines common.sh will read before replacing a working development session.
+  LC_ALL=C awk '
+    sub(/^BUDEUL_BROWSER_AGENT_TOKEN=/, "") { agent=$0; agents++; next }
+    sub(/^BUDEUL_BROWSER_CONTROL_TOKEN=/, "") { control=$0; controls++ }
+    END {
+      exit !(agents == 1 && controls == 1 && length(agent) >= 32 && length(control) >= 32 &&
+             agent !~ /[[:space:]]/ && control !~ /[[:space:]]/ && ("x" agent) != ("x" control))
+    }
+  ' "$tokens" || die "check BUDEUL_BROWSER_AGENT_TOKEN and BUDEUL_BROWSER_CONTROL_TOKEN in .dev-tokens.env (see README.md)"
+fi
+
 podman rm --force --time 30 "$container" >/dev/null 2>&1 || true
 remove_token_secrets "$container"
 [ "$stop" = 0 ] || exit 0
 
-[ -f "$tokens" ] || write_tokens "$tokens"
-chmod 600 "$tokens"
 token_secrets "$container" "$tokens"
 podman run --detach --name "$container" "${token_args[@]}" ${settings[@]+"${settings[@]}"} \
   --volume budeul-browser-dev-data:/data --publish 127.0.0.1:17310:7310 \
