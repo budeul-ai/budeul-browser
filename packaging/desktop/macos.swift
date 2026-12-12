@@ -833,6 +833,24 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         return browser
     }
 
+    // Preserve AppKit's title-bar controls, including the system sharing
+    // indicator. These commands also work when the controls are obscured.
+    private func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: ui("Window"))
+        menu.addItem(withTitle: ui("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        menu.addItem(withTitle: ui("Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let full = menu.addItem(
+            withTitle: ui("Toggle Full Screen"), action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        full.keyEquivalentModifierMask = [.control, .command]
+        let close = menu.addItem(
+            withTitle: ui("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        close.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(.separator())
+        menu.addItem(withTitle: ui("Show Browser Window"), action: #selector(bringWindowForward), keyEquivalent: "")
+            .target = self
+        return menu
+    }
+
     func applicationDidFinishLaunching(_ notice: Notification) {
         let menu = NSMenu()
         let item = NSMenuItem()
@@ -852,7 +870,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         edit.addItem(withTitle: ui("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: ui("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(withTitle: ui("Browser"), action: nil, keyEquivalent: "").submenu = browserMenu()
+        let windows = windowMenu()
+        menu.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
         NSApp.mainMenu = menu
+        NSApp.windowsMenu = windows
         window.title = "budeul Browser — Workspaces"
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -871,7 +892,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         }
     }
 
-    private func bringWindowForward() {
+    @objc private func bringWindowForward() {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

@@ -375,8 +375,15 @@ private struct Sidebar: View {
 
     private func focusSearch() {
         guard desktop.searchProfile == workspace.id else { return }
-        desktop.searchProfile = nil
-        editing = true
+        // A hidden sidebar has no field editor until the new view has joined
+        // the window. Setting FocusState during onAppear can select the address.
+        DispatchQueue.main.async {
+            guard desktop.sidebarVisible, desktop.searchProfile == workspace.id,
+                desktop.selection == workspace.id, !desktop.showingOverview
+            else { return }
+            desktop.searchProfile = nil
+            editing = true
+        }
     }
 
     private var searchField: some View {
