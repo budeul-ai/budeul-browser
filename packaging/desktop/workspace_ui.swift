@@ -732,6 +732,9 @@ struct WorkspacesView: View {
 
     private func chrome(_ workspace: Workspace) -> some View {
         VStack(spacing: 3) {
+            if workspace.open && !desktop.sidebarVisible {
+                tabBar(workspace).frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 8) {
                 HStack(spacing: 7) {
                     Button(action: desktop.toggleSidebar) {
@@ -740,16 +743,13 @@ struct WorkspacesView: View {
                     }.help(ui("Toggle sidebar (⌘⇧S)")).accessibilityLabel(ui("Toggle Sidebar"))
                     profileButton(workspace)
                 }
-                .frame(width: desktop.sidebarVisible ? 199 : 166)
+                .frame(width: 199)
                 Divider().frame(height: 20)
-                if workspace.open {
-                    if desktop.sidebarVisible { navigation(workspace) } else { tabBar(workspace) }
-                }
-                if !desktop.sidebarVisible || !workspace.open { Spacer(minLength: 0) }
+                // Keep the field editor and its selection when toggling the sidebar.
+                if workspace.open { navigation(workspace) } else { Spacer(minLength: 0) }
                 controls(workspace)
             }
             .frame(height: 36)
-            if workspace.open && !desktop.sidebarVisible { navigation(workspace) }
         }
         .padding(.horizontal, 11).padding(.vertical, 7)
         .buttonStyle(ChromeButton()).disabled(desktop.busy)

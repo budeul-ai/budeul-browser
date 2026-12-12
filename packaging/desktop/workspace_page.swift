@@ -24,6 +24,7 @@ struct PageView: NSViewRepresentable {
 // Chromium. Only committed text is forwarded, including composed Hangul input.
 final class Page: NSView, NSTextInputClient {
     weak var desktop: Desktop?
+    var needsInitialFocus = true
     var profile: String?
     var enabled = false
     var frameTab: String?

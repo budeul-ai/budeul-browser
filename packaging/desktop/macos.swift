@@ -73,7 +73,8 @@ private final class InputLane {
 
     func record(_ data: Data?) {
         let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        unconfirmed = reply?["ok"] as? Bool != true
+        // A later key-up must not erase a failed key-down in the same turn.
+        if reply?["ok"] as? Bool != true { unconfirmed = true }
     }
 
     // Only the background session queue waits for this barrier.
@@ -307,6 +308,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         guard canInteract, page.enabled, visible, window.isKeyWindow, !page.bounds.isEmpty else {
             cancelResize()
             return
+        }
+        // A keyboard-only navigation replaces the NSView. Focus the new page
+        // once, after installation, without taking focus from an editor.
+        if page.needsInitialFocus {
+            page.needsInitialFocus = false
+            DispatchQueue.main.async { [weak self, weak page, epoch] in
+                guard let self, let page, self.epoch == epoch, self.pageView === page,
+                    page.window === self.window, self.canInteract, self.window.isKeyWindow,
+                    !self.editingAddress, self.window.attachedSheet == nil
+                else { return }
+                let focused = self.window.firstResponder
+                if focused == nil || focused === self.window || focused is Page {
+                    self.window.makeFirstResponder(page)
+                }
+            }
         }
         let size = NSSize(
             width: min(2560, max(360, page.bounds.width.rounded())),
@@ -992,7 +1008,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 self.update(result, preferred: selection)
                 if !confirmed {
                     self.actionError =
-                        profile + " · " + ui("The last input could not be confirmed. Check the page before continuing.")
+                        profile + " · " + ui("Some input could not be confirmed. Check the page before continuing.")
                 }
                 if action == "take" && failure == nil && self.current?.control == "human" {
                     self.focusAfterTake = true

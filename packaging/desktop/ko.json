@@ -145,7 +145,7 @@
   "Dismiss": "닫기",
   "Could not start browser input.": "브라우저 입력을 시작하지 못했습니다.",
   "The last browser action could not be confirmed.": "마지막 동작을 확인하지 못했습니다.",
-  "The last input could not be confirmed. Check the page before continuing.": "마지막 입력을 확인하지 못했습니다. 계속하기 전에 페이지를 확인하세요.",
+  "Some input could not be confirmed. Check the page before continuing.": "일부 입력이 반영됐는지 확인할 수 없습니다. 계속하기 전에 페이지를 확인하세요.",
   "Could not connect to this workspace.": "이 작업 공간에 연결할 수 없습니다.",
   "The browser is not sending frames. Retrying…": "화면을 받아오지 못했습니다. 다시 연결하는 중…",
   "Browser connection interrupted. Reconnecting…": "브라우저 연결이 끊겼습니다. 다시 연결하는 중…",

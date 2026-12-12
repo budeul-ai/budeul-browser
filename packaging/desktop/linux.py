@@ -99,9 +99,10 @@ def icon_button(icon, title, clicked):
 
 class Bridge:
     """One FIFO. Reads and user input use independent pipes to the same profile."""
-    def __init__(self, profile, receive):
+    def __init__(self, profile, receive, unconfirmed=None):
         self.profile = profile
         self.receive = receive
+        self.unconfirmed = unconfirmed
         self.process = subprocess.Popen([HELPER, "bridge", profile], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.worker = ThreadPoolExecutor(max_workers=1)
@@ -174,6 +175,12 @@ class Bridge:
                 value = future.result()
             except Exception:
                 value = None
+            # A retired pipe may no longer update the view. Preserve only the
+            # fact that an accepted edit or click could not be confirmed.
+            entry = request["op"] in ("text", "key", "dialog") or (
+                request["op"] == "mouse" and request.get("kind") != "move")
+            if entry and self.unconfirmed and (not value or value.get("ok") is not True):
+                self.unconfirmed(self.profile)
             self.receive(request, value)
             self.running = False
             if not self.closed and self.pending:
@@ -405,6 +412,7 @@ class Workspaces(Gtk.Application):
         self.new_address = None
         self.sidebar_visible = True
         self.draining = set()
+        self.unconfirmed = set()
         self.frames = None
         self.frame_epoch = 0
         self.paste_epoch = 0
@@ -907,7 +915,7 @@ class Workspaces(Gtk.Application):
             if not self.frames:
                 self.frames = Bridge(self.selected, self.receive)
             if self.human and not self.bridge:
-                self.bridge = Bridge(self.selected, self.input_result)
+                self.bridge = Bridge(self.selected, self.input_result, self.unconfirmed.add)
         except OSError:
             self.empty.set_text(ui("Cannot connect to the browser"))
             self.next_frame = now + 1
@@ -933,18 +941,24 @@ class Workspaces(Gtk.Application):
             self.next_frame = time.monotonic() + 0.5
             self.refresh()
             return
-        if op in NAVIGATION or op == "dialog":
+        transition = op in NAVIGATION or op == "dialog"
+        if transition:
             self.switching = False
             self.refresh()
         if "error" in result:
             # A declined operation, for example Back without history, is not a
             # transport error. Preserve the visible page, help and queued input.
-            self.loading(False)
-            self.cancel_new_address()
-            if op == "new":
-                self.new_address = None
+            # A late response to a key, pointer, or resize on the previous
+            # document must not cancel a newer address edit or pending submit.
+            if op == "resize" or request.get("kind") == "move" or (not transition and self.switching):
+                return
+            if transition:
+                self.loading(False)
+                if op == "new":
+                    self.cancel_new_address()
+                    self.new_address = None
+                self.restore_address()
             self.set_error(ui(result["error"]))
-            self.restore_address()
             if self.site.current:
                 self.site.buttons.set_sensitive(self.human)
                 self.site.prompt.set_sensitive(self.human)
@@ -1257,7 +1271,7 @@ class Workspaces(Gtk.Application):
         if not profile or (create is None and self.states[profile].get("error")):
             return
         messages = {"open": "Opening {0}…", "quit": "Closing {0}…"}
-        drain = action == "release" and self.bridge and self.bridge.running
+        drain = action in ("release", "quit") and self.bridge and self.bridge.running
         self.begin(ui(messages.get(action, "Updating {0}…"), profile), drain)
 
         def perform():
@@ -1281,6 +1295,11 @@ class Workspaces(Gtk.Application):
                 self.apply(items, selected)
                 if failure:
                     self.alert(failure)
+                if action in ("release", "quit") and profile in self.unconfirmed:
+                    self.unconfirmed.discard(profile)
+                    if profile == self.selected:
+                        warning = ui("Some input could not be confirmed. Check the page before continuing.")
+                        self.set_error(f"{profile} · {warning}")
 
         if drain:
             # Stop collecting events now, but deliver the person's last queued keys
