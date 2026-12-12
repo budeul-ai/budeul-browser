@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from desktop_mcp import check_desktop_mcp
+
 MAC = platform.system() == "Darwin"
 
 
@@ -35,6 +37,8 @@ def wait(check, description, seconds=60):
 class Fixture(BaseHTTPRequestHandler):
     personal = threading.Event()
     observed = threading.Event()
+    typing_visits = 0
+    focused = {path: threading.Event() for path in ("company", "native", "native/restored", "extra", "typing")}
 
     def log_message(self, *_):
         pass
@@ -48,9 +52,16 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        if path in ("changed", "personal-edited"):
+        if path.startswith("focused/") and path[8:] in self.focused:
+            self.focused[path[8:]].set()
+            body = "ok"
+        elif path in ("changed", "personal-edited"):
             (self.observed if path == "changed" else self.personal).set()
             body = "ok"
+        elif path == "typing":
+            Fixture.typing_visits += 1
+            body = """<title>Typing fixture</title>
+            <input autofocus oninput="document.title = 'Typed ' + this.value">"""
         elif path == "editor":
             body = """<title>Editor</title>
             <input style="position:fixed;left:40px;top:40px;width:260px;height:52px"
@@ -63,16 +74,25 @@ class Fixture(BaseHTTPRequestHandler):
             </select>"""
         else:
             title = {"personal": "Personal fixture", "company": "Work fixture",
-                     "native": "Address bar fixture",
+                     "native": "Address bar fixture", "native/restored": "Address restored",
+                     "shared": "Shared workspace", "extra": "Extra work tab",
                      "cookie": "Restored " + cookie}.get(path, "Fixture")
             script = """
             document.querySelector("button").onclick = () => {
                 if (location.pathname === "/personal") { void fetch("/personal-edited"); return; }
+                if (location.pathname === "/shared") {
+                    document.title = "MCP changed"; document.querySelector("h1").textContent = document.title;
+                    return;
+                }
                 document.title = "Work changed"; document.querySelector("h1").textContent = document.title;
                 void fetch("/changed");
             };
             """
             body = f"<title>{title}</title><h1>{title}</h1><button autofocus>Update</button><script>{script}</script>"
+        if path in self.focused:
+            body += """<script>addEventListener('keydown', event => {
+                if (event.key === 'End') void fetch('/focused' + location.pathname);
+            });</script>"""
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             self.wfile.write(body.encode())
 
@@ -97,7 +117,7 @@ def mcp_snapshot(cli, env, profile):
         return result
 
 
-def wait_frame(send, *, url=None, tab=None, other_than=None, dialog=False):
+def wait_frame(send, *, url=None, tab=None, other_than=None, dialog=False, start=False):
     """Use the matching frame itself. A transition can invalidate an in-flight capture."""
     def matches():
         frame = send("frame")
@@ -105,10 +125,10 @@ def wait_frame(send, *, url=None, tab=None, other_than=None, dialog=False):
             return None
         if (url and frame["url"] != url) or (tab and frame["tab"] != tab):
             return None
-        if ("dialog" in frame) != dialog:
+        if ("dialog" in frame) != dialog or bool(frame.get("start")) != start:
             return None
         assert isinstance(frame["document"], int)
-        if dialog:
+        if dialog or start:
             assert not {"jpeg", "width", "height", "token"}.intersection(frame)
         else:
             assert frame["width"] > 0 and frame["height"] > 0
@@ -147,6 +167,10 @@ def installed_test(args, root, origin):
         with (binaries.parent / "Info.plist").open("rb") as stream:
             info = plistlib.load(stream)
         assert info["CFBundleName"] == info["CFBundleDisplayName"] == "budeul Browser"
+        assert {"en", "ko"} <= set(info["CFBundleLocalizations"])
+        assert info["CFBundleDevelopmentRegion"] in info["CFBundleLocalizations"]
+        with (binaries.parent / "Resources" / "ko.json").open(encoding="utf-8") as stream:
+            assert json.load(stream)["Window"] == "윈도우"
     else:
         assert "Name=budeul Browser" in Path(args.desktop_entry).read_text().splitlines()
     cli = binaries / "budeul-browser"
@@ -172,7 +196,9 @@ def installed_test(args, root, origin):
         profiles = [row["profile"] for row in rows]
         assert profiles == sorted(set(profiles))
         for row in rows:
-            assert all(set(tab) == {"id", "title", "active"} for tab in row["tabs"])
+            for tab in row["tabs"]:
+                assert set(tab) - {"kind"} == {"id", "title", "active"}
+                assert tab.get("kind") in (None, "start", "untitled")
         return {row["profile"]: row for row in rows}
 
     def active_title(profile):
@@ -269,24 +295,143 @@ def installed_test(args, root, origin):
             # keystroke through the focused window just like a physical key.
             run("xdotool", command, *values)
 
+        def key(shortcut):
+            input_to_app("key", shortcut)
+
+        def type_text(text):
+            input_to_app("type", "--delay", "10", text)
+
+        def page(profile, title):
+            wait(lambda: active_title(profile) == title, f"X11 {profile} tab {title!r}", seconds=15)
+
+        def focused(path):
+            # Unlike the helper's active tab, this acknowledges both GTK focus and
+            # frame readiness. The End key has no other effect on these fixtures.
+            ack = Fixture.focused[path]
+            ack.clear()
+            for _ in range(20):
+                key("End")
+                if ack.wait(.25):
+                    return
+            raise RuntimeError(f"the GTK workspace did not forward keys to /{path}")
+
+        def new_tab(send, path, title, *, immediate=False):
+            key("ctrl+t")
+            if not immediate:
+                page("work", "New tab")
+                wait_frame(send, start=True)
+            # Do not send Ctrl+L. A draft typed before the new tab is ready must
+            # reach that tab exactly once, including when Enter is already queued.
+            type_text(origin + path)
+            key("Return")
+            page("work", title)
+            wait_frame(send, url=origin + path)
+            focused(path.lstrip("/"))
+
+        desktop("create", "idle")  # Sorts between the two open profiles.
         desktop("take", "default")
+        desktop("take", "work")
         try:
             # The GUI notices ownership on its next poll. The fixture's button only
             # acknowledges the key, so a repeat while waiting is harmless.
             for _ in range(12):
                 if Fixture.personal.wait(.4):
                     break
-                input_to_app("key", "Return")
+                key("Return")
             assert Fixture.personal.wait(1), "the GTK view did not relay Return"
-            input_to_app("key", "ctrl+l")
-            input_to_app("type", "--delay", "10", origin + "/native")
-            input_to_app("key", "Return")
-            wait(lambda: active_title("default") == "Address bar fixture", "GTK address bar navigation")
+            key("ctrl+l")
+            type_text(origin + "/native")
+            key("Return")
+            page("default", "Address bar fixture")
+            # The title comes from the daemon before GTK has necessarily painted
+            # the new document or switched focus back from the address field.
+            focused("native")
+            with bridge("default") as send:
+                geometry = run("xdotool", "getwindowgeometry", "--shell", window).stdout
+                width = int(re.search(r"^WIDTH=(\d+)$", geometry, re.MULTILINE)[1])
+
+                def viewport():
+                    return wait_frame(send, url=origin + "/native")["width"]
+
+                # The real page viewport follows the sidebar after the resize debounce.
+                wait(lambda: viewport() < width - 100, "the expanded tab sidebar", seconds=10)
+                expanded = viewport()
+                key("ctrl+shift+s")
+                wait(lambda: viewport() > expanded + 60, "the collapsed tab sidebar", seconds=10)
+                key("ctrl+shift+s")
+                wait(lambda: viewport() == expanded, "the restored tab sidebar", seconds=10)
+                key("ctrl+l")
+                type_text(origin + "/unsubmitted")
+                key("Escape")
+                # Append to the restored URL. A stale draft would visit /unsubmitted/restored.
+                key("ctrl+l")
+                key("End")
+                type_text("/restored")
+                key("Return")
+                page("default", "Address restored")
+                wait_frame(send, url=origin + "/native/restored")
+
+            key("ctrl+1")
+            key("ctrl+t")  # The overview must not forward this to a hidden browser.
+            key("Escape")
+            focused("native/restored")
+            key("alt+s")
+            with bridge("work") as send:
+                focused("company")
+                new_tab(send, "/extra", "Extra work tab")
+                new_tab(send, "/typing", "Typing fixture", immediate=True)
+                # Three tabs make the two directions of cycling distinguishable.
+                key("ctrl+Tab")
+                page("work", "Work fixture")
+                focused("company")
+                key("ctrl+shift+Tab")
+                page("work", "Typing fixture")
+                focused("typing")
+                key("ctrl+shift+a")
+                type_text("extra")
+                key("Return")
+                page("work", "Extra work tab")
+                focused("extra")
+                key("ctrl+Tab")
+                page("work", "Typing fixture")
+                focused("typing")
+                type_text("last")
+                key("alt+s")
+                page("work", "Typed last")
+                page("default", "Address restored")
+                rows = workspaces()
+                assert not rows["idle"]["open"]
+                assert Fixture.typing_visits == 1, "the new tab navigated more than once"
+                assert len(rows["default"]["tabs"]) == 1 and len(rows["work"]["tabs"]) == 3
+                assert rows["default"]["control"] == rows["work"]["control"] == "human"
+                focused("native/restored")
+                key("alt+s")
+                focused("typing")
+                key("ctrl+w")
+                wait(lambda: len(workspaces()["work"]["tabs"]) == 2, "closing the typing tab")
+                if active_title("work") == "Work fixture":
+                    focused("company")
+                    key("ctrl+Tab")
+                page("work", "Extra work tab")
+                focused("extra")
+                key("ctrl+w")
+                page("work", "Work fixture")
+                focused("company")
+                key("alt+s")
+                focused("native/restored")
+                # A fresh navigation proves the quick switch returned to default.
+                key("ctrl+l")
+                type_text(origin + "/native")
+                key("Return")
+                page("default", "Address bar fixture")
+                page("work", "Work fixture")
+                assert len(workspaces()["work"]["tabs"]) == 1
         finally:
+            desktop("release", "work")
             desktop("release", "default")
         assert "Address bar fixture" in call(None, "snapshot").stdout
         call(None, "act", "goto", origin + "/personal")
-        print("X11 input reached the page and the address bar in the test workspace", flush=True)
+        print("X11 kept input in its profile across sidebar, overview, tab and address shortcuts", flush=True)
 
     def edit_work_tab(send, new):
         tab = new["tab"]
@@ -337,16 +482,12 @@ def installed_test(args, root, origin):
         send("forward", frame)
         return wait_frame(send, tab=tab, url=origin + "/second")
 
-    def start_page(send):
-        frame = send("frame")
-        return frame if frame.get("start") else None
-
     try:
         assert not workspaces() and not desktop("overview")
         assert not Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]).exists()
         launch()
         with bridge("default") as send:
-            initial = wait(lambda: start_page(send), "the initial native start page", seconds=15)
+            initial = wait_frame(send, start=True)
             assert "jpeg" not in initial and initial["url"].startswith("chrome://")
             assert active_title("default") == "New tab"
         print("OS application entry opened the native start page without a screenshot", flush=True)
@@ -370,6 +511,12 @@ def installed_test(args, root, origin):
         assert sum(tab["active"] for tab in rows["work"]["tabs"]) == 1
         call("work", "act", "tab", "close")
         wait(lambda: active_title("work") == "Work fixture", "previous tab in the workspace")
+        # An agent-created blank tab remains a regular page, even in the desktop shell.
+        call("work", "act", "tab", "new")
+        with bridge("work") as send:
+            wait_frame(send, url="about:blank")
+        call("work", "act", "tab", "close")
+        wait(lambda: active_title("work") == "Work fixture", "work tab after agent-created blank")
         desktop("open", "default")
 
         def both_previews():
@@ -397,8 +544,9 @@ def installed_test(args, root, origin):
             desktop("take", "work")
             try:
                 assert "work" not in desktop("overview")
-                send("new", original)
-                new = wait_frame(send, other_than=original["tab"])
+                created = send("new", original)
+                new = wait_frame(send, other_than=original["tab"], start=True)
+                assert created["created_tab"] == new["tab"], "the new frame belongs to another tab"
                 send("text", original, text="stale tab", reject=True)
                 edited = edit_work_tab(send, new)
                 send("focus", edited, target=original["tab"])
@@ -448,6 +596,7 @@ def installed_test(args, root, origin):
         desktop("open", "work")
         call("work", "act", "goto", origin + "/cookie")
         assert "Restored identity=company" in call("work", "snapshot").stdout
+        check_desktop_mcp(root, run, helper, desktop, call, wait, origin)
         desktop("create", "aaa-unavailable")
         broken = Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]) / "profiles" / "aaa-unavailable"
         broken.chmod(0o755)

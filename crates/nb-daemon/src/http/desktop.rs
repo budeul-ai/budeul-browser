@@ -53,6 +53,7 @@ impl Frame {
 /// A single, non-interactive tile. A handoff during capture invalidates it even
 /// if control was already returned by the time Chromium produced the image.
 pub(super) async fn preview(State(app): State<AppState>) -> Response {
+    let _viewport = app.viewport.read().await;
     let before = app.control.people();
     let Some(target) = app.driver.desktop_preview_target() else {
         return axum::http::StatusCode::NO_CONTENT.into_response();
@@ -100,11 +101,15 @@ pub(super) async fn frame(State(app): State<AppState>, uri: Uri) -> Response {
     }
     let result = tokio::select! {
         biased;
-        dialog = app.driver.wait_desktop_dialog(tab.id) => return dialog.map_or_else(changed, prompt),
-        result = async { tokio::try_join!(
-            app.driver.desktop_viewport(tab.id),
-            app.driver.screenshot(Some(tab.id), 75)
-        ) } => result,
+        dialog = app.driver.wait_desktop_frame_change(tab.id, document, &tab.url) =>
+            return dialog.map_or_else(changed, prompt),
+        result = async {
+            let _viewport = app.viewport.read().await;
+            tokio::try_join!(
+                app.driver.desktop_viewport(tab.id),
+                app.driver.screenshot(Some(tab.id), 75)
+            )
+        } => result,
     };
     let ((width, height), jpeg) = match result {
         Ok(result) => result,
@@ -144,8 +149,24 @@ pub(super) async fn input(State(app): State<AppState>, body: Bytes) -> Response 
     let Ok(Input { document, command }) = serde_json::from_slice(&body) else {
         return refused(ApiError::invalid_argument("invalid desktop input"));
     };
+    // Keep interaction independent of slow screenshots. Only a size change
+    // needs the same gate, before the driver acquires its input turn.
+    let _resizing = if matches!(command, nb_driver::DesktopInput::Resize { .. }) {
+        let before = app.control.people();
+        let guard = app.viewport.write().await;
+        if app.control.people() != before {
+            return refused(ApiError::new(
+                ErrorCode::WrongState,
+                "browser control changed",
+            ));
+        }
+        Some(guard)
+    } else {
+        None
+    };
     match app.driver.desktop_input(command, document).await {
-        Ok(()) => Json(json!({"ok":true})).into_response(),
+        Ok(Some(id)) => Json(json!({"ok":true, "created_tab":id})).into_response(),
+        Ok(None) => Json(json!({"ok":true})).into_response(),
         Err(error) => refused(error),
     }
 }

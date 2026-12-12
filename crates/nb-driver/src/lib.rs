@@ -182,7 +182,8 @@ impl Driver {
     /// Takes over a browser that just started: forgets the old one's tabs and refs, attaches
     /// to every tab it has and to every tab it opens from now on. Needs a Tokio runtime.
     pub async fn attach(&self, cdp: &Cdp) -> Result<(), CdpError> {
-        // Subscribed first: Chromium announces the open tabs before it answers.
+        // Subscribe first. Chromium can announce an existing tab either side of
+        // the reply, especially when restoring a desktop session.
         let events = cdp.subscribe_all();
         let generation = self.inner.lock().attach(cdp.clone());
         tokio::spawn(dispatch::run(
@@ -210,6 +211,36 @@ impl Driver {
             tracing::warn!(%error, "downloads will not be reported");
         }
         self.inner.changed.notify_waiters();
+        if self.inner.options.desktop {
+            // The daemon applies its startup timeout to the entire attach.
+            // Returning before the first target is set up races the first CLI
+            // command even when /readyz and the launcher both reported success.
+            let usable = self
+                .inner
+                .until(None, &Cancel::new(), |state| {
+                    if state.generation != generation || state.cdp.is_none() {
+                        return Check::Done(false);
+                    }
+                    // An attached target has a placeholder frame until Chromium
+                    // supplies its frame tree or first navigation.
+                    let frame = state
+                        .active
+                        .and_then(|id| state.tabs.get(&id))
+                        .filter(|tab| tab.ready)
+                        .and_then(model::Tab::main_frame);
+                    if frame.is_some_and(|frame| !frame.loader.is_empty()) {
+                        state.desktop_ready = true;
+                        Check::Done(true)
+                    } else {
+                        Check::Later
+                    }
+                })
+                .await;
+            if !matches!(usable, Ok(Some(true))) {
+                return Err(CdpError::Closed);
+            }
+            self.inner.changed.notify_waiters();
+        }
         Ok(())
     }
 
@@ -431,7 +462,7 @@ impl Inner {
         };
         let deadline = Instant::now() + BROWSER_WAIT;
         let attached = |state: &mut State| {
-            if state.cdp.is_some() {
+            if state.cdp.is_some() && (!self.options.desktop || state.desktop_ready) {
                 // From here the browser going away ends the call's waits, and so does a
                 // change of who has the browser.
                 state.call = Some((tool, cancel.clone()));

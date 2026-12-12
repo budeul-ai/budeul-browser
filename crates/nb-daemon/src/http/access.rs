@@ -3,7 +3,8 @@
 //! Each listener has a scope of its own: the agent socket gives the agent scope, the control
 //! socket the control scope, and on TCP the bearer token decides. The agent scope may call the
 //! five tools (`/v1/tools/*` and, on TCP, `/mcp`) and nothing else; the control scope may call everything.
-//! `/healthz` and `/readyz` need nothing.
+//! `/healthz` and `/readyz` need nothing. Desktop TCP registers only `/mcp`,
+//! with a dedicated agent token and no control token or probe routes.
 //!
 //! A person who watches through the live view has a live token and no other. A `controller`
 //! live token stands for the control scope in two calls only, taking the browser and handing
@@ -209,7 +210,11 @@ pub async fn authorize(State(access): State<Access>, mut request: Request, next:
             let mut refused = refusal(
                 StatusCode::UNAUTHORIZED,
                 ErrorCode::Unauthorized,
-                "this call needs the agent or the control token",
+                if request.uri().path() == "/mcp" && access.tokens.control.is_none() {
+                    "this call needs the agent token"
+                } else {
+                    "this call needs the agent or the control token"
+                },
             );
             refused
                 .headers_mut()

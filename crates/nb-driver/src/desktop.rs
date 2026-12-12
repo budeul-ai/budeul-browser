@@ -1,9 +1,11 @@
 //! Human input from the desktop workspace. Requests refer to a displayed tab and never
 //! address a Chromium session directly. Neither typed text nor keys go through an agent act.
 
+#[cfg(test)]
+mod transitions;
 mod typing;
 
-use nb_api::control::ControlState;
+use nb_api::control::{ControlState, TabSummary};
 use nb_api::tools::DialogKind;
 use nb_api::{ApiError, ErrorCode, PageText, TabId};
 use nb_cdp::protocol::Command;
@@ -138,6 +140,16 @@ impl DesktopInput {
     }
 }
 
+fn desktop_start_ready(tab: &crate::model::Tab) -> bool {
+    let Some(frame) = tab.main_frame() else {
+        return false;
+    };
+    tab.ready
+        && !frame.pending
+        && !frame.loader.is_empty()
+        && TabSummary::is_new_tab_url(&frame.url)
+}
+
 fn changed() -> ApiError {
     ApiError::new(
         ErrorCode::WrongState,
@@ -233,9 +245,27 @@ impl Driver {
             .map(DesktopDialog::from)
     }
 
-    /// A frame or input can start before the dialog opens. Stop waiting for Chromium
-    /// once the dialog is visible or the tab is no longer the one shown.
+    /// An input can open a dialog and block its own acknowledgement.
     pub async fn wait_desktop_dialog(&self, tab: TabId) -> Option<DesktopDialog> {
+        self.wait_desktop_change(tab, None).await
+    }
+
+    /// Stops a pending capture as soon as this frame is obsolete. A dialog is
+    /// returned only if it belongs to the document the caller is still viewing.
+    pub async fn wait_desktop_frame_change(
+        &self,
+        tab: TabId,
+        document: u64,
+        url: &str,
+    ) -> Option<DesktopDialog> {
+        self.wait_desktop_change(tab, Some((document, url))).await
+    }
+
+    async fn wait_desktop_change(
+        &self,
+        tab: TabId,
+        expected: Option<(u64, &str)>,
+    ) -> Option<DesktopDialog> {
         if !self.inner.options.desktop {
             return None;
         }
@@ -244,6 +274,12 @@ impl Driver {
                 let Some(page) = state.tabs.get(&tab).filter(|_| state.active == Some(tab)) else {
                     return Check::Done(None);
                 };
+                if expected.is_some_and(|(doc, url)| {
+                    page.main_frame()
+                        .is_none_or(|frame| frame.doc != doc || frame.url != url)
+                }) {
+                    return Check::Done(None);
+                }
                 match &page.dialog {
                     Some(dialog) => Check::Done(Some(DesktopDialog::from(dialog))),
                     None => Check::Later,
@@ -336,7 +372,13 @@ impl Driver {
 
     /// Send one local input in order with all other inputs and agent calls. Recheck ownership
     /// after waiting for another call, a viewport, history entries or a newly created tab.
-    pub async fn desktop_input(&self, input: DesktopInput, document: u64) -> Result<(), ApiError> {
+    /// Only a successful New Tab returns an ID. It comes from the created CDP target,
+    /// so an address typed while waiting can never be assigned to a different tab.
+    pub async fn desktop_input(
+        &self,
+        input: DesktopInput,
+        document: u64,
+    ) -> Result<Option<TabId>, ApiError> {
         let people = self.inner.policy.people();
         self.check_human(people)?;
         let _turn = self.inner.turn.lock().await;
@@ -360,7 +402,8 @@ impl Driver {
         {
             return self
                 .answer_desktop_dialog(&cdp, tab, id, accept, text.as_deref())
-                .await;
+                .await
+                .map(|()| None);
         }
         if self.desktop_dialog(tab).is_some() {
             return Err(ApiError::new(
@@ -372,7 +415,7 @@ impl Driver {
         // acknowledgement until it is closed. Their effect has already happened.
         tokio::select! {
             result = self.dispatch_desktop(input, &cdp, &session, people, document) => result,
-            Some(_) = self.wait_desktop_dialog(tab) => Ok(()),
+            Some(_) = self.wait_desktop_dialog(tab) => Ok(None),
         }
     }
 
@@ -383,7 +426,7 @@ impl Driver {
         session: &SessionId,
         people: People,
         document: u64,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Option<TabId>, ApiError> {
         use DesktopInput as Op;
         let tab = input.tab();
         let to = Some(session);
@@ -445,7 +488,7 @@ impl Driver {
             Op::Reload { .. } => {
                 cdp.call(to, &Reload {}).await.map_err(cdp_error)?;
             }
-            Op::New { .. } => self.desktop_new(cdp, people).await?,
+            Op::New { .. } => return self.desktop_new(cdp, people).await.map(Some),
             Op::Focus { target, .. } => self.desktop_focus(cdp, target, people).await?,
             Op::Close { target, .. } => self.desktop_close(cdp, target).await?,
             Op::Text { text, .. } => {
@@ -468,10 +511,10 @@ impl Driver {
                 cdp.call(to, &event).await.map_err(cdp_error)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 
-    async fn desktop_new(&self, cdp: &Cdp, people: People) -> Result<(), ApiError> {
+    async fn desktop_new(&self, cdp: &Cdp, people: People) -> Result<TabId, ApiError> {
         if self.inner.lock().tabs.len() >= self.inner.options.tab_limit {
             return Err(ApiError::new(
                 ErrorCode::TabLimit,
@@ -481,8 +524,10 @@ impl Driver {
         let created = cdp
             .call(
                 None,
+                // Only a person's New Tab command opens the native start page.
+                // An agent tab or a site's popup may need a writable about:blank.
                 &CreateTarget {
-                    url: address::BLANK,
+                    url: "chrome://newtab/",
                 },
             )
             .await
@@ -493,14 +538,17 @@ impl Driver {
                 Some(Instant::now() + TAB_WAIT),
                 &Cancel::new(),
                 |state| match state.tab_of_target(&created.target_id) {
-                    Some(id) if state.tabs[&id].ready => Check::Done(id),
+                    // An attached and configured target can still hold its initial
+                    // blank page. Wait for the internal document, not its subresources.
+                    Some(id) if desktop_start_ready(&state.tabs[&id]) => Check::Done(id),
                     _ => Check::Later,
                 },
             )
             .await?
             .ok_or_else(|| ApiError::new(ErrorCode::Timeout, "the new tab did not become ready"))?;
 
-        self.desktop_focus(cdp, target, people).await
+        self.desktop_focus(cdp, target, people).await?;
+        Ok(target)
     }
 
     async fn desktop_close(&self, cdp: &Cdp, target: TabId) -> Result<(), ApiError> {
@@ -553,6 +601,8 @@ impl Driver {
         }
         state.active = Some(target);
         state.front = Some(target);
+        drop(state);
+        self.inner.changed.notify_waiters();
         Ok(())
     }
 }
@@ -714,7 +764,11 @@ mod tests {
             .driver
             .desktop_document(input.tab())
             .unwrap_or_default();
-        recorded.driver.desktop_input(input, document).await
+        recorded
+            .driver
+            .desktop_input(input, document)
+            .await
+            .map(|_| ())
     }
 
     #[tokio::test]
@@ -1026,9 +1080,12 @@ mod tests {
     #[tokio::test]
     async fn desktop_new_and_focus_change_the_agent_tab_and_refresh_its_title() {
         let r = workspace().await;
-        let info = json!({"targetId":"other","type":"page","url":"about:blank","title":""});
+        let info = json!({"targetId":"other","type":"page","url":"chrome://newtab/","title":""});
         r.browser.answer_after("Target.createTarget",vec![
             FakeEvent::new(None,"Target.attachedToTarget",json!({"sessionId":"second","waitingForDebugger":true,"targetInfo":info})),
+            FakeEvent::new(Some("second"),"Page.frameNavigated",json!({
+                "frame":{"id":"other","loaderId":"new-tab","url":"chrome://new-tab-page/"}
+            })),
             FakeEvent::new(Some("second"),"Runtime.executionContextCreated",json!({
                 "context":{"id":11, "name":crate::dispatch::WORLD, "auxData":{"frameId":"other"}}
             })),
@@ -1039,9 +1096,23 @@ mod tests {
                 "name":crate::model::BINDING,"executionContextId":12,"payload":"title:ignored"
             })),
         ],Answer::Result(json!({"targetId":"other"})));
-        send(&r, json!({"op":"new","tab":"t1"})).await.unwrap();
+        let doc = r.driver.desktop_document(TabId(1)).unwrap();
+        let id = r
+            .driver
+            .desktop_input(DesktopInput::New { tab: TabId(1) }, doc)
+            .await
+            .unwrap();
+        assert_eq!(id, Some(TabId(2)));
+        let created = r
+            .browser
+            .requests()
+            .into_iter()
+            .find(|request| request.method == "Target.createTarget")
+            .unwrap();
+        assert_eq!(created.params["url"], "chrome://newtab/");
         let tabs = r.driver.tabs();
         assert!(tabs[1].active);
+        assert!(tabs[1].is_new_tab_page());
         assert_eq!(tabs[1].title, "새 탭");
         assert_eq!(
             send(&r, json!({"op":"text","tab":"t1","text":"stale"}))

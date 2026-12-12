@@ -48,9 +48,9 @@ pub struct Servers(JoinSet<()>);
 
 impl Listeners {
     pub async fn bind(config: &Config) -> io::Result<Self> {
-        let tcp = match config.mode {
-            crate::config::Mode::Desktop => None,
-            crate::config::Mode::Container(addr) => Some(
+        let tcp = match config.mode.address() {
+            None => None,
+            Some(addr) => Some(
                 TcpListener::bind(addr)
                     .await
                     .map_err(|error| context(&error, &format!("cannot listen on {addr}")))?,
@@ -137,6 +137,13 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
         Arc::clone(&state.config.tokens),
         Arc::clone(state.live.tokens()),
     );
+    if state.config.desktop() && listener == Listener::Tcp {
+        // Construct a separate router. Nothing else, including the otherwise
+        // public health probes, is registered on a desktop's optional port.
+        return mcp::router(state.clone())
+            .route_layer(from_fn_with_state(limits, serve::limit_body))
+            .route_layer(from_fn_with_state(access, access::authorize));
+    }
     let mut served = routes::router(state.clone());
     if listener == Listener::Tcp {
         served = served.merge(mcp::router(state.clone()));

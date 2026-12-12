@@ -40,7 +40,8 @@ clang -arch arm64 -mmacosx-version-min=13.0 -Os -fobjc-arc "$assets/chromium_mai
   "$framework/Libraries/libaperitif.dylib" "$framework/Chromium Framework" \
   -framework AppKit -o "$engine/MacOS/Chromium"
 install -m755 "$bin"/{budeul-browser,budeul-browserd,budeul-browser-desktop} "$contents/MacOS/"
-swiftc -O -target arm64-apple-macos13.0 -framework AppKit "$assets/macos.swift" -o "$contents/MacOS/BudeulBrowser"
+swiftc -O -parse-as-library -target arm64-apple-macos13.0 -framework AppKit \
+  "$assets"/{macos,workspace_page,workspace_ui}.swift -o "$contents/MacOS/BudeulBrowser"
 for program in "$contents"/MacOS/* "$contents/Helpers/Chromium.app/Contents/MacOS/Chromium"; do
   lipo "$program" -verify_arch arm64
 done
@@ -48,6 +49,7 @@ cp "$assets/Info.plist" "$contents/"
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 cp "$assets/Chromium-LICENSE" "$contents/Resources/"
+cp "$assets/ko.json" "$contents/Resources/"
 iconset="$tmp/BudeulBrowser.iconset"
 mkdir "$iconset"
 sips -s format png "$assets/icon.svg" --out "$tmp/icon.png" >/dev/null

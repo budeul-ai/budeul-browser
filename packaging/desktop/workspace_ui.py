@@ -1,5 +1,7 @@
-"""GTK styling and the on-demand workspace switcher. No helper processes or browser input."""
+"""Presentation for the GTK workspace. The application owns each browser connection."""
+import json
 import math
+import re
 from pathlib import Path
 
 import gi
@@ -10,14 +12,49 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
 
+def _catalog():
+    # Respect the first language, even when Korean is a later fallback.
+    for name in GLib.get_language_names():
+        language = re.split(r"[-_.@]", name, 1)[0].lower()
+        if language == "ko":
+            break
+        if language in ("c", "posix") or re.fullmatch("[a-z]{2,3}", language):
+            return {}
+    else:
+        return {}
+    try:
+        messages = json.loads(Path(__file__).with_name("ko.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return messages if isinstance(messages, dict) else {}
+
+
+_MESSAGES = _catalog()
+
+
+def ui(english, *values):
+    """Look up only app-owned strings. Format variable content after translation."""
+    template = _MESSAGES.get(english, english)
+    return template.format(*values) if values else template
+
+
+def tab_title(tab):
+    # A website may deliberately have the same title as a built-in tab.
+    if tab.get("kind") == "start":
+        return ui("New tab")
+    if tab.get("kind") == "untitled":
+        return ui("Untitled tab")
+    return tab["title"]
+
+
 def styled(widget, *styles):
     for style in styles:
         widget.get_style_context().add_class(style)
     return widget
 
 
-def label(text="", *styles, clipped=False):
-    widget = styled(Gtk.Label(label=text, xalign=0), *styles)
+def label(text="", *styles, clipped=False, **properties):
+    widget = styled(Gtk.Label(label=text, xalign=0, **properties), *styles)
     if clipped:
         widget.set_single_line_mode(True)
         widget.set_ellipsize(Pango.EllipsizeMode.END)
@@ -64,23 +101,62 @@ def theme(window):
         .active-tab button:disabled { color: @theme_fg_color; opacity: 1; }
         .active-tab button:first-child { color: @theme_text_color; font-weight: bold; }
         .control-state { border-radius: 16px; padding: 5px 10px; color: @muted; }
+        .mcp-badge { font-size: 0.87em; font-weight: bold; border-radius: 8px;
+                     padding: 4px 8px; color: @green; border: 1px solid alpha(@green,0.25); }
         .control-state.human { background: alpha(@green, 0.14); color: @green; }
         .control-state.help_requested { background: alpha(#e79c27, 0.20); font-weight: bold; }
         .requests { color: white; background: #bb4c08; border-radius: 12px;
                     font-size: 0.85em; font-weight: bold; min-width: 16px; min-height: 20px; padding: 0 2px; }
-        .start { background: mix(@theme_base_color, #64c395, 0.075); }
-        .wordmark { color: @theme_fg_color; font-size: 3em; font-weight: 800; }
-        .start button { background: transparent; border-radius: 12px; min-height: 33px;
+        .workspace-side, .workspace-side viewport { background: mix(@theme_base_color, @mint, 0.66); }
+        .workspace-side { border-right: 1px solid @rim; }
+        .workspace-side .section { color: @muted; font-size: 0.9em; font-weight: bold; }
+        .workspace-side .total { font-weight: bold; font-size: 0.86em; border-radius: 8px;
+            color: @green; padding: 1px 6px; background: alpha(@green, 0.10); }
+        .workspace-side button {
+            background: transparent; border: 0; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
+            border-radius: 8px; color: @theme_fg_color; padding: 4px 8px; min-height: 25px; min-width: 18px;
+        }
+        .workspace-side button:hover { background: alpha(@theme_fg_color, 0.065); }
+        .workspace-side button:focus { box-shadow: inset 0 0 0 1px @green; }
+        .workspace-side button.add { color: @green; font-weight: bold; }
+        .workspace-side button.add:hover { background: alpha(@green, 0.11); }
+        .workspace-side button.add:disabled, .workspace-side button.remove:disabled { opacity: 0.46; }
+        .workspace-side entry { background: @theme_base_color; color: @theme_text_color;
+            border: 1px solid @rim; border-radius: 9px; min-height: 31px; padding: 0 9px; box-shadow: none; }
+        .workspace-side entry:focus { border-color: @green; }
+        .workspace-side .tab-row { border-radius: 9px; }
+        .workspace-side .tab-row button { min-height: 28px; }
+        .workspace-side .tab-row image { color: @muted; }
+        .workspace-side .current-row { background: alpha(@green,0.105); }
+        .workspace-side .current-row button, .workspace-side .current-row image { color: @green; font-weight: bold; }
+        .workspace-side button.remove { min-width: 21px; min-height: 21px; padding: 2px; border-radius: 7px; }
+        .workspace-side button.remove:hover { background: alpha(@theme_fg_color,0.105); }
+        .workspace-side .profile-name { font-weight: bold; }
+        .workspace-side .profile-state { color: @muted; font-size: 0.84em; }
+        .workspace-side .attention .profile-state, .workspace-side .attention image { color: mix(@theme_fg_color, #d77400, 0.62); font-weight: bold; }
+        .workspace-side .attention .initial { background: alpha(#db8318,0.17);
+            color: mix(@theme_fg_color, #d77400, 0.62); }
+        .workspace-side .initial { border-radius: 10px; font-weight: bold; color: @green;
+            background: alpha(@green,0.12); min-width: 30px; min-height: 30px; }
+        .workspace-side .offline .initial { color: @muted; background: alpha(@theme_fg_color, 0.075); }
+        .workspace-side button.offline:disabled { opacity: 0.7; }
+        .workspace-side .profile-actions { border-top: 1px solid @rim; }
+        .start { background: mix(@theme_base_color, #64c395, 0.046); }
+        .wordmark { color: @theme_fg_color; font-size: 2.45em; font-weight: 800; }
+        .start .identity { background: alpha(@green, 0.09); color: @green; font-size: 0.94em;
+                           border-radius: 16px; padding: 5px 12px; }
+        .start button { background: transparent; border-radius: 11px; min-height: 32px;
             color: @muted; box-shadow: none; text-shadow: none; border: none; -gtk-icon-shadow: none; }
         .start button:hover { color: @green; background: alpha(@green, 0.09); }
+        .start button:focus { box-shadow: inset 0 0 0 1px @green; }
         .start button image { margin-right: 6px; }
         .start button.start-control { background: @accent; color: white; font-weight: bold;
-            min-height: 43px; padding: 2px 30px; box-shadow: 0 4px 12px alpha(@accent,0.15); }
+            min-height: 42px; padding: 2px 30px; box-shadow: 0 3px 9px alpha(@accent,0.12); }
         .start button.start-control:hover { background: #056041; }
-        .start button.start-address { color: @theme_fg_color; min-height: 44px; padding: 4px 17px;
+        .start button.start-address { color: @theme_fg_color; min-height: 44px; padding: 4px 15px;
             background: @theme_base_color; border: 1px solid @rim; box-shadow: 0 2px 9px alpha(black,0.055); }
         .start button.start-address:hover { border-color: @green; }
-        .keycap { padding: 3px 8px; color: @muted; background: @theme_bg_color;
+        .keycap { padding: 3px 7px; color: @muted; background: @theme_bg_color;
             border: 1px solid @rim; border-radius: 6px; }
         .switcher, .switcher viewport { background: mix(@theme_base_color, #57b396, 0.045); }
         .brand { color: @green; font-size: 1.35em; font-weight: 800; }
@@ -97,7 +173,10 @@ def theme(window):
         .card-name { font-size: 1.07em; font-weight: bold; }
         .placeholder { color: @muted; }
         .add-card .placeholder { color: @green; }
-        .card-icon { background: alpha(@theme_base_color,0.9); border-radius: 18px; padding: 14px; }
+        .card-icon { background: alpha(@theme_base_color,0.9); border-radius: 14px; padding: 10px; }
+        .switcher .card:disabled { opacity: 0.78; }
+        .switcher .card:focus { border-color: @green; }
+        .switcher .control-state.help_requested { color: mix(@theme_fg_color, #c56b04, 0.6); }
     """)
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
@@ -111,46 +190,231 @@ def logo(size):
     return symbol("web-browser", size)
 
 
+class Sidebar(Gtk.Box):
+    """Local filtering is available even while the agent owns the workspace."""
+
+    def __init__(self, app, status):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, width_request=222)
+        styled(self, "workspace-side")
+        self.app = app
+        self.status = status
+        self.selected = None
+        self.interactive = False
+        self.tab_data = self.profile_data = None
+        self.rows = []
+        header = Gtk.Box(spacing=7, margin_start=16, margin_end=10, margin_top=9, margin_bottom=7)
+        header.add(label(ui("Tabs"), "section"))
+        self.count = label("", "total")
+        self.count.set_valign(Gtk.Align.CENTER)
+        header.add(self.count)
+        self.new = styled(Gtk.Button(label=ui("New Tab"), image=symbol("list-add", 14),
+                                     always_show_image=True), "add", "small")
+        self.new.set_tooltip_text(ui("New tab (Ctrl+T)"))
+        self.new.connect("clicked", lambda _: self.activate("new"))
+        header.pack_end(self.new, False, False, 0)
+        self.add(header)
+
+        self.search = Gtk.SearchEntry(width_chars=1, margin_start=11, margin_end=11, margin_bottom=9)
+        self.search.set_placeholder_text(ui("Search tabs"))
+        self.search.set_tooltip_text(ui("Search tabs") + " (Ctrl+Shift+A)")
+        self.search.get_accessible().set_name(ui("Search tabs"))
+        self.search.connect("changed", self.filter_tabs)
+        self.search.connect("stop-search", lambda entry: entry.set_text(""))
+        self.search.connect("activate", self.open_match)
+        self.add(self.search)
+        self.empty = label("", "small", "subtle", clipped=True)
+        self.empty.set_margin_start(16)
+        self.empty.set_margin_end(12)
+        self.empty.set_no_show_all(True)
+        self.add(self.empty)
+
+        self.tabs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, margin_start=9, margin_end=9)
+        self.tab_scroll = self.scroll(self.tabs)
+        self.pack_start(self.tab_scroll, True, True, 0)
+
+        self.footer = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7,
+                                     margin_start=10, margin_end=10), "profile-actions")
+        self.footer.add(label(ui("Other profiles"), "section", margin_top=13, margin_start=6))
+        self.profiles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        scroll = self.scroll(self.profiles)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(140)
+        self.footer.add(scroll)
+        self.add(self.footer)
+        self.create = styled(Gtk.Button(label=ui("New Profile…"), image=symbol("list-add", 15),
+                                        always_show_image=True, margin=10), "add")
+        self.create.connect("clicked", lambda _: app.on_create(None))
+        self.add(self.create)
+
+    @staticmethod
+    def scroll(child):
+        view = Gtk.ScrolledWindow()
+        view.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        view.add(child)
+        return view
+
+    def activate(self, op, **fields):
+        if self.interactive and self.app.selected == self.selected:
+            if op in ("focus", "new"):
+                self.search.set_text("")
+            self.app.send(op, **fields)
+
+    def open_match(self, _):
+        for row, _, target in self.rows:
+            if row.get_visible():
+                self.activate("focus", target=target)
+                break
+
+    def filter_tabs(self, _=None):
+        query = self.search.get_text().strip().casefold()
+        for row, title, _target in self.rows:
+            row.set_visible(query in title)
+        self.empty.set_text(ui("No matching tabs") if query else ui("No open tabs"))
+        self.empty.set_visible(not any(row.get_visible() for row, _, _ in self.rows))
+        self.tab_scroll.get_vadjustment().set_value(0)
+
+    def tab_row(self, tab):
+        title = tab_title(tab)
+        target = tab["id"]
+        row = styled(Gtk.Box(), "tab-row")
+        if tab["active"]:
+            styled(row, "current-row")
+        show = Gtk.Button()
+        show.set_tooltip_text(title)
+        show.get_accessible().set_name(ui("Active tab, {0}", title) if tab["active"] else title)
+        show.connect("clicked", lambda _: self.activate("focus", target=target))
+        content = Gtk.Box(spacing=9)
+        content.add(symbol("tab-new" if tab.get("kind") == "start" else "web-browser", 15))
+        content.pack_start(label(title, clipped=True), True, True, 0)
+        show.add(content)
+        row.pack_start(show, True, True, 0)
+        close = styled(Gtk.Button(image=symbol("window-close", 12), valign=Gtk.Align.CENTER,
+                                  margin_end=5), "remove")
+        close.connect("clicked", lambda _: self.activate("close", target=target))
+        close.get_accessible().set_name(ui("Close tab, {0}", title))
+        close.set_tooltip_text(ui("Close tab (Ctrl+W)") if tab["active"] else ui("Close tab"))
+        row.add(close)
+        self.tabs.add(row)
+        self.rows.append((row, title.casefold(), target))
+        if tab["active"]:
+            row.connect("map", lambda widget: GLib.idle_add(self.reveal, widget))
+
+    def reveal(self, row):
+        if row.get_mapped() and not self.search.get_text():
+            rect = row.get_allocation()
+            self.tab_scroll.get_vadjustment().clamp_page(rect.y, rect.y + rect.height)
+        return False
+
+    def profile_row(self, profile, item):
+        status = self.status(item)[1]
+        button = Gtk.Button()
+        row = Gtk.Box(spacing=9, margin_top=2, margin_bottom=2)
+        initial = label(profile[0].upper(), "initial")
+        initial.set_xalign(0.5)
+        initial.set_valign(Gtk.Align.CENTER)
+        row.add(initial)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        text.add(label(profile, "profile-name", clipped=True))
+        text.add(label(status, "profile-state", clipped=True))
+        row.pack_start(text, True, True, 0)
+        if item.get("error") or not item.get("open"):
+            styled(button, "offline")
+        elif item.get("control") == "help_requested":
+            styled(button, "attention")
+            row.add(symbol("dialog-warning", 14))
+        button.add(row)
+        button.get_accessible().set_name(f"{profile}, {status}")
+        button.set_tooltip_text(f"{profile} · {status}")
+        button.connect("clicked", lambda _: self.app.choose(profile))
+        button.set_sensitive(not item.get("error"))
+        self.profiles.add(button)
+
+    def update(self, states, selected, interactive):
+        if selected != self.selected:
+            self.selected = selected
+            self.search.set_text("")
+            self.tab_data = None
+        self.interactive = bool(interactive and states.get(selected, {}).get("control") == "human")
+        self.new.set_sensitive(self.interactive)
+        self.tabs.set_sensitive(self.interactive)
+        tabs = states.get(selected, {}).get("tabs", [])
+        if tabs != self.tab_data:
+            self.tab_data = tabs
+            self.count.set_text(str(len(tabs)))
+            for child in self.tabs.get_children():
+                child.destroy()
+            self.rows.clear()
+            for tab in tabs:
+                self.tab_row(tab)
+            self.tabs.show_all()
+            self.filter_tabs()
+        profiles = [(name, self.status(item)[1]) for name, item in states.items() if name != selected]
+        if profiles != self.profile_data:
+            self.profile_data = profiles
+            for child in self.profiles.get_children():
+                child.destroy()
+            for name, _status in profiles:
+                self.profile_row(name, states[name])
+            self.profiles.show_all()
+            self.footer.set_visible(bool(profiles))
+
+
 class Start(Gtk.Overlay):
     """Local landing view for the browser's own new-tab URL."""
     def __init__(self, app):
         super().__init__()
+        self.app = app
         styled(self, "start")
         backdrop = styled(Gtk.DrawingArea(), "start")
         backdrop.connect("draw", self.background)
         self.add(backdrop)
-        center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_bottom=48)
-        heading = Gtk.Box(spacing=14, halign=Gtk.Align.CENTER, margin_bottom=12)
-        heading.add(logo(54))
+        center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=17,
+                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_bottom=22)
+        heading = Gtk.Box(spacing=11, halign=Gtk.Align.CENTER, margin_bottom=2)
+        heading.add(logo(48))
         heading.add(label("budeul", "wordmark"))
         center.add(heading)
-        self.take = styled(Gtk.Button(label="Take Control", halign=Gtk.Align.CENTER), "start-control")
+        profile = styled(Gtk.Box(spacing=7, halign=Gtk.Align.CENTER, margin_bottom=6), "identity")
+        profile.add(symbol("avatar-default", 14))
+        self.name = label("", "heading", clipped=True)
+        self.name.set_max_width_chars(26)
+        profile.add(self.name)
+        center.add(profile)
+        self.take = styled(Gtk.Button(label=ui("Take Control"), halign=Gtk.Align.CENTER,
+                                      image=symbol("input-mouse", 17), always_show_image=True), "start-control")
         self.take.connect("clicked", lambda _: app.action("take"))
         center.add(self.take)
         self.address = styled(Gtk.Button(), "start-address")
-        self.address.set_size_request(384, -1)
+        self.address.set_size_request(354, -1)
         self.address.connect("clicked", lambda _: app.focus_address())
-        row = Gtk.Box(spacing=14)
+        row = Gtk.Box(spacing=12)
         row.add(symbol("web-browser", 18))
-        row.pack_start(label("Enter a web address"), True, True, 0)
-        row.add(label("Ctrl+L", "keycap", "small", "heading"))
+        row.pack_start(label(ui("Enter a web address")), True, True, 0)
+        row.add(label("Ctrl+L", "keycap", "small", "heading", valign=Gtk.Align.CENTER))
         self.address.add(row)
         center.add(self.address)
-        commands = Gtk.Box(spacing=16, halign=Gtk.Align.CENTER)
-
-        def command(icon, title, callback):
-            action = Gtk.Button(label=title, image=symbol(icon), always_show_image=True)
-            action.connect("clicked", callback)
-            commands.add(action)
-            return action
-
-        command("view-grid", "Workspaces", app.toggle_overview)
-        self.copy = command("edit-copy", "Copy MCP Command", app.on_copy)
+        commands = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        spaces = Gtk.Button(label=ui("Workspaces"), image=symbol("view-grid"), always_show_image=True)
+        spaces.connect("clicked", app.toggle_overview)
+        spaces.set_tooltip_text(ui("Workspaces (Ctrl+1)"))
+        self.copy = Gtk.Button(label=ui("Copy MCP Command"), image=symbol("edit-copy"), always_show_image=True)
+        self.copy.connect("clicked", app.on_copy)
+        commands.add(spaces)
+        commands.add(self.copy)
         center.add(commands)
+        hints = Gtk.Box(spacing=9, halign=Gtk.Align.CENTER, margin_top=4)
+        hints.add(label("Ctrl+Shift+S", "keycap", "small"))
+        hints.add(label(ui("Sidebar"), "small", "subtle"))
+        hints.add(label("Alt+S", "keycap", "small", margin_start=12))
+        hints.add(label(ui("Switch profile"), "small", "subtle"))
+        center.add(hints)
         self.add_overlay(center)
 
     def update(self, human):
+        profile = self.app.selected or ""
+        self.name.set_text(profile)
+        self.name.set_tooltip_text(profile)
+        self.copy.set_tooltip_text(ui("Copy the local MCP command for {0}", profile))
         self.take.set_visible(not human)
         self.address.set_visible(human)
 
@@ -175,13 +439,14 @@ def active(state):
 
 def preview_key(item):
     tab = active(item)
-    if tab and item.get("open") and not item.get("error") and item.get("control") != "human":
+    if (tab and tab.get("kind") != "start" and item.get("open")
+            and not item.get("error") and item.get("control") != "human"):
         return tab["id"], tab["title"], item["control"]
     return None
 
 
 class Preview(Gtk.Overlay):
-    """A 16:9 tile. Images never determine the switcher's requested width."""
+    """Keep 16:9 previews and a compact fallback without imposing a minimum width."""
     def __init__(self, extra=False):
         super().__init__()
         self.picture = None
@@ -197,20 +462,24 @@ class Preview(Gtk.Overlay):
         self.icon = styled(symbol("list-add" if extra else "web-browser", 28), "card-icon")
         self.icon.set_halign(Gtk.Align.CENTER)
         self.caption.add(self.icon)
-        self.note = label("New Profile" if extra else "", "card-name")
+        self.note = label(ui("New Profile") if extra else "", "card-name")
         self.note.set_xalign(0.5)
+        self.note.set_line_wrap(True)
+        self.note.set_max_width_chars(30)
+        self.note.set_justify(Gtk.Justification.CENTER)
         self.caption.add(self.note)
         self.add_overlay(self.caption)
         self.set_overlay_pass_through(self.caption, True)
 
-    @staticmethod
-    def fit(canvas, rect):
-        height = max(100, round(rect.width * 9 / 16))
+    def fit(self, canvas, rect):
+        height = (max(112, round(rect.width * 9 / 16)) if self.picture else
+                  max(120, min(156, round(rect.width * 0.35))))
         if canvas.get_size_request()[1] != height:
             GLib.idle_add(canvas.set_size_request, -1, height)
 
     def display(self, picture=None):
         self.picture = picture
+        self.fit(self.canvas, self.canvas.get_allocation())
         self.caption.set_visible(picture is None)
         self.canvas.queue_draw()
 
@@ -250,7 +519,7 @@ class Card(Gtk.Button):
         column.pack_start(self.preview, True, True, 0)
         if name is None:
             styled(self, "add-card")
-            self.get_accessible().set_name("New Profile")
+            self.get_accessible().set_name(ui("New Profile"))
             self.show_all()
             return
         info = Gtk.Box(spacing=10, margin=10)
@@ -272,14 +541,16 @@ class Card(Gtk.Button):
     def update(self, item, selected, status):
         name = item["profile"]
         tab = active(item)
-        title = tab["title"] if tab else ""
+        title = tab_title(tab) if tab else ""
         count = len(item.get("tabs", []))
         if item.get("error"):
-            subtitle = item["error"]
+            subtitle = ui(item["error"])
         elif not item.get("open"):
-            subtitle = "Open browser"
+            subtitle = ui("Open browser")
         else:
-            subtitle = f"{count} tab{'s' if count != 1 else ''}" + (f"  ·  {title}" if title else "")
+            subtitle = ui("{0} tab" if count == 1 else "{0} tabs", count)
+            if title:
+                subtitle += f"  ·  {title}"
         self.caption.set_text(subtitle)
         self.get_accessible().set_name(f"{name}, {status}, {subtitle}")
         self.set_tooltip_text(f"{name} · {subtitle}")
@@ -291,15 +562,15 @@ class Card(Gtk.Button):
         current = self.get_style_context()
         (current.add_class if selected else current.remove_class)("current")
         if item.get("error"):
-            icon, hint = "dialog-error", "Unavailable"
+            icon, hint = "dialog-error", ui("Unavailable")
         elif not item.get("open"):
-            icon, hint = "window-new", "Browser closed"
+            icon, hint = "window-new", ui("Browser closed")
         elif item.get("control") == "human":
-            icon, hint = "avatar-default", "Private while you’re in control"
-        elif title == "New tab":
-            icon, hint = "tab-new", "New tab"
+            icon, hint = "avatar-default", ui("Private while you’re in control")
+        elif tab and tab.get("kind") == "start":
+            icon, hint = "tab-new", ui("New tab")
         else:
-            icon, hint = "web-browser", "No preview"
+            icon, hint = "web-browser", ui("No preview")
         self.preview.icon.set_from_icon_name(icon + "-symbolic", Gtk.IconSize.DIALOG)
         self.preview.note.set_text(hint)
 
@@ -319,10 +590,10 @@ class Overview(Gtk.Box):
         self.head.add(logo(32))
         self.head.add(label("budeul", "brand"))
         self.head.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        self.head.add(label("Workspaces", "title"))
+        self.head.add(label(ui("Workspaces"), "title"))
         self.count = label("", "count", "heading")
         self.head.add(self.count)
-        close = styled(Gtk.Button(label="Back to browser   Esc"), "back")
+        close = styled(Gtk.Button(label=ui("Back to browser   Esc")), "back")
         close.connect("clicked", lambda _: done())
         self.head.pack_end(close, False, False, 0)
         self.add(self.head)
@@ -336,6 +607,7 @@ class Overview(Gtk.Box):
         self.pack_start(scroll, True, True, 0)
         self.width = 0
         self.connect("size-allocate", self.resize)
+        self.connect("map", lambda _: GLib.idle_add(self.arrange))
         self.show_all()
 
     def layout(self):
@@ -352,9 +624,10 @@ class Overview(Gtk.Box):
     def arrange(self):
         if not self.get_mapped():
             return False
-        columns = 3 if self.width >= 1480 else 2 if self.width >= 820 else 1
-        # On narrow screens leave room for the header and scroll vertically.
-        inset = 24 if columns == 1 else max(24, min(90, (self.width - 500 * columns) // 2))
+        wide = self.width >= 1130 and len(self.cards) > 4
+        columns = 3 if wide else 2 if self.width >= 780 else 1
+        # Center a short row without stretching its cards across a wide screen.
+        inset = max(24, (self.width - 500 * columns) // 2)
         for item in (self.grid, self.head):
             item.set_margin_start(inset)
             item.set_margin_end(inset)
@@ -365,13 +638,15 @@ class Overview(Gtk.Box):
 
     def update(self, states, selected, status):
         self.count.set_text(str(len(states)))
-        self.count.get_accessible().set_name(f"{len(states)} workspaces")
+        count = ui("{0} workspace" if len(states) == 1 else "{0} workspaces", len(states))
+        self.count.get_accessible().set_name(count)
         if list(self.cards) != [*states, None]:
             for name in self.cards.keys() - states.keys():
                 self.cards[name].preview.display(None)
             self.cards = {name: self.cards.get(name) or Card(name, self.choose) for name in [*states, None]}
             if self.columns:
-                self.layout()
+                self.columns = 0
+                self.arrange()
         for name, item in states.items():
             card = self.cards[name]
             key = preview_key(item)
@@ -390,6 +665,5 @@ class Overview(Gtk.Box):
 
     def accept(self, images):
         for name, (key, picture) in images.items():
-            expected = self.expected.get(name)
-            if key == self.expected.get(name) == self.keys.get(name):
+            if key is not None and key == self.expected.get(name) == self.keys.get(name):
                 self.cards[name].preview.display(picture)

@@ -100,10 +100,13 @@ async fn screenshot(State(app): State<AppState>, uri: Uri) -> Response {
         Ok(tab) => tab,
         Err(error) => return refused(error),
     };
-    if let Err(error) = shown_to_others(&app) {
-        return refused(error);
-    }
-    let taken = app.driver.screenshot(tab, SCREENSHOT_QUALITY).await;
+    let taken = {
+        let _viewport = app.viewport.read().await;
+        if let Err(error) = shown_to_others(&app) {
+            return refused(error);
+        }
+        app.driver.screenshot(tab, SCREENSHOT_QUALITY).await
+    };
     // A person who took the browser while the picture was made is not shown either.
     let jpeg = shown_to_others(&app).and(taken).and_then(|picture| {
         jpeg_of(&picture).ok_or_else(|| {

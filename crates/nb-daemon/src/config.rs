@@ -2,7 +2,8 @@
 //!
 //! | Variable | Default | Meaning |
 //! | --- | --- | --- |
-//! | `BUDEUL_BROWSER_DESKTOP` | off | Launch on the native desktop, using explicit data and run paths and Unix sockets only |
+//! | `BUDEUL_BROWSER_DESKTOP` | off | Launch on the native desktop with private Unix sockets |
+//! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
 //! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
@@ -32,7 +33,10 @@
 //! refuses stops the daemon like any other.
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::io::Read;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::num::NonZeroU16;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,6 +55,8 @@ const DEFAULT_LANGUAGE: &str = "ko";
 const DEFAULT_TIME_ZONE: &str = "Asia/Seoul";
 const DEFAULT_CHROMIUM: &str = "/usr/lib/chromium/chromium";
 const MIN_TOKEN_LEN: usize = 32;
+const MCP_PORT: &str = "BUDEUL_BROWSER_DESKTOP_MCP_PORT";
+const MCP_FILE: &str = "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE";
 /// Replaced by `BUDEUL_BROWSER_ALLOW_LOOPBACK`.
 const REMOVED_ALLOW_PRIVATE: &str = "BUDEUL_BROWSER_ALLOW_PRIVATE";
 const DEFAULT_TAB_LIMIT: u64 = 8;
@@ -89,17 +95,36 @@ pub struct Config {
 }
 
 /// Server sessions have a TCP listener and their own X display. Desktop
-/// sessions render offscreen for the workspace and serve only private Unix sockets.
+/// sessions render offscreen and may opt into a loopback-only MCP port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Container(SocketAddr),
-    Desktop,
+    Desktop(Option<NonZeroU16>),
 }
 
 impl Mode {
     fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let port = get(MCP_PORT);
         if switch(get, "BUDEUL_BROWSER_DESKTOP", false)? {
-            return Ok(Self::Desktop);
+            let port = port
+                .map(|port| {
+                    port.parse()
+                        .map_err(|_| ConfigError::new(MCP_PORT, "expected a port from 1 to 65535"))
+                })
+                .transpose()?;
+            if port.is_some() != get(MCP_FILE).is_some() {
+                return Err(ConfigError::new(
+                    MCP_PORT,
+                    "specify both the MCP port and the MCP token file",
+                ));
+            }
+            return Ok(Self::Desktop(port));
+        }
+        if port.is_some() || get(MCP_FILE).is_some() {
+            return Err(ConfigError::new(
+                MCP_PORT,
+                "desktop MCP settings require desktop mode",
+            ));
         }
         let listen = get("BUDEUL_BROWSER_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
         listen.parse().map(Self::Container).map_err(|_| {
@@ -117,11 +142,18 @@ impl Mode {
         default: &str,
     ) -> Result<PathBuf, ConfigError> {
         match self {
-            Self::Desktop => given
+            Self::Desktop(_) => given
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
                 .ok_or_else(|| ConfigError::new(name, "desktop mode requires an absolute path")),
             Self::Container(_) => Ok(given.map_or_else(|| PathBuf::from(default), PathBuf::from)),
+        }
+    }
+
+    pub fn address(self) -> Option<SocketAddr> {
+        match self {
+            Self::Container(addr) => Some(addr),
+            Self::Desktop(port) => port.map(|p| SocketAddr::from((Ipv4Addr::LOCALHOST, p.get()))),
         }
     }
 }
@@ -248,7 +280,16 @@ impl Config {
         let trace = switch(&get, "BUDEUL_BROWSER_TRACE", true)?;
         let guard = GuardConfig::from_vars(&get)
             .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
-        let tokens = tokens(&get)?;
+        let tokens = match mode {
+            Mode::Container(_) => tokens(&get)?,
+            // Server credentials never authorize a desktop session.
+            Mode::Desktop(_) => Arc::new(Tokens {
+                agent: get(MCP_FILE)
+                    .map(|path| desktop_token(Path::new(&path)))
+                    .transpose()?,
+                control: None,
+            }),
+        };
         Ok(Self {
             mode,
             run_dir: dir("BUDEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
@@ -271,7 +312,7 @@ impl Config {
     }
 
     pub fn desktop(&self) -> bool {
-        self.mode == Mode::Desktop
+        matches!(self.mode, Mode::Desktop(_))
     }
 
     pub fn agent_socket(&self) -> PathBuf {
@@ -347,7 +388,49 @@ fn number(
     }
 }
 
-/// The two tokens of the TCP listener, which must differ.
+/// Validate the opened file, without leaking its path or contents into logs.
+/// Reject symlinks and avoid blocking on named pipes even before checking the type.
+fn desktop_token(path: &Path) -> Result<Secret, ConfigError> {
+    const MAX_BYTES: u64 = 4096;
+    let invalid = || {
+        ConfigError::new(
+            MCP_FILE,
+            "use a private regular file owned by the current user",
+        )
+    };
+    if !path.is_absolute() {
+        return Err(ConfigError::new(MCP_FILE, "an absolute path is required"));
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| invalid())?;
+    let meta = file.metadata().map_err(|_| invalid())?;
+    if !meta.is_file()
+        || meta.uid() != nix::unistd::Uid::effective().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(invalid());
+    }
+    let mut raw = String::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_string(&mut raw)
+        .map_err(|_| invalid())?;
+    let token = raw.trim_end_matches(['\r', '\n']);
+    if raw.len() as u64 > MAX_BYTES
+        || token.len() < MIN_TOKEN_LEN
+        || !token.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(ConfigError::new(
+            MCP_FILE,
+            "use a token of at least 32 visible ASCII characters without spaces in a file of at most 4096 bytes",
+        ));
+    }
+    Ok(Secret::new(token))
+}
+
+/// The two tokens of the server TCP listener, which must differ.
 fn tokens(get: &impl Fn(&str) -> Option<String>) -> Result<Arc<Tokens>, ConfigError> {
     let tokens = Tokens {
         agent: token(
@@ -415,10 +498,13 @@ fn is_language_tag(tag: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use nb_api::control::GuardCategory;
 
     use super::*;
+    use crate::journal::tests::Scratch;
 
     const AGENT: &str = "agent-token-0123456789abcdef0123456789";
     const CONTROL: &str = "control-token-0123456789abcdef01234567";
@@ -451,13 +537,84 @@ mod tests {
             ("BUDEUL_BROWSER_RUN_DIR", "/tmp/native"),
             ("BUDEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
             ("BUDEUL_BROWSER_LISTEN", "cannot-enable-tcp"),
+            ("BUDEUL_BROWSER_AGENT_TOKEN", AGENT),
+            ("BUDEUL_BROWSER_CONTROL_TOKEN", CONTROL),
         ])
         .unwrap();
-        assert_eq!(settings.mode, Mode::Desktop);
+        assert_eq!(settings.mode, Mode::Desktop(None));
+        assert_eq!(settings.mode.address(), None);
+        assert!(settings.tokens.agent.is_none() && settings.tokens.control.is_none());
         assert_eq!(
             settings.profile_dir(),
             Path::new("/tmp/native-profile/profile")
         );
+    }
+
+    #[test]
+    fn desktop_mcp_cannot_bind_a_server_address_or_use_server_credentials() {
+        let scratch = Scratch::new();
+        let key = scratch.0.join("mcp-token");
+        fs::write(&key, format!("{AGENT}\n")).unwrap();
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        let settings = [
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/native"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
+            ("BUDEUL_BROWSER_LISTEN", "0.0.0.0:1234"),
+            ("BUDEUL_BROWSER_CONTROL_TOKEN", CONTROL),
+            ("BUDEUL_BROWSER_AGENT_TOKEN_FILE", "/not/a/token"),
+            (MCP_PORT, "7310"),
+            (MCP_FILE, key.to_str().unwrap()),
+        ];
+        let shared = config(&settings).unwrap();
+        assert!(shared.desktop());
+        assert_eq!(
+            shared.mode.address(),
+            Some("127.0.0.1:7310".parse().unwrap())
+        );
+        assert_eq!(
+            shared.tokens.agent.as_ref().unwrap().bytes(),
+            AGENT.as_bytes()
+        );
+        assert!(shared.tokens.control.is_none());
+        assert!(!format!("{shared:?}").contains(AGENT));
+        assert!(problem(&settings[1..]).contains("require desktop mode"));
+        assert!(problem(&settings[..7]).contains("specify both"));
+        for port in ["", "0", "65536", "0.0.0.0:7310", "localhost:1"] {
+            let mut invalid = settings;
+            invalid[6] = (MCP_PORT, port);
+            assert!(problem(&invalid).starts_with(MCP_PORT));
+        }
+    }
+
+    #[test]
+    fn desktop_mcp_requires_a_private_regular_file_and_redacts_errors() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("private-key");
+        let link = scratch.0.join("symlink");
+        let reject = |path: &Path| {
+            let error = desktop_token(path).unwrap_err().to_string();
+            assert!(error.starts_with(MCP_FILE));
+            assert!(!error.contains(path.to_str().unwrap()) && !error.contains(AGENT));
+        };
+        reject(Path::new("relative-key"));
+        reject(&scratch.0);
+        reject(&path);
+        fs::write(&path, AGENT).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        reject(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&path, &link).unwrap();
+        reject(&link);
+        for invalid in [
+            "short".to_owned(),
+            format!("{AGENT} bad"),
+            format!("{AGENT}\n{AGENT}"),
+            "a".repeat(4097),
+        ] {
+            fs::write(&path, invalid).unwrap();
+            reject(&path);
+        }
     }
 
     #[test]

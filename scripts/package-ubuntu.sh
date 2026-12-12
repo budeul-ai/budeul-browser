@@ -68,6 +68,7 @@ done
 install -m755 "$bin"/{budeul-browser,budeul-browserd,budeul-browser-desktop} "$lib/"
 install -m755 "$assets/linux.py" "$lib/linux.py"
 install -m644 "$assets/workspace_ui.py" "$lib/workspace_ui.py"
+install -m644 "$assets/ko.json" "$lib/ko.json"
 install -Dm644 "$assets/ai.budeul.Browser.desktop" "$stage/usr/share/applications/ai.budeul.Browser.desktop"
 install -Dm644 "$assets/icon.svg" "$stage/usr/share/icons/hicolor/scalable/apps/budeul-browser.svg"
 install -Dm644 "$assets/debian/budeul-browser-chromium" "$stage/etc/apparmor.d/budeul-browser-chromium"

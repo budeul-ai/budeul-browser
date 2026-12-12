@@ -771,3 +771,154 @@ async fn desktop_start_preserves_a_non_socket_and_rolls_back_the_first_bind() {
     assert_eq!(std::fs::read(config.control_socket()).unwrap(), b"keep");
     assert!(!config.agent_socket().exists());
 }
+
+fn desktop_with_mcp(scratch: &Scratch, agent: &str, server_control: &str) -> AppState {
+    use std::os::unix::fs::PermissionsExt;
+
+    let key = scratch.0.join("key");
+    std::fs::write(&key, agent).unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let config = Config::from_lookup(|name| match name {
+        "BUDEUL_BROWSER_DESKTOP" => Some("1".to_owned()),
+        "BUDEUL_BROWSER_DESKTOP_MCP_PORT" => Some("7310".to_owned()),
+        "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE" => Some(key.to_str().unwrap().to_owned()),
+        "BUDEUL_BROWSER_CONTROL_TOKEN" => Some(server_control.to_owned()),
+        "BUDEUL_BROWSER_DATA_DIR" | "BUDEUL_BROWSER_RUN_DIR" => {
+            Some(scratch.0.to_str().unwrap().to_owned())
+        }
+        _ => None,
+    })
+    .unwrap();
+    std::fs::create_dir_all(config.journal_dir()).unwrap();
+    let (_, browser) = watch::channel(BrowserState::default());
+    AppState::open(Arc::new(config), browser, Instant::now()).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_resize_waits_for_capture_and_only_for_the_same_human_turn() {
+    use super::desktop::input;
+    use crate::control::Releaser;
+    use axum::extract::State;
+    use tokio::time::timeout;
+
+    let scratch = Scratch::new();
+    let state = desktop_with_mcp(&scratch, "desktop-agent-0123456789abcdef0123456789", "");
+    state.control.take(Some("first"), None).unwrap();
+    let capture = state.viewport.read().await;
+    let call = |body: Value| input(State(state.clone()), body.to_string().into());
+    let resize = call(json!({
+        "op":"resize","tab":"t1","document":1,"width":960,"height":600
+    }));
+    tokio::pin!(resize);
+    let limit = Duration::from_millis(50);
+    assert!(timeout(limit, &mut resize).await.is_err());
+
+    // The driver has no active page. Even with a writer waiting, a keyboard
+    // event must reach that check immediately, independently of this capture.
+    let key = call(json!({"op":"key","tab":"t1","document":1,"key":"Enter","modifiers":0}));
+    assert!(!timeout(limit, key).await.unwrap().status().is_success());
+    state.control.release(Releaser::Scope(None), None).unwrap();
+    state.control.take(Some("second"), None).unwrap();
+    drop(capture);
+    let response = timeout(limit, resize).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["error"]["message"], "browser control changed");
+}
+
+#[tokio::test]
+async fn desktop_tcp_registers_only_authenticated_mcp_and_keeps_control_local() {
+    use super::{LIMITS, Listener, app};
+
+    const AGENT: &str = "desktop-agent-0123456789abcdef0123456789";
+    const CONTROL: &str = "server-control-0123456789abcdef01234567";
+    let scratch = Scratch::new();
+    let state = desktop_with_mcp(&scratch, AGENT, CONTROL);
+    let tcp = app(&state, Listener::Tcp, LIMITS);
+    let list = || {
+        Request::post("/mcp")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-11-25")
+    };
+    let auth = || list().header("Authorization", format!("Bearer {AGENT}"));
+    for req in [
+        list(),
+        list().header("Authorization", format!("Bearer {CONTROL}")),
+    ] {
+        let result = tcp
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(result.status(), StatusCode::UNAUTHORIZED);
+    }
+    let foreign = auth()
+        .header("Origin", "https://example.test")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        tcp.clone().oneshot(foreign).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let request = auth()
+        .body(Body::from(
+            r#"{"jsonrpc":"2.0","method":"tools/list","id":1,"params":{}}"#,
+        ))
+        .unwrap();
+    let result = tcp.clone().oneshot(request).await.unwrap();
+    assert_eq!(result.status(), StatusCode::OK);
+    let response = to_bytes(result.into_body(), usize::MAX).await.unwrap();
+    let reply: Value = serde_json::from_slice(&response).unwrap();
+    let mut names: Vec<_> = reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["act", "extract", "find", "request_help", "snapshot"]
+    );
+
+    for (method, path) in [
+        ("GET", "/healthz"),
+        ("GET", "/readyz"),
+        ("GET", "/v1/state"),
+        ("POST", "/v1/tools/snapshot"),
+        ("GET", "/v1/desktop/frame"),
+        ("POST", "/v1/desktop/input"),
+        ("POST", "/v1/control/take"),
+        ("GET", "/v1/screenshot"),
+        ("GET", "/live/"),
+        ("POST", "/mcp/"),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Authorization", format!("Bearer {AGENT}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            tcp.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    for (socket, expected) in [
+        (Listener::AgentSocket, StatusCode::FORBIDDEN),
+        (Listener::ControlSocket, StatusCode::OK),
+    ] {
+        let request = Request::get("/v1/state").body(Body::empty()).unwrap();
+        assert_eq!(
+            app(&state, socket, LIMITS)
+                .oneshot(request)
+                .await
+                .unwrap()
+                .status(),
+            expected
+        );
+    }
+}

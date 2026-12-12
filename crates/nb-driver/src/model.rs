@@ -911,6 +911,9 @@ pub(crate) enum FollowUp {
 
 pub(crate) struct State {
     pub cdp: Option<Cdp>,
+    /// A desktop CDP connection may precede its restored tabs. Once ready, a
+    /// later tab close must not put callers back into the startup wait.
+    pub desktop_ready: bool,
     /// Grows with every browser the driver is attached to.
     pub generation: u64,
     /// Grows with every event that changes a tab; documents take their numbers from it.
@@ -959,6 +962,7 @@ impl State {
     pub fn new(next_ref: u64, next_snapshot: u64, next_tab: u64, allow_loopback: bool) -> Self {
         Self {
             cdp: None,
+            desktop_ready: false,
             generation: 0,
             seq: 0,
             tabs: BTreeMap::new(),
@@ -1017,6 +1021,7 @@ impl State {
             call.browser_gone();
         }
         self.cdp = None;
+        self.desktop_ready = false;
         self.left = None;
         self.generation += 1;
         self.tabs.clear();

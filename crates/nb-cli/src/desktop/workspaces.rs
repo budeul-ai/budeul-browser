@@ -18,6 +18,8 @@ pub(super) struct Workspace {
     profile: String,
     open: bool,
     control: Option<ControlState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mcp_port: Option<u16>,
     help: Option<String>,
     tabs: Vec<Tab>,
     error: Option<&'static str>,
@@ -27,6 +29,9 @@ pub(super) struct Workspace {
 struct Tab {
     id: TabId,
     title: String,
+    // Localize our labels, never a site's title, even when both strings match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
     active: bool,
 }
 
@@ -36,26 +41,32 @@ impl Workspace {
             profile,
             open: state.is_some(),
             control: None,
+            mcp_port: None,
             help: None,
             tabs: Vec::new(),
             error,
         };
         if let Some(state) = state {
             workspace.control = Some(state.control);
+            workspace.mcp_port = state.mcp_port;
             workspace.help = state.help.map(|h| PageText(&h.message).to_string());
             workspace.tabs = state
                 .tabs
                 .into_iter()
-                .map(|tab| Tab {
-                    id: tab.id,
-                    title: if tab.is_new_tab_page() {
-                        "New tab".to_owned()
+                .map(|tab| {
+                    let (title, kind) = if tab.is_new_tab_page() {
+                        ("New tab".to_owned(), Some("start"))
                     } else if tab.title == tab.url || tab.title.trim().is_empty() {
-                        "Untitled tab".to_owned()
+                        ("Untitled tab".to_owned(), Some("untitled"))
                     } else {
-                        PageText(&tab.title).to_string()
-                    },
-                    active: tab.active,
+                        (PageText(&tab.title).to_string(), None)
+                    };
+                    Tab {
+                        id: tab.id,
+                        title,
+                        kind,
+                        active: tab.active,
+                    }
                 })
                 .collect();
         }
@@ -153,7 +164,8 @@ mod tests {
             "tabs": [
                 {"id":"t1", "title":"A\nB", "url":"https://example.com/private"},
                 {"id":"t2", "title":"https://example.com/secret", "url":"https://example.com/secret", "active":true},
-                {"id":"t3", "title":"새 탭", "url":"chrome://new-tab-page/"}
+                {"id":"t3", "title":"새 탭", "url":"chrome://new-tab-page/"},
+                {"id":"t4", "title":"New tab", "url":"https://example.com/news"}
             ]
         })).unwrap();
         let row = Workspace::new("work".into(), Some(state), None);
@@ -164,8 +176,9 @@ mod tests {
                 "help":"Review this", "error":null,
                 "tabs":[
                     {"id":"t1", "title":"A B", "active":false},
-                    {"id":"t2", "title":"Untitled tab", "active":true},
-                    {"id":"t3", "title":"New tab", "active":false}
+                    {"id":"t2", "title":"Untitled tab", "kind":"untitled", "active":true},
+                    {"id":"t3", "title":"New tab", "kind":"start", "active":false},
+                    {"id":"t4", "title":"New tab", "active":false}
                 ]
             })
         );
