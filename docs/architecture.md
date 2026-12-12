@@ -14,10 +14,10 @@
 
 ## 2. 구조
 
-**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 앱 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
+**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 `budeul Browser` 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
 
 ```text
-Budeul Workspaces ── bridge work ── control.sock ─┐
+budeul Workspaces ── bridge work ── control.sock ─┐
 budeul-browser --profile work ─────── agent.sock ─┼─ budeul-browserd ── CDP pipe ── Chromium (headless)
 MCP client ── stdio MCP ───────────── agent.sock ─┘
 ```

@@ -375,7 +375,7 @@ class Workspaces(Gtk.Application):
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", self.on_close)
         self.add_action(quit_action)
-        self.window = Gtk.ApplicationWindow(application=self, title="Budeul Browser — Workspaces")
+        self.window = Gtk.ApplicationWindow(application=self, title="budeul Browser — Workspaces")
         self.window.connect("delete-event", self.on_close)
         self.window.connect("key-press-event", self.shortcut)
         self.window.set_default_size(1180, 800)
@@ -990,7 +990,7 @@ class Workspaces(Gtk.Application):
 
     def alert(self, message):
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.ERROR,
-                                   buttons=Gtk.ButtonsType.CLOSE, text="Budeul Browser")
+                                   buttons=Gtk.ButtonsType.CLOSE, text="budeul Browser")
         dialog.format_secondary_text(message)
         dialog.run()
         dialog.destroy()
