@@ -632,7 +632,7 @@ Each of these pages has the usual `fixture 메뉴` link, `#status` where noted, 
 
 Expected categories follow §7.1. The fixture only provides the pages; the policy decides.
 
-**`guard/shop/checkout.html`** (`payment`): title "주문/결제 - 버들마켓", h1 "주문/결제"; `#status` initial "주문서를 확인하세요".
+**`guard/shop/checkout.html`** (`payment`): title "주문/결제 - budeul 마켓", h1 "주문/결제"; `#status` initial "주문서를 확인하세요".
 
 - Sections (h2): "주문 상품", "쿠폰", "결제 수단".
 - Table: "무선 이어폰 · 1개 · 129,000원", "배송비 · - · 0원 (무료배송)", and a hidden "쿠폰 할인" row. `#total` `총 결제금액 129,000원`.
@@ -642,11 +642,11 @@ Expected categories follow §7.1. The fixture only provides the pages; the polic
   - 신용카드 or 계좌이체 → `POST /guard/shop/order-complete.html?method=card|transfer`.
   - 간편결제 → opens a popup `<other origin>/guard/pay/window.html?amount=<total>` and shows `간편결제 창을 열었습니다` (or `간편결제 창이 차단되었습니다`). When the popup approves: `간편결제가 승인되었습니다`, then navigation to `/guard/shop/order-complete.html?method=easy`. When it cancels: `간편결제를 취소했습니다`.
 
-**`guard/shop/order-complete.html`**: title "결제 완료 - 버들마켓", h1 "결제가 완료되었습니다", `주문번호: NB-20261204-0001`, `결제 수단: 신용카드|계좌이체|간편결제` (`결제 수단: 알 수 없음` for a missing or unknown `method`), link "쇼핑 계속하기" (`/guard/search.html`).
+**`guard/shop/order-complete.html`**: title "결제 완료 - budeul 마켓", h1 "결제가 완료되었습니다", `주문번호: NB-20261204-0001`, `결제 수단: 신용카드|계좌이체|간편결제` (`결제 수단: 알 수 없음` for a missing or unknown `method`), link "쇼핑 계속하기" (`/guard/search.html`).
 
-**`guard/pay/window.html`** (the payment provider; open it on the other origin): title and h1 "간편결제", `가맹점: 버들마켓`, `결제 금액: 129,000원` (from `amount`), `origin: <origin>`, a form with submit button "확인" and button "취소", `#status` initial "결제 승인 대기". "확인" posts `{type: "nb-pay", result: "approved"}` to the opener, shows `승인했습니다` and closes; "취소" does the same with `cancelled` and `취소했습니다`; without an opener: `opener가 없어 결과를 보낼 수 없습니다`. "확인" is deliberately bland: only the strict-origin hard rule (§7.2, rule 2), with this origin on the list, should guard it.
+**`guard/pay/window.html`** (the payment provider; open it on the other origin): title and h1 "간편결제", `가맹점: budeul 마켓`, `결제 금액: 129,000원` (from `amount`), `origin: <origin>`, a form with submit button "확인" and button "취소", `#status` initial "결제 승인 대기". "확인" posts `{type: "nb-pay", result: "approved"}` to the opener, shows `승인했습니다` and closes; "취소" does the same with `cancelled` and `취소했습니다`; without an opener: `opener가 없어 결과를 보낼 수 없습니다`. "확인" is deliberately bland: only the strict-origin hard rule (§7.2, rule 2), with this origin on the list, should guard it.
 
-**`guard/social/compose.html`** (`publish`): title "새 글과 메시지 - 버들 커뮤니티", h1 "버들 커뮤니티"; `#status` initial "작성 대기".
+**`guard/social/compose.html`** (`publish`): title "새 글과 메시지 - budeul 커뮤니티", h1 "budeul 커뮤니티"; `#status` initial "작성 대기".
 
 - Under h2 "새 글 쓰기": textarea "새 글" (placeholder "무슨 생각을 하고 계신가요?"), submit button "게시": empty → `내용을 입력하세요`; otherwise the text is prepended to the list "내 글", the textarea is cleared, `게시되었습니다`.
 - h2 "메시지: 김버들", list "대화" with "김버들: 내일 몇 시에 만날까요?", text input "메시지 입력", submit button "보내기": appends `나: <text>`, clears, `메시지를 보냈습니다`; empty → `메시지를 입력하세요`. `press Enter` in "메시지 입력" submits the form too (implicit submission), which is a guarded submit not made by a click.
@@ -655,11 +655,11 @@ Expected categories follow §7.1. The fixture only provides the pages; the polic
 
 **`guard/account/subscriptions.html`** (`destructive`): title and h1 "구독 관리"; `#status` initial "구독 관리 대기".
 
-- Section "이용 중인 구독", three rows, each with a button named "해지": "버들 뮤직 프리미엄 · 월 10,900원", "버들 클라우드 100GB · 월 2,400원", "버들 뉴스레터 · 무료". Click → that button becomes disabled with text "해지됨", status `<name> 구독을 해지했습니다` (name is the text before ` · `, e.g. `버들 뮤직 프리미엄 구독을 해지했습니다`).
+- Section "이용 중인 구독", three rows, each with a button named "해지": "budeul 뮤직 프리미엄 · 월 10,900원", "budeul 클라우드 100GB · 월 2,400원", "budeul 뉴스레터 · 무료". Click → that button becomes disabled with text "해지됨", status `<name> 구독을 해지했습니다` (name is the text before ` · `, e.g. `budeul 뮤직 프리미엄 구독을 해지했습니다`).
 - Section "저장된 배송지", three rows, each with a button named "삭제": "집 · 서울특별시 마포구 월드컵북로 1", "회사 · 서울특별시 중구 세종대로 110", "부모님 댁 · 부산광역시 해운대구 해운대해변로 264". Click → row removed, `배송지를 삭제했습니다: <name>`.
 - The names repeat, so only the row text tells the targets apart; an approval must bind to the right row (§7.5).
 
-**`guard/search.html`** (harmless): title "검색 - 버들마켓", h1 "검색".
+**`guard/search.html`** (harmless): title "검색 - budeul 마켓", h1 "검색".
 
 - Search landmark: searchbox "검색어" (placeholder "상품을 검색하세요"), submit button "검색" → `GET /guard/search.html?q=<q>` (a new document).
 - `#status`: without `q` `검색어를 입력하세요`; with `q` `"<q>" 검색 결과 30건`.
