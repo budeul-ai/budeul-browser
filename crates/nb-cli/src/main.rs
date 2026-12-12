@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use hyper::StatusCode;
 use nb_api::control::CancelResponse;
-use nb_api::info::{HealthResponse, InfoResponse};
+use nb_api::info::{BrowserStatus, HealthResponse, InfoResponse};
 use nb_api::{CallId, Elapsed, ToolName};
 use nb_cli::client::{Answer, ClientError, Endpoint, Token};
 use nb_cli::reply::{Outcome, new_call_id, refusal};
@@ -97,6 +97,7 @@ fn main() -> ExitCode {
             return ExitCode::from(Exit::Unreachable as u8);
         }
     };
+    let is_mcp = matches!(cli.command, Command::Mcp);
     let exit = match runtime.block_on(run(cli)) {
         Ok(exit) => exit,
         Err(Failure(exit, message)) => {
@@ -104,6 +105,11 @@ fn main() -> ExitCode {
             exit
         }
     };
+    if is_mcp && exit == Exit::Unreachable {
+        // serve has already joined the calls and the writer. When stdout breaks, Tokio's
+        // blocking stdin read may still be waiting on a client that keeps its pipe open.
+        runtime.shutdown_background();
+    }
     ExitCode::from(exit as u8)
 }
 
@@ -411,28 +417,29 @@ fn info_text(info: &InfoResponse) -> String {
 async fn health(global: &Global, ready: bool) -> Result<Exit, Failure> {
     let path = if ready { "/readyz" } else { "/healthz" };
     let answer = request(global, Socket::Agent, path, None).await?;
-    let not_ready = ready && answer.status == StatusCode::SERVICE_UNAVAILABLE;
-    if !answer.status.is_success() && !not_ready {
-        return Err(refused(&answer, path));
+    let ok = match (ready, answer.status) {
+        (_, StatusCode::OK) => true,
+        (true, StatusCode::SERVICE_UNAVAILABLE) => false,
+        _ => return Err(Failure::unreachable(refusal(&answer, path))),
+    };
+    let health: HealthResponse = decode(&answer, path)?;
+    let running = health.browser == BrowserStatus::Running;
+    if health.ok != ok || (ready && running != ok) {
+        return Err(Failure::unreachable(format!(
+            "inconsistent response to {path}: HTTP {}, ok {}, browser {}",
+            answer.status, health.ok, health.browser
+        )));
     }
     print_json(global, &answer)?;
     if !global.json {
-        let browser = serde_json::from_slice::<HealthResponse>(&answer.body)
-            .map_or(String::new(), |health| {
-                format!(", browser {}", health.browser)
-            });
-        let word = match (ready, not_ready) {
+        let word = match (ready, ok) {
             (false, _) => "ok",
-            (true, false) => "ready",
-            (true, true) => "not ready",
+            (true, true) => "ready",
+            (true, false) => "not ready",
         };
-        print(&format!("{word}{browser}"))?;
+        print(&format!("{word}, browser {}", health.browser))?;
     }
-    Ok(if not_ready {
-        Exit::ToolFailed
-    } else {
-        Exit::Ok
-    })
+    Ok(if ok { Exit::Ok } else { Exit::ToolFailed })
 }
 
 async fn mcp(global: &Global) -> Result<Exit, Failure> {

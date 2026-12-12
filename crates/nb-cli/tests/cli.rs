@@ -486,8 +486,54 @@ async fn health_ready_follows_readyz() {
         (run.code, run.stdout.as_str()),
         (1, "not ready, browser starting\n")
     );
+    let run = fake.run(&["health", "--ready", "--json"]).await;
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "{\"ok\":false,\"browser\":\"starting\"}\n");
     let run = fake.run(&["health"]).await;
     assert_eq!(run.code, 3, "a 503 from /healthz is not an answer");
+}
+
+#[tokio::test]
+async fn health_rejects_unreadable_or_inconsistent_probe_answers() {
+    let starting = r#"{"ok":true,"browser":"starting"}"#;
+    let fake = Fake::start(StatusCode::OK, starting).await;
+    let run = fake.run(&["health"]).await;
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (0, "ok, browser starting\n")
+    );
+
+    for (status, body, ready) in [
+        (StatusCode::OK, "<html>proxy error</html>", false),
+        (StatusCode::OK, "{}", true),
+        (StatusCode::OK, starting, true),
+        (StatusCode::OK, r#"{"ok":false,"browser":"running"}"#, false),
+        (StatusCode::OK, r#"{"ok":false,"browser":"starting"}"#, true),
+        (
+            StatusCode::ACCEPTED,
+            r#"{"ok":true,"browser":"running"}"#,
+            true,
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"ok":false,"browser":"running"}"#,
+            true,
+        ),
+    ] {
+        let fake = Fake::start(status, body).await;
+        for mut args in [vec!["health"], vec!["health", "--json"]] {
+            if ready {
+                args.push("--ready");
+            }
+            let run = fake.run(&args).await;
+            assert_eq!(run.code, 3, "{args:?}: {status} {body}");
+            assert!(run.stdout.is_empty(), "{}", run.stdout);
+            assert!(
+                run.stderr
+                    .contains(if ready { "/readyz" } else { "/healthz" })
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -600,6 +646,25 @@ async fn mcp_serves_the_tools_through_the_agent_socket() {
         ("agent", "/v1/tools/snapshot", &json!("mcp"))
     );
     assert_eq!(seen.body["arguments"], json!({"mode": "full"}));
+}
+
+#[tokio::test]
+async fn mcp_exits_after_a_broken_output_pipe_while_stdin_is_still_open() {
+    let mut command = command(&std::env::temp_dir(), &["mcp"]);
+    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    drop(child.stdout.take());
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+        .await
+        .unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait_with_output())
+        .await
+        .expect("the MCP process must not wait for stdin EOF")
+        .unwrap();
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mcp stopped"));
 }
 
 #[tokio::test]
