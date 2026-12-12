@@ -127,6 +127,7 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 - **양식 값 확인.** 날짜·시간·색·범위 입력과 native select는 포커스를 받은 뒤 다시 검사한다. 브라우저가 다른 값으로 바꾸거나 페이지가 동기 이벤트에서 선택을 되돌리거나 비활성화하면 해당 단계에서 멈춘다.
 - **결과에 다음 페이지.** `act`의 결과가 기다림 뒤의 페이지를 `snapshot`과 같은 문법으로 싣는다. 따로 `snapshot`을 부를 일이 드물다.
 - **개요 형태.** 한 줄에 요소 하나, 행동할 수 있는 요소에만 `[ref=eN]`. 머리 줄이 탭, 주소, 제목, 화면 범위, 제어 상태를 말한다. 페이지의 글은 따옴표 안에 escape되어 지시처럼 줄을 시작하지 못하고, 도구 설명은 페이지의 글이 모델에게 주는 지시가 아니라고 말한다.
+- **문구 검색.** `find`와 글 조건 대기는 검색어의 가운데점을 그대로 확인한 뒤 개요의 구분 기호를 생략한 표현도 찾는다.
 - **답이 없는 단계.** 누른 뒤 페이지가 아무 답도 하지 않았으면 단계 줄이 `no change seen yet`을 말한다. 모델은 다시 누르지 않고 `until`로 기다린다.
 - **오류는 다음 할 일.** 오류 줄은 `code: 무슨 일. 다음 할 일.`의 한 문장으로 끝난다(오류 코드 28개, design.md §4.9).
 - **봇 확인 note.** 마지막 문서가 CAPTCHA, Cloudflare 확인, 접속 제한 페이지면 모든 결과가 한 줄로 말한다. 관찰이 있으면 머리 다음에, `act`의 `observe: none`이면 단계, `[until]`, `[events]` 줄 다음에, `extract`는 둘째 줄에, `find`도 싣는다. 문장은 `nb_api::tools::bot_check_note` 한 곳에서 나온다. 그동안 `click`, `fill`, `type`, `press`, `select`, `check`는 `bot_check`로 거절된다. 아는 확인은 Cloudflare(제목, Turnstile 프레임, 서버가 403·429·503과 `cf-mitigated: challenge`로 답한 문서), reCAPTCHA, hCaptcha, Naver의 접속 제한과 영수증 질문이다(`crates/nb-driver/src/tree.rs`).

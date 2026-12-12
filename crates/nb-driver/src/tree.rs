@@ -1544,23 +1544,30 @@ fn squeezed(text: &str, max: usize) -> String {
 
 /// A text to look for, ignoring case and how white space runs.
 pub(crate) struct Needle {
-    /// Lower case, white space collapsed, and without the marks an outline puts between the
-    /// parts of a name ([`PART`]): a text copied from a line is found in the name itself.
+    /// The page may itself contain the middle dots a model copied from the outline.
     folded: String,
+    /// A second spelling for names where the outline inserted the separators.
+    unmarked: Option<String>,
     chars: usize,
 }
 
 impl Needle {
     pub fn new(text: &str) -> Self {
+        let folded = clean(text).to_lowercase();
         let mark = PART.trim();
-        let words: Vec<&str> = text.split_whitespace().collect();
-        // A text of nothing but the mark is looked for as it is.
-        let unmarked: Vec<&str> = words.iter().copied().filter(|word| *word != mark).collect();
-        let words = if unmarked.is_empty() { words } else { unmarked };
-        let folded = clean(&words.join(" ")).to_lowercase();
+        let unmarked = if folded.split_whitespace().any(|word| word == mark) {
+            let words = folded
+                .split_whitespace()
+                .filter(|word| *word != mark)
+                .collect::<Vec<_>>();
+            (!words.is_empty()).then(|| words.join(" "))
+        } else {
+            None
+        };
         Self {
             chars: folded.chars().count(),
             folded,
+            unmarked,
         }
     }
 
@@ -1575,26 +1582,32 @@ impl Needle {
 
     /// Where `text` holds the needle, counted in characters.
     pub fn found_in(&self, text: &str) -> Option<usize> {
-        // Most text has no upper case to fold: look first, copy only when that fails.
+        // Avoid allocating a lowercase copy for the usual case.
         if let Some(at) = text.find(&self.folded) {
             return Some(text[..at].chars().count());
         }
-        if !text.chars().any(char::is_uppercase) {
-            return None;
-        }
-        let lower = text.to_lowercase();
-        lower
-            .find(&self.folded)
-            .map(|at| lower[..at].chars().count())
+        let lower;
+        let haystack = if text.chars().any(char::is_uppercase) {
+            lower = text.to_lowercase();
+            if let Some(at) = lower.find(&self.folded) {
+                return Some(lower[..at].chars().count());
+            }
+            &lower
+        } else {
+            text
+        };
+        let at = haystack.find(self.unmarked.as_deref()?)?;
+        Some(haystack[..at].chars().count())
     }
 
     pub fn is_in(&self, text: &str) -> bool {
         self.found_in(text).is_some()
     }
 
-    /// Whether `text` is the needle and nothing more.
+    /// Whether either spelling is the entire name.
     pub fn is(&self, text: &str) -> bool {
-        self.found_in(text) == Some(0) && text.chars().count() == self.chars
+        let matches = |name: &str| name == self.folded || Some(name) == self.unmarked.as_deref();
+        matches(text) || (text.chars().any(char::is_uppercase) && matches(&text.to_lowercase()))
     }
 
     /// Whether the page shows the text: in one line of the outline, or across lines when its
@@ -2148,6 +2161,12 @@ mod tests {
             assert!(Needle::new(text).is_in(name), "{text}");
         }
         assert!(Needle::new("모래내 커피로스터스 역삼점 · 간편결제 · 주문 · 카페,디저트").is(name));
+        // A site can itself use a middle dot in a status line. Preserve that spelling.
+        let status = Needle::new("오전 · 이벤트 INPUT");
+        assert_eq!(status.found_in("선택: 오전 · 이벤트 input"), Some(4));
+        assert!(status.is("오전 · 이벤트 input"));
+        assert!(status.is("오전 이벤트 input"));
+        assert!(!status.is("오전 이벤트 input X"));
         // The mark alone is looked for as it is.
         assert!(Needle::new("·").is_in("가 · 나") && !Needle::new("·").is_in(name));
     }
