@@ -44,8 +44,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the CLI, MCP protocol and daemon
-        run: cargo test --locked --target "$TARGET" -p nb-cli -p nb-api -p nb-daemon
+      - name: Test the Rust workspace
+        run: cargo test --locked --target "$TARGET" --workspace
 
       - name: Build and package release binaries
         run: |

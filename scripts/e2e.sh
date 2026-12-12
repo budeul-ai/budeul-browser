@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The end-to-end tests (qa/e2e). Runs the image as budeul-browser-e2e on 127.0.0.1:17312
-# with the profile on the volume budeul-browser-e2e-data and BUDEUL_BROWSER_ALLOW_LOOPBACK=1,
+# with the profile on an anonymous volume and BUDEUL_BROWSER_ALLOW_LOOPBACK=1,
 # serves the fixture site in it (fixture.sh), then runs the tests on the host against the
 # daemon's HTTP API, one at a time. Two phases, each on a fresh container and volume:
 #
@@ -21,17 +21,20 @@
 # secrets mounted for its own user only, the tests from that file; they are never printed.
 #
 # BUDEUL_BROWSER_E2E_NAME (budeul-browser-*) and BUDEUL_BROWSER_E2E_PORT (173xx) give the
-# container, and with it the volume and the secrets, another name and port, and
-# BUDEUL_BROWSER_IMAGE_TAG another image tag, so a copy of the tree can be tested beside this one.
+# container another name and port. An existing container is never replaced. Use
+# BUDEUL_BROWSER_IMAGE_TAG for a separate image when testing another copy of the tree.
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 container="${BUDEUL_BROWSER_E2E_NAME:-budeul-browser-e2e}"
 port="${BUDEUL_BROWSER_E2E_PORT:-17312}"
-case "$container" in budeul-browser-*) ;; *) die "BUDEUL_BROWSER_E2E_NAME must begin with budeul-browser-" ;; esac
+case "$container" in
+  budeul-browser-dev) die "budeul-browser-dev is reserved for scripts/run.sh" ;;
+  budeul-browser-*) ;;
+  *) die "BUDEUL_BROWSER_E2E_NAME must begin with budeul-browser-" ;;
+esac
 case "$port" in 173[0-9][0-9]) ;; *) die "BUDEUL_BROWSER_E2E_PORT must be a port from 17300 to 17399" ;; esac
-volume="$container-data"
 build=1
 names=()
 for arg in "$@"; do
@@ -46,26 +49,33 @@ if [ "$build" = 1 ]; then
   "$root/scripts/image.sh" --no-build
 fi
 
+container_id=""
 remove() {
-  podman rm --force --time 0 "$container" >/dev/null 2>&1 || true
-  podman volume rm --force "$volume" >/dev/null 2>&1 || true
+  [ -n "$container_id" ] || return 0
+  podman rm --force --time 0 --volumes "$container_id" >/dev/null || return 1
+  container_id=""
 }
-remove
+secrets="budeul-browser-e2e-$(openssl rand -hex 12)"
 work="$(umask 077 && mktemp -d)"
-trap 'remove; remove_token_secrets "$container"; rm -rf "$work"' EXIT
+trap 'remove || echo "could not remove $container_id" >&2; remove_token_secrets "$secrets"; rm -rf "$work"' EXIT
 write_tokens "$work/tokens.env"
-token_secrets "$container" "$work/tokens.env"
+token_secrets "$secrets" "$work/tokens.env"
 
 # start [ENV ARGS…]: a fresh container and volume with the fixture server, ready.
 start() {
+  local created
   remove
-  podman run --detach --name "$container" "${token_args[@]}" \
-    --env BUDEUL_BROWSER_ALLOW_LOOPBACK=1 "$@" --volume "$volume:/data" \
-    --publish "127.0.0.1:$port:7310" "$(image_for "$(local_arch)")" >/dev/null
-  "$root/scripts/fixture.sh" --no-build "$container" >/dev/null
+  # Claim the name atomically. Keep the ID even if start fails, e.g. on a port collision.
+  created="$(podman create --name "$container" "${token_args[@]}" \
+    --env BUDEUL_BROWSER_ALLOW_LOOPBACK=1 "$@" --volume /data \
+    --publish "127.0.0.1:$port:7310" "$(image_for "$(local_arch)")")"
+  container_id="$created"
+  export BUDEUL_BROWSER_E2E_CONTAINER="$container_id"
+  podman start "$container_id" >/dev/null
+  "$root/scripts/fixture.sh" --no-build "$container_id" >/dev/null
   if ! curl -sf -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors \
     "http://127.0.0.1:$port/readyz"; then
-    podman logs --tail 50 "$container" >&2 || true
+    podman logs --tail 50 "$container_id" >&2 || true
     die "the daemon in $container was not ready within 60 s"
   fi
 }
@@ -85,14 +95,13 @@ run() {
     --test-threads=1 --show-output ${names[@]+"${names[@]}"} && return
   status=1
   echo "--- last lines of the daemon's log ($container, phase $phase)" >&2
-  podman logs --tail 80 "$container" >&2 || true
+  podman logs --tail 80 "$container_id" >&2 || true
   echo "--- last lines of the fixture server's log" >&2
-  podman exec --user "$agent_user" "$container" tail -n 40 /tmp/budeul-browser-fixture.log >&2 || true
+  podman exec --user "$agent_user" "$container_id" tail -n 40 /tmp/budeul-browser-fixture.log >&2 || true
 }
 
 export BUDEUL_BROWSER_E2E_URL="127.0.0.1:$port"
 export BUDEUL_BROWSER_E2E_TOKENS="$work/tokens.env"
-export BUDEUL_BROWSER_E2E_CONTAINER="$container"
 cd "$root"
 main=()
 for test in e2e restart; do
