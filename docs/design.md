@@ -1289,7 +1289,7 @@ deploy/k8s/
 
 - **기록.** 차례를 얻은 `act`마다 `TraceRecord {call_id, caller?, started_at_ms, elapsed_ms, url_before, url_after, steps, error?, snapshot_id?, screenshots, screenshots_skipped}` 한 줄이다. `steps`는 결과의 것이다(글은 줄이고 비밀은 `<hidden>`, §4.3). 차례 전에 거절된 호출(사람이 쥐었거나 멈춤)은 남기지 않는다.
 - **줄의 크기.** 페이지나 호출한 쪽이 고른 글은 2,048바이트에서 자르고, 줄이 64 KiB를 넘으면 256바이트로 다시 자른다. 줄도 그림처럼 크기 한도에 든다. 확인(Chromium): 270 KB 주소로 간 `goto`의 기록이 6,512바이트, 20,000자 `fill`이 473바이트였다.
-- **그림.** `before.jpg`(차례를 얻을 때)와 `after.jpg`(끝날 때)이고, 탭의 viewport를 JPEG quality 50으로 찍는다. form fixture에서 각각 약 29 KB다. "앞" 그림은 150 ms까지 기다린다. `Page.captureScreenshot`은 비동기라 기다리지 않으면 `fill`의 앞 그림에 이미 채운 입력란이 찍혔다. 사이에 아무것도 돌지 않았으면 "앞" 그림은 앞 호출의 "뒤" 그림을 바이트 그대로 다시 쓴다(확인: 28,879바이트).
+- **그림.** `before.jpg`(차례를 얻을 때)와 `after.jpg`(끝날 때)이고, 탭의 viewport를 JPEG quality 50으로 찍는다. form fixture에서 각각 약 29 KB다. "앞" 그림은 150 ms까지 기다린다. `Page.captureScreenshot`은 비동기라 기다리지 않으면 `fill`의 앞 그림에 이미 채운 입력란이 찍혔다. 사이에 아무것도 돌지 않았으면 "앞" 그림은 앞 호출의 "뒤" 그림을 바이트 그대로 다시 쓴다(확인: 28,879바이트). 같은 탭과 화면에서 직전 캡처가 진행 중이면 150 ms 한도 안에서 그 결과를 공유한다. 대기가 끝나도 이전 호출의 캡처는 취소하지 않는다. 화면이 바뀌었거나 이전 캡처가 실패했다면 새로 요청한다.
 - **그림을 찍지 않는 때.** 기록의 `screenshots_skipped`가 이유를 말한다.
   - `person_has_browser`: 사람이 쥐고 있다.
   - `after_person`: 사람이 브라우저를 쥐었던 뒤, 그 탭이 새 문서를 읽기 전이다. 사람이 친 것이 아직 화면에 있을 수 있다.

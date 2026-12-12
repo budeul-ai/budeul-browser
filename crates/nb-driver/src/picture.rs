@@ -7,10 +7,9 @@
 //! a picture asked for ahead of a `fill` showed the filled field). So the picture as a call
 //! ends costs the call nothing: nothing follows it, and the daemon picks it up after the
 //! call's response has left. The picture as a call begins is the one the call before left,
-//! when the screen is still as that call left it: that costs nothing, and it is the screen
-//! the agent decided on. Otherwise one is taken and waited for before the first step,
-//! [`BEFORE_WAIT`] at most; one that is not there by then is not kept, because it would no
-//! longer be of the page before the call.
+//! when the screen is still as that call left it, even if the picture is still on its way.
+//! The first step waits at most [`BEFORE_WAIT`] for its picture, including a retry if the
+//! previous picture failed. A late picture is not used as the new call's starting screen.
 //!
 //! No picture is taken of a tab a person typed into until it has loaded a new page, of a
 //! page the policy keeps out of the trace (a payment window, a bank), of a tab that is not
@@ -28,7 +27,7 @@ use nb_api::{ApiError, ErrorCode, TabId};
 use nb_cdp::protocol::page::CaptureScreenshot;
 use nb_cdp::{Cdp, SessionId};
 use tokio::sync::watch;
-use tokio::task::AbortHandle;
+use tokio::time::{Instant, timeout_at};
 
 use crate::Inner;
 use crate::model::{LeftScreen, State};
@@ -55,8 +54,6 @@ pub(crate) const BEFORE_WAIT: Duration = Duration::from_millis(150);
 #[derive(Debug, Clone)]
 pub struct Picture {
     taken: watch::Receiver<Taking>,
-    /// Ends the wait for the browser's answer; `None` when there never was one.
-    asked: Option<AbortHandle>,
 }
 
 #[derive(Debug, Clone)]
@@ -68,7 +65,7 @@ enum Taking {
 impl Picture {
     fn there(picture: Option<String>) -> Self {
         let (_, taken) = watch::channel(Taking::There(picture.map(Arc::from)));
-        Self { taken, asked: None }
+        Self { taken }
     }
 
     /// The picture as a JPEG in base64, once the browser has made it. `None` when it could
@@ -83,24 +80,6 @@ impl Picture {
             // The wait for it was given up.
             Ok(Taking::Asked) | Err(_) => None,
         }
-    }
-
-    /// Whether the browser has made the picture already.
-    pub(crate) fn is_there(&self) -> bool {
-        matches!(&*self.taken.borrow(), Taking::There(Some(_)))
-    }
-
-    /// Waits until the browser has made the picture, `wait` at most. `false` when it is not
-    /// there by then, or could not be taken; it is not waited for any longer.
-    pub(crate) async fn there_within(&mut self, wait: Duration) -> bool {
-        let there = self
-            .taken
-            .wait_for(|taking| matches!(taking, Taking::There(_)));
-        let in_time = matches!(tokio::time::timeout(wait, there).await, Ok(Ok(_)));
-        if !in_time && let Some(asked) = &self.asked {
-            asked.abort();
-        }
-        self.is_there()
     }
 }
 
@@ -146,15 +125,17 @@ pub(crate) fn take(cdp: &Cdp, session: SessionId, pictures: Pictures) -> Picture
         return Picture::there(done);
     }
     let (made, taken) = watch::channel(Taking::Asked);
-    let waits = tokio::spawn(async move {
-        let picture = asked.await.map(Arc::from);
-        // Nobody may be left to look at it.
-        let _ = made.send(Taking::There(picture));
+    tokio::spawn(async move {
+        // Dropping a before picture cancels the CDP request only when the previous
+        // call's trace has also stopped waiting for the same picture.
+        tokio::select! {
+            () = made.closed() => {}
+            picture = asked => {
+                let _ = made.send(Taking::There(picture.map(Arc::from)));
+            }
+        }
     });
-    Picture {
-        taken,
-        asked: Some(waits.abort_handle()),
-    }
+    Picture { taken }
 }
 
 /// A picture of a tab for the trace, or why there is none.
@@ -225,38 +206,38 @@ impl Inner {
     /// until the browser has made it, or it would show what the step did; one that is not
     /// there within [`BEFORE_WAIT`] is given up.
     pub(crate) async fn picture_before(&self, cdp: &Cdp, tab: Option<TabId>) -> (String, Shot) {
-        let (url, shot) = {
-            let mut state = self.lock();
-            let Some(id) = tab.filter(|tab| state.tabs.contains_key(tab)) else {
-                return (String::new(), Err(None));
-            };
-            let allowed = self.pictures_of(&mut state, id);
-            let left = state.left.take();
-            let Some(tab) = state.tabs.get(&id) else {
-                return (String::new(), Err(None));
-            };
-            let url = tab.url().to_owned();
-            let shot = allowed.map(|pictures| match left {
-                Some(left)
-                    if left.tab == id && left.stamp == tab.stamp && left.picture.is_there() =>
-                {
-                    left.picture
+        let deadline = Instant::now() + BEFORE_WAIT;
+        loop {
+            let (url, picture, reused) = {
+                let mut state = self.lock();
+                let Some(id) = tab.filter(|tab| state.tabs.contains_key(tab)) else {
+                    return (String::new(), Err(None));
+                };
+                let allowed = self.pictures_of(&mut state, id);
+                let left = state.left.take();
+                let Some(tab) = state.tabs.get(&id) else {
+                    return (String::new(), Err(None));
+                };
+                let url = tab.url().to_owned();
+                let pictures = match allowed {
+                    Ok(pictures) => pictures,
+                    Err(why) => return (url, Err(why)),
+                };
+                match left {
+                    Some(left) if left.tab == id && left.stamp == tab.stamp => {
+                        (url, left.picture, true)
+                    }
+                    _ => (url, take(cdp, tab.session.clone(), pictures), false),
                 }
-                _ => take(cdp, tab.session.clone(), pictures),
-            });
-            (url, shot)
-        };
-        let shot = match shot {
-            Ok(mut picture) => {
-                if picture.there_within(BEFORE_WAIT).await {
-                    Ok(picture)
-                } else {
-                    Err(Some(PictureSkipped::NotTaken))
-                }
+            };
+            match timeout_at(deadline, picture.clone().jpeg_base64()).await {
+                Ok(Some(_)) => return (url, Ok(picture)),
+                // The previous picture was consumed above. Check the policy and tab
+                // again before taking one fresh picture within the original deadline.
+                Ok(None) if reused && Instant::now() < deadline => {}
+                _ => return (url, Err(Some(PictureSkipped::NotTaken))),
             }
-            skipped => skipped,
-        };
-        (url, shot)
+        }
     }
 }
 
@@ -301,6 +282,138 @@ impl Inner {
                     PICTURE_WAIT.as_secs()
                 ),
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+    use crate::testkit::{Recorded, settle};
+    use nb_cdp::fake::{Answer, Request};
+    use serde_json::json;
+
+    const CAPTURE: &str = "Page.captureScreenshot";
+
+    async fn page() -> (Recorded, Cdp, Option<TabId>) {
+        let recorded = Recorded::open_with(
+            "form-post",
+            Options {
+                pictures: Some(Pictures { quality: 50 }),
+                ..Options::default()
+            },
+        )
+        .await;
+        settle().await;
+        let mut state = recorded.driver.inner.lock();
+        let cdp = state.cdp.clone().unwrap();
+        let tab = state.active;
+        state.front = tab;
+        drop(state);
+        (recorded, cdp, tab)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consecutive_calls_share_a_picture_still_on_the_pipe() {
+        let (recorded, cdp, tab) = page().await;
+        recorded
+            .browser
+            .answer(CAPTURE, Answer::Result(json!({"data": "shared"})));
+        let inner = &recorded.driver.inner;
+        let after = inner.picture_after(&cdp, tab).1.unwrap();
+        // No yield since the request: the fake browser has yet to answer it.
+        let before = inner.picture_before(&cdp, tab).await.1.unwrap();
+        assert_eq!(before.jpeg_base64().await, after.jpeg_base64().await);
+        assert_eq!(recorded.sent(CAPTURE), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_page_does_not_share_a_pending_picture() {
+        let (recorded, cdp, tab) = page().await;
+        let mut count = 0;
+        recorded.browser.respond(CAPTURE, move |_: &Request| {
+            count += 1;
+            (
+                Vec::new(),
+                Answer::Result(json!({"data": format!("shot{count}")})),
+            )
+        });
+        let inner = &recorded.driver.inner;
+        let after = inner.picture_after(&cdp, tab).1.unwrap();
+        inner.lock().tabs.get_mut(&tab.unwrap()).unwrap().stamp.dom += 1;
+        let before = inner.picture_before(&cdp, tab).await.1.unwrap();
+        assert_eq!(before.jpeg_base64().await.as_deref(), Some("shot2"));
+        assert_eq!(after.jpeg_base64().await.as_deref(), Some("shot1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_before_timeout_does_not_cancel_the_previous_trace() {
+        let (recorded, cdp, tab) = page().await;
+        recorded.browser.answer(CAPTURE, Answer::Silent);
+        let inner = &recorded.driver.inner;
+        let began = Instant::now();
+        let after = inner.picture_after(&cdp, tab).1.unwrap();
+        assert_eq!(
+            inner.picture_before(&cdp, tab).await.1.unwrap_err(),
+            Some(PictureSkipped::NotTaken)
+        );
+        assert_eq!(began.elapsed(), BEFORE_WAIT);
+        assert!(after.jpeg_base64().await.is_none());
+        assert_eq!(began.elapsed(), PICTURE_WAIT);
+        assert_eq!(recorded.sent(CAPTURE), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_uses_only_the_time_left_for_the_before_picture() {
+        let (recorded, cdp, tab) = page().await;
+        recorded.browser.answer(CAPTURE, Answer::Silent);
+        let inner = &recorded.driver.inner;
+        let began = Instant::now();
+        let (made, taken) = watch::channel(Taking::Asked);
+        let id = tab.unwrap();
+        let stamp = inner.lock().tabs[&id].stamp;
+        inner.lock().left = Some(LeftScreen {
+            tab: id,
+            stamp,
+            picture: Picture { taken },
+        });
+        tokio::spawn(async move {
+            tokio::time::sleep(BEFORE_WAIT / 2).await;
+            made.send(Taking::There(None)).unwrap();
+        });
+        assert_eq!(
+            inner.picture_before(&cdp, tab).await.1.unwrap_err(),
+            Some(PictureSkipped::NotTaken)
+        );
+        assert_eq!(began.elapsed(), BEFORE_WAIT);
+        assert_eq!(recorded.sent(CAPTURE), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_previous_picture_is_retried_once() {
+        for completed in [false, true] {
+            let (recorded, cdp, tab) = page().await;
+            let mut first = true;
+            recorded.browser.respond(CAPTURE, move |_: &Request| {
+                let answer = if std::mem::take(&mut first) {
+                    Answer::Error {
+                        code: -32000,
+                        message: "failed".to_owned(),
+                    }
+                } else {
+                    Answer::Result(json!({"data": "retry"}))
+                };
+                (Vec::new(), answer)
+            });
+            let inner = &recorded.driver.inner;
+            let after = inner.picture_after(&cdp, tab).1.unwrap();
+            if completed {
+                assert!(after.jpeg_base64().await.is_none());
+            }
+            let before = inner.picture_before(&cdp, tab).await.1.unwrap();
+            assert_eq!(before.jpeg_base64().await.as_deref(), Some("retry"));
+            assert_eq!(recorded.sent(CAPTURE), 2);
         }
     }
 }
