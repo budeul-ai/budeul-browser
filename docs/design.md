@@ -991,7 +991,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - 사실은 `GuardedStep {step, origin, url, title, target? {role, name, text?}, category?, approval_id?, reason?, context?}`와 묶은 사실(`BoundFacts`)이다. `BoundFacts`: 대상이 든 프레임들의 origin(8개까지 보인다), 링크 주소(`href`), form의 이름과 보내는 곳과 method, origin 없는 페이지(`about:blank`, `blob:`)를 연 페이지의 origin, modal의 질문, `dialog` 단계면 대화상자를 연 요소 둘레의 글, 고른 항목, 보내는 값(30개까지, 각 200자에서 자름, 비밀은 `<hidden>`). 주소에서 userinfo는 뺀다.
   - `reason`은 맞은 규칙을 말한다(`"결제하기" in the target's name (rule payment/final-ko)`).
   - `context`는 대상 둘레의 글이고, 대화상자면 그 메시지다.
-- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - 부들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
+- 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - 버들마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
 - 같은 사실이 단계의 `data.steps[].approval`, `approval_needed` 이벤트의 `facts`, preflight의 단계마다, `GET /v1/approvals`에 실린다. `deny`로 멈춘 단계도 같은 사실을 싣고 approval id와 이벤트가 없다.
 - **지금 화면.** 미리보기는 아직 call id로 두지 않는다. 지금 있는 것은 `GET /v1/screenshot[?tab=tN]`(control scope)이다. 지금 화면을 JPEG(quality 80)로 준다. 엄격 origin에서도 답한다. 사람이 청하는 것이고 저장하지 않기 때문이다. 사람이 쥔 동안은 409로 거절한다. trace는 엄격 origin의 그림을 찍지 않는다(§11).
 

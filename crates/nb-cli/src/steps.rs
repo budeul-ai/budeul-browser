@@ -261,8 +261,8 @@ mod tests {
                 json!({"do": "dialog", "op": "accept"}),
             ),
             (
-                vec!["dialog", "accept", "김부들"],
-                json!({"do": "dialog", "op": "accept", "text": "김부들"}),
+                vec!["dialog", "accept", "김버들"],
+                json!({"do": "dialog", "op": "accept", "text": "김버들"}),
             ),
             (
                 vec!["dialog", "dismiss"],

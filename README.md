@@ -1,6 +1,6 @@
 # budeul-browser
 
-Budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
+Budeul Browser(버들 브라우저)는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
 
 ## 데스크톱에서 작업하기
 

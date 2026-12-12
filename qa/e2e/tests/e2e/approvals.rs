@@ -118,12 +118,12 @@ async fn a_payment_waits_for_a_person_and_runs_once_with_the_token() {
             facts.facts.title.as_str(),
             facts.facts.origin.as_str()
         ),
-        (1, "주문/결제 - 부들마켓", ORIGIN_A)
+        (1, "주문/결제 - 버들마켓", ORIGIN_A)
     );
     assert!(
         reply.text().contains(&format!(
             "[approval] {id} waits for a person: payment · button \"결제하기\" · page \
-             \"주문/결제 - 부들마켓\" · {ORIGIN_A}"
+             \"주문/결제 - 버들마켓\" · {ORIGIN_A}"
         )),
         "{}",
         reply.text()
@@ -398,7 +398,7 @@ async fn each_kind_of_step_that_changes_something_is_asked_for() {
         facts
             .context
             .as_deref()
-            .is_some_and(|context| context.contains("부들 뮤직 프리미엄")),
+            .is_some_and(|context| context.contains("버들 뮤직 프리미엄")),
         "the person sees which row: {facts:?}"
     );
     let token = approve(id_of(&facts), "김철수", None)

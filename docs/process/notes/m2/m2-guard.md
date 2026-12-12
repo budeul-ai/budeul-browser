@@ -14,7 +14,7 @@ nothing end to end is verified until the control side (D) calls it from the daem
 
 - `Page.document`: opaque id of the top document (CDP loader id or frame document id).
 - `Target.context`: short text around the target: the name or text of the nearest dialog,
-  row, list item or group (`부들 뮤직 프리미엄 · 월 10,900원`, a modal's question).
+  row, list item or group (`버들 뮤직 프리미엄 · 월 10,900원`, a modal's question).
 - `Target.frame_origin`: origin of the frame the target is in, when it is not the page's.
 - `Target.node`: opaque id of the element (CDP backend node id).
 - `Form.method`; `Action::Check { checked }`; `Action::Dialog { kind, message, accept }`.
