@@ -5,6 +5,12 @@
     <key>CFBundleIdentifier</key><string>ai.budeul.browser</string>
     <key>CFBundleName</key><string>budeul Browser</string>
     <key>CFBundleDisplayName</key><string>budeul Browser</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>ko</string>
+    </array>
     <key>CFBundleExecutable</key><string>BudeulBrowser</string>
     <key>CFBundleIconFile</key><string>BudeulBrowser.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>

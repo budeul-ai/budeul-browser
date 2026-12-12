@@ -167,6 +167,10 @@ def installed_test(args, root, origin):
         with (binaries.parent / "Info.plist").open("rb") as stream:
             info = plistlib.load(stream)
         assert info["CFBundleName"] == info["CFBundleDisplayName"] == "budeul Browser"
+        assert {"en", "ko"} <= set(info["CFBundleLocalizations"])
+        assert info["CFBundleDevelopmentRegion"] in info["CFBundleLocalizations"]
+        with (binaries.parent / "Resources" / "ko.json").open(encoding="utf-8") as stream:
+            assert json.load(stream)["Window"] == "윈도우"
     else:
         assert "Name=budeul Browser" in Path(args.desktop_entry).read_text().splitlines()
     cli = binaries / "budeul-browser"
