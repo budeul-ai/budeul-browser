@@ -1,0 +1,137 @@
+//! Timing regressions for native tab creation and cancellation of stale captures.
+
+use std::time::Duration;
+
+use nb_api::TabId;
+use nb_cdp::fake::{Answer, FakeEvent};
+use serde_json::json;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+use super::DesktopDialog;
+use super::tests::{send, workspace};
+use crate::testkit::{Recorded, settle};
+
+/// Let the waiter subscribe before triggering the event. A stale check only
+/// after the screenshot returns cannot wake this future.
+async fn waiting(r: &Recorded) -> JoinHandle<Option<DesktopDialog>> {
+    let driver = r.driver.clone();
+    let target = driver.tabs().into_iter().find(|tab| tab.active).unwrap();
+    let doc = driver.desktop_document(target.id).unwrap();
+    let task = tokio::spawn(async move {
+        driver
+            .wait_desktop_frame_change(target.id, doc, &target.url)
+            .await
+    });
+    settle().await;
+    assert!(!task.is_finished());
+    task
+}
+
+async fn interrupted(task: JoinHandle<Option<DesktopDialog>>) -> Option<DesktopDialog> {
+    timeout(Duration::from_millis(100), task)
+        .await
+        .expect("the old frame must be abandoned before the screenshot times out")
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_tab_waits_for_the_internal_document_then_wakes_the_previous_capture() {
+    let r = workspace().await;
+    let capture = waiting(&r).await;
+    let session = Some("new");
+    r.browser.answer_after(
+        "Target.createTarget",
+        vec![
+            FakeEvent::new(
+                None,
+                "Target.attachedToTarget",
+                json!({
+                    "sessionId":"new", "waitingForDebugger":true,
+                    "targetInfo":{"targetId":"new", "type":"page","url":"","title":""}
+                }),
+            ),
+            FakeEvent::new(
+                session,
+                "Page.frameNavigated",
+                json!({
+                    "frame":{"id":"new","loaderId":"initial","url":"about:blank"}
+                }),
+            ),
+        ],
+        Answer::Result(json!({"targetId":"new"})),
+    );
+    let open = send(&r, json!({"op":"new","tab":"t1"}));
+    tokio::pin!(open);
+    // The Linux target reports ready while the initial blank document is still showing.
+    assert!(timeout(Duration::from_millis(50), &mut open).await.is_err());
+    assert!(r.driver.inner.lock().tabs[&TabId(2)].ready);
+    assert!(!capture.is_finished());
+    r.browser.emit(
+        session,
+        "Page.frameNavigated",
+        json!({
+            "frame":{"id":"new", "loaderId":"internal", "url":"chrome://new-tab-page-third-party/"}
+        }),
+    );
+    open.await.unwrap();
+    assert!(interrupted(capture).await.is_none());
+    let tabs = r.driver.tabs();
+    assert!(tabs[1].active && tabs[1].is_new_tab_page());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_or_a_same_document_route_interrupts_an_old_capture() {
+    let r = workspace().await;
+    let capture = waiting(&r).await;
+    let original = r.driver.tabs()[0].url.clone();
+    r.browser.emit(
+        Some("page"),
+        "Page.frameNavigated",
+        json!({
+            "frame":{"id": r.frame(), "loaderId":"new-loader", "url":original}
+        }),
+    );
+    assert!(interrupted(capture).await.is_none());
+    let capture = waiting(&r).await;
+    r.browser.emit(
+        Some("page"),
+        "Page.navigatedWithinDocument",
+        json!({
+            "frameId":r.frame(), "url":format!("{original}#route")
+        }),
+    );
+    assert!(interrupted(capture).await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_return_a_dialog_while_the_requested_document_is_current() {
+    let r = workspace().await;
+    let capture = waiting(&r).await;
+    r.browser.emit(
+        Some("page"),
+        "Page.javascriptDialogOpening",
+        json!({
+            "type":"alert", "message":"Check the screen"
+        }),
+    );
+    assert_eq!(
+        interrupted(capture).await.unwrap().message,
+        "Check the screen"
+    );
+    let tab = TabId(1);
+    let doc = r.driver.desktop_document(tab).unwrap();
+    let url = &r.driver.tabs()[0].url;
+    assert!(
+        r.driver
+            .wait_desktop_frame_change(tab, doc + 1, url)
+            .await
+            .is_none()
+    );
+    assert!(
+        r.driver
+            .wait_desktop_frame_change(tab, doc, "about:blank")
+            .await
+            .is_none()
+    );
+}

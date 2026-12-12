@@ -53,6 +53,10 @@ pub struct StateResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<HelpRequest>,
     pub browser: BrowserStatus,
+    /// A local desktop operator explicitly enabled the loopback MCP listener.
+    /// Absent on the server and for ordinary desktop sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_port: Option<u16>,
     /// The open tabs, in the order they were opened.
     #[serde(default)]
     pub tabs: Vec<TabSummary>,
@@ -84,8 +88,14 @@ impl TabSummary {
     /// an about:blank popup can have the same title and must remain interactive.
     #[must_use]
     pub fn is_new_tab_page(&self) -> bool {
+        Self::is_new_tab_url(&self.url)
+    }
+
+    /// Check the committed frame URL before the new tab has a title or summary.
+    #[must_use]
+    pub fn is_new_tab_url(url: &str) -> bool {
         matches!(
-            self.url.strip_suffix('/').unwrap_or(&self.url),
+            url.strip_suffix('/').unwrap_or(url),
             "chrome://newtab" | "chrome://new-tab-page" | "chrome://new-tab-page-third-party"
         )
     }

@@ -45,6 +45,9 @@ pub struct AppState {
     pub calls: Calls,
     /// Wakes the native supervisor for a clean app quit.
     pub desktop_quit: Arc<tokio::sync::Notify>,
+    // A Chromium screenshot can restore the device metrics it saw at the start
+    // of capture. Don't let it undo a newer desktop resize from another pipe.
+    pub(super) viewport: Arc<tokio::sync::RwLock<()>>,
     pub started: Instant,
     /// Who has the browser.
     pub control: Control,
@@ -107,6 +110,7 @@ impl AppState {
             browser,
             driver,
             desktop_quit: Arc::default(),
+            viewport: Arc::default(),
             calls,
             started,
             control,

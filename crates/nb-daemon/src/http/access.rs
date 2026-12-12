@@ -210,7 +210,7 @@ pub async fn authorize(State(access): State<Access>, mut request: Request, next:
             let mut refused = refusal(
                 StatusCode::UNAUTHORIZED,
                 ErrorCode::Unauthorized,
-                if access.tokens.agent.is_some() && access.tokens.control.is_none() {
+                if request.uri().path() == "/mcp" && access.tokens.control.is_none() {
                     "this call needs the agent token"
                 } else {
                     "this call needs the agent or the control token"

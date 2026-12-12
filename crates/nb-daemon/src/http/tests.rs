@@ -794,6 +794,39 @@ fn desktop_with_mcp(scratch: &Scratch, agent: &str, server_control: &str) -> App
     AppState::open(Arc::new(config), browser, Instant::now()).unwrap()
 }
 
+#[tokio::test(start_paused = true)]
+async fn only_resize_waits_for_capture_and_only_for_the_same_human_turn() {
+    use super::desktop::input;
+    use crate::control::Releaser;
+    use axum::extract::State;
+    use tokio::time::timeout;
+
+    let scratch = Scratch::new();
+    let state = desktop_with_mcp(&scratch, "desktop-agent-0123456789abcdef0123456789", "");
+    state.control.take(Some("first"), None).unwrap();
+    let capture = state.viewport.read().await;
+    let call = |body: Value| input(State(state.clone()), body.to_string().into());
+    let resize = call(json!({
+        "op":"resize","tab":"t1","document":1,"width":960,"height":600
+    }));
+    tokio::pin!(resize);
+    let limit = Duration::from_millis(50);
+    assert!(timeout(limit, &mut resize).await.is_err());
+
+    // The driver has no active page. Even with a writer waiting, a keyboard
+    // event must reach that check immediately, independently of this capture.
+    let key = call(json!({"op":"key","tab":"t1","document":1,"key":"Enter","modifiers":0}));
+    assert!(!timeout(limit, key).await.unwrap().status().is_success());
+    state.control.release(Releaser::Scope(None), None).unwrap();
+    state.control.take(Some("second"), None).unwrap();
+    drop(capture);
+    let response = timeout(limit, resize).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["error"]["message"], "browser control changed");
+}
+
 #[tokio::test]
 async fn desktop_tcp_registers_only_authenticated_mcp_and_keeps_control_local() {
     use super::{LIMITS, Listener, app};

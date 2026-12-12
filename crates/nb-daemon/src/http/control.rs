@@ -75,6 +75,10 @@ fn current(app: &AppState) -> StateResponse {
         holder_live_token: view.holder_live_token,
         help: view.help,
         browser: app.browser.borrow().status,
+        mcp_port: match app.config.mode {
+            crate::config::Mode::Desktop(port) => port.map(std::num::NonZeroU16::get),
+            crate::config::Mode::Container(_) => None,
+        },
         tabs: app.driver.tabs(),
         last_human: view.last_human,
     }
