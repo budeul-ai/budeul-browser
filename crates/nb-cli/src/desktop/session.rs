@@ -1,6 +1,7 @@
 //! Serialize profile launches, supervise startup, and wait for shutdown before reopening.
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::num::NonZeroU16;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -116,12 +117,36 @@ fn chromium(bin: &Path) -> Result<PathBuf> {
     Err(format!("Chromium runtime missing at {}", path.display()).into())
 }
 
-pub(super) async fn open(profile: &Profile) -> Result<()> {
+// Every invocation makes a fresh decision. A desktop launched from a shell or
+// another profile must never inherit an HTTP listener or server credentials.
+fn configure_mcp(command: &mut Command, mcp: Option<(NonZeroU16, &Path)>) {
+    const PORT: &str = "BUDEUL_BROWSER_DESKTOP_MCP_PORT";
+    const FILE: &str = "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE";
+    for key in [
+        PORT,
+        FILE,
+        "BUDEUL_BROWSER_LISTEN",
+        "BUDEUL_BROWSER_AGENT_TOKEN",
+        "BUDEUL_BROWSER_AGENT_TOKEN_FILE",
+        "BUDEUL_BROWSER_CONTROL_TOKEN",
+        "BUDEUL_BROWSER_CONTROL_TOKEN_FILE",
+    ] {
+        command.env_remove(key);
+    }
+    if let Some((port, file)) = mcp {
+        command.env(PORT, port.to_string()).env(FILE, file);
+    }
+}
+
+pub(super) async fn open(profile: &Profile, mcp: Option<(NonZeroU16, &Path)>) -> Result<()> {
     let dir = profile.prepare_run_dir()?;
     let endpoint = Endpoint::Unix(dir.join("control.sock"));
     let _lock = launch_lock(&dir, true)?;
     let existing_deadline = Instant::now() + START_TIMEOUT;
     while session_in_use(profile)? {
+        if mcp.is_some() {
+            return Err("profile already open. Close this profile before enabling MCP".into());
+        }
         if ready(&endpoint, existing_deadline).await {
             return check(&endpoint.post("/v1/desktop/focus", vec![]).await?);
         }
@@ -141,7 +166,9 @@ pub(super) async fn open(profile: &Profile) -> Result<()> {
         .write(true)
         .mode(0o600)
         .open(&log_path)?;
-    let mut child = Command::new(bin.join("budeul-browserd"))
+    let mut daemon = Command::new(bin.join("budeul-browserd"));
+    configure_mcp(&mut daemon, mcp);
+    let mut child = daemon
         .env("BUDEUL_BROWSER_DESKTOP", "1")
         .env("BUDEUL_BROWSER_CHROMIUM", chromium(&bin)?)
         .env("BUDEUL_BROWSER_DATA_DIR", &profile.data)
@@ -196,6 +223,32 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     use super::*;
+
+    #[test]
+    fn normal_open_strips_listener_settings_even_after_an_explicit_launch() {
+        let mut command = Command::new("budeul-browserd");
+        command.env("BUDEUL_BROWSER_LISTEN", "0.0.0.0:12345");
+        command.env("BUDEUL_BROWSER_CONTROL_TOKEN", "server-control-token");
+        configure_mcp(
+            &mut command,
+            Some((NonZeroU16::new(7310).unwrap(), Path::new("/private/key"))),
+        );
+        assert_eq!(
+            command
+                .as_std()
+                .get_envs()
+                .filter(|(_, value)| value.is_some())
+                .count(),
+            2
+        );
+        configure_mcp(&mut command, None);
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .all(|(_, value)| value.is_none())
+        );
+    }
 
     #[tokio::test]
     async fn expires_a_child_that_does_not_handle_termination() {

@@ -6,6 +6,8 @@ mod workspaces;
 
 use std::error::Error;
 use std::io;
+use std::num::NonZeroU16;
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
@@ -32,7 +34,17 @@ enum Action {
     /// Serve the native window's frame and input messages on a private pipe.
     Bridge(Target),
     Create(Target),
-    Open(Target),
+    /// Open a profile. Only a new session can opt into loopback MCP.
+    Open {
+        #[command(flatten)]
+        target: Target,
+        /// Serve only /mcp on 127.0.0.1 at this port until the session ends.
+        #[arg(long, requires = "mcp_token_file")]
+        mcp_port: Option<NonZeroU16>,
+        /// Absolute path to a private file containing a dedicated agent token.
+        #[arg(long, requires = "mcp_port")]
+        mcp_token_file: Option<String>,
+    },
     Focus(Target),
     State(Target),
     Take(Target),
@@ -95,13 +107,21 @@ async fn run(action: Action) -> Result<Value> {
             Profile::create(&target.profile)?;
             Ok(json!({"profile": target.profile}))
         }
-        Action::Open(target) => {
+        Action::Open {
+            target,
+            mcp_port,
+            mcp_token_file,
+        } => {
+            let mcp = mcp_port.zip(mcp_token_file.as_deref().map(Path::new));
+            if mcp.is_some_and(|(_, path)| !path.is_absolute()) {
+                return Err("--mcp-token-file needs an absolute path".into());
+            }
             let profile = if target.profile == DEFAULT {
                 Profile::open_default()?
             } else {
                 Profile::existing(&target.profile)?
             };
-            session::open(&profile).await?;
+            session::open(&profile, mcp).await?;
             Ok(json!({"open": true}))
         }
         Action::Quit(target) => {
@@ -158,4 +178,39 @@ impl Target {
 fn disconnected(error: &ClientError) -> bool {
     matches!(error, ClientError::Connect { source, .. } if
         matches!(source.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sharing_is_an_explicit_pair_of_options_on_open_only() {
+        let parse = |args: &[&str]| Desktop::try_parse_from(["desktop"].iter().chain(args));
+        assert!(parse(&["open"]).is_ok());
+        assert!(parse(&["open", "work"]).is_ok());
+        let args = [
+            "open",
+            "work",
+            "--mcp-port",
+            "7310",
+            "--mcp-token-file",
+            "/private/key",
+        ];
+        assert!(parse(&args).is_ok());
+        assert!(parse(&args[..4]).is_err());
+        assert!(parse(&["open", "--mcp-token-file", "/private/key"]).is_err());
+        for value in ["0", "65536", "0.0.0.0:7310"] {
+            let mut invalid = args;
+            invalid[3] = value;
+            assert!(parse(&invalid).is_err());
+        }
+        let mut invalid = args;
+        invalid[0] = "create";
+        assert!(parse(&invalid).is_err());
+        let mut relative = args;
+        relative[5] = "key";
+        let error = run(parse(&relative).unwrap().action).await.unwrap_err();
+        assert!(error.to_string().contains("absolute path"));
+    }
 }
