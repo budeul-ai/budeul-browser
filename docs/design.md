@@ -243,7 +243,7 @@ Pod 안의 budeul-browser CLI ──────────────── a
   - 이름, ref, 자식이 모두 없는 `group`, `list`, `listitem`, `paragraph` 줄은 쓰지 않는다. Chromium 156은 `draggable` 속성이 있는 요소를 `group`으로 부르고, Naver Map의 지도 타일이 그런 빈 줄 48개를 냈다.
   - 페이지의 시작 위에서 끝나는 것(`top: -30px`의 skip link)은 `[above]`로 세지 않는다.
   - 화면 낭독기만 읽는 1x1 px label은 그 행이 그려진 곳에 둔다. 그래서 장소 패널의 "전화번호 · 02-749-4500" 같은 줄이 viewport에 든다.
-  - 닫힌 native select는 줄에 `options=N`을 적고 항목 줄을 쓰지 않는다. 항목은 `extract form`이 적고 `find`가 찾는다.
+  - 닫힌 native select는 줄에 `options=N`을 적고 항목 줄을 쓰지 않는다. N은 optgroup 내부를 포함한 실제 옵션 수다. 항목은 `extract form`이 적고 `find`가 찾는다. 그룹 안의 항목도 `find`에서 소속 select의 ref를 사용한다.
   - `[not shown]`: 페이지가 아무것도 그리지 않는 컨트롤(상자가 없거나, 화면 낭독기용 1 px 상자뿐)이다. `full`과 `interactive`에만 나오고 viewport에는 없다.
   - 스스로 광고라고 말하는 `listitem`과 `article`은 `ad` 상태를 단다.
   - `interactive`는 이름도 힌트도 없는 그림을 쓰지 않고, list item에 자식으로 이름을 지어 붙이지 않는다.

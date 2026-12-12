@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>그룹별 선택 항목</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page">
+  <h1>그룹별 선택 항목</h1>
+  <form>
+    <label for="fruit">과일</label>
+    <select id="fruit" name="fruit">
+      <option value="">선택하세요</option>
+      <optgroup label="여름">
+        <option disabled>품절 수박</option>
+        <option value="peach">복숭아</option>
+      </optgroup>
+      <optgroup label="가을">
+        <option value="apple">사과</option>
+        <option value="pear">배</option>
+      </optgroup>
+    </select>
+    <p role="status">선택 대기</p>
+  </form>
+</main>
+<script>
+  document.querySelector('select').onchange = event => {
+    document.querySelector('[role=status]').textContent =
+      '선택 값 ' + new FormData(event.target.form).get('fruit');
+  };
+</script>
+</body>
+</html>

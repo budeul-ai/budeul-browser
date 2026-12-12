@@ -538,7 +538,7 @@ impl<'a> Builder<'_, 'a> {
             return;
         };
         for child in &root.child_ids {
-            self.collect(frame, child, depth + 1, false, out);
+            self.collect(frame, child, depth + 1, false, None, out);
         }
     }
 
@@ -553,6 +553,7 @@ impl<'a> Builder<'_, 'a> {
         id: &str,
         depth: u32,
         in_control: bool,
+        mut menu_options: Option<&mut usize>,
         out: &mut Vec<Piece>,
     ) {
         let frames = self.frames;
@@ -570,6 +571,22 @@ impl<'a> Builder<'_, 'a> {
             .as_ref()
             .and_then(|role| role.text())
             .unwrap_or("");
+        // Count option leaves, including those inside optgroups or wrappers Chromium
+        // adds. Share one limit across the whole menu, not one limit per group.
+        if let Some(count) = menu_options.as_deref_mut() {
+            if role == "option" && !node.ignored {
+                *count += 1;
+                if *count > MAX_OPTIONS {
+                    return;
+                }
+            } else if *count >= MAX_OPTIONS {
+                // Walk omitted groups only to count the options beyond the limit.
+                for child in &node.child_ids {
+                    self.collect(frame, child, depth + 1, true, Some(count), out);
+                }
+                return;
+            }
+        }
         let backend = node.backend_dom_node_id.unwrap_or(0);
         let frame_index = u16::try_from(frame).unwrap_or(u16::MAX);
         match role {
@@ -590,7 +607,14 @@ impl<'a> Builder<'_, 'a> {
         }
         if node.ignored || is_inline(role) || matches!(role, "Legend" | "LayoutTable") {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, out);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    out,
+                );
             }
             return;
         }
@@ -598,7 +622,14 @@ impl<'a> Builder<'_, 'a> {
             // The control's name already says what its label says.
             let mut inner = Vec::new();
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, &mut inner);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    &mut inner,
+                );
             }
             if context.labels.contains(&backend) {
                 for piece in &mut inner {
@@ -655,7 +686,14 @@ impl<'a> Builder<'_, 'a> {
         }
         if is_wrapper(role) && !keeps && name.is_empty() {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, in_control, out);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    in_control,
+                    menu_options.as_deref_mut(),
+                    out,
+                );
             }
             return;
         }
@@ -800,7 +838,14 @@ impl<'a> Builder<'_, 'a> {
             build.node.options = u16::try_from(options).unwrap_or(u16::MAX);
         } else if !kind.is(Kind::ATOMIC) {
             for child in &node.child_ids {
-                self.collect(frame, child, depth + 1, inside, &mut build.children);
+                self.collect(
+                    frame,
+                    child,
+                    depth + 1,
+                    inside,
+                    menu_options.as_deref_mut(),
+                    &mut build.children,
+                );
             }
         }
         self.finish(&mut build, &mut name, inside);
@@ -851,25 +896,18 @@ impl<'a> Builder<'_, 'a> {
             });
         let mut count = 0;
         for popup in popups {
-            let total = popup.child_ids.len();
-            count += total;
-            for id in popup.child_ids.iter().take(MAX_OPTIONS) {
-                let before = out.len();
-                self.collect(frame, id, depth + 2, true, out);
-                // The popup is a window of its own: its options are picked with `select`.
-                for piece in &mut out[before..] {
-                    if let Piece::Node(option) = piece {
-                        option.node.flags &= !(flag::REFABLE | flag::CONTROL);
-                    }
-                }
+            for id in &popup.child_ids {
+                self.collect(frame, id, depth + 2, true, Some(&mut count), out);
             }
-            if total > MAX_OPTIONS {
-                out.push(Piece::text(
-                    format!("… {} more options", total - MAX_OPTIONS),
-                    0,
-                    u16::try_from(frame).unwrap_or(u16::MAX),
-                ));
-            }
+        }
+        // Every option, including one under an optgroup, is chosen via the select.
+        without_refs(out);
+        if count > MAX_OPTIONS {
+            out.push(Piece::text(
+                format!("… {} more options", count - MAX_OPTIONS),
+                0,
+                u16::try_from(frame).unwrap_or(u16::MAX),
+            ));
         }
         count
     }
@@ -1173,7 +1211,7 @@ fn says_ad(children: &[Piece], depth: u8) -> bool {
     })
 }
 
-/// Takes the refs from everything in `pieces`: what is in a bot check is not for a step.
+/// Takes the refs from every descendant in a bot check or a native select menu.
 fn without_refs(pieces: &mut [Piece]) {
     for piece in pieces {
         if let Piece::Node(build) = piece {
@@ -2064,6 +2102,57 @@ mod tests {
         CHALLENGES, Mark, Needle, check_frame, is_generated, mark_parts, page_name, picture_name,
         spaced,
     };
+
+    #[test]
+    fn a_select_counts_options_across_groups_and_limits_the_whole_menu() {
+        use super::{Answered, AxTree, FrameSource, MAX_OPTIONS, Rect, build, flag};
+        use crate::find::{Query, search};
+        use nb_api::tools::ExtractWhat;
+        use serde_json::json;
+
+        let options: Vec<_> = (0..MAX_OPTIONS).map(|i| format!("option{i}")).collect();
+        let mut nodes = vec![
+            json!({"nodeId":"root","childIds":["menu"]}),
+            json!({"nodeId":"menu","role":{"value":"combobox"},"backendDOMNodeId":1,"childIds":["popup"]}),
+            json!({"nodeId":"popup","role":{"value":"MenuListPopup"},"childIds":["first","group","last"]}),
+            json!({"nodeId":"first","role":{"value":"option"},"name":{"value":"First"}}),
+            json!({"nodeId":"group","role":{"value":"group"},"name":{"value":"Fruit"},"childIds":options}),
+            json!({"nodeId":"last","role":{"value":"option"},"name":{"value":"Last"}}),
+        ];
+        for (index, id) in options.iter().enumerate() {
+            nodes.push(json!({"nodeId":id,"role":{"value":"option"},"name":{"value":id},"backendDOMNodeId":index+2}));
+        }
+        let raw = json!({"nodes":nodes}).to_string();
+        let ax: AxTree<'_> = serde_json::from_str(&raw).unwrap();
+        let tree = build(
+            &[FrameSource {
+                id: "page".into(),
+                doc: 1,
+                ax: Some(&ax),
+                dom: None,
+                layout: None,
+                children: Vec::new(),
+                left_out: Vec::new(),
+            }],
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            Answered::default(),
+        );
+        assert_eq!(usize::from(tree.nodes[0].options), MAX_OPTIONS + 2);
+        let query = Query::new(&serde_json::from_value(json!({"role":"option"})).unwrap());
+        let matches = search(&tree, &query, MAX_OPTIONS + 2);
+        assert_eq!(matches.hits.len(), MAX_OPTIONS);
+        for hit in matches.hits {
+            assert_eq!(hit.target, 0);
+            assert!(!tree.nodes[hit.node as usize].has(flag::REFABLE | flag::CONTROL));
+        }
+        let form =
+            crate::extract::content(&tree, 0..tree.nodes.len(), ExtractWhat::Form, &mut |_| {
+                nb_api::Ref(1)
+            });
+        assert_eq!(form.matches("- option ").count(), MAX_OPTIONS);
+        assert!(form.contains("group \"Fruit\"") && form.contains("… 2 more options"));
+        assert!(!form.contains("Last"));
+    }
 
     /// A hint is a word an author chose, never the name of a file or an id a machine made.
     /// The cases are hints real pages gave.
