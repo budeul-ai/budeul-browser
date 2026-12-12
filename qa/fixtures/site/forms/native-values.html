@@ -27,6 +27,15 @@
   </select></label></p>
   <button type="button">값 읽기</button>
   <p id="status" class="status" role="status">대기</p>
+  <form>
+    <p><label>항목 잠금 <select name="slot" onchange="this.selectedOptions[0].disabled=true">
+      <option>오전</option><option>오후</option>
+    </select></label></p>
+    <p><label>목록 잠금 <select name="list" onchange="this.disabled=true">
+      <option>오전</option><option>오후</option>
+    </select></label></p>
+    <p id="submission"></p>
+  </form>
 </main>
 <script>
   const events = [];
@@ -34,8 +43,12 @@
     document.addEventListener(type, () => events.push(type));
   }
   document.querySelector('button').onclick = () => {
-    const values = Array.from(document.querySelectorAll('input, select'), el => el.value);
+    const fields = Array.from(document.querySelectorAll('input, select'));
+    const values = fields.filter(el => !el.form).map(el => el.value);
     document.getElementById('status').textContent = values.join(' / ') + ' · 이벤트 ' + (events.join(' ') || '없음');
+    const form = document.querySelector('form');
+    const choices = Array.from(form.elements, el => el.value);
+    document.getElementById('submission').textContent = choices.join(' / ') + ' · 전송 항목 ' + Array.from(new FormData(form)).length;
   };
 </script>
 </body>

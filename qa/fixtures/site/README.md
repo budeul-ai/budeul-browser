@@ -282,13 +282,14 @@ Outcome: navigation to `/echo`, h1 "전송 결과", `방식: POST` or `방식: G
 
 Example: fill 이름 `홍길동`, check IT, select 부산, submit → rows `name=홍길동`, `email=`, `phone=`, `member_type=personal`, `interest=it`, `region=busan`, `message=`, `항목 수: 7`.
 
-**`forms/native-values.html`** exercises direct assignments and synchronous event handlers. The "값 읽기" button replaces "대기" with the current values in page order joined by ` / `, then ` · 이벤트 ` and the space-separated `input` and `change` events or `없음`.
+**`forms/native-values.html`** exercises direct assignments and synchronous event handlers. The "값 읽기" button replaces "대기" with the values of the controls outside the form in page order joined by ` / `, then ` · 이벤트 ` and the space-separated `input` and `change` events or `없음`. It also shows the form's selections and the number of entries in its `FormData`.
 
 | Field | Initial value | Behaviour |
 |---|---|---|
 | 날짜, 시간, 색상, 수량 | `2026-12-13`, `2026-12-13T09:30`, `#123456`, `2` | Native date, datetime-local, colour and range controls. The range accepts 0 to 10 in steps of 0.5. |
 | 고정일, 원래 날짜 | `2026-12-14`, `2026-12-15` | The first becomes read-only on focus. The second restores its original date on change. |
 | 마감, 품절, 시간대 | 오전 | On focus the first select removes 오후 and the second disables its option group. The third restores 오전 on change. |
+| 항목 잠금, 목록 잠금 | 오전 | On change the first disables the chosen option and the second disables the select. Choosing 오후 twice leaves `오후 / 오후 · 전송 항목 0` when read. |
 
 ### 2. `forms/text-input.html`, `forms/fill-keys.html`
 

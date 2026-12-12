@@ -659,7 +659,7 @@ renderer의 효율 규칙:
   - **[결정, 2026-12-04]** 그래서 `fill`과 `type`은 한글과 다른 조합 글을 늘 `Input.imeSetComposition` 다음 `Input.insertText`로 보낸다. e2e `forms::hangul_reaches_a_field_that_checks_composition`이 이것을 본다.
   - **[결정, 2026-12-04]** 실제 페이지가 정한 것(Yes24 검색창). 첫 키에서 입력란을 시작하거나 `keyup`에서 검사하는 페이지는 키 없이 들어온 글을 보지 못했다. 그래서 키 없이 보내는 글은 모두 IME가 키를 쥐었을 때 자판이 보내는 키(`Process`, key code 229)의 `rawKeyDown`과 `keyUp` 사이에 넣는다. 조합 글이면 그 사이에서 조합한다. `fill`은 글 전체를 한 쌍으로, `type`은 US 자판에 키가 없는 글의 연속 구간마다 한 쌍으로 보낸다. 페이지가 그 키에서 대화상자를 열거나 탭을 닫으면 글은 보내지 않고 키만 뗀다. 8개 `fill` 묶음에 약 7 ms가 들었다(§12).
 - **select.** native select는 페이지 안에서 항목을 고르고 change 이벤트를 낸다. 두 driver가 이렇게 한다([PW] `dom.ts:596-621`, [AB] `forms.rs:948-1117`). native select의 popup은 별도 창이라 열 필요가 없다. 직접 만든 dropdown은 다른 요소처럼 누른다. **[결정, 2026-12-04]** native `<select>`가 아닌 것(div listbox 등)에 `select`를 하면 `not_editable`로 실패하고, 메시지가 항목을 click하라고 말한다.
-  - 포커스를 받은 뒤 항목과 비활성 여부를 다시 확인한다. 항목이 사라지면 `not_found`, 비활성이면 `disabled`로 멈춘다. 동기 이벤트 처리 중 페이지가 선택을 되돌리면 `not_editable`로 멈춘다.
+  - 포커스를 받은 뒤 항목과 비활성 여부를 다시 확인한다. 항목이 사라지면 `not_found`, 비활성이면 `disabled`로 멈춘다. 동기 이벤트 처리 중 페이지가 선택을 되돌리면 `not_editable`로 멈춘다. 선택은 남아 있어도 선택 상자나 해당 항목이 비활성화되면 양식 전송에서 빠지므로 `disabled`로 멈춘다.
 - **날짜·시간·색·범위 입력.** `fill`은 포커스를 준 뒤 편집 가능 여부를 다시 검사한다. 브라우저가 거부하거나 다른 수치로 조정할 값은 `not_editable`로 거절한다. 이때 기존 값을 덮어쓰거나 `input`·`change` 이벤트를 보내지 않는다. 동기 이벤트 처리가 끝나면 요청한 값이 남았는지 확인한다.
 - **상태.** **[결정, 2026-12-04]** native로 비활성이거나 `aria-disabled="true"`인 컨트롤은 `disabled`다. 읽기 전용 입력란에 `fill`이나 `type`을 하면 `not_editable`이다.
 - **check.** **[해석]** 지금 상태가 `checked`와 다를 때만 click한다. **[결정, 2026-12-04]** radio에 `checked: false`는 click하기 전에 `not_editable`로 거절하고 다른 항목을 고르라고 한다. click 뒤에 상태를 다시 읽어 바라는 상태가 아니면 `not_editable`이다.

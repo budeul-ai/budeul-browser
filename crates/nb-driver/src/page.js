@@ -865,8 +865,12 @@
       option.selected = true;
       notifyChange(el);
       if (!el.isConnected) return { gone: true };
-      if (!Array.from(el.selectedOptions).some(same)) return { refuse: 'reverted' };
-      return { ok: true, changed: true, label: label(option) };
+      // A disabled select or option retains its selection but is omitted from the form.
+      if (disabled(el)) return { refuse: 'disabled' };
+      const selected = Array.from(el.selectedOptions).find(same);
+      if (!selected) return { refuse: 'reverted' };
+      if (disabled(selected)) return { refuse: 'option_disabled' };
+      return { ok: true, changed: true, label: label(selected) };
     },
 
     // Scrolls the element, or with no element the page: to an end or by pixels.

@@ -50,13 +50,8 @@ async fn rejected_values_preserve_the_old_values_and_send_no_events() {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
-async fn native_controls_that_change_on_focus_or_revert_on_change_stop_the_batch() {
-    let s = Session::open("/forms/native-values.html").await;
-    for (name, code) in [
-        ("마감", ErrorCode::NotFound),
-        ("품절", ErrorCode::Disabled),
-        ("시간대", ErrorCode::NotEditable),
-    ] {
+async fn native_controls_that_reject_a_choice_on_focus_or_change_stop_the_batch() {
+    async fn rejected(s: &Session, name: &str, code: ErrorCode) {
         let target = s.ref_of("combobox", name).await;
         let failed = s
             .steps(json!([
@@ -67,6 +62,10 @@ async fn native_controls_that_change_on_focus_or_revert_on_change_stop_the_batch
         failed.failed(code);
         assert_eq!(failed.data().steps[1].status, StepStatus::NotRun);
     }
+    let s = Session::open("/forms/native-values.html").await;
+    rejected(&s, "마감", ErrorCode::NotFound).await;
+    rejected(&s, "품절", ErrorCode::Disabled).await;
+    rejected(&s, "시간대", ErrorCode::NotEditable).await;
     let date = s.ref_of("date", "원래 날짜").await;
     s.steps(json!([{"do": "fill", "ref": date, "text": "2026-12-24"}]))
         .await
@@ -74,6 +73,11 @@ async fn native_controls_that_change_on_focus_or_revert_on_change_stop_the_batch
     s.click("button", "값 읽기").await;
     s.sees("2026-12-15 / 오전 / 오전 / 오전 · 이벤트 input change input change")
         .await;
+
+    rejected(&s, "항목 잠금", ErrorCode::Disabled).await;
+    rejected(&s, "목록 잠금", ErrorCode::Disabled).await;
+    s.click("button", "값 읽기").await;
+    s.sees("오후 / 오후 · 전송 항목 0").await;
 }
 
 #[tokio::test]
