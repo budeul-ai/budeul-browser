@@ -971,7 +971,9 @@ mod tests {
         assert!(lock(&cdp.inner.shared.pending).waiting.is_empty());
     }
 
-    #[tokio::test]
+    // Exercise framing and decoding independently of debug JSON throughput on CI.
+    // The in-memory peer and client share this runtime, so no real clock is needed.
+    #[tokio::test(start_paused = true)]
     async fn carries_a_multi_megabyte_answer() {
         #[derive(serde::Deserialize)]
         struct Tree<'a> {
