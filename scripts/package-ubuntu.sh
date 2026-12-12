@@ -90,7 +90,7 @@ Depends: python3-gi, python3-gi-cairo, gir1.2-gdkpixbuf-2.0, gir1.2-gtk-3.0, lib
  libpango-1.0-0, libpulse0, libstdc++6, libudev1, libx11-6, libxcb1, libxcomposite1,
  libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxnvctrl0, libxrandr2, libzstd1, zlib1g
 Recommends: fonts-noto-cjk, fonts-noto-color-emoji
-Description: Budeul Browser desktop application and local agent CLI
+Description: budeul Browser desktop application and local agent CLI
  Browse in a single workspace window with separate profiles and local agent control.
 CONTROL
 # gzip keeps this stage short on release runners and apt can install it directly.

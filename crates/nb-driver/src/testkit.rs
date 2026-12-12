@@ -24,8 +24,10 @@ pub(crate) struct Recorded {
     pub page: Arc<Value>,
 }
 
-fn data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata")
+/// Cargo runs tests from the package root. A cached binary can have been built
+/// in another worktree, so never bake that checkout into reads or snapshot updates.
+pub(crate) fn pages_dir() -> PathBuf {
+    std::env::current_dir().unwrap().join("testdata/pages")
 }
 
 /// The styles `testdata/record.py` asks for with each layout box, in its order. Recordings
@@ -82,7 +84,7 @@ impl Recorded {
 
     /// The same with a policy of the test's own in the place of a person's say.
     pub async fn open_under(name: &str, options: Options, policy: Arc<dyn Policy>) -> Self {
-        let path = data_dir().join("pages").join(format!("{name}.json"));
+        let path = pages_dir().join(format!("{name}.json"));
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let page: Arc<Value> = Arc::new(serde_json::from_str(&text).unwrap());
@@ -438,7 +440,7 @@ impl Recorded {
 /// Compares `text` with the file `testdata/pages/{name}.txt`; with `NB_UPDATE_EXPECTED=1` it
 /// writes the file instead, to be read before it is committed.
 pub(crate) fn expect_text(name: &str, text: &str) {
-    let path = data_dir().join("pages").join(format!("{name}.txt"));
+    let path = pages_dir().join(format!("{name}.txt"));
     if std::env::var_os("NB_UPDATE_EXPECTED").is_some() {
         std::fs::write(&path, text).unwrap();
         return;

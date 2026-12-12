@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Budeul Browser
+Name=budeul Browser
 Comment=Open a browser profile and manage agent control
 Exec=/usr/lib/budeul-browser/linux.py
 Icon=budeul-browser

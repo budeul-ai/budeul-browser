@@ -1,4 +1,4 @@
-[extract] text of main [ref=e1] · 609 chars
+[extract] text of main [ref=e1] · 613 chars
 # budeul-browser fixture 사이트
 브라우저 daemon 시험용 페이지 모음입니다. Test pages for the budeul-browser daemon. 모든 페이지는 오프라인에서 동작합니다.
 ORIGIN_A: http://127.0.0.1:18080 · ORIGIN_B: http://localhost:18081
@@ -16,7 +16,7 @@ ORIGIN_A: http://127.0.0.1:18080 · ORIGIN_B: http://localhost:18081
 - 요소 상태
 - 이름 없는 컨트롤
 - 로그인과 카드 등록
-- 승인이 필요한 행동: 주문/결제 · 버들 커뮤니티 · 계정 설정 · 구독 관리 · 해롭지 않은 페이지: 검색
+- 승인이 필요한 행동: 주문/결제 · budeul 커뮤니티 · 계정 설정 · 구독 관리 · 해롭지 않은 페이지: 검색
 - 선택 상자와 메뉴
 - 스크롤
 - 내려받기와 올리기

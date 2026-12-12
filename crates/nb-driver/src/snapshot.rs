@@ -811,8 +811,7 @@ mod tests {
     #[tokio::test]
     async fn an_ordinary_page_is_not_taken_for_a_bot_check() {
         let known: Vec<&str> = CHALLENGES.iter().map(|&(_, _, page)| page).collect();
-        let pages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/pages");
-        let mut names: Vec<String> = std::fs::read_dir(pages)
+        let mut names: Vec<String> = std::fs::read_dir(crate::testkit::pages_dir())
             .unwrap()
             .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
             .filter_map(|file| file.strip_suffix(".json").map(str::to_owned))

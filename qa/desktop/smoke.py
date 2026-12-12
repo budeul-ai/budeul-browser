@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import platform
+import plistlib
 import re
 import select
 import subprocess
@@ -160,6 +161,12 @@ def click(send, frame, x, y):
 
 def installed_test(args, root, origin):
     binaries = args.bin_dir.resolve()
+    if MAC:
+        with (binaries.parent / "Info.plist").open("rb") as stream:
+            info = plistlib.load(stream)
+        assert info["CFBundleName"] == info["CFBundleDisplayName"] == "budeul Browser"
+    else:
+        assert "Name=budeul Browser" in Path(args.desktop_entry).read_text().splitlines()
     cli = binaries / "budeul-browser"
     helper = binaries / "budeul-browser-desktop"
     env = {k: v for k, v in os.environ.items() if not k.startswith("BUDEUL_BROWSER_")}
@@ -262,9 +269,10 @@ def installed_test(args, root, origin):
         pid = re.fullmatch(r"\(uint32 (\d+),\)", reply.stdout.strip())
         assert pid, reply.stdout
         windows = run("xdotool", "search", "--onlyvisible", "--all", "--pid", pid[1],
-                      "--name", "Budeul Browser — Workspaces").stdout.splitlines()
+                      "--name", "budeul Browser — Workspaces").stdout.splitlines()
         assert len(windows) == 1, windows
         window = windows[0]
+        assert run("xdotool", "getwindowname", window).stdout.strip() == "budeul Browser — Workspaces"
         assert run("xprop", "-id", window, "WM_CLASS").stdout.strip().endswith('"ai.budeul.Browser"')
         for profile in ("default", "work"):
             browser = json.loads(call(profile, "--json", "info").stdout)["browser"]["pid"]
