@@ -78,7 +78,7 @@ impl People {
 
 /// For how long after a person handed the browser back their last input may still reach the
 /// page: it went through the live view and the display, which the daemon does not wait for.
-const INPUT_TAIL: Duration = Duration::from_millis(200);
+pub(crate) const INPUT_TAIL: Duration = Duration::from_millis(200);
 
 /// What is left of [`INPUT_TAIL`] after the time `span`, if a person held the browser in
 /// it and it ended this moment by the wall clock. A time that ended longer ago, or whose

@@ -461,6 +461,32 @@ async fn request_help_waits_for_a_person_and_says_once_how_it_ended() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_help_answer_does_not_use_up_the_wait_for_the_last_input() {
+    let daemon = Daemon::new();
+    let asked = daemon.help("h1");
+    settle().await;
+    daemon.control("POST", "/v1/control/take", &json!({})).await;
+    daemon
+        .control("POST", "/v1/control/release", &json!({}))
+        .await;
+    let released = tokio::time::Instant::now();
+    let help = parsed(&asked.await.unwrap());
+    assert_eq!(help["data"]["outcome"], "handed_back");
+    let first = daemon.tool("snapshot", "s0", &json!({}));
+    settle().await;
+    tokio::time::advance(Duration::from_millis(75)).await;
+    first.abort();
+    settle().await;
+
+    // No browser attaches in this test. Its 15 s timeout starts only after the
+    // remaining 125 ms, even when the first call was cancelled mid-wait.
+    let read = parsed(&daemon.tool("snapshot", "s1", &json!({})).await.unwrap());
+    assert_eq!(code(&read), "browser_restarted");
+    assert!(!read["text"].as_str().unwrap().contains("[control]"));
+    assert_eq!(released.elapsed(), Duration::from_millis(15_200));
+}
+
+#[tokio::test(start_paused = true)]
 async fn request_help_ends_when_nobody_comes_is_cancelled_or_the_daemon_stops() {
     let daemon = Daemon::on(Scratch::new(), &[("BUDEUL_BROWSER_HELP_TIMEOUT", "5")]);
     let began = tokio::time::Instant::now();
