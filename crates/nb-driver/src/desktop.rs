@@ -1,13 +1,14 @@
 //! Human input from the desktop workspace. Requests refer to a displayed tab and never
 //! address a Chromium session directly. Neither typed text nor keys go through an agent act.
 
+mod typing;
+
 use nb_api::control::ControlState;
 use nb_api::tools::DialogKind;
 use nb_api::{ApiError, ErrorCode, PageText, TabId};
 use nb_cdp::protocol::Command;
-use nb_cdp::protocol::input::{
-    DispatchKeyEvent, DispatchMouseEvent, InsertText, KeyEventType, MouseEventType,
-};
+use nb_cdp::protocol::emulation::SetDeviceMetricsOverride;
+use nb_cdp::protocol::input::{DispatchKeyEvent, DispatchMouseEvent, KeyEventType, MouseEventType};
 use nb_cdp::protocol::page::{
     BringToFront, GetLayoutMetrics, GetNavigationHistory, HandleJavaScriptDialog, Navigate,
     NavigateToHistoryEntry, Reload,
@@ -59,6 +60,11 @@ pub enum DesktopInput {
         id: u64,
         accept: bool,
         text: Option<String>,
+    },
+    Resize {
+        tab: TabId,
+        width: u32,
+        height: u32,
     },
     Navigate {
         tab: TabId,
@@ -116,6 +122,7 @@ impl DesktopInput {
     pub fn tab(&self) -> TabId {
         match self {
             Self::Dialog { tab, .. }
+            | Self::Resize { tab, .. }
             | Self::Navigate { tab, .. }
             | Self::Back { tab }
             | Self::Forward { tab }
@@ -347,6 +354,18 @@ impl Driver {
         let tab = input.tab();
         let to = Some(session);
         match input {
+            Op::Resize { width, height, .. } => {
+                if !(360..=2560).contains(&width) || !(240..=1600).contains(&height) {
+                    return Err(ApiError::invalid_argument("invalid workspace dimensions"));
+                }
+                let size = SetDeviceMetricsOverride {
+                    width,
+                    height,
+                    device_scale_factor: 1.0,
+                    mobile: false,
+                };
+                cdp.call(to, &size).await.map_err(cdp_error)?;
+            }
             Op::Navigate { url, .. } => {
                 if url.len() > 16_384 {
                     return Err(ApiError::invalid_argument("the address is too long"));
@@ -396,14 +415,8 @@ impl Driver {
             Op::Focus { target, .. } => self.desktop_focus(cdp, target, people).await?,
             Op::Close { target, .. } => self.desktop_close(cdp, target).await?,
             Op::Text { text, .. } => {
-                if text.is_empty() || text.len() > 65_536 || text.contains('\0') {
-                    return Err(ApiError::invalid_argument(
-                        "invalid desktop text length or character",
-                    ));
-                }
-                cdp.call(to, &InsertText { text: &text })
-                    .await
-                    .map_err(cdp_error)?;
+                self.desktop_text(cdp, session, tab, document, people, &text)
+                    .await?;
             }
             Op::Key { key, modifiers, .. } => desktop_key(cdp, session, &key, modifiers).await?,
             pointer => {
@@ -636,7 +649,7 @@ mod tests {
             panic!("desktop input is not an agent step")
         }
     }
-    async fn workspace() -> Recorded {
+    pub(super) async fn workspace() -> Recorded {
         let recorded = Recorded::open_under(
             "form-post",
             Options {
@@ -661,13 +674,45 @@ mod tests {
         );
         recorded
     }
-    async fn send(recorded: &Recorded, input: Value) -> Result<(), ApiError> {
+    pub(super) async fn send(recorded: &Recorded, input: Value) -> Result<(), ApiError> {
         let input: DesktopInput = serde_json::from_value(input).unwrap();
         let document = recorded
             .driver
             .desktop_document(input.tab())
             .unwrap_or_default();
         recorded.driver.desktop_input(input, document).await
+    }
+
+    #[tokio::test]
+    async fn resize_fits_the_active_tab_without_allowing_unbounded_surfaces() {
+        let r = workspace().await;
+        let method = "Emulation.setDeviceMetricsOverride";
+        r.browser.answer(method, Answer::Result(json!({})));
+        for (width, height) in [(0, 480), (720, 150), (2561, 800), (1250, 1601)] {
+            let bad = json!({"op":"resize","tab":"t1","width":width,"height":height});
+            assert_eq!(
+                send(&r, bad).await.unwrap_err().code,
+                ErrorCode::InvalidArgument
+            );
+        }
+        assert_eq!(r.sent(method), 0);
+        send(
+            &r,
+            json!({"op":"resize","tab":"t1","width":1040,"height":650}),
+        )
+        .await
+        .unwrap();
+        let command = r
+            .browser
+            .requests()
+            .into_iter()
+            .find(|msg| msg.method == method)
+            .unwrap();
+        assert_eq!(command.session_id.as_deref(), Some("page"));
+        assert_eq!(
+            command.params,
+            json!({"width":1040,"height":650,"deviceScaleFactor":1.0,"mobile":false})
+        );
     }
 
     #[test]
@@ -748,17 +793,20 @@ mod tests {
             .into_iter()
             .filter(|req| req.method.starts_with("Input."))
             .collect::<Vec<_>>();
-        assert_eq!(inputs.len(), 5);
+        assert_eq!(inputs.len(), 8);
         assert!(
             inputs
                 .iter()
                 .all(|r| r.session_id.as_deref() == Some("page"))
         );
-        assert_eq!(inputs[0].params["text"], "서울");
-        assert_eq!(inputs[1].params["type"], "keyDown");
-        assert_eq!(inputs[2].params["type"], "keyUp");
-        assert_eq!(inputs[3].params["type"], "mousePressed");
-        assert_eq!(inputs[4].params["deltaY"], 100.0);
+        assert_eq!(inputs[0].params["type"], "rawKeyDown");
+        assert_eq!(inputs[1].method, "Input.imeSetComposition");
+        assert_eq!(inputs[2].params["text"], "서울");
+        assert_eq!(inputs[3].params["type"], "keyUp");
+        assert_eq!(inputs[4].params["type"], "keyDown");
+        assert_eq!(inputs[5].params["type"], "keyUp");
+        assert_eq!(inputs[6].params["type"], "mousePressed");
+        assert_eq!(inputs[7].params["deltaY"], 100.0);
     }
 
     #[tokio::test]

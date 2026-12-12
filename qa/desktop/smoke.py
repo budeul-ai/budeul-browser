@@ -53,9 +53,13 @@ class Fixture(BaseHTTPRequestHandler):
         elif path == "editor":
             body = """<title>Editor</title>
             <input style="position:fixed;left:40px;top:40px;width:260px;height:52px"
-             onkeydown="if(event.key==='Enter') document.title = this.value">
+             onkeyup="document.title = this.value">
             <button style="position:fixed;left:40px;top:120px;width:150px;height:52px"
-             onclick="document.title = prompt('Workspace name') ?? 'Cancelled'">Rename</button>"""
+             onclick="document.title = prompt('Workspace name') ?? 'Cancelled'">Rename</button>
+            <select style="position:fixed;left:40px;top:200px;width:160px;height:40px"
+                    onchange="document.title = 'Chosen ' + this.value">
+              <option>one</option><option disabled>unavailable</option><option>two</option>
+            </select>"""
         else:
             title = {"personal": "Personal fixture", "company": "Work fixture",
                      "native": "Address bar fixture",
@@ -253,7 +257,9 @@ def installed_test(args, root, origin):
         def input_to_app(command, *values):
             if run("xdotool", "getactivewindow").stdout.strip() != window:
                 raise RuntimeError("the test workspace lost focus")
-            run("xdotool", command, "--window", window, *values)
+            # GTK can discard XSendEvent (xdotool --window). XTEST delivers the
+            # keystroke through the focused window just like a physical key.
+            run("xdotool", command, *values)
 
         desktop("take", "default")
         try:
@@ -281,10 +287,20 @@ def installed_test(args, root, origin):
         editor = wait_frame(send, tab=tab, url=origin + "/editor")
         assert editor["document"] != new["document"]
         send("text", new, text="stale document", reject=True)
+        send("resize", editor, width=960, height=640)
+
+        def resized():
+            frame = wait_frame(send, tab=tab, url=editor["url"])
+            return frame if (frame["width"], frame["height"]) == (960, 640) else None
+
+        editor = wait(resized, "workspace viewport resize", seconds=10)
         click(send, editor, 85, 65)
         send("text", editor, text="작업 공간")
+        wait(lambda: active_title("work") == "작업 공간", "Korean text delivered before keyup")
+        click(send, editor, 85, 220)
+        send("key", editor, key="ArrowDown", modifiers=0)
         send("key", editor, key="Enter", modifiers=0)
-        wait(lambda: active_title("work") == "작업 공간", "Korean text in the workspace")
+        wait(lambda: active_title("work") == "Chosen two", "native dropdown selection", seconds=10)
 
         def prompt():
             click(send, editor, 85, 145)

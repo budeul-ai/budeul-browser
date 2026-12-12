@@ -382,6 +382,9 @@ class Workspaces(Gtk.Application):
         self.states = {}
         self.rows = {}
         self.copy_timer = None
+        self.viewport_sizes = {}
+        self.resize_pending = None
+        self.focus_new_address = False
 
     def do_activate(self):
         if self.window:
@@ -557,6 +560,10 @@ class Workspaces(Gtk.Application):
             # Clear stale data and disable actions until the next successful poll.
             items = [{"profile": name, "error": error} for name in self.states or [selected or "default"]]
         self.states = {item["profile"]: item for item in items}
+        live_tabs = {(name, tab["id"]) for name, item in self.states.items()
+                     for tab in item.get("tabs", [])}
+        for key in self.viewport_sizes.keys() - live_tabs:
+            del self.viewport_sizes[key]
         # Reuse rows so a background refresh preserves keyboard focus and scroll.
         self.profiles.handler_block(self.on_select)
         for name in self.rows.keys() - self.states.keys():
@@ -673,6 +680,8 @@ class Workspaces(Gtk.Application):
         self.address.set_text("")
         self.next_frame = 0
         self.switching = False
+        self.focus_new_address = False
+        self.resize_pending = None
         self.interactive(False)
 
     def interactive(self, enabled):
@@ -698,10 +707,36 @@ class Workspaces(Gtk.Application):
         self.site.prompt.set_sensitive(False)
         self.bridge.request(message)
 
+    def resize_page(self, now):
+        # GTK allocations are in logical pixels. The returned viewport can be a
+        # scrollbar narrower than requested, so compare requests, not screenshots.
+        frame = self.page.frame
+        if not self.human or not frame or not self.page.get_mapped():
+            self.resize_pending = None
+            return
+        width = min(2560, max(360, self.page.get_allocated_width()))
+        height = min(1600, max(240, self.page.get_allocated_height()))
+        key = (self.selected, frame["tab"])
+        size = (frame["document"], width, height)
+        if self.viewport_sizes.get(key) == size:
+            self.resize_pending = None
+        elif not self.resize_pending or self.resize_pending[:2] != (key, size):
+            self.resize_pending = (key, size, now + 0.15)
+        elif now >= self.resize_pending[2] and not self.bridge.running and not self.page.pressed:
+            # Never queue a resize behind navigation or input destined for another tab.
+            self.resize_pending = None
+            self.send("resize", width=width, height=height)
+
     def tick(self):
-        if (self.busy or not self.opened or self.switching or time.monotonic() < self.next_frame
+        if (self.busy or not self.opened or self.switching
                 or not self.window.get_mapped()
                 or self.window.get_window().get_state() & Gdk.WindowState.ICONIFIED):
+            self.resize_pending = None
+            return True
+        now = time.monotonic()
+        if self.bridge:
+            self.resize_page(now)
+        if now < self.next_frame:
             return True
         if not self.bridge:
             try:
@@ -730,10 +765,15 @@ class Workspaces(Gtk.Application):
             self.refresh()
             return
         if request["op"] != "frame":
+            if request["op"] == "resize":
+                self.viewport_sizes[self.selected, request["tab"]] = (
+                    request["document"], request["width"], request["height"])
             if request["op"] in ("new", "close", "focus", "dialog"):
                 # Do not address the old tab between an acknowledged switch
                 # and the first frame from its replacement.
                 self.switching = False
+                self.focus_new_address = request["op"] == "new"
+                self.resize_pending = None
                 self.clear_dialog()
                 self.page.display(None)
                 self.address.set_text("")
@@ -768,7 +808,11 @@ class Workspaces(Gtk.Application):
                 self.address.set_text(result["url"])
                 self.address.set_position(0)
         if changed and self.human:
-            self.page.grab_focus()
+            if self.focus_new_address:
+                self.focus_address()
+            else:
+                self.page.grab_focus()
+        self.focus_new_address = False
 
     def send(self, op, **fields):
         if not self.human or self.busy or self.switching or not self.bridge or not self.page.frame:
@@ -779,12 +823,22 @@ class Workspaces(Gtk.Application):
             self.switching = True
             self.interactive(False)
         if op in ("new", "close", "focus", "navigate", "back", "forward", "reload"):
+            self.resize_pending = None
             self.page.grab_focus()
+
+    def focus_address(self):
+        self.address.grab_focus()
+        self.address.select_region(0, -1)
 
     def shortcut(self, _, event):
         mods = event.state & Gtk.accelerator_get_default_mod_mask()
         key = Gdk.keyval_to_lower(event.keyval)
-        if mods == Gdk.ModifierType.MOD1_MASK and key == Gdk.KEY_s:
+        if mods == Gdk.ModifierType.MOD1_MASK:
+            # A non-Latin input group can give the S key a different symbol.
+            keymap = Gdk.Keymap.get_for_display(self.window.get_display())
+            base = keymap.translate_keyboard_state(event.hardware_keycode, Gdk.ModifierType(0), 0)
+            if key != Gdk.KEY_s and (not base[0] or base[1] != Gdk.KEY_s):
+                return False
             opened = [name for name, item in self.states.items()
                       if item.get("open") and not item.get("error")]
             if opened and not self.busy:
@@ -796,8 +850,7 @@ class Workspaces(Gtk.Application):
         if mods != Gdk.ModifierType.CONTROL_MASK or not self.page.is_sensitive():
             return False
         if key == Gdk.KEY_l:
-            self.address.grab_focus()
-            self.address.select_region(0, -1)
+            self.focus_address()
         elif key == Gdk.KEY_t:
             self.send("new")
         elif key == Gdk.KEY_w:

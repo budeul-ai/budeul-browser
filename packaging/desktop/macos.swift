@@ -161,6 +161,7 @@ private struct PageView: NSViewRepresentable {
         page.size = NSSize(width: frame?.width ?? 0, height: frame?.height ?? 0)
         page.image = desktop.image
         page.needsDisplay = true
+        desktop.fitPage(page)
     }
 }
 
@@ -179,6 +180,14 @@ private final class Page: NSView, NSTextInputClient {
     private var cursor = NSPoint.zero
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { enabled }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        desktop?.fitPage(self)
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { desktop?.fitPage(self) }
+    }
     private var area: NSRect {
         guard size.width > 0 && size.height > 0 else { return .zero }
         let factor = min(bounds.width / size.width, bounds.height / size.height)
@@ -350,6 +359,7 @@ private struct AddressBar: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         field.isEnabled = enabled
         if field.currentEditor() == nil, field.stringValue != url { field.stringValue = url }
+        if enabled { desktop.focusNewTabAddress(field) }
     }
 }
 
@@ -640,8 +650,45 @@ private struct WorkspacesView: View {
     }
 }
 
+// Option-letter combinations can be sent directly to the input method, without
+// a menu key equivalent. Match physical keys before the page or field editor sees
+// them, including when a Korean input source is active.
+private final class WorkspaceWindow: NSWindow {
+    private func shortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, attachedSheet == nil, NSApp.modalWindow == nil,
+            let desktop = delegate as? Desktop
+        else { return false }
+        let flags = event.modifierFlags.intersection([.option, .shift, .command, .control, .function])
+        if flags == .option && event.keyCode == 1 {
+            if !event.isARepeat { desktop.nextProfile() }
+            return true
+        }
+        guard flags == .command else { return false }
+        let action: String
+        switch event.keyCode {
+        case 37: action = "address"
+        case 17: action = "new"
+        case 13: action = "close"
+        case 15: action = "reload"
+        case 33: action = "back"
+        case 30: action = "forward"
+        default: return false
+        }
+        if !event.isARepeat { desktop.browserCommand(action) }
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        shortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !shortcut(event) { super.sendEvent(event) }
+    }
+}
+
 private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, ObservableObject {
-    private let window = NSWindow(
+    private let window = WorkspaceWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
         styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered, defer: false)
@@ -667,13 +714,63 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var epoch = 0
     private var moving = false
     private var nextMove: [String: Any]?
+    private var newTabFrom: String?
+    private weak var pageView: Page?
+    private var pendingResize: DispatchWorkItem?
+    private var pendingSize: NSSize?
+    private var sentSize: NSSize?
     private var visible: Bool { window.isVisible && !window.isMiniaturized && !NSApp.isHidden }
     var ownsControl: Bool {
         !busy && current?.control == "human" && current?.open == true && frame != nil && bridge != nil
     }
     var canInteract: Bool { ownsControl && frame?.dialog == nil }
 
+    private func cancelResize() {
+        pendingResize?.cancel()
+        pendingResize = nil
+        pendingSize = nil
+    }
+
+    // Compare the last request, not Chromium's client width. A scrollbar may reduce
+    // the reported viewport even after a successful resize.
+    func fitPage(_ page: Page) {
+        guard page.window === window, page.profile == selection, page.frameTab == frame?.tab,
+            page.document == frame?.document
+        else { return }
+        if pageView !== page {
+            cancelResize()
+            pageView = page
+        }
+        guard canInteract, page.enabled, visible, window.isKeyWindow, !page.bounds.isEmpty else {
+            cancelResize()
+            return
+        }
+        let size = NSSize(
+            width: min(2560, max(360, page.bounds.width.rounded())),
+            height: min(1600, max(240, page.bounds.height.rounded())))
+        guard pendingSize != size else { return }
+        cancelResize()
+        guard sentSize != size else { return }
+        pendingSize = size
+        let work = DispatchWorkItem { [weak self, weak page, epoch] in
+            guard let self, let page, self.epoch == epoch, self.pendingSize == size else { return }
+            self.pendingSize = nil
+            self.pendingResize = nil
+            guard self.canInteract, self.visible, self.window.isKeyWindow, page.window === self.window,
+                self.pageView === page, page.profile == self.selection, page.frameTab == self.frame?.tab,
+                page.document == self.frame?.document
+            else { return }
+            self.sentSize = size
+            self.send("resize", ["width": Int(size.width), "height": Int(size.height)])
+        }
+        pendingResize = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(140), execute: work)
+    }
+
     private func clearPage() {
+        cancelResize()
+        sentSize = nil
+        pageView = nil
         epoch += 1
         nextMove = nil
         moving = false
@@ -688,6 +785,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func disconnect() {
+        newTabFrom = nil
         bridge?.stop()
         bridge = nil
         clearPage()
@@ -767,6 +865,17 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         send("navigate", ["url": url])
     }
 
+    func focusNewTabAddress(_ field: NSTextField) {
+        guard let old = newTabFrom, let tab = frame?.tab, old != tab, canInteract else { return }
+        newTabFrom = nil
+        DispatchQueue.main.async { [weak self, weak field, epoch] in
+            guard let self, let field, self.epoch == epoch, self.addressField === field,
+                self.canInteract, self.window.isKeyWindow
+            else { return }
+            field.selectText(nil)
+        }
+    }
+
     func send(_ op: String, _ fields: [String: Any] = [:]) {
         guard ownsControl, let bridge, let frame else { return }
         if op == "dialog" {
@@ -782,6 +891,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !move { nextMove = nil }
         if move { moving = true }
         if ["navigate", "new", "focus", "close", "back", "forward", "reload", "dialog"].contains(op) {
+            newTabFrom = nil
             clearPage()
         }
         var request = fields
@@ -799,6 +909,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             {
                 self.pageError = message
             } else if !move {
+                if op == "new" { self.newTabFrom = frame.tab }
                 self.pageError = nil
             }
             if move {
@@ -846,7 +957,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     @objc private func browserAction(_ item: NSMenuItem) {
-        guard canInteract, let op = item.representedObject as? String else { return }
+        if let op = item.representedObject as? String { browserCommand(op) }
+    }
+
+    func browserCommand(_ op: String) {
+        guard canInteract else { return }
         switch op {
         case "address": addressField?.selectText(nil)
         case "close":
@@ -917,6 +1032,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func windowWillClose(_ notification: Notification) { disconnect() }
+    func windowWillMiniaturize(_ notification: Notification) { cancelResize() }
+    func windowDidResignKey(_ notification: Notification) { cancelResize() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let pageView { fitPage(pageView) }
+    }
     func windowDidDeminiaturize(_ notification: Notification) { refresh() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
