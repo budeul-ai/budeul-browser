@@ -99,18 +99,44 @@ private enum FrameReply: Decodable {
     }
 }
 
-// One private FIFO per selection. Closing a bridge also invalidates replies already
-// dispatched to the main thread. Only the serial queue reads and writes the pipe.
+// Keep accepted input ordered even if the person switches away and back before
+// the first helper has finished. A slow image is never ahead of a key in this FIFO.
+private final class InputLane {
+    let queue = DispatchQueue(label: "ai.budeul.browser.input")
+    // Only touched on queue. A failed input is reported even if its UI has gone.
+    private var unconfirmed = false
+
+    func record(_ data: Data?) {
+        let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        unconfirmed = reply?["ok"] as? Bool != true
+    }
+
+    // Only the background session queue waits for this barrier.
+    func finish() -> Bool {
+        queue.sync {
+            defer { unconfirmed = false }
+            return !unconfirmed
+        }
+    }
+}
+
+// A dedicated pipe for frames and, on first input, a second pipe for the user.
 private final class Bridge {
     let profile: String
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private let queue = DispatchQueue(label: "ai.budeul.browser.bridge")
+    private let queue: DispatchQueue
+    private let lane: InputLane?
+    private let lock = NSLock()
+    private var retiring = false
     var fetching = false
+    var dirty = false
 
-    init(_ profile: String) throws {
+    init(_ profile: String, lane: InputLane? = nil) throws {
         self.profile = profile
+        self.lane = lane
+        self.queue = lane?.queue ?? DispatchQueue(label: "ai.budeul.browser.frames")
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/budeul-browser-desktop")
         process.arguments = ["bridge", profile]
         process.standardInput = input
@@ -124,34 +150,42 @@ private final class Bridge {
         if process.isRunning { process.terminate() }
     }
 
-    // On hand-back, finish the user's last committed text and clicks before releasing
-    // control. Profile switches and closing the app instead stop the pipe immediately.
-    func finishInput() {
-        queue.sync { stop() }
+    // Drain already accepted text, keys and clicks against this helper's original
+    // profile, tab and document. Discard pending hover, resize and navigation.
+    func retire() {
+        lock.withLock { retiring = true }
+        queue.async { self.stop() }
     }
 
     func send(_ request: [String: Any], completion: @escaping (Data?) -> Void) {
         guard var data = try? JSONSerialization.data(withJSONObject: request) else { return }
         data.append(10)
-        queue.async { [weak self, data] in
-            guard let self, self.process.isRunning else {
-                DispatchQueue.main.async { completion(nil) }
-                return
-            }
-            do {
-                try self.input.fileHandleForWriting.write(contentsOf: data)
-                var line = Data()
-                repeat {
-                    // A persistent pipe has no EOF between messages. Read available bytes
-                    // instead of waiting for a fixed-size block that may never fill.
-                    let bytes = self.output.fileHandleForReading.availableData
-                    guard !bytes.isEmpty else { throw CocoaError(.fileReadUnknown) }
-                    line.append(bytes)
-                } while line.last != 10
-                DispatchQueue.main.async { [line] in completion(line) }
-            } catch {
-                DispatchQueue.main.async { completion(nil) }
-            }
+        let op = request["op"] as? String
+        let committed = op == "text" || op == "key" || op == "dialog"
+            || (op == "mouse" && request["kind"] as? String != "move")
+        queue.async { [self, data] in
+            guard committed || !lock.withLock({ retiring }) else { return }
+            let result = exchange(data)
+            if committed { lane?.record(result) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private func exchange(_ data: Data) -> Data? {
+        guard process.isRunning else { return nil }
+        do {
+            try input.fileHandleForWriting.write(contentsOf: data)
+            var line = Data()
+            repeat {
+                // A persistent pipe has no EOF between messages. Read available bytes
+                // instead of waiting for a fixed-size block that may never fill.
+                let bytes = output.fileHandleForReading.availableData
+                guard !bytes.isEmpty else { return nil }
+                line.append(bytes)
+            } while line.last != 10
+            return line
+        } catch {
+            return nil
         }
     }
 }
@@ -352,8 +386,36 @@ private struct AddressBar: NSViewRepresentable {
     let url: String
     let enabled: Bool
 
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        weak var desktop: Desktop?
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard let desktop, control === desktop.addressField else { return false }
+            switch selector {
+            case #selector(NSResponder.cancelOperation(_:)):
+                control.window?.makeFirstResponder(nil)
+                control.stringValue = desktop.frame?.address ?? ""
+            case #selector(NSResponder.insertNewline(_:)):
+                desktop.navigate()
+            default: return false
+            }
+            return true
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField,
+                let desktop, field === desktop.addressField
+            else { return }
+            desktop.endAddressEditing(field)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
+        context.coordinator.desktop = desktop
+        field.delegate = context.coordinator
         field.placeholderString = "Enter a web address"
         field.setAccessibilityLabel("Address")
         field.isBordered = false
@@ -967,6 +1029,14 @@ private final class WorkspaceWindow: NSWindow {
             if !event.isARepeat { desktop.nextProfile() }
             return true
         }
+        if flags == [.command, .shift] && event.keyCode == 1 {
+            if !event.isARepeat { desktop.toggleSidebar() }
+            return true
+        }
+        if event.keyCode == 48 && (flags == .control || flags == [.control, .shift]) && desktop.canInteract {
+            desktop.cycleTab(backward: flags.contains(.shift))
+            return true
+        }
         guard flags == .command else { return false }
         let action: String
         switch event.keyCode {
@@ -1018,16 +1088,25 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @Published private(set) var frame: Frame?
     @Published private(set) var pageError: String?
+    @Published var actionError: String?
+    @Published var navigating = false
+    @Published var sidebarVisible = true
     @Published var promptResponse = ""
     weak var addressField: NSTextField?
+    private var addressClick: (number: Int, draft: String)?
     private(set) var image: NSImage?
     private var bridge: Bridge?
+    private var inputBridge: Bridge?
+    private var inputLanes: [String: InputLane] = [:]
     private var lastFrame = -Double.infinity
+    private var awaitingNavigationAck = false
+    private var actionNumber = 0
     private var frameMissingSince: TimeInterval?
     private var epoch = 0
     private var moving = false
     private var nextMove: [String: Any]?
     private var newTabFrom: String?
+    private var focusAfterTake = false
     private weak var pageView: Page?
     private var pendingResize: DispatchWorkItem?
     private var pendingSize: NSSize?
@@ -1082,6 +1161,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private func clearPage(keepAddress: Bool = false) {
         cancelResize()
+        addressClick = nil
         sentSize = nil
         pageView = nil
         epoch += 1
@@ -1100,6 +1180,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private func disconnect() {
         newTabFrom = nil
+        focusAfterTake = false
+        awaitingNavigationAck = false
+        navigating = false
+        inputBridge?.retire()
+        inputBridge = nil
         bridge?.stop()
         bridge = nil
         clearPage()
@@ -1119,7 +1204,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func requestFrame(afterInput: Bool = false) {
-        guard visible, !busy, let bridge, !bridge.fetching,
+        guard visible, !busy, !awaitingNavigationAck, let bridge else { return }
+        if bridge.fetching {
+            if afterInput { bridge.dirty = true }
+            return
+        }
+        guard
             afterInput
                 || ProcessInfo.processInfo.systemUptime - lastFrame
                     >= (current?.control == "human" && frame?.isStartPage != true ? 0.08 : 0.48)
@@ -1134,12 +1224,20 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         bridge.send(request) { [weak self, weak bridge, epoch] data in
             guard let self, let bridge, bridge === self.bridge else { return }
             bridge.fetching = false
+            // Don't starve presentation during continuous input. Show frames for
+            // the current document in order and follow up once for pending input.
+            let dirty = bridge.dirty
+            bridge.dirty = false
+            defer {
+                if dirty && bridge === self.bridge { self.requestFrame(afterInput: true) }
+            }
             guard epoch == self.epoch else { return }
             guard let data else {
                 self.connectionLost()
                 return
             }
             let reply = try? JSONDecoder().decode(FrameReply.self, from: data)
+            if reply != nil, self.navigating { self.navigating = false }
             if case .unchanged = reply, previous != nil {
                 self.frameMissingSince = nil
                 return
@@ -1173,6 +1271,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 if now - since >= 1.25 && (self.frame != nil || self.pageError == nil) {
                     let message = self.pageError ?? "The browser is not sending frames. Retrying…"
                     self.clearPage()
+                    self.navigating = false
                     self.pageError = message
                 }
                 self.frameMissingSince = since
@@ -1194,8 +1293,26 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         pageError = "Browser connection interrupted. Reconnecting…"
     }
 
+    private var currentClick: Int? {
+        guard let event = NSApp.currentEvent,
+            event.type == .leftMouseDown || event.type == .leftMouseUp
+        else { return nil }
+        return event.eventNumber
+    }
+
+    func endAddressEditing(_ field: NSTextField) {
+        // A Go click may end editing on mouse-down and invoke the action on
+        // mouse-up. Only the matching click can consume that draft.
+        addressClick = currentClick.map { ($0, field.stringValue) }
+        field.stringValue = frame?.address ?? ""
+    }
+
     @objc func navigate() {
-        var url = addressField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let field = addressField else { return }
+        let draft = addressClick.flatMap { currentClick == $0.number ? $0.draft : nil }
+        var url = (field.currentEditor()?.string ?? draft ?? field.stringValue)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        addressClick = nil
         guard canInteract, !url.isEmpty else { return }
         if !url.contains("://") && url != "about:blank" { url = "https://" + url }
         window.makeFirstResponder(nil)
@@ -1203,14 +1320,28 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func focusNewTabAddress(_ field: NSTextField) {
-        guard let old = newTabFrom, let tab = frame?.tab, old != tab, canInteract else { return }
+        guard let tab = frame?.tab, canInteract else { return }
+        let old = newTabFrom
+        if focusAfterTake && frame?.isStartPage != true { focusAfterTake = false }
+        guard focusAfterTake || (old != nil && old != tab) else { return }
         DispatchQueue.main.async { [weak self, weak field] in
-            guard let self, let field, self.newTabFrom == old, self.frame?.tab == tab, self.addressField === field,
+            guard let self, let field, self.focusAfterTake || (old != nil && self.newTabFrom == old),
+                self.frame?.tab == tab, self.addressField === field,
                 self.canInteract, self.window.isKeyWindow
             else { return }
             field.selectText(nil)
             self.newTabFrom = nil
+            self.focusAfterTake = false
         }
+    }
+
+    private func inputPipe(for profile: String) throws -> Bridge {
+        if let inputBridge { return inputBridge }
+        let lane = inputLanes[profile] ?? InputLane()
+        inputLanes[profile] = lane
+        let pipe = try Bridge(profile, lane: lane)
+        inputBridge = pipe
+        return pipe
     }
 
     func send(_ op: String, _ fields: [String: Any] = [:]) {
@@ -1225,29 +1356,48 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             nextMove = fields
             return
         }
+        let pipe: Bridge
+        do {
+            pipe = try inputPipe(for: bridge.profile)
+        } catch {
+            actionError = "Could not start browser input."
+            return
+        }
+        let explicit = !move && op != "resize" && fields["kind"] as? String != "up"
+        if explicit {
+            actionNumber += 1
+            if actionError != nil { actionError = nil }
+        }
         if !move { nextMove = nil }
         if move { moving = true }
-        if ["navigate", "new", "focus", "close", "back", "forward", "reload", "dialog"].contains(op) {
+        let transition = ["navigate", "new", "focus", "close", "back", "forward", "reload", "dialog"].contains(op)
+        if transition {
             newTabFrom = nil
+            focusAfterTake = false
             clearPage()
+            navigating = true
+            awaitingNavigationAck = true
         }
         var request = fields
         request["op"] = op
         request["tab"] = frame.tab
         request["document"] = frame.document
-        bridge.send(request) { [weak self, weak bridge, epoch] data in
-            guard let self, let bridge, bridge === self.bridge, self.epoch == epoch else { return }
+        pipe.send(request) { [weak self, weak pipe, epoch, actionNumber] data in
+            guard let self, let pipe, pipe === self.inputBridge, self.epoch == epoch else { return }
+            if transition { self.awaitingNavigationAck = false }
             guard let data else {
+                self.actionError = "The last browser action could not be confirmed."
                 self.connectionLost()
                 return
             }
-            if let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let message = reply["error"] as? String
-            {
-                self.pageError = message
-            } else if !move {
-                if op == "new" { self.newTabFrom = frame.tab }
-                self.pageError = nil
+            let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if reply?["ok"] as? Bool != true {
+                if transition { self.navigating = false }
+                if self.actionNumber == actionNumber && !move && op != "resize" {
+                    self.actionError = reply?["error"] as? String ?? "The last browser action could not be confirmed."
+                }
+            } else if op == "new" {
+                self.newTabFrom = frame.tab
             }
             if move {
                 self.moving = false
@@ -1257,8 +1407,6 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 }
             } else {
                 if self.frame == nil { self.refresh() }
-                // The pipe is FIFO. A frame already enqueued after this input will
-                // include it, and typing a run of text must not queue a frame per key.
                 self.requestFrame(afterInput: true)
             }
         }
@@ -1317,7 +1465,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func selectProfile(_ id: String) {
         guard !busy, let row = workspaces.first(where: { $0.id == id }) else { return }
         clearOverview()
-        if selection != id { disconnect() }
+        if selection != id {
+            actionError = nil
+            disconnect()
+        }
         selection = id
         if !row.open && row.error == nil { execute("open", id) } else { syncBridge() }
     }
@@ -1332,8 +1483,22 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         selectProfile(id)
     }
 
+    @objc func toggleSidebar() {
+        guard !showingOverview, !busy else { return }
+        sidebarVisible.toggle()
+    }
+
+    func cycleTab(backward: Bool) {
+        guard canInteract, let tabs = current?.tabs, tabs.count > 1,
+            let index = tabs.firstIndex(where: { $0.id == frame?.tab })
+        else { return }
+        let next = (index + (backward ? tabs.count - 1 : 1)) % tabs.count
+        send("focus", ["target": tabs[next].id])
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(nextProfile) { return window.isKeyWindow && !busy && nextOpen != nil }
+        if item.action == #selector(toggleSidebar) { return window.isKeyWindow && !showingOverview && !busy }
         if item.action == #selector(browserAction(_:)) { return window.isKeyWindow && canInteract }
         return true
     }
@@ -1366,6 +1531,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let next = browser.addItem(withTitle: "Next Open Profile", action: #selector(nextProfile), keyEquivalent: "s")
         next.keyEquivalentModifierMask = .option
         next.target = self
+        let sidebar = browser.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.command, .shift]
+        sidebar.target = self
         return browser
     }
 
@@ -1500,18 +1668,22 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func execute(_ action: String, _ profile: String, create: Bool = false) {
         guard !busy else { return }
+        if create, let issue = creationIssue(profile) {
+            alert(issue)
+            return
+        }
         if !create && workspaces.contains(where: { $0.id == profile && $0.error != nil }) { return }
         clearOverview()
-        let outgoing = action == "release" ? bridge : nil
-        if outgoing != nil {
-            if let page = window.firstResponder as? Page, page.hasMarkedText() { page.unmarkText() }
-            bridge = nil
+        if action == "release", let page = window.firstResponder as? Page, page.hasMarkedText() {
+            page.unmarkText()
         }
+        let outgoing = action == "release" || action == "quit" ? inputLanes[profile] : nil
+        actionError = nil
         disconnect()
         let previous = selection
         activity = action == "open" ? "Opening \(profile)…" : "Updating \(profile)…"
         queue.async {
-            outgoing?.finishInput()
+            let confirmed = outgoing?.finish() ?? true
             var selection = previous
             var failure: String?
             do {
@@ -1524,6 +1696,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 guard !self.quitting else { return }
                 self.activity = nil
                 self.update(result, preferred: selection)
+                if !confirmed {
+                    self.actionError = "\(profile): The last input could not be confirmed. Check the page before continuing."
+                }
+                if action == "take" && failure == nil && self.current?.control == "human" {
+                    self.focusAfterTake = true
+                }
                 if let failure {
                     self.bringWindowForward()
                     self.alert(failure)
@@ -1539,18 +1717,34 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         alert.runModal()
     }
 
+    private func creationIssue(_ id: String) -> String? {
+        guard id.range(of: #"\A[a-z0-9][a-z0-9_-]{0,39}\z"#, options: .regularExpression) != nil else {
+            return "Start with a lowercase letter or digit. Use up to 40 lowercase letters, digits, dashes or underscores."
+        }
+        if workspaces.contains(where: { $0.id == id }) { return "This profile ID is already in use." }
+        return nil
+    }
+
     func createProfile() {
         let dialog = NSAlert()
         dialog.messageText = "New Profile"
-        dialog.informativeText =
-            "Start with a lowercase letter or digit. Use up to 40 letters, digits, dashes or underscores."
+        dialog.informativeText = creationIssue("") ?? ""
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 270, height: 24))
         field.placeholderString = "Profile ID, e.g. work"
         field.setAccessibilityLabel("Profile ID")
         dialog.accessoryView = field
         dialog.window.initialFirstResponder = field
-        dialog.addButton(withTitle: "Create and Open")
+        let submit = dialog.addButton(withTitle: "Create and Open")
+        submit.isEnabled = false
         dialog.addButton(withTitle: "Cancel")
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSControl.textDidChangeNotification, object: field, queue: .main
+        ) { _ in
+            let issue = self.creationIssue(field.stringValue)
+            submit.isEnabled = issue == nil
+            dialog.informativeText = issue ?? "This profile will have its own tabs and sign-ins."
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
         if dialog.runModal() == .alertFirstButtonReturn { execute("open", field.stringValue, create: true) }
     }
 
@@ -1570,7 +1764,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         clearOverview()
         disconnect()
         activity = "Closing browser windows…"
+        let outgoing = Array(inputLanes.values)
         queue.async {
+            for lane in outgoing { _ = lane.finish() }
             let result = Result { try invoke(["quit-all"]) }
             DispatchQueue.main.async {
                 switch result {

@@ -16,9 +16,10 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from workspace_ui import Overview, Start, label, preview_key, styled, symbol, theme
+from workspace_ui import Overview, Sidebar, Start, label, preview_key, styled, symbol, theme
 
 HELPER = Path(__file__).resolve().with_name("budeul-browser-desktop")
+NAVIGATION = {"new", "focus", "close", "navigate", "back", "forward", "reload"}
 STATES = {
     "agent": ("system-run-symbolic", "Agent in control"),
     "human": ("avatar-default-symbolic", "You’re in control"),
@@ -86,8 +87,9 @@ def icon_button(icon, title, clicked):
 
 
 class Bridge:
-    """One ordered pipe per visible browser. GTK owns the queue and one worker does I/O."""
+    """One FIFO. Reads and user input use independent pipes to the same profile."""
     def __init__(self, profile, receive):
+        self.profile = profile
         self.receive = receive
         self.process = subprocess.Popen([HELPER, "bridge", profile], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -98,8 +100,20 @@ class Bridge:
         self.fetching = False
         self.when_idle = None
 
+    def finish(self, done):
+        # Keep the original helper and target IDs until every accepted input has
+        # been processed. No reply from a retired pipe may update the new view.
+        self.receive = lambda *_: None
+
+        def drained():
+            self.close()
+            done(self.profile)
+
+        self.when_idle = drained
+
     def close(self):
         self.closed = True
+        self.when_idle = None
         self.pending.clear()
         if self.process.poll() is None:
             self.process.terminate()
@@ -367,6 +381,12 @@ class Workspaces(Gtk.Application):
         self.viewport_sizes = {}
         self.resize_pending = None
         self.focus_new_address = False
+        self.sidebar_visible = True
+        self.draining = set()
+        self.frames = None
+        self.frame_epoch = 0
+        self.paste_epoch = 0
+        self.shortcuts_down = set()
 
     def do_activate(self):
         if self.window:
@@ -378,6 +398,9 @@ class Workspaces(Gtk.Application):
         self.window = Gtk.ApplicationWindow(application=self, title="Budeul Browser — Workspaces")
         self.window.connect("delete-event", self.on_close)
         self.window.connect("key-press-event", self.shortcut)
+        self.window.connect("key-release-event", self.key_released)
+        self.window.connect("focus-out-event", self.blurred)
+        self.window.connect("focus-in-event", self.activated)
         self.window.set_default_size(1180, 800)
         self.bridge = None
         self.next_frame = 0
@@ -388,6 +411,9 @@ class Workspaces(Gtk.Application):
         self.window.add(self.layout)
         self.layout.add_named(self.workspace(), "browser")
         self.window.show_all()
+        self.bar.hide()
+        self.spinner.hide()
+        self.error_bar.hide()
         self.apply([{"profile": "default"}], "default")
         self.action("open")
         GLib.timeout_add(1000, self.refresh)
@@ -442,6 +468,8 @@ class Workspaces(Gtk.Application):
         header = styled(Gtk.Box(spacing=8), "top")
         tools = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=8, margin_bottom=6)
         header.pack_start(tools, True, True, 0)
+        self.sidebar_button = icon_button("sidebar-show-symbolic", "Toggle sidebar (Ctrl+Shift+S)", self.toggle_sidebar)
+        tools.add(self.sidebar_button)
         self.spaces = styled(Gtk.Button(), "spaces")
         self.spaces.set_tooltip_text("Workspaces (Ctrl+1) · Switch profile (Alt+S)")
         self.spaces.get_accessible().set_name("Workspaces")
@@ -468,6 +496,8 @@ class Workspaces(Gtk.Application):
         self.bar.pack_start(self.tab_scroll, False, True, 0)
         self.bar.add(icon_button("list-add-symbolic", "New tab (Ctrl+T)", lambda _: self.send("new")))
         tools.pack_start(self.bar, True, True, 0)
+        self.spacer = Gtk.Box()
+        tools.pack_start(self.spacer, True, True, 0)
         self.status_line = styled(Gtk.Box(spacing=6), "control-state")
         self.icon = Gtk.Image()
         self.status = label("", "small", clipped=True)
@@ -498,11 +528,18 @@ class Workspaces(Gtk.Application):
         self.more.set_popup(menu)
         tools.add(self.more)
         column.add(header)
+        body = Gtk.Box()
+        self.sidebar = Sidebar(self, status)
+        self.sidebar.set_size_request(222, -1)
+        body.add(self.sidebar)
+        browser = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.pack_start(browser, True, True, 0)
+        column.pack_start(body, True, True, 0)
 
         nav_row = styled(Gtk.Box(), "top", "nav")
         self.nav = Gtk.Box(spacing=3, margin_start=12, margin_end=12,
                            margin_top=2, margin_bottom=8)
-        for name, tip, op in (("go-previous", "Back", "back"), ("go-next", "Forward", "forward"),
+        for name, tip, op in (("go-previous", "Back (Alt+Left)", "back"), ("go-next", "Forward (Alt+Right)", "forward"),
                               ("view-refresh", "Reload (Ctrl+R)", "reload")):
             self.nav.add(icon_button(name + "-symbolic", tip, lambda _, op=op: self.send(op)))
         self.address = Gtk.Entry()
@@ -511,9 +548,13 @@ class Workspaces(Gtk.Application):
         self.address.set_tooltip_text("Enter a web address (Ctrl+L)")
         self.address.set_placeholder_text("Enter a web address")
         self.address.connect("activate", self.navigate)
+        self.address.connect("focus-out-event", self.restore_address)
         self.nav.pack_start(self.address, True, True, 0)
         nav_row.pack_start(self.nav, True, True, 0)
-        column.add(nav_row)
+        self.spinner = Gtk.Spinner(margin_end=12)
+        self.spinner.get_accessible().set_name("Loading page")
+        nav_row.add(self.spinner)
+        browser.add(nav_row)
 
         # A long help request must remain readable without resizing the window.
         self.message = label()
@@ -527,10 +568,17 @@ class Workspaces(Gtk.Application):
         self.message_scroll.set_max_content_height(78)
         self.notice = Gtk.InfoBar()
         self.notice.get_content_area().pack_start(self.message_scroll, True, True, 0)
-        column.add(self.notice)
+        browser.add(self.notice)
+        self.error_bar = Gtk.InfoBar(message_type=Gtk.MessageType.ERROR, show_close_button=True)
+        self.error_text = label("", clipped=True)
+        self.error_text.set_selectable(True)
+        self.error_bar.get_content_area().pack_start(self.error_text, True, True, 0)
+        self.error_bar.connect("response", lambda *_: self.set_error())
+        browser.add(self.error_bar)
 
         viewport = Gtk.Overlay()
         self.page = Page(self.send)
+        self.page.connect("focus-out-event", self.cancel_paste)
         viewport.add(self.page)
         self.empty = label("", "dim-label", clipped=True)
         self.empty.set_xalign(0.5)
@@ -541,8 +589,28 @@ class Workspaces(Gtk.Application):
         self.content.add_named(self.start, "start")
         self.site = SiteDialog(self.reply)
         self.content.add_named(self.site, "dialog")
-        column.pack_start(self.content, True, True, 0)
+        browser.pack_start(self.content, True, True, 0)
         return column
+
+    def toggle_sidebar(self, *_):
+        if self.busy or self.overview:
+            return
+        self.sidebar_visible = not self.sidebar_visible
+        self.sidebar.set_visible(self.sidebar_visible)
+        self.spacer.set_visible(self.sidebar_visible)
+        self.bar.set_visible(not self.sidebar_visible)
+        if not self.sidebar_visible:
+            self.show_tabs(self.states.get(self.selected, {}).get("tabs", []))
+        self.cancel_paste()
+
+    def set_error(self, message=""):
+        self.error_text.set_text(message)
+        self.error_text.set_tooltip_text(message or None)
+        self.error_bar.set_visible(bool(message))
+
+    def loading(self, active):
+        self.spinner.set_visible(active)
+        self.spinner.set_property("active", active)
 
     def submit(self, work, done):
         # A poll queued before an action must never undo the newer state.
@@ -627,6 +695,8 @@ class Workspaces(Gtk.Application):
             self.message_scroll.get_vadjustment().set_value(0)
         self.notice.set_message_type(Gtk.MessageType.ERROR if error else Gtk.MessageType.WARNING)
         self.notice.set_visible(bool(message))
+        self.sidebar.set_sensitive(True)
+        self.sidebar_button.set_sensitive(True)
         self.spaces.set_sensitive(True)
         self.more.set_sensitive(True)
         self.create.set_sensitive(True)
@@ -634,12 +704,14 @@ class Workspaces(Gtk.Application):
         self.open.set_visible(not self.opened)
         self.open.set_sensitive(usable)
         self.close.set_visible(self.opened)
-        self.close.set_sensitive(self.opened)
+        ready = self.opened and profile not in self.draining
+        self.close.set_sensitive(ready)
         self.take.set_visible(self.opened)
         self.take.set_label("Return to Agent" if self.human else "Take Control")
-        self.take.set_sensitive(self.opened and state.get("control") in STATES)
-
-        self.show_tabs(state.get("tabs", []))
+        self.take.set_sensitive(ready and state.get("control") in STATES)
+        self.sidebar.update(self.states, self.selected, self.page.is_sensitive())
+        if not self.sidebar_visible:
+            self.show_tabs(state.get("tabs", []))
         self.nav.set_visible(self.opened)
         if not self.page.frame and not self.site.current:
             self.empty.set_text("Page unavailable" if error else
@@ -686,10 +758,26 @@ class Workspaces(Gtk.Application):
             return False
         GLib.idle_add(reveal)
 
+    def drained(self, profile):
+        self.draining.discard(profile)
+        # Rapidly switching away and back must not let fresh input overtake the old queue.
+        if profile == self.selected and not self.busy and not self.overview and not self.quitting:
+            self.show_profile(profile)
+
     def disconnect_page(self):
+        self.cancel_paste()
+        if self.frames:
+            self.frames.close()
+            self.frames = None
         if self.bridge:
-            self.bridge.close()
+            if self.bridge.running and not self.quitting:
+                self.draining.add(self.bridge.profile)
+                self.bridge.finish(self.drained)
+            else:
+                self.bridge.close()
             self.bridge = None
+        self.loading(False)
+        self.set_error()
         self.clear_dialog()
         self.content.set_visible_child_name("page")
         self.frame_retries = 0
@@ -702,9 +790,17 @@ class Workspaces(Gtk.Application):
         self.interactive(False)
 
     def interactive(self, enabled):
+        changed = self.page.get_sensitive() != enabled
+        if changed:
+            self.sidebar.update(self.states, self.selected, enabled)
         self.bar.set_sensitive(enabled)
         self.nav.set_sensitive(enabled)
         self.page.set_sensitive(enabled)
+        # Navigating from an address field temporarily disables its action row.
+        # Restore page typing once the new document is ready, unless the user
+        # moved to the sidebar or another widget in the meantime.
+        if changed and enabled and self.page.get_mapped() and self.window.get_focus() is None:
+            self.page.grab_focus()
 
     def clear_dialog(self):
         if self.site.current:
@@ -720,6 +816,7 @@ class Workspaces(Gtk.Application):
         if accept and self.site.prompt.get_visible():
             message["text"] = self.site.prompt.get_text()
         self.switching = True
+        self.frame_epoch += 1
         self.site.buttons.set_sensitive(False)
         self.site.prompt.set_sensitive(False)
         self.bridge.request(message)
@@ -728,7 +825,7 @@ class Workspaces(Gtk.Application):
         # GTK allocations are in logical pixels. The returned viewport can be a
         # scrollbar narrower than requested, so compare requests, not screenshots.
         frame = self.page.frame
-        if not self.human or not frame or not self.page.get_mapped():
+        if not frame or not self.window.is_active() or not self.page.get_mapped() or not self.page.is_sensitive():
             self.resize_pending = None
             return
         width = min(2560, max(360, self.page.get_allocated_width()))
@@ -745,7 +842,7 @@ class Workspaces(Gtk.Application):
             self.send("resize", width=width, height=height)
 
     def tick(self):
-        if (self.overview or self.busy or not self.opened or self.switching
+        if (self.overview or self.busy or not self.opened or self.switching or self.selected in self.draining
                 or not self.window.get_mapped()
                 or self.window.get_window().get_state() & Gdk.WindowState.ICONIFIED):
             self.resize_pending = None
@@ -755,63 +852,97 @@ class Workspaces(Gtk.Application):
             self.resize_page(now)
         if now < self.next_frame:
             return True
-        if not self.bridge:
-            try:
-                self.bridge = Bridge(self.selected, self.receive)
-            except OSError:
-                self.empty.set_text("Cannot connect to the browser")
-                self.next_frame = time.monotonic() + 1
-                return True
-        if not self.bridge.fetching:
+        try:
+            if not self.frames:
+                self.frames = Bridge(self.selected, self.receive)
+            if self.human and not self.bridge:
+                self.bridge = Bridge(self.selected, self.input_result)
+        except OSError:
+            self.empty.set_text("Cannot connect to the browser")
+            self.next_frame = now + 1
+            return True
+        if not self.frames.fetching:
             on_start = self.page.frame and self.page.frame.get("start")
-            self.next_frame = time.monotonic() + (0.1 if self.human and not on_start else 0.5)
+            self.next_frame = now + (0.1 if self.human and not on_start else 0.5)
             request = {"op": "frame"}
             if self.page.frame and self.page.frame.get("token"):
                 request["previous"] = self.page.frame["token"]
-            self.bridge.request(request)
+            self.captured_epoch = self.frame_epoch
+            self.frames.request(request)
         return True
 
-    def receive(self, request, result):
+    def input_result(self, request, result):
         if self.busy:
+            return
+        op = request["op"]
+        if not result:
+            # A broken pipe leaves the input outcome unknown. Never replay it.
+            self.disconnect_page()
+            self.set_error("Connection interrupted. Check the page before trying again.")
+            self.next_frame = time.monotonic() + 0.5
+            self.refresh()
+            return
+        if op in NAVIGATION or op == "dialog":
+            self.switching = False
+            self.refresh()
+        if "error" in result:
+            # A declined operation, for example Back without history, is not a
+            # transport error. Preserve the visible page, help and queued input.
+            self.loading(False)
+            self.set_error(result["error"])
+            self.restore_address()
+            if self.site.current:
+                self.site.buttons.set_sensitive(self.human)
+                self.site.prompt.set_sensitive(self.human)
+            elif not self.switching:
+                self.interactive(self.human and self.page.frame is not None)
+        elif op == "resize":
+            self.viewport_sizes[self.selected, request["tab"]] = (
+                request["document"], request["width"], request["height"])
+        elif op in ("new", "close", "focus", "dialog"):
+            self.focus_new_address = op == "new"
+            self.resize_pending = None
+            self.clear_dialog()
+            self.content.set_visible_child_name("page")
+            self.page.display(None)
+            self.address.set_text("")
+            self.interactive(False)
+        if request.get("kind") != "move":
+            # An earlier capture may be in progress on the independent frame pipe.
+            # Leave the deadline due until a capture actually starts after this reply.
+            self.next_frame = 0
+            self.tick()
+
+    def receive(self, request, result):
+        if self.busy or self.switching:
+            return
+        if self.captured_epoch != self.frame_epoch:
+            self.next_frame = 0
+            self.tick()
             return
         if not result or "error" in result:
             message = result.get("error") if result else "Connection interrupted"
-            if (request["op"] == "frame" and result and self.frame_retries < 3
-                    and (result.get("code") == "busy" or message in ("the active page changed", "no active tab"))):
-                # A navigation raced the capture. Wait for its first frame on the same pipe.
+            if result and self.frame_retries < 3 and (
+                    result.get("code") == "busy" or message in ("the active page changed", "no active tab")):
                 self.frame_retries += 1
                 self.next_frame = time.monotonic() + 0.05 * self.frame_retries
                 return
-            self.disconnect_page()
+            self.frames.close()
+            self.frames = None
+            self.loading(False)
+            self.interactive(False)
+            self.page.display(None)
+            self.clear_dialog()
+            self.content.set_visible_child_name("page")
             self.empty.set_text(message)
             self.empty.show()
             self.next_frame = time.monotonic() + 0.5
             self.refresh()
             return
-        if request["op"] != "frame":
-            if request["op"] == "resize":
-                self.viewport_sizes[self.selected, request["tab"]] = (
-                    request["document"], request["width"], request["height"])
-            if request["op"] in ("new", "close", "focus", "dialog"):
-                # Do not address the old tab between an acknowledged switch
-                # and the first frame from its replacement.
-                self.switching = False
-                self.focus_new_address = request["op"] == "new"
-                self.resize_pending = None
-                self.clear_dialog()
-                self.content.set_visible_child_name("page")
-                self.page.display(None)
-                self.address.set_text("")
-                self.interactive(False)
-            if request["op"] in ("new", "close", "focus", "navigate", "back", "forward", "reload"):
-                self.refresh()
-            # Coalesce a burst of keys into one prompt repaint behind all queued input.
-            if request.get("kind") != "move":
-                self.next_frame = 0
-                self.tick()
-            return
         self.frame_retries = 0
-        if self.switching or result.get("unchanged"):
+        self.loading(False)
+        if result.get("unchanged"):
+            self.interactive(self.human and self.page.frame is not None)
             return
         if "dialog" in result:
             if not self.site.current:
@@ -826,6 +957,7 @@ class Workspaces(Gtk.Application):
         self.clear_dialog()
         start = result.get("start", False)
         if start and self.page.frame == result:
+            self.interactive(self.human)
             return
         changed = (not self.page.frame or self.page.frame["tab"] != result["tab"]
                    or start != (self.content.get_visible_child_name() == "start"))
@@ -836,76 +968,133 @@ class Workspaces(Gtk.Application):
         self.empty.hide()
         self.interactive(self.human and not self.switching)
         if changed or not self.address.has_focus():
-            address = "" if start else result["url"]
-            if self.address.get_text() != address:
-                self.address.set_text(address)
-                self.address.set_position(0)
+            self.restore_address()
         if changed and self.human:
             if self.focus_new_address or start:
-                self.focus_address()
+                self.focus_new_address = True
+                self.activated()
             else:
                 self.page.grab_focus()
-        self.focus_new_address = False
 
     def send(self, op, **fields):
-        if not self.human or self.busy or self.switching or not self.bridge or not self.page.frame:
+        if (not self.human or self.busy or self.switching or not self.bridge
+                or not self.page.frame or not self.page.is_sensitive()):
             return
+        if op not in ("resize", "scroll") and fields.get("kind") != "move":
+            self.cancel_paste()
+            self.set_error()
+        if op in NAVIGATION:
+            self.frame_epoch += 1
+            self.switching = True
+            self.resize_pending = None
+            self.loading(True)
+            self.interactive(False)
         self.bridge.request({"op": op, "tab": self.page.frame["tab"],
                              "document": self.page.frame["document"], **fields})
-        if op in ("new", "close", "focus"):
-            self.switching = True
-            self.interactive(False)
-        if op in ("new", "close", "focus", "navigate", "back", "forward", "reload"):
-            self.resize_pending = None
-            self.page.grab_focus()
 
     def focus_address(self):
+        self.cancel_paste()
         self.address.grab_focus()
         self.address.select_region(0, -1)
 
+    def restore_address(self, *_):
+        frame = self.page.frame
+        if frame:
+            url = "" if frame.get("start") else frame["url"]
+            if self.address.get_text() != url:
+                self.address.set_text(url)
+            self.address.set_position(0)
+        return False
+
+    def activated(self, *_):
+        if (self.focus_new_address and self.window.is_active() and self.page.frame and self.human
+                and not self.busy and not self.switching and not self.overview):
+            self.focus_address()
+            self.focus_new_address = False
+        return False
+
+    def blurred(self, *_):
+        self.cancel_paste()
+        self.shortcuts_down.clear()
+        self.resize_pending = None
+        return False
+
+    def cancel_paste(self, *_):
+        self.paste_epoch += 1
+        return False
+
+    def paste(self):
+        self.cancel_paste()
+        bridge, epoch = self.bridge, self.paste_epoch
+        tab, document = self.page.frame["tab"], self.page.frame["document"]
+
+        def complete(_, text, __):
+            if (text and self.bridge is bridge and self.paste_epoch == epoch and self.page.frame
+                    and self.page.frame["tab"] == tab and self.page.frame["document"] == document
+                    and self.page.has_focus()):
+                self.send("text", text=text)
+
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(complete, None)
+
+    def key_released(self, _, event):
+        self.shortcuts_down.discard(event.hardware_keycode)
+        return False
+
+    def cycle_tab(self, reverse):
+        tabs = [t["id"] for t in self.states[self.selected].get("tabs", [])]
+        current = self.page.frame["tab"]
+        if len(tabs) > 1 and current in tabs:
+            index = tabs.index(current) + (-1 if reverse else 1)
+            self.send("focus", target=tabs[index % len(tabs)])
+
     def shortcut(self, _, event):
         mods = event.state & Gtk.accelerator_get_default_mod_mask()
+        ctrl, shift, alt = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK, Gdk.ModifierType.MOD1_MASK
         key = Gdk.keyval_to_lower(event.keyval)
-        if mods == Gdk.ModifierType.CONTROL_MASK and key in (Gdk.KEY_1, Gdk.KEY_KP_1):
-            self.toggle_overview()
+        if event.hardware_keycode in self.shortcuts_down:
             return True
-        if self.overview and key == Gdk.KEY_Escape:
-            self.toggle_overview()
-            return True
-        if mods == Gdk.ModifierType.MOD1_MASK:
-            # A non-Latin input group can give the S key a different symbol.
+        # Use the base keyboard group for shortcuts while an IME is active.
+        if mods & (ctrl | alt):
             keymap = Gdk.Keymap.get_for_display(self.window.get_display())
             base = keymap.translate_keyboard_state(event.hardware_keycode, Gdk.ModifierType(0), 0)
-            if key != Gdk.KEY_s and (not base[0] or base[1] != Gdk.KEY_s):
-                return False
+            if base[0] and Gdk.keyval_to_unicode(key) > 127:
+                key = base[1]
+        if mods == ctrl and key in (Gdk.KEY_1, Gdk.KEY_KP_1):
+            self.toggle_overview()
+        elif self.overview and key == Gdk.KEY_Escape:
+            self.toggle_overview()
+        elif mods == alt and key == Gdk.KEY_s:
             opened = [name for name, item in self.states.items()
                       if item.get("open") and not item.get("error")]
             if opened and not self.busy:
                 index = opened.index(self.selected) + 1 if self.selected in opened else 0
                 self.choose(opened[index % len(opened)])
-            return True
-        if mods != Gdk.ModifierType.CONTROL_MASK or not self.page.is_sensitive():
+        elif mods == ctrl | shift and key == Gdk.KEY_s:
+            self.toggle_sidebar()
+        elif not self.page.is_sensitive() or not self.page.frame:
             return False
-        if key == Gdk.KEY_l:
+        elif not mods and key == Gdk.KEY_Escape and self.address.has_focus():
+            self.restore_address()
+            self.window.set_focus(None)
+            if self.page.get_mapped():
+                self.page.grab_focus()
+        elif mods in (ctrl, ctrl | shift) and key in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            self.cycle_tab(bool(mods & shift))
+        elif mods == alt and key in (Gdk.KEY_Left, Gdk.KEY_Right):
+            self.send("back" if key == Gdk.KEY_Left else "forward")
+        elif mods == ctrl and key == Gdk.KEY_l:
             self.focus_address()
-        elif key == Gdk.KEY_t:
+        elif mods == ctrl and key == Gdk.KEY_t:
             self.send("new")
-        elif key == Gdk.KEY_w:
+        elif mods == ctrl and key == Gdk.KEY_w:
             self.send("close", target=self.page.frame["tab"])
-        elif key == Gdk.KEY_r:
+        elif mods == ctrl and key == Gdk.KEY_r:
             self.send("reload")
-        elif key == Gdk.KEY_v and self.page.has_focus():
-            bridge, tab, document = self.bridge, self.page.frame["tab"], self.page.frame["document"]
-
-            def paste(_, text, __):
-                if (text and self.bridge is bridge and self.page.frame
-                        and self.page.frame["tab"] == tab and self.page.frame["document"] == document
-                        and self.page.has_focus()):
-                    self.send("text", text=text)
-
-            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(paste, None)
+        elif mods == ctrl and key == Gdk.KEY_v and self.page.has_focus():
+            self.paste()
         else:
             return False
+        self.shortcuts_down.add(event.hardware_keycode)
         return True
 
     def navigate(self, entry):
@@ -940,7 +1129,8 @@ class Workspaces(Gtk.Application):
             self.interactive(False)
         else:
             self.disconnect_page()
-        for widget in (self.spaces, self.more, self.create, self.open, self.take, self.close, self.copy):
+        for widget in (self.sidebar, self.sidebar_button, self.spaces, self.more, self.create,
+                       self.open, self.take, self.close, self.copy):
             widget.set_sensitive(False)
         self.icon.set_from_icon_name("content-loading-symbolic", Gtk.IconSize.MENU)
         self.status.set_text(message)
