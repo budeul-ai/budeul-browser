@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use nb_api::TabId;
+use nb_api::{TabId, ToolName};
 use nb_cdp::fake::{Answer, FakeBrowser, FakeEvent};
 use nb_cdp::{CdpError, CdpOptions};
 use serde_json::json;
@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use super::DesktopDialog;
 use super::tests::{send, workspace};
 use crate::testkit::{Recorded, settle};
-use crate::{AgentOnly, Counters, Driver, Options};
+use crate::{AgentOnly, Cancel, Counters, Driver, Options};
 
 #[tokio::test(start_paused = true)]
 async fn desktop_attach_waits_for_a_usable_first_tab_or_a_disconnect() {
@@ -31,6 +31,12 @@ async fn desktop_attach_waits_for_a_usable_first_tab_or_a_disconnect() {
         tokio::pin!(attach);
         let short = Duration::from_millis(50);
         assert!(timeout(short, &mut attach).await.is_err());
+        // A client with an already-open tunnel can reach the HTTP listener
+        // before the desktop launcher has finished opening this profile.
+        let cancel = Cancel::new();
+        let tool = driver.inner.enter(ToolName::Snapshot, &cancel);
+        tokio::pin!(tool);
+        assert!(timeout(short, &mut tool).await.is_err());
         if close {
             browser.close();
             assert!(matches!(
@@ -56,6 +62,7 @@ async fn desktop_attach_waits_for_a_usable_first_tab_or_a_disconnect() {
             }),
         );
         timeout(short, &mut attach).await.unwrap().unwrap();
+        let _turn = timeout(short, &mut tool).await.unwrap().unwrap();
         assert!(driver.tabs()[0].active);
     }
 }

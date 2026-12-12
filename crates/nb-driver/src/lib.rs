@@ -229,6 +229,7 @@ impl Driver {
                         .filter(|tab| tab.ready)
                         .and_then(model::Tab::main_frame);
                     if frame.is_some_and(|frame| !frame.loader.is_empty()) {
+                        state.desktop_ready = true;
                         Check::Done(true)
                     } else {
                         Check::Later
@@ -238,6 +239,7 @@ impl Driver {
             if !matches!(usable, Ok(Some(true))) {
                 return Err(CdpError::Closed);
             }
+            self.inner.changed.notify_waiters();
         }
         Ok(())
     }
@@ -460,7 +462,7 @@ impl Inner {
         };
         let deadline = Instant::now() + BROWSER_WAIT;
         let attached = |state: &mut State| {
-            if state.cdp.is_some() {
+            if state.cdp.is_some() && (!self.options.desktop || state.desktop_ready) {
                 // From here the browser going away ends the call's waits, and so does a
                 // change of who has the browser.
                 state.call = Some((tool, cancel.clone()));
