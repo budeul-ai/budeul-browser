@@ -32,10 +32,16 @@
     last = title;
   };
   const titles = new MutationObserver(update);
+  // This script can run before the parser creates <head>. Start observing it as
+  // soon as it exists, even if a later script delays DOMContentLoaded for seconds.
+  const parser = new MutationObserver(() => { if (document.head) watchTitle(); });
   const watchTitle = () => {
+    parser.disconnect();
     titles.disconnect();
     if (document.head) {
       titles.observe(document.head, { childList: true, subtree: true, characterData: true });
+    } else if (document.readyState === 'loading') {
+      parser.observe(document, { childList: true, subtree: true });
     }
     last = undefined;
     update();
@@ -43,5 +49,5 @@
   window.addEventListener('DOMContentLoaded', watchTitle);
   // BFCache restores an existing document without a second DOMContentLoaded.
   window.addEventListener('pageshow', (event) => { if (event.persisted) watchTitle(); });
-  if (document.readyState !== 'loading') watchTitle();
+  watchTitle();
 })();

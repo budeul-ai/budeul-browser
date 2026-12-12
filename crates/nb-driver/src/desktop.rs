@@ -481,8 +481,10 @@ impl Driver {
         let created = cdp
             .call(
                 None,
+                // Only a person's New Tab command opens the native start page.
+                // An agent tab or a site's popup may need a writable about:blank.
                 &CreateTarget {
-                    url: address::BLANK,
+                    url: "chrome://newtab/",
                 },
             )
             .await
@@ -1026,7 +1028,7 @@ mod tests {
     #[tokio::test]
     async fn desktop_new_and_focus_change_the_agent_tab_and_refresh_its_title() {
         let r = workspace().await;
-        let info = json!({"targetId":"other","type":"page","url":"about:blank","title":""});
+        let info = json!({"targetId":"other","type":"page","url":"chrome://newtab/","title":""});
         r.browser.answer_after("Target.createTarget",vec![
             FakeEvent::new(None,"Target.attachedToTarget",json!({"sessionId":"second","waitingForDebugger":true,"targetInfo":info})),
             FakeEvent::new(Some("second"),"Runtime.executionContextCreated",json!({
@@ -1040,8 +1042,16 @@ mod tests {
             })),
         ],Answer::Result(json!({"targetId":"other"})));
         send(&r, json!({"op":"new","tab":"t1"})).await.unwrap();
+        let created = r
+            .browser
+            .requests()
+            .into_iter()
+            .find(|request| request.method == "Target.createTarget")
+            .unwrap();
+        assert_eq!(created.params["url"], "chrome://newtab/");
         let tabs = r.driver.tabs();
         assert!(tabs[1].active);
+        assert!(tabs[1].is_new_tab_page());
         assert_eq!(tabs[1].title, "새 탭");
         assert_eq!(
             send(&r, json!({"op":"text","tab":"t1","text":"stale"}))
