@@ -374,7 +374,7 @@ Pod 안의 budeul-browser CLI ──────────────── a
      - 이유: 확인이 마우스 이동 전에만 있으면, hover에 덮개를 띄우는 fixture 페이지에서 모든 click이 덮개에 가고 `ok`로 보고된다. 덮개가 23 ms마다 오가는 페이지에서는 40번 중 3번이었다(2026-12-04).
      - 확인(Chromium 156, 2026-12-04): hover 덮개 페이지 3번 중 3번 `obscured` "covered by span#cover", 덮개 누름 0, 결과에 덮개의 ref. 오가는 덮개 페이지 60번 중 57번 `ok`(모두 버튼), 3번 `obscured`, 덮개 누름 0. unit test 둘이 덮개와 사라짐을 모두 본다.
      - 한계: hit test의 답과 누름 사이의 왕복 하나는 남는다. 그 사이 타이머가 놓는 것은 막지 못한다. 위 60번에서는 없었다(§16).
-3. **실제 입력을 보낸다.** CDP로 브라우저 수준의 입력 이벤트를 보낸다. 페이지 안에서 만든 합성 DOM 이벤트가 아니다. 예외는 native select 하나다(§5.5). 다른 프로세스의 프레임에 누르기 전에는 탭이 두 번 그리기를 기다린다(`requestAnimationFrame` 두 번, 100 ms까지). Chromium은 그 점 아래에 마지막으로 그린 프레임에 누름을 보내므로, 막 스크롤해 보이게 한 버튼의 click이 사라진다(기다리지 않으면 10번 중 3번과 5번 사라졌고, 기다리면 20번 중 20번 닿았다, 2026-12-04).
+3. **실제 입력을 보낸다.** 일반적인 키보드와 마우스 입력은 CDP로 브라우저에 보낸다. native select와 날짜·시간·색·범위 입력란은 DOM에서 값을 설정하고 이벤트를 보낸다(§5.5). 다른 프로세스의 프레임에 누르기 전에는 탭이 두 번 그리기를 기다린다(`requestAnimationFrame` 두 번, 100 ms까지). Chromium은 그 점 아래에 마지막으로 그린 프레임에 누름을 보내므로, 막 스크롤해 보이게 한 버튼의 click이 사라진다(기다리지 않으면 10번 중 3번과 5번 사라졌고, 기다리면 20번 중 20번 닿았다, 2026-12-04).
 4. **receipt를 모은다.** navigation이 시작됐는지(어느 프레임에서), 새 탭이나 popup, JavaScript 대화상자, 다운로드, file chooser, focus나 값의 변화를 모은다.
 
 #### 기다리기
@@ -453,6 +453,7 @@ viewport만이 아니라 페이지 전체(모든 프레임)를 찾는다. 결과
 결과와 규칙:
 
 - 결과는 `ok: true`와 `data.outcome` 셋 가운데 하나다. 사람이 가져가서 돌려주었으면 `handed_back {by, waited_ms, note?}`이고 글은 `[help] 김철수 handed the browser back after 13 s · note: "로그인했어요"`, 그다음 모든 ref가 사라졌으니 새 스냅샷을 찍으라는 말이다. 가져간 사람이 입력 없이 idle 한도에 닿았으면 `left_idle {by, waited_ms, idle_ms}`이다. 에이전트는 그 일이 되었는지 확인해야 한다. live 링크가 만료되어 닫혔거나 취소된 경우도 `left_idle`이다. `BUDEUL_BROWSER_HELP_TIMEOUT`(기본 600초) 안에 아무도 가져가지 않았으면 `nobody_came {waited_ms}`이고 오류가 아니다. 사람이 쥐었으면 `[control]` 줄(§6.1)이 앞에 서고, 다음 결과에는 그 줄이 다시 나오지 않는다.
+- 인계가 연달아 끝나도 각 요청은 자신의 응답과 인계 구간을 보존한다. 취소와 반환이 겹치면 제어 상태에 먼저 반영된 쪽을 따른다. 반환을 먼저 처리했다면 그 요청의 `[control]` 줄은 해당 `request_help` 결과에만 실린다.
 - HUMAN, PAUSED, HELP_REQUESTED에서는 다른 도구처럼 거절한다. 기다리는 동안 차례를 쥐지 않는다. `snapshot`은 답한다.
 - 취소(`POST /v1/cancel`)는 `cancelled`다. 사람이 가져가기 전이면 상태가 AGENT로 돌아가고(이유 `help_withdrawn`), 가져간 뒤면 사람이 그대로 쥔다(`from`과 `to`가 같은 `control_changed`, 이유 `help_withdrawn`).
 - **[결정, 2026-12-04]** client가 연결을 끊으면 요청은 30초 더 서 있다. 그동안 같은 `call_id`로 다시 오면 그 기다림에 합류한다. 아무도 오지 않으면 그때 거두어진다. 기다리는 마지막 요청이 떠날 때마다 30초가 다시 시작된다.
@@ -657,7 +658,9 @@ renderer의 효율 규칙:
   - 잰 것(fixture의 조합 이벤트 카운터, n=1, 2026-12-04): `Input.insertText`만으로는 `input`만 나고 조합 이벤트가 없다. `Input.imeSetComposition` 다음 `Input.insertText`면 사람이 친 것처럼 조합 이벤트가 난다.
   - **[결정, 2026-12-04]** 그래서 `fill`과 `type`은 한글과 다른 조합 글을 늘 `Input.imeSetComposition` 다음 `Input.insertText`로 보낸다. e2e `forms::hangul_reaches_a_field_that_checks_composition`이 이것을 본다.
   - **[결정, 2026-12-04]** 실제 페이지가 정한 것(Yes24 검색창). 첫 키에서 입력란을 시작하거나 `keyup`에서 검사하는 페이지는 키 없이 들어온 글을 보지 못했다. 그래서 키 없이 보내는 글은 모두 IME가 키를 쥐었을 때 자판이 보내는 키(`Process`, key code 229)의 `rawKeyDown`과 `keyUp` 사이에 넣는다. 조합 글이면 그 사이에서 조합한다. `fill`은 글 전체를 한 쌍으로, `type`은 US 자판에 키가 없는 글의 연속 구간마다 한 쌍으로 보낸다. 페이지가 그 키에서 대화상자를 열거나 탭을 닫으면 글은 보내지 않고 키만 뗀다. 8개 `fill` 묶음에 약 7 ms가 들었다(§12).
-- **select.** native select는 페이지 안에서 항목을 고르고 change 이벤트를 낸다. 두 driver가 이렇게 한다([PW] `dom.ts:596-621`, [AB] `forms.rs:948-1117`). native select의 popup은 별도 창이라 열 필요가 없다. 직접 만든 dropdown은 다른 요소처럼 누른다. §4.3 규칙 3의 유일한 예외다. **[결정, 2026-12-04]** native `<select>`가 아닌 것(div listbox 등)에 `select`를 하면 `not_editable`로 실패하고, 메시지가 항목을 click하라고 말한다.
+- **select.** native select는 페이지 안에서 항목을 고르고 change 이벤트를 낸다. 두 driver가 이렇게 한다([PW] `dom.ts:596-621`, [AB] `forms.rs:948-1117`). native select의 popup은 별도 창이라 열 필요가 없다. 직접 만든 dropdown은 다른 요소처럼 누른다. **[결정, 2026-12-04]** native `<select>`가 아닌 것(div listbox 등)에 `select`를 하면 `not_editable`로 실패하고, 메시지가 항목을 click하라고 말한다.
+  - 포커스를 받은 뒤 항목과 비활성 여부를 다시 확인한다. 항목이 사라지면 `not_found`, 비활성이면 `disabled`로 멈춘다. 동기 이벤트 처리 중 페이지가 선택을 되돌리면 `not_editable`로 멈춘다.
+- **날짜·시간·색·범위 입력.** `fill`은 포커스를 준 뒤 편집 가능 여부를 다시 검사한다. 브라우저가 거부하거나 다른 수치로 조정할 값은 `not_editable`로 거절한다. 이때 기존 값을 덮어쓰거나 `input`·`change` 이벤트를 보내지 않는다. 동기 이벤트 처리가 끝나면 요청한 값이 남았는지 확인한다.
 - **상태.** **[결정, 2026-12-04]** native로 비활성이거나 `aria-disabled="true"`인 컨트롤은 `disabled`다. 읽기 전용 입력란에 `fill`이나 `type`을 하면 `not_editable`이다.
 - **check.** **[해석]** 지금 상태가 `checked`와 다를 때만 click한다. **[결정, 2026-12-04]** radio에 `checked: false`는 click하기 전에 `not_editable`로 거절하고 다른 항목을 고르라고 한다. click 뒤에 상태를 다시 읽어 바라는 상태가 아니면 `not_editable`이다.
 - **누른 것은 놓는다.** **[결정, 2026-12-04]** 어떤 단계도 마우스 버튼이나 키를 눌린 채로 두지 않는다. 누름에 답이 오지 않으면(시간 초과 등) 놓기를 답을 기다리지 않고 보낸다.
@@ -744,7 +747,7 @@ pause|   |resume
 - **전이.** `take`는 AGENT, HELP_REQUESTED, PAUSED에서 HUMAN으로 간다. `release`는 HUMAN에서만 되고 늘 AGENT로 간다. `pause`는 AGENT에서만, `resume`은 PAUSED에서만 된다. `request_help`는 AGENT에서만 HELP_REQUESTED로 간다. 그 밖의 전이는 409 `wrong_state`이고 메시지가 지금 상태를 말한다. 몸체의 `by`(80자까지)는 사람의 이름, `note`(500자까지)는 돌려줄 때의 말이다(§4.6의 `handed_back`).
 - **거절은 곧바로.** 사람이 쥐었거나 멈췄으면 새 도구 호출은 도는 호출 뒤에 줄을 서지 않고 곧바로 거절된다. 거절된 새 호출은 journal에 남지 않는다(§4.8).
 - **도는 호출.** HUMAN이나 PAUSED가 되면 돌던 묶음은 지금 단계 뒤에 멈추고, 결과는 실행하지 않은 단계를 적고 관찰 없이 끝난다. 사람이 쥐었던 동안의 페이지 이벤트, 대화상자, 관찰은 결과에 들지 않는다. `type`은 take에서 멈춘다. US 자판에 키가 없는 글의 연속 구간은 명령 하나라 그 구간 안에서는 멈추지 않는다.
-- **돌려받은 뒤.** HUMAN이나 PAUSED를 떠나면 모든 ref가 무효가 된다. 다음 에이전트 결과는 `[control]` 줄로 시작한다. 예: `[control] 김철수 had the browser from 2026-12-04 05:03:10 to 05:05:42 UTC (2 min 32 s); every ref from before is gone and the page may have changed`. 돌려주지 않고 끝났으면 어떻게 돌아왔는지(입력 없음, 링크 만료, 링크 취소)를 덧붙인다. 그 줄은 한 번만 나온다. 돌려받은 뒤 첫 호출은 사람의 마지막 입력이 display를 지나 페이지에 닿을 시간으로 200 ms를 기다린다.
+- **돌려받은 뒤.** HUMAN이나 PAUSED를 떠나면 모든 ref가 무효가 된다. 도움 요청에 대한 반환이면 그 요청의 결과가, 그 외에는 다음 에이전트 결과가 `[control]` 줄로 시작한다. 예: `[control] 김철수 had the browser from 2026-12-04 05:03:10 to 05:05:42 UTC (2 min 32 s); every ref from before is gone and the page may have changed`. 돌려주지 않고 끝났으면 어떻게 돌아왔는지(입력 없음, 링크 만료, 링크 취소)를 덧붙인다. 그 줄은 한 번만 나온다. 돌려받은 뒤 처음으로 브라우저를 읽거나 조작할 때는 마지막 입력이 페이지에 닿도록 반환 시점부터 200 ms 중 남은 시간을 기다린다. 도움 응답을 보내는 순서는 이 대기나 새 ref의 유효성에 영향을 주지 않는다.
 - **idle.** HUMAN은 `BUDEUL_BROWSER_CONTROL_IDLE`(기본 600초) 동안 쥔 사람의 입력이 없으면 AGENT로 돌아간다(이유 `idle`). 쥔 live token의 키, 포인터, 클립보드 메시지가 시계를 다시 건다. 보기만 하는 연결은 걸지 않는다. live token 없이 control scope로 가져갔으면 입력할 길이 없으니 가져간 때부터 센다.
 - **링크가 사라질 때.** 쥔 live token이 취소되면 곧바로 AGENT로 간다(이유 `revoked`, §6.4). 만료되었고 그 token의 연결이 하나도 없으면 AGENT로 간다(이유 `left`). 만료 뒤에도 연결이 열려 있으면 그 사람은 돌려주거나 idle 한도까지 쥔다.
 - **HELP_REQUESTED.** 도움 한도(`BUDEUL_BROWSER_HELP_TIMEOUT`, 기본 600초) 안에 아무도 가져가지 않으면 AGENT로 간다(이유 `help_timeout`). 그 `request_help` 호출이 취소되거나 거두어지면 AGENT로 간다(이유 `help_withdrawn`, §4.6).
@@ -1107,6 +1110,8 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **[결정, 2026-12-04]** 기다리는 한도(`crates/nb-cli/src/client.rs`). 도구 호출은 250초다. 차례를 기다리는 120초와 묶음 한도 120초에 여유를 더한 것이다. `request_help`는 한도가 없다. daemon의 `BUDEUL_BROWSER_HELP_TIMEOUT`이 끝내고, 그 전에 연결을 닫으면 요청이 거두어지기 때문이다(§4.6). 사라진 client는 연결이 닫히거나 daemon의 TCP keepalive가 찾는다(§8.1). 나머지(health, info, cancel, 제어 호출)는 30초다. 한도에서 연결을 닫으므로 daemon이 그 호출을 취소한다. `health --ready`는 `/readyz`를 묻는다.
 - **[결정, 2026-12-04]** 도구 밖의 subcommand: `state`, `control {take,release,pause,resume}`, `live-token {viewer,controller,revoke}`, `preflight`, `approvals`, `approve`, `events`, `trace`, `screenshot`, `cancel`, `info`. 비밀을 내는 `live-token`과 `approve`는 `--out`이 이름 댄 새 파일(0600, 이미 있으면 거절)에 쓰고, 없으면 stdout에 쓴다. `act`는 token을 `--approval-file`이나 `--approval`로 받는다.
 
+`health`와 `health --ready`는 `--json` 여부와 관계없이 HTTP 상태와 본문의 `{ok, browser}`가 §8.2와 일치하는지 확인한다. 정상 응답은 종료 코드 0, 브라우저가 준비되지 않았다는 유효한 `/readyz` 응답은 1이다. 본문을 해석할 수 없거나 상태가 모순되면 3이다.
+
 ### 8.8 MCP
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
@@ -1116,7 +1121,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
 - **외부 MCP 연결.** daemon의 TCP 리스너는 `POST /mcp`에서 세션 ID 없이 JSON으로 답한다. 각 요청을 bearer token으로 인증한다. Accept 헤더가 JSON 응답을 허용하지 않으면 도구 실행 전에 406을 돌려준다. 독립 클라이언트는 Origin을 보내지 않는다. 브라우저 Origin이 있는 요청은 403으로 거절한다. 2026-07-28 판은 요청 본문과 버전·메서드·도구 이름 헤더의 일치를 검사한다. 2025-11-25와 2025-06-18 클라이언트는 initialize로 연결한다. 알림은 빈 202, 별도 SSE 연결을 위한 GET은 405로 응답한다. 이 주소는 agent 자격이 있는 MCP 클라이언트가 사용한다. `tools/list`와 `tools/call`은 stdio 버전의 도구 스키마와 결과 계약을 재사용하고, 호출은 CLI와 동일한 daemon 처리기로 보낸다. 제어권 전환과 승인 발급은 사람용 control API가 담당한다. 기존 `POST /v1/tools/{name}`은 일반 HTTP 도구 API다.
-- **호출 수명.** HTTP에서는 호출별 연결을 닫으면 해당 호출의 대기가 끝난다. 각 클라이언트가 같은 JSON-RPC ID를 써도 서로의 호출을 취소하지 않는다. stdio에서는 취소 알림, 입력 종료·오류, 출력 오류가 진행 중 작업을 정리한다. 두 전송 모두 유효한 JSON-RPC 2.0 요청만 실행한다. 연결이 끊겨 실행 결과가 불확실한 `act`를 Bash나 MCP로 자동 재전송하지 않는다. 재시도를 지원할 때에는 같은 논리 호출의 `call_id`를 daemon까지 보존해 §4.8의 journal을 사용한다. `request_help`는 사용자가 돌아올 때까지 기다릴 수 있으므로 HTTP 클라이언트의 호출 한도를 daemon의 도움 대기 한도에 맞춘다(§13.1).
+- **호출 수명.** HTTP에서는 호출별 연결을 닫으면 해당 호출의 대기가 끝난다. 각 클라이언트가 같은 JSON-RPC ID를 써도 서로의 호출을 취소하지 않는다. stdio에서는 취소 알림, 입력 종료·오류, 출력 오류가 진행 중 작업을 정리한다. 출력이 실패하면 stdin의 EOF를 기다리지 않고 종료 코드 3으로 끝난다. 두 전송 모두 유효한 JSON-RPC 2.0 요청만 실행한다. 연결이 끊겨 실행 결과가 불확실한 `act`를 Bash나 MCP로 자동 재전송하지 않는다. 재시도를 지원할 때에는 같은 논리 호출의 `call_id`를 daemon까지 보존해 §4.8의 journal을 사용한다. `request_help`는 사용자가 돌아올 때까지 기다릴 수 있으므로 HTTP 클라이언트의 호출 한도를 daemon의 도움 대기 한도에 맞춘다(§13.1).
 
 ## 9. 이미지와 프로세스 생명주기
 
@@ -1414,7 +1419,7 @@ budeul-browser/
 - 이미지는 빌드한 binary를 복사해 넣는다(§9.1).
 - **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 사용자는 앱과 CLI를 함께 설치하고 전용 Chromium을 실행한다. 서버용 Budeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
 - **데스크톱 패키지.** macOS 앱 ZIP은 AppKit 실행 파일, 세 Rust 실행 파일, 해시로 고정한 Chromium 프로젝트의 arm64 앱을 포함한다. Ubuntu 24.04용 단일 DEB에는 GTK 런처와 세 Rust 실행 파일, Debian의 서명된 bookworm 저장소에서 받은 해당 아키텍처의 Chromium을 전용 경로에 넣는다. Debian과 Ubuntu 사이에 SONAME이 다른 JPEG·AV1 라이브러리도 이 경로에만 둔다. 사용자는 Ubuntu 기본 저장소의 라이브러리를 apt로 설치한다. 각 엔진은 Budeul 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
-- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`budeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/budeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
+- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`budeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼의 Rust 워크스페이스 테스트를 실행하고 설치본을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/budeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
 - 명령과 스크립트(`scripts/check.sh`, `scripts/build.sh`, `scripts/image.sh`, `scripts/run.sh`, `scripts/e2e.sh`)의 정확한 쓰임은 각 script의 머리 주석에, 끝내기 전의 검사 목록은 저장소의 AGENTS.md에 있다.
 
 ### 14.3 테스트
@@ -1423,7 +1428,7 @@ budeul-browser/
 - **viewer의 Node 시험.** `node --test crates/nb-live/tests/viewer/*.test.mjs`(Node 22.7 이상, 디렉터리 인자로는 돌지 않는다). 내장 viewer의 입력기(9개)와 붙여넣기(14개)를 Chrome이 내는 이벤트 차례로 시험한다(§6.5). cargo가 돌리지 않으므로 따로 돌린다(저장소 AGENTS.md의 검사 목록).
 - **manifest 점검.** `scripts/k8s-check.sh`는 `deploy/k8s/`를 오프라인으로 본다(§10). API schema 검증이 아니고 클러스터에 닿지 않는다.
 - **이미지의 기본 조건.** 끝에서 끝 시험이 본다. main 단계의 `image.rs`: Chromium이 daemon의 사용자(uid 1000)로 `--no-sandbox` 없이 돌고 renderer마다 seccomp-BPF와 자기 PID namespace가 있는지(`/proc`), TCP로 듣는 것이 daemon과 fixture 서버뿐인지, daemon의 RSS가 30 MiB 아래인지, `/v1/info`의 Chromium 버전, 페이지가 보는 언어, 시간대, WebGL, 화면 크기, 한국어와 emoji 글꼴. 정책의 효과는 `policy.rs`가, Chromium이 죽은 뒤의 재시작과 탭 복원은 `api.rs`가 본다. restart 단계는 깨끗하거나 깨끗하지 않은 정지를 넘는 쿠키와 탭, 정지의 종료 코드를 본다. 시험은 `POST /v1/dev/cdp`(§8.2)를 쓰지 않는다.
-- **끝에서 끝 시험.** host의 시험(`qa/e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 컨테이너는 `budeul-browser-e2e`(host 포트 17312, volume `budeul-browser-e2e-data`)이고, `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
+- **끝에서 끝 시험.** host의 시험(`qa/e2e`)이 갓 빌드한 binary로 이미지를 띄우고, fixture 서버는 컨테이너 안에서 nobody(65534)로 돌고, 시험은 daemon의 HTTP API를 불러 구조화된 결과를 검사한다. 에이전트 대신 도구를 부르는 경우는 `podman exec`로 nobody가 부른다(§8.4). 기본 컨테이너는 `budeul-browser-e2e`(host 포트 17312)다. 각 단계는 새 익명 볼륨을 `/data`에 연결하고 재시작 시험에서도 같은 볼륨을 쓴다. 개발 컨테이너 이름 `budeul-browser-dev`는 예약되어 있다. 이름이 이미 쓰이면 기존 컨테이너를 그대로 두고 중단한다. 이번 실행에서 만든 컨테이너 ID와 익명 볼륨, 실행별 token secret만 정리한다. 시험에서는 `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`을 켠다(§8.6). token은 daemon 사용자만 읽는 podman secret으로 넣고 출력하지 않는다. **[결정, 2026-12-04]** 제품 이미지와 `scripts/image.sh`가 기본으로 만드는 이미지에는 fixture binary와 fixture 페이지를 넣지 않는다. 끝에서 끝 시험이 자기 컨테이너에 mount하거나, 그 위에 자기 이미지 tag를 만든다.
 - **e2e case의 짜임.** case마다 `Session::open`이 탭 하나, 에이전트가 쥔 상태에서 시작하므로 앞 case가 남긴 것(도는 호출, 탭, 대화상자)이 다음 case를 떨어뜨리지 않는다. 탭을 연 case는 그래도 닫는다. 컨테이너 안에서 도는 probe는 `qa/e2e/tests/e2e/probes/`의 Python script다(python3는 openbox 때문에 이미지에 있다).
 - **fixture 페이지.** 평범한 양식(text, radio, checkbox, select, 한국어 입력, 조합 이벤트를 듣는 입력란), 같은 origin과 다른 origin의 iframe, 열린·닫힌 shadow root, single-page navigation, click 뒤의 느린 navigation, 타이머로 시작하는 navigation, popup 창, JavaScript 대화상자 셋, 제자리에서 바뀌는 요소, 요소 12,000개 페이지, 버튼을 덮는 쿠키 배너, password와 일회용 코드 입력란, 결제 버튼이 있는 가짜 checkout, 다운로드 링크. 페이지마다의 사실은 `qa/fixtures/site/README.md`에 있다. 그 README가 열어 둔 질문의 답은 §4.2(안쪽 scroll container, `aria-modal`), §4.3(hit test, 덮은 것의 이름, 기다리는 동안의 대화상자), §5.4(호환 role), §5.5(`disabled`와 `not_editable`, `beforeunload`와 `tab close`, 비밀 입력란, 조합 이벤트), §7.2(`press Enter`)에 있다(2026-12-04). `aria-modal` 시험은 두 결과를 모두 받아들이고 Chromium 156의 결과를 기록한다.
 - **fixture origin.** **[결정, 2026-12-04]** ORIGIN_A는 `http://127.0.0.1:18080`, ORIGIN_B는 `http://localhost:18081`(`[::1]`에도 묶는다)이다. 컨테이너 안에서만 듣고 host에 내지 않는다. OOPIF를 시험하려면 두 origin이 다른 **사이트**여야 한다. Chromium은 사이트 단위로 프로세스를 나누므로, 포트만 다른 두 origin은 같은 프로세스에 남는다 [추론].

@@ -109,6 +109,8 @@ Chromium
 
 응답은 `{ok, text, data, error}`다. `text`는 daemon만 만들고 CLI, MCP, adapter는 그대로 낸다. 같은 `call_id`의 `act`는 다시 행동하지 않고 journal의 결과를 24시간 돌려준다(design.md §4.8).
 
+CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검증한다. 준비 중인 브라우저와 잘못된 응답을 종료 코드 1과 3으로 구분한다. stdio MCP는 출력이 끊기면 진행 중인 호출을 정리하고 입력 종료를 기다리지 않는다.
+
 ## 3. 도구
 
 | 도구 | 하는 일 |
@@ -122,6 +124,7 @@ Chromium
 모델 턴을 줄이는 결과의 모양:
 
 - **한 호출에 여러 단계.** 보이는 단계는 한 `act`에 넣는다. 실패한 단계에서 멈추고 실행하지 않은 단계를 그렇다고 적는다.
+- **양식 값 확인.** 날짜·시간·색·범위 입력과 native select는 포커스를 받은 뒤 다시 검사한다. 브라우저가 다른 값으로 바꾸거나 페이지가 동기 이벤트에서 선택을 되돌리면 해당 단계에서 멈춘다.
 - **결과에 다음 페이지.** `act`의 결과가 기다림 뒤의 페이지를 `snapshot`과 같은 문법으로 싣는다. 따로 `snapshot`을 부를 일이 드물다.
 - **개요 형태.** 한 줄에 요소 하나, 행동할 수 있는 요소에만 `[ref=eN]`. 머리 줄이 탭, 주소, 제목, 화면 범위, 제어 상태를 말한다. 페이지의 글은 따옴표 안에 escape되어 지시처럼 줄을 시작하지 못하고, 도구 설명은 페이지의 글이 모델에게 주는 지시가 아니라고 말한다.
 - **답이 없는 단계.** 누른 뒤 페이지가 아무 답도 하지 않았으면 단계 줄이 `no change seen yet`을 말한다. 모델은 다시 누르지 않고 `until`로 기다린다.
@@ -155,7 +158,7 @@ ref는 그것을 낸 문서에만 묶이고, 문서가 바뀌면 `stale_ref`로 
 
 ## 4. 사람과 안전
 
-**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받은 뒤 모든 ref가 사라지고, 첫 결과가 `[control]` 줄로 누가 언제 쥐었는지 말한다. 쥔 사람이 입력 없이 10분을 두거나 링크가 거두어지면 에이전트에게 돌아간다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
+**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받으면 기존 ref가 무효가 된다. `[control]` 줄은 해당 도움 요청의 결과에, 도움 요청이 없으면 첫 결과에 한 번만 나온다. 연속 인계도 요청별로 응답을 보관한다. 첫 브라우저 읽기나 조작은 반환 후 200 ms 중 남은 시간을 기다린다. 쥔 사람이 입력 없이 10분을 두거나 링크가 거두어지면 에이전트에게 돌아간다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
 
 **라이브 뷰.** Xvnc의 X display 전체를 RFB로, daemon의 WebSocket(`GET /v1/live`)을 거쳐 보낸다. 사람은 주소창, popup, 대화상자까지 본다. daemon이 vendored noVNC로 된 viewer 페이지를 `/live/`에 낸다.
 
@@ -313,6 +316,8 @@ daemon은 환경 변수로 설정한다. 값이 잘못됐으면 무엇이 문제
 CLI는 이 변수를 읽는다: `BUDEUL_BROWSER_SOCKET`, `BUDEUL_BROWSER_RUN_DIR`, `BUDEUL_BROWSER_TCP`(host에서 HTTP로), `BUDEUL_BROWSER_TOKEN_FILE`이나 `BUDEUL_BROWSER_TOKEN`. 명령과 종료 코드는 `budeul-browser --help`와 [AGENTS.md](../AGENTS.md)에 있다.
 
 ## 8. 문서 지도
+
+릴리스 CI는 세 플랫폼에서 Rust 워크스페이스 테스트를 실행한다. `scripts/e2e.sh`는 각 단계에 전용 컨테이너와 익명 볼륨을 만들고 실행별로 토큰을 분리한다. 개발 프로필과 이름이 겹치는 기존 컨테이너는 유지한다. [검증 환경](design.md#143-테스트)
 
 | 문서 | 담은 것 |
 |---|---|
