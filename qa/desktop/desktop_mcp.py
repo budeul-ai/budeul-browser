@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 import sys
+from urllib.parse import urlsplit
 
 
 HOST = "127.0.0.1"
@@ -119,9 +120,17 @@ def check_desktop_mcp(root, run, helper, desktop, call, wait, origin):
     with os.fdopen(os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
         stream.write(token + "\n")
     desktop("quit", "work")
+    # A port already in use must not produce a silently unshared session or
+    # leave the profile locked. The fixture owns this loopback port.
+    occupied = str(urlsplit(origin).port)
+    collision = run(helper, "open", "work", "--mcp-port", occupied, "--mcp-token-file", token_file, check=False)
+    assert collision.returncode and not desktop("state", "work")["open"]
+    assert token not in collision.stdout + collision.stderr
     port, args = open_shared(run, helper, token_file)
     try:
         check_listener(run, port)
+        shared = {row["profile"]: row["mcp_port"] for row in desktop("workspaces") if "mcp_port" in row}
+        assert shared == {"work": port}
         duplicate = run(*args, check=False)
         assert duplicate.returncode and "already open" in duplicate.stderr
         assert token not in duplicate.stdout + duplicate.stderr
@@ -137,6 +146,7 @@ def check_desktop_mcp(root, run, helper, desktop, call, wait, origin):
     wait(closed, "desktop MCP socket to close", seconds=10)
     desktop("open", "work")
     assert closed(), "a normal profile launch inherited the previous listener"
+    assert not any("mcp_port" in row for row in desktop("workspaces"))
     assert run(*args, check=False).returncode, "an open session accepted a new MCP listener"
     assert closed()
     print("Only the opted-in profile served authenticated MCP for one session", flush=True)

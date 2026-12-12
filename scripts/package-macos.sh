@@ -48,6 +48,7 @@ cp "$assets/Info.plist" "$contents/"
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 cp "$assets/Chromium-LICENSE" "$contents/Resources/"
+cp "$assets/ko.json" "$contents/Resources/"
 iconset="$tmp/BudeulBrowser.iconset"
 mkdir "$iconset"
 sips -s format png "$assets/icon.svg" --out "$tmp/icon.png" >/dev/null

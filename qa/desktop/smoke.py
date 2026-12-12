@@ -37,7 +37,8 @@ def wait(check, description, seconds=60):
 class Fixture(BaseHTTPRequestHandler):
     personal = threading.Event()
     observed = threading.Event()
-    focused = {path: threading.Event() for path in ("company", "native/restored", "extra", "typing")}
+    typing_visits = 0
+    focused = {path: threading.Event() for path in ("company", "native", "native/restored", "extra", "typing")}
 
     def log_message(self, *_):
         pass
@@ -58,6 +59,7 @@ class Fixture(BaseHTTPRequestHandler):
             (self.observed if path == "changed" else self.personal).set()
             body = "ok"
         elif path == "typing":
+            Fixture.typing_visits += 1
             body = """<title>Typing fixture</title>
             <input autofocus oninput="document.title = 'Typed ' + this.value">"""
         elif path == "editor":
@@ -190,7 +192,9 @@ def installed_test(args, root, origin):
         profiles = [row["profile"] for row in rows]
         assert profiles == sorted(set(profiles))
         for row in rows:
-            assert all(set(tab) == {"id", "title", "active"} for tab in row["tabs"])
+            for tab in row["tabs"]:
+                assert set(tab) - {"kind"} == {"id", "title", "active"}
+                assert tab.get("kind") in (None, "start", "untitled")
         return {row["profile"]: row for row in rows}
 
     def active_title(profile):
@@ -307,11 +311,13 @@ def installed_test(args, root, origin):
                     return
             raise RuntimeError(f"the GTK workspace did not forward keys to /{path}")
 
-        def new_tab(send, path, title):
+        def new_tab(send, path, title, *, immediate=False):
             key("ctrl+t")
-            page("work", "New tab")
-            wait_frame(send, start=True)
-            # The workspace must focus the address bar without a second shortcut.
+            if not immediate:
+                page("work", "New tab")
+                wait_frame(send, start=True)
+            # Do not send Ctrl+L. A draft typed before the new tab is ready must
+            # reach that tab exactly once, including when Enter is already queued.
             type_text(origin + path)
             key("Return")
             page("work", title)
@@ -333,6 +339,9 @@ def installed_test(args, root, origin):
             type_text(origin + "/native")
             key("Return")
             page("default", "Address bar fixture")
+            # The title comes from the daemon before GTK has necessarily painted
+            # the new document or switched focus back from the address field.
+            focused("native")
             with bridge("default") as send:
                 geometry = run("xdotool", "getwindowgeometry", "--shell", window).stdout
                 width = int(re.search(r"^WIDTH=(\d+)$", geometry, re.MULTILINE)[1])
@@ -366,12 +375,20 @@ def installed_test(args, root, origin):
             with bridge("work") as send:
                 focused("company")
                 new_tab(send, "/extra", "Extra work tab")
-                new_tab(send, "/typing", "Typing fixture")
+                new_tab(send, "/typing", "Typing fixture", immediate=True)
                 # Three tabs make the two directions of cycling distinguishable.
                 key("ctrl+Tab")
                 page("work", "Work fixture")
                 focused("company")
                 key("ctrl+shift+Tab")
+                page("work", "Typing fixture")
+                focused("typing")
+                key("ctrl+shift+a")
+                type_text("extra")
+                key("Return")
+                page("work", "Extra work tab")
+                focused("extra")
+                key("ctrl+Tab")
                 page("work", "Typing fixture")
                 focused("typing")
                 type_text("last")
@@ -380,6 +397,7 @@ def installed_test(args, root, origin):
                 page("default", "Address restored")
                 rows = workspaces()
                 assert not rows["idle"]["open"]
+                assert Fixture.typing_visits == 1, "the new tab navigated more than once"
                 assert len(rows["default"]["tabs"]) == 1 and len(rows["work"]["tabs"]) == 3
                 assert rows["default"]["control"] == rows["work"]["control"] == "human"
                 focused("native/restored")
@@ -522,8 +540,9 @@ def installed_test(args, root, origin):
             desktop("take", "work")
             try:
                 assert "work" not in desktop("overview")
-                send("new", original)
+                created = send("new", original)
                 new = wait_frame(send, other_than=original["tab"], start=True)
+                assert created["created_tab"] == new["tab"], "the new frame belongs to another tab"
                 send("text", original, text="stale tab", reject=True)
                 edited = edit_work_tab(send, new)
                 send("focus", edited, target=original["tab"])

@@ -1,5 +1,7 @@
 """Presentation for the GTK workspace. The application owns each browser connection."""
+import json
 import math
+import re
 from pathlib import Path
 
 import gi
@@ -8,6 +10,41 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+
+
+def _catalog():
+    # Respect the first language, even when Korean is a later fallback.
+    for name in GLib.get_language_names():
+        language = re.split(r"[-_.@]", name, 1)[0].lower()
+        if language == "ko":
+            break
+        if language in ("c", "posix") or re.fullmatch("[a-z]{2,3}", language):
+            return {}
+    else:
+        return {}
+    try:
+        messages = json.loads(Path(__file__).with_name("ko.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return messages if isinstance(messages, dict) else {}
+
+
+_MESSAGES = _catalog()
+
+
+def ui(english, *values):
+    """Look up only app-owned strings. Format variable content after translation."""
+    template = _MESSAGES.get(english, english)
+    return template.format(*values) if values else template
+
+
+def tab_title(tab):
+    # A website may deliberately have the same title as a built-in tab.
+    if tab.get("kind") == "start":
+        return ui("New tab")
+    if tab.get("kind") == "untitled":
+        return ui("Untitled tab")
+    return tab["title"]
 
 
 def styled(widget, *styles):
@@ -64,6 +101,8 @@ def theme(window):
         .active-tab button:disabled { color: @theme_fg_color; opacity: 1; }
         .active-tab button:first-child { color: @theme_text_color; font-weight: bold; }
         .control-state { border-radius: 16px; padding: 5px 10px; color: @muted; }
+        .mcp-badge { font-size: 0.87em; font-weight: bold; border-radius: 8px;
+                     padding: 4px 8px; color: @green; border: 1px solid alpha(@green,0.25); }
         .control-state.human { background: alpha(@green, 0.14); color: @green; }
         .control-state.help_requested { background: alpha(#e79c27, 0.20); font-weight: bold; }
         .requests { color: white; background: #bb4c08; border-radius: 12px;
@@ -164,20 +203,21 @@ class Sidebar(Gtk.Box):
         self.tab_data = self.profile_data = None
         self.rows = []
         header = Gtk.Box(spacing=7, margin_start=16, margin_end=10, margin_top=9, margin_bottom=7)
-        header.add(label("Tabs", "section"))
+        header.add(label(ui("Tabs"), "section"))
         self.count = label("", "total")
         self.count.set_valign(Gtk.Align.CENTER)
         header.add(self.count)
-        self.new = styled(Gtk.Button(label="New Tab", image=symbol("list-add", 14),
+        self.new = styled(Gtk.Button(label=ui("New Tab"), image=symbol("list-add", 14),
                                      always_show_image=True), "add", "small")
-        self.new.set_tooltip_text("New tab (Ctrl+T)")
+        self.new.set_tooltip_text(ui("New tab (Ctrl+T)"))
         self.new.connect("clicked", lambda _: self.activate("new"))
         header.pack_end(self.new, False, False, 0)
         self.add(header)
 
         self.search = Gtk.SearchEntry(width_chars=1, margin_start=11, margin_end=11, margin_bottom=9)
-        self.search.set_placeholder_text("Search tabs")
-        self.search.get_accessible().set_name("Search tabs")
+        self.search.set_placeholder_text(ui("Search tabs"))
+        self.search.set_tooltip_text(ui("Search tabs") + " (Ctrl+Shift+A)")
+        self.search.get_accessible().set_name(ui("Search tabs"))
         self.search.connect("changed", self.filter_tabs)
         self.search.connect("stop-search", lambda entry: entry.set_text(""))
         self.search.connect("activate", self.open_match)
@@ -194,14 +234,14 @@ class Sidebar(Gtk.Box):
 
         self.footer = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7,
                                      margin_start=10, margin_end=10), "profile-actions")
-        self.footer.add(label("Other profiles", "section", margin_top=13, margin_start=6))
+        self.footer.add(label(ui("Other profiles"), "section", margin_top=13, margin_start=6))
         self.profiles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         scroll = self.scroll(self.profiles)
         scroll.set_propagate_natural_height(True)
         scroll.set_max_content_height(140)
         self.footer.add(scroll)
         self.add(self.footer)
-        self.create = styled(Gtk.Button(label="New Profile…", image=symbol("list-add", 15),
+        self.create = styled(Gtk.Button(label=ui("New Profile…"), image=symbol("list-add", 15),
                                         always_show_image=True, margin=10), "add")
         self.create.connect("clicked", lambda _: app.on_create(None))
         self.add(self.create)
@@ -215,6 +255,8 @@ class Sidebar(Gtk.Box):
 
     def activate(self, op, **fields):
         if self.interactive and self.app.selected == self.selected:
+            if op in ("focus", "new"):
+                self.search.set_text("")
             self.app.send(op, **fields)
 
     def open_match(self, _):
@@ -227,30 +269,30 @@ class Sidebar(Gtk.Box):
         query = self.search.get_text().strip().casefold()
         for row, title, _target in self.rows:
             row.set_visible(query in title)
-        self.empty.set_text("No matching tabs" if query else "No open tabs")
+        self.empty.set_text(ui("No matching tabs") if query else ui("No open tabs"))
         self.empty.set_visible(not any(row.get_visible() for row, _, _ in self.rows))
         self.tab_scroll.get_vadjustment().set_value(0)
 
     def tab_row(self, tab):
-        title = tab["title"].strip() or "Untitled tab"
+        title = tab_title(tab)
         target = tab["id"]
         row = styled(Gtk.Box(), "tab-row")
         if tab["active"]:
             styled(row, "current-row")
         show = Gtk.Button()
         show.set_tooltip_text(title)
-        show.get_accessible().set_name(f"Active tab, {title}" if tab["active"] else title)
+        show.get_accessible().set_name(ui("Active tab, {0}", title) if tab["active"] else title)
         show.connect("clicked", lambda _: self.activate("focus", target=target))
         content = Gtk.Box(spacing=9)
-        content.add(symbol("tab-new" if title == "New tab" else "web-browser", 15))
+        content.add(symbol("tab-new" if tab.get("kind") == "start" else "web-browser", 15))
         content.pack_start(label(title, clipped=True), True, True, 0)
         show.add(content)
         row.pack_start(show, True, True, 0)
         close = styled(Gtk.Button(image=symbol("window-close", 12), valign=Gtk.Align.CENTER,
                                   margin_end=5), "remove")
         close.connect("clicked", lambda _: self.activate("close", target=target))
-        close.get_accessible().set_name(f"Close tab, {title}")
-        close.set_tooltip_text("Close tab (Ctrl+W)" if tab["active"] else "Close tab")
+        close.get_accessible().set_name(ui("Close tab, {0}", title))
+        close.set_tooltip_text(ui("Close tab (Ctrl+W)") if tab["active"] else ui("Close tab"))
         row.add(close)
         self.tabs.add(row)
         self.rows.append((row, title.casefold(), target))
@@ -338,7 +380,7 @@ class Start(Gtk.Overlay):
         self.name.set_max_width_chars(26)
         profile.add(self.name)
         center.add(profile)
-        self.take = styled(Gtk.Button(label="Take Control", halign=Gtk.Align.CENTER,
+        self.take = styled(Gtk.Button(label=ui("Take Control"), halign=Gtk.Align.CENTER,
                                       image=symbol("input-mouse", 17), always_show_image=True), "start-control")
         self.take.connect("clicked", lambda _: app.action("take"))
         center.add(self.take)
@@ -347,24 +389,24 @@ class Start(Gtk.Overlay):
         self.address.connect("clicked", lambda _: app.focus_address())
         row = Gtk.Box(spacing=12)
         row.add(symbol("web-browser", 18))
-        row.pack_start(label("Enter a web address"), True, True, 0)
+        row.pack_start(label(ui("Enter a web address")), True, True, 0)
         row.add(label("Ctrl+L", "keycap", "small", "heading", valign=Gtk.Align.CENTER))
         self.address.add(row)
         center.add(self.address)
         commands = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
-        spaces = Gtk.Button(label="Workspaces", image=symbol("view-grid"), always_show_image=True)
+        spaces = Gtk.Button(label=ui("Workspaces"), image=symbol("view-grid"), always_show_image=True)
         spaces.connect("clicked", app.toggle_overview)
-        spaces.set_tooltip_text("Workspaces (Ctrl+1)")
-        self.copy = Gtk.Button(label="Copy MCP Command", image=symbol("edit-copy"), always_show_image=True)
+        spaces.set_tooltip_text(ui("Workspaces (Ctrl+1)"))
+        self.copy = Gtk.Button(label=ui("Copy MCP Command"), image=symbol("edit-copy"), always_show_image=True)
         self.copy.connect("clicked", app.on_copy)
         commands.add(spaces)
         commands.add(self.copy)
         center.add(commands)
         hints = Gtk.Box(spacing=9, halign=Gtk.Align.CENTER, margin_top=4)
         hints.add(label("Ctrl+Shift+S", "keycap", "small"))
-        hints.add(label("Sidebar", "small", "subtle"))
+        hints.add(label(ui("Sidebar"), "small", "subtle"))
         hints.add(label("Alt+S", "keycap", "small", margin_start=12))
-        hints.add(label("Switch profile", "small", "subtle"))
+        hints.add(label(ui("Switch profile"), "small", "subtle"))
         center.add(hints)
         self.add_overlay(center)
 
@@ -372,6 +414,7 @@ class Start(Gtk.Overlay):
         profile = self.app.selected or ""
         self.name.set_text(profile)
         self.name.set_tooltip_text(profile)
+        self.copy.set_tooltip_text(ui("Copy the local MCP command for {0}", profile))
         self.take.set_visible(not human)
         self.address.set_visible(human)
 
@@ -396,7 +439,8 @@ def active(state):
 
 def preview_key(item):
     tab = active(item)
-    if tab and item.get("open") and not item.get("error") and item.get("control") != "human":
+    if (tab and tab.get("kind") != "start" and item.get("open")
+            and not item.get("error") and item.get("control") != "human"):
         return tab["id"], tab["title"], item["control"]
     return None
 
@@ -418,7 +462,7 @@ class Preview(Gtk.Overlay):
         self.icon = styled(symbol("list-add" if extra else "web-browser", 28), "card-icon")
         self.icon.set_halign(Gtk.Align.CENTER)
         self.caption.add(self.icon)
-        self.note = label("New Profile" if extra else "", "card-name")
+        self.note = label(ui("New Profile") if extra else "", "card-name")
         self.note.set_xalign(0.5)
         self.note.set_line_wrap(True)
         self.note.set_max_width_chars(30)
@@ -475,7 +519,7 @@ class Card(Gtk.Button):
         column.pack_start(self.preview, True, True, 0)
         if name is None:
             styled(self, "add-card")
-            self.get_accessible().set_name("New Profile")
+            self.get_accessible().set_name(ui("New Profile"))
             self.show_all()
             return
         info = Gtk.Box(spacing=10, margin=10)
@@ -497,14 +541,16 @@ class Card(Gtk.Button):
     def update(self, item, selected, status):
         name = item["profile"]
         tab = active(item)
-        title = tab["title"] if tab else ""
+        title = tab_title(tab) if tab else ""
         count = len(item.get("tabs", []))
         if item.get("error"):
-            subtitle = item["error"]
+            subtitle = ui(item["error"])
         elif not item.get("open"):
-            subtitle = "Open browser"
+            subtitle = ui("Open browser")
         else:
-            subtitle = f"{count} tab{'s' if count != 1 else ''}" + (f"  ·  {title}" if title else "")
+            subtitle = ui("{0} tab" if count == 1 else "{0} tabs", count)
+            if title:
+                subtitle += f"  ·  {title}"
         self.caption.set_text(subtitle)
         self.get_accessible().set_name(f"{name}, {status}, {subtitle}")
         self.set_tooltip_text(f"{name} · {subtitle}")
@@ -516,15 +562,15 @@ class Card(Gtk.Button):
         current = self.get_style_context()
         (current.add_class if selected else current.remove_class)("current")
         if item.get("error"):
-            icon, hint = "dialog-error", "Unavailable"
+            icon, hint = "dialog-error", ui("Unavailable")
         elif not item.get("open"):
-            icon, hint = "window-new", "Browser closed"
+            icon, hint = "window-new", ui("Browser closed")
         elif item.get("control") == "human":
-            icon, hint = "avatar-default", "Private while you’re in control"
-        elif title == "New tab":
-            icon, hint = "tab-new", "New tab"
+            icon, hint = "avatar-default", ui("Private while you’re in control")
+        elif tab and tab.get("kind") == "start":
+            icon, hint = "tab-new", ui("New tab")
         else:
-            icon, hint = "web-browser", "No preview"
+            icon, hint = "web-browser", ui("No preview")
         self.preview.icon.set_from_icon_name(icon + "-symbolic", Gtk.IconSize.DIALOG)
         self.preview.note.set_text(hint)
 
@@ -544,10 +590,10 @@ class Overview(Gtk.Box):
         self.head.add(logo(32))
         self.head.add(label("budeul", "brand"))
         self.head.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        self.head.add(label("Workspaces", "title"))
+        self.head.add(label(ui("Workspaces"), "title"))
         self.count = label("", "count", "heading")
         self.head.add(self.count)
-        close = styled(Gtk.Button(label="Back to browser   Esc"), "back")
+        close = styled(Gtk.Button(label=ui("Back to browser   Esc")), "back")
         close.connect("clicked", lambda _: done())
         self.head.pack_end(close, False, False, 0)
         self.add(self.head)
@@ -592,7 +638,8 @@ class Overview(Gtk.Box):
 
     def update(self, states, selected, status):
         self.count.set_text(str(len(states)))
-        self.count.get_accessible().set_name(f"{len(states)} workspaces")
+        count = ui("{0} workspace" if len(states) == 1 else "{0} workspaces", len(states))
+        self.count.get_accessible().set_name(count)
         if list(self.cards) != [*states, None]:
             for name in self.cards.keys() - states.keys():
                 self.cards[name].preview.display(None)
