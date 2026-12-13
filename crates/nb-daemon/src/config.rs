@@ -3,6 +3,7 @@
 //! | Variable | Default | Meaning |
 //! | --- | --- | --- |
 //! | `BUDEUL_BROWSER_DESKTOP` | off | Launch on the native desktop with private Unix sockets |
+//! | `BUDEUL_BROWSER_DESKTOP_NATIVE` | off | On desktop, connect to the app's Chromium tabs over native.sock instead of launching a browser process |
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
@@ -57,6 +58,7 @@ const DEFAULT_CHROMIUM: &str = "/usr/lib/chromium/chromium";
 const MIN_TOKEN_LEN: usize = 32;
 const MCP_PORT: &str = "BUDEUL_BROWSER_DESKTOP_MCP_PORT";
 const MCP_FILE: &str = "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE";
+const NATIVE: &str = "BUDEUL_BROWSER_DESKTOP_NATIVE";
 /// Replaced by `BUDEUL_BROWSER_ALLOW_LOOPBACK`.
 const REMOVED_ALLOW_PRIVATE: &str = "BUDEUL_BROWSER_ALLOW_PRIVATE";
 const DEFAULT_TAB_LIMIT: u64 = 8;
@@ -79,7 +81,7 @@ pub struct Config {
     pub screen: Screen,
     pub language: String,
     pub time_zone: String,
-    pub chromium: PathBuf,
+    pub engine: Engine,
     pub dev_cdp: bool,
     pub allow_loopback: bool,
     pub tab_limit: usize,
@@ -94,8 +96,28 @@ pub struct Config {
     pub guard: GuardConfig,
 }
 
+/// Exactly one process owns the Chromium tabs for a profile.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Engine {
+    Chromium(PathBuf),
+    Native,
+}
+
+impl Engine {
+    fn read(get: &impl Fn(&str) -> Option<String>, mode: Mode) -> Result<Self, ConfigError> {
+        if switch(get, NATIVE, false)? {
+            if !matches!(mode, Mode::Desktop(_)) {
+                return Err(ConfigError::new(NATIVE, "requires desktop mode"));
+            }
+            return Ok(Self::Native);
+        }
+        let path = get("BUDEUL_BROWSER_CHROMIUM").unwrap_or_else(|| DEFAULT_CHROMIUM.to_owned());
+        Ok(Self::Chromium(path.into()))
+    }
+}
+
 /// Server sessions have a TCP listener and their own X display. Desktop
-/// sessions render offscreen and may opt into a loopback-only MCP port.
+/// sessions may opt into a loopback-only MCP port with either rendering engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Container(SocketAddr),
@@ -292,13 +314,13 @@ impl Config {
         };
         Ok(Self {
             mode,
+            engine: Engine::read(&get, mode)?,
             run_dir: dir("BUDEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
             data_dir: dir("BUDEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR)?,
             tokens,
             screen,
             language,
             time_zone,
-            chromium: or("BUDEUL_BROWSER_CHROMIUM", DEFAULT_CHROMIUM).into(),
             dev_cdp,
             allow_loopback,
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
@@ -313,6 +335,14 @@ impl Config {
 
     pub fn desktop(&self) -> bool {
         matches!(self.mode, Mode::Desktop(_))
+    }
+
+    pub fn native(&self) -> bool {
+        matches!(self.engine, Engine::Native)
+    }
+
+    pub fn native_socket(&self) -> PathBuf {
+        self.run_dir.join("native.sock")
     }
 
     pub fn agent_socket(&self) -> PathBuf {
@@ -522,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn native_sessions_need_explicit_paths_and_have_no_tcp_listener() {
+    fn desktop_sessions_need_explicit_paths_and_default_to_private_sockets() {
         for bad in ["", "relative"] {
             assert!(
                 problem(&[
@@ -542,12 +572,33 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(settings.mode, Mode::Desktop(None));
+        assert!(!settings.native());
         assert_eq!(settings.mode.address(), None);
         assert!(settings.tokens.agent.is_none() && settings.tokens.control.is_none());
         assert_eq!(
             settings.profile_dir(),
             Path::new("/tmp/native-profile/profile")
         );
+    }
+
+    #[test]
+    fn only_a_desktop_session_can_attach_to_the_app() {
+        assert!(!config(&[]).unwrap().native());
+        assert!(problem(&[(NATIVE, "1")]).contains("requires desktop mode"));
+        assert!(problem(&[(NATIVE, "maybe")]).starts_with(NATIVE));
+        let settings = config(&[
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/native"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/native-profile"),
+            (NATIVE, "1"),
+        ])
+        .unwrap();
+        assert!(settings.native() && settings.desktop());
+        assert_eq!(
+            settings.native_socket(),
+            Path::new("/tmp/native/native.sock")
+        );
+        assert_eq!(settings.mode.address(), None);
     }
 
     #[test]
@@ -568,6 +619,11 @@ mod tests {
         ];
         let shared = config(&settings).unwrap();
         assert!(shared.desktop());
+        let mut native = settings.to_vec();
+        native.push((NATIVE, "1"));
+        let native = config(&native).unwrap();
+        assert!(native.native());
+        assert_eq!(native.mode.address(), shared.mode.address());
         assert_eq!(
             shared.mode.address(),
             Some("127.0.0.1:7310".parse().unwrap())
@@ -636,7 +692,10 @@ mod tests {
         assert_eq!(config.screen, DEFAULT_SCREEN);
         assert_eq!(config.language, "ko");
         assert_eq!(config.time_zone, "Asia/Seoul");
-        assert_eq!(config.chromium, Path::new("/usr/lib/chromium/chromium"));
+        assert_eq!(
+            config.engine,
+            Engine::Chromium("/usr/lib/chromium/chromium".into())
+        );
         assert!(!config.dev_cdp);
         assert!(!config.allow_loopback);
         assert_eq!(config.tab_limit, 8);

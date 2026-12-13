@@ -33,8 +33,17 @@ pub(crate) const WORLD: &str = "budeul-browser";
 /// Reports DOM changes, value changes and scrolling through the binding, at most ten times a
 /// second.
 const OBSERVER: &str = include_str!("page.js");
-static DESKTOP_OBSERVER: LazyLock<String> =
+// An embedded view is visible because the driver selected it. Its DOM focus or
+// visibility must never select a different tab. Its menus are drawn by Chromium.
+static NATIVE_OBSERVER: LazyLock<String> =
     LazyLock::new(|| [OBSERVER, include_str!("desktop.js")].concat());
+static DESKTOP_OBSERVER: LazyLock<String> = LazyLock::new(|| {
+    [
+        NATIVE_OBSERVER.as_str(),
+        include_str!("desktop/external.js"),
+    ]
+    .concat()
+});
 
 pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generation: u64) {
     while let Some(event) = events.next().await {
@@ -110,11 +119,13 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
             resume(&cdp, &session).await;
         }
     };
-    if inner.options.desktop {
+    if inner.options.desktop && !inner.options.native {
         record_window(&inner, &cdp, &session, generation).await;
     }
     let observer = AddScriptToEvaluateOnNewDocument {
-        source: if inner.options.desktop {
+        source: if inner.options.native {
+            &NATIVE_OBSERVER
+        } else if inner.options.desktop {
             &DESKTOP_OBSERVER
         } else {
             OBSERVER

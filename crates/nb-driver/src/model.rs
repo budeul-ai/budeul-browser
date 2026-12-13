@@ -89,8 +89,6 @@ impl Unreleased {
                     button: "right",
                     buttons: 0,
                     click_count: 1,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
                 },
             ),
             Self::Key {
@@ -149,6 +147,8 @@ pub(crate) struct Stamp {
     pub doc: u64,
     /// The page's observer reported that the DOM, a value or the focus changed.
     pub dom: u64,
+    /// Desktop title notifications may arrive during an in-flight observation.
+    pub title: u64,
     pub scroll: u64,
     /// A resource that can move things (a style sheet, an image, a font) finished loading.
     pub layout: u64,
@@ -159,7 +159,11 @@ pub(crate) struct Stamp {
 impl Stamp {
     /// Whether the outline's structure is the same as at `other`.
     pub fn same_structure(&self, other: &Stamp) -> bool {
-        self.doc == other.doc && self.dom == other.dom
+        self.doc == other.doc && self.dom == other.dom && self.title == other.title
+    }
+
+    pub fn same_title(&self, other: &Stamp) -> bool {
+        self.doc == other.doc && self.title == other.title
     }
 }
 
@@ -914,6 +918,8 @@ pub(crate) struct State {
     /// A desktop CDP connection may precede its restored tabs. Once ready, a
     /// later tab close must not put callers back into the startup wait.
     pub desktop_ready: bool,
+    /// Native Chromium receives the person's input without a driver request.
+    native_human: bool,
     /// Grows with every browser the driver is attached to.
     pub generation: u64,
     /// Grows with every event that changes a tab; documents take their numbers from it.
@@ -963,6 +969,7 @@ impl State {
         Self {
             cdp: None,
             desktop_ready: false,
+            native_human: false,
             generation: 0,
             seq: 0,
             tabs: BTreeMap::new(),
@@ -1034,6 +1041,19 @@ impl State {
         self.notes.clear();
         self.refs.forget_all();
         self.cuts.clear();
+    }
+
+    /// The native app delivers input outside CDP. A person can edit any open
+    /// tab, or a document created while they hold the browser. Protect those
+    /// pages even between hand-back and the next tool call.
+    pub fn native_control(&mut self, held: bool) {
+        self.native_human = held;
+        if held {
+            self.left = None;
+            for tab in self.tabs.values_mut() {
+                tab.person_typed = true;
+            }
+        }
     }
 
     /// A person had the browser, or had paused the agent: what the agent knew of the pages is
@@ -1300,13 +1320,16 @@ impl State {
                         answer: Answered::default(),
                         blocked: None,
                         capture: None,
-                        person_typed: false,
+                        person_typed: self.native_human,
                         restoring: false,
                         no_pictures: None,
                     },
                 );
                 self.sessions.insert(attached.session_id.into(), id);
-                if self.active.is_none() {
+                // A newly opened window belongs to the person when it came from
+                // the tab they were directly using. Background and agent popups
+                // remain available to inspect without redirecting a running act.
+                if self.active.is_none() || (self.native_human && popup && opener == self.active) {
                     self.active = Some(id);
                 }
                 if attached.waiting_for_debugger {
@@ -1836,6 +1859,7 @@ impl State {
                         return false;
                     }
                     if let Some(title) = title {
+                        tab.stamp.title += 1;
                         title.clone_into(&mut tab.title);
                         return false;
                     }
@@ -2043,7 +2067,7 @@ impl State {
             let restored = navigated.kind == Some("BackForwardCacheRestore")
                 || std::mem::take(&mut tab.restoring);
             if !restored {
-                tab.person_typed = false;
+                tab.person_typed = self.native_human;
             }
             tab.posted = tab.posting.take().as_deref() == Some(read.loader_id);
             tab.answer = answer.map_or_else(Answered::default, |answer| answer.answered);

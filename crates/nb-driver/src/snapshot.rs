@@ -235,8 +235,12 @@ impl Inner {
                 return Ok(Observation::unread(data));
             }
         };
-        tab_state.title.clone_from(&capture.title);
-        data.page.title.clone_from(&capture.title);
+        // A popup may have already changed the opener's title while CDP
+        // was collecting the rest of this snapshot.
+        if tab_state.stamp.same_title(&capture.stamp) {
+            tab_state.title.clone_from(&capture.title);
+            data.page.title.clone_from(&capture.title);
+        }
         data.view.top = capture.view.top();
         data.view.bottom = capture.view.bottom();
         data.view.page_height = capture.view.page_height();
@@ -413,7 +417,9 @@ impl Inner {
         if let Some(tab_state) = state.tabs.get_mut(&tab)
             && tab_state.stamp.doc == capture.stamp.doc
         {
-            tab_state.title.clone_from(&capture.title);
+            if tab_state.stamp.same_title(&capture.stamp) {
+                tab_state.title.clone_from(&capture.title);
+            }
             tab_state.capture = Some(capture);
         }
     }

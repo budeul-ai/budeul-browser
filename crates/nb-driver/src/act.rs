@@ -914,8 +914,22 @@ impl Run<'_> {
     /// Makes `tab` the one Chromium shows, if it is not: a hidden tab draws nothing, and input
     /// goes where a person watching would see it.
     pub(crate) async fn front(&self, tab: TabId) {
-        if self.inner.lock().front == Some(tab) {
-            return;
+        {
+            let mut state = self.inner.lock();
+            if self.options().native && state.active != Some(tab) {
+                // The app refreshes selection when it receives Page.bringToFront.
+                // Publish the target of an explicit act before that notification.
+                if self.cancel.is_cancelled()
+                    || self.inner.policy.admit(ToolName::Act).is_err()
+                    || !state.tabs.contains_key(&tab)
+                {
+                    return;
+                }
+                state.active = Some(tab);
+                self.inner.changed.notify_waiters();
+            } else if state.front == Some(tab) {
+                return;
+            }
         }
         let Ok(session) = self.top_session(tab) else {
             return;
@@ -1214,18 +1228,20 @@ impl Run<'_> {
             .inner
             .wait(Some(self.deadline), &self.never, known)
             .await;
-        let popups: Vec<(TabId, Box<str>)> = {
+        let popups: Vec<_> = {
             let state = self.inner.lock();
             state
                 .noted_popups()
-                .map(|tab| (tab.id, tab.target.clone()))
+                .map(|tab| (tab.id, tab.target.clone(), tab.stamp))
                 .collect()
         };
-        for (tab, target) in popups {
+        for (tab, target, stamp) in popups {
             let ask = GetTargetInfo { target_id: &target };
             match self.raced(None, false, self.cdp.call(None, &ask)).await {
                 Ok(told) => {
-                    if let Some(tab) = self.inner.lock().tabs.get_mut(&tab) {
+                    if let Some(tab) = self.inner.lock().tabs.get_mut(&tab)
+                        && tab.stamp.same_title(&stamp)
+                    {
                         tab.title = told.target_info.title;
                     }
                 }

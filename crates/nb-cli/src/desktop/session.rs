@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::num::NonZeroU16;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -102,19 +102,21 @@ fn launch_lock(dir: &Path, create: bool) -> io::Result<File> {
     Ok(lock)
 }
 
-fn chromium(bin: &Path) -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("BUDEUL_BROWSER_CHROMIUM") {
-        return Ok(PathBuf::from(path));
-    }
-    let path = if cfg!(target_os = "macos") {
-        bin.join("../Helpers/Chromium.app/Contents/MacOS/Chromium")
+// The app owns the Chromium views. Only explicit development and fixture
+// overrides should ask the daemon to spawn its own browser process.
+fn configure_browser(command: &mut Command, chromium: Option<&str>) -> bool {
+    command.env("BUDEUL_BROWSER_DESKTOP", "1");
+    if let Some(path) = chromium.filter(|path| !path.trim().is_empty()) {
+        command
+            .env_remove("BUDEUL_BROWSER_DESKTOP_NATIVE")
+            .env("BUDEUL_BROWSER_CHROMIUM", path);
+        false
     } else {
-        bin.join("chromium/chromium")
-    };
-    if path.is_file() {
-        return Ok(path);
+        command
+            .env_remove("BUDEUL_BROWSER_CHROMIUM")
+            .env("BUDEUL_BROWSER_DESKTOP_NATIVE", "1");
+        true
     }
-    Err(format!("Chromium runtime missing at {}", path.display()).into())
 }
 
 // Every invocation makes a fresh decision. A desktop launched from a shell or
@@ -168,9 +170,9 @@ pub(super) async fn open(profile: &Profile, mcp: Option<(NonZeroU16, &Path)>) ->
         .open(&log_path)?;
     let mut daemon = Command::new(bin.join("budeul-browserd"));
     configure_mcp(&mut daemon, mcp);
+    let chromium = std::env::var("BUDEUL_BROWSER_CHROMIUM").ok();
+    let native = configure_browser(&mut daemon, chromium.as_deref());
     let mut child = daemon
-        .env("BUDEUL_BROWSER_DESKTOP", "1")
-        .env("BUDEUL_BROWSER_CHROMIUM", chromium(&bin)?)
         .env("BUDEUL_BROWSER_DATA_DIR", &profile.data)
         .env("BUDEUL_BROWSER_RUN_DIR", dir)
         .stdin(Stdio::null())
@@ -178,6 +180,11 @@ pub(super) async fn open(profile: &Profile, mcp: Option<(NonZeroU16, &Path)>) ->
         .stderr(log)
         .process_group(0)
         .spawn()?;
+    let hint = if native {
+        " Start the budeul Browser app first with the same account and desktop data home."
+    } else {
+        ""
+    };
     let end = Instant::now() + START_TIMEOUT;
     loop {
         if ready(&endpoint, end).await {
@@ -185,16 +192,18 @@ pub(super) async fn open(profile: &Profile, mcp: Option<(NonZeroU16, &Path)>) ->
         }
         if let Some(status) = child.try_wait()? {
             return Err(format!(
-                "browser daemon exited ({status}), see {}",
+                "browser daemon exited ({status}), see {}.{hint}",
                 log_path.display()
             )
             .into());
         }
         if Instant::now() >= end {
             stop_child(&mut child, STOP_TIMEOUT).await?;
-            return Err(
-                format!("Chromium did not become ready, see {}", log_path.display()).into(),
-            );
+            return Err(format!(
+                "Chromium did not become ready, see {}.{hint}",
+                log_path.display()
+            )
+            .into());
         }
         sleep(POLL).await;
     }
@@ -219,10 +228,42 @@ async fn stop_child(child: &mut Child, grace: Duration) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     use super::*;
+
+    #[test]
+    fn app_views_are_the_default_and_only_an_explicit_engine_uses_the_compatibility_path() {
+        for (chromium, native) in [
+            (None, true),
+            (Some(""), true),
+            (Some("/test engine"), false),
+        ] {
+            let mut command = Command::new("budeul-browserd");
+            command.env("BUDEUL_BROWSER_DESKTOP_NATIVE", "inherited");
+            command.env("BUDEUL_BROWSER_CHROMIUM", "inherited");
+            assert_eq!(configure_browser(&mut command, chromium), native);
+            let value = |name: &str| {
+                command
+                    .as_std()
+                    .get_envs()
+                    .find(|(key, _)| *key == OsStr::new(name))
+                    .and_then(|(_, value)| value)
+                    .and_then(OsStr::to_str)
+            };
+            assert_eq!(value("BUDEUL_BROWSER_DESKTOP"), Some("1"));
+            assert_eq!(
+                value("BUDEUL_BROWSER_DESKTOP_NATIVE"),
+                native.then_some("1")
+            );
+            assert_eq!(
+                value("BUDEUL_BROWSER_CHROMIUM"),
+                (!native).then_some("/test engine")
+            );
+        }
+    }
 
     #[test]
     fn normal_open_strips_listener_settings_even_after_an_explicit_launch() {

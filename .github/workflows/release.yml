@@ -67,47 +67,65 @@ jobs:
             exit 1
           fi
 
-      - name: Package and open the macOS desktop app
+      - name: Verify the packaged macOS app and its native browser tabs
         if: runner.os == 'macOS'
         run: |
           scripts/package-macos.sh "target/$TARGET/release" desktop-dist
           ditto -x -k desktop-dist/budeul-browser-desktop-macos-arm64.zip "$RUNNER_TEMP/budeul-macos"
           app="$RUNNER_TEMP/budeul-macos/Budeul Browser.app"
           codesign --verify --deep --strict "$app"
-          # This hosted runner is disposable. Exercise Chromium's real credential store with
-          # an empty, unlocked keychain and no pre-existing user credentials or ACL prompts.
+          test -x "$app/Contents/MacOS/BudeulBrowser"
+          test -s "$app/Contents/Resources/app/main.js"
+          test ! -e "$app/Contents/Resources/default_app.asar"
+          # Keep Electron's credential store separate from other keys on the disposable runner.
           keychain="$RUNNER_TEMP/budeul-desktop-qa.keychain-db"
           security create-keychain -p '' "$keychain"
           trap 'security delete-keychain "$keychain"' EXIT
           security unlock-keychain -p '' "$keychain"
           security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
-          python3 qa/desktop/smoke.py --bin-dir "$app/Contents/MacOS"
+          qa/run.sh desktop --bin-dir "$app/Contents/MacOS"
 
       - name: Install Ubuntu desktop packaging and test dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends binutils debian-archive-keyring patchelf \
-            xvfb xauth x11-utils dbus-x11 libglib2.0-bin openbox xdotool desktop-file-utils weston
+          sudo apt-get install -y --no-install-recommends binutils ca-certificates curl unzip python3 \
+            desktop-file-utils dbus-x11 xvfb xauth x11-utils openbox xdotool weston
 
-      - name: Package, install and open the Ubuntu desktop app
+      - name: Package and install the Ubuntu desktop app
         if: runner.os == 'Linux'
         run: |
           arch="${PLATFORM#linux-}"
           scripts/package-ubuntu.sh "$arch" "target/$TARGET/release" desktop-dist
           sudo apt-get install -y "./desktop-dist/budeul-browser-desktop-ubuntu-$arch.deb"
           desktop-file-validate /usr/share/applications/ai.budeul.Browser.desktop
-          xvfb-run -a bash -ec '
+          runtime=/usr/lib/budeul-browser/runtime
+          test -x "$runtime/budeul-engine"
+          test -s "$runtime/resources/app/main.js"
+          test ! -e "$runtime/resources/default_app.asar"
+          test ! -e "$runtime/chrome-sandbox"
+          unsafe=$(find "$runtime" \( ! -user root -o -perm /6022 \) -print -quit)
+          test -z "$unsafe"
+
+      - name: Exercise X11 keyboard, wheel and mouse input in the installed app
+        if: runner.os == 'Linux'
+        run: |
+          unset WAYLAND_DISPLAY
+          export XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+          xvfb-run -a -s '-screen 0 1440x900x24' bash -ec '
             openbox >/dev/null 2>&1 &
-            python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
+            qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
           '
 
-      - name: Open the installed app on a Wayland desktop
+      - name: Verify native tabs and the desktop application ID on Wayland
         if: runner.os == 'Linux'
         run: |
           export XDG_RUNTIME_DIR
           XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
           export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=weston WAYLAND_DISPLAY=budeul-qa
           unset DISPLAY
           dbus-run-session -- bash -e <<'WAYLAND'
@@ -120,8 +138,8 @@ jobs:
               sleep 0.2
             done
             test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-            python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser
-            # Only the native workspace is visible. Chromium runs offscreen.
+            qa/run.sh desktop --bin-dir /usr/lib/budeul-browser
+            # Every Electron workspace window must match the installed desktop entry.
             awk '/xdg_toplevel[@#][0-9]+\.set_app_id\(/ {
               if (!/set_app_id\("ai\.budeul\.Browser"\)/) wrong=1
               seen++
@@ -133,7 +151,9 @@ jobs:
         run: |
           sudo mv /etc/apparmor.d/budeul-browser-chromium "$RUNNER_TEMP/budeul-browser-chromium"
           sudo apt-get purge -y budeul-browser
-          test ! -e /usr/lib/budeul-browser/chromium/chromium
+          test ! -e /usr/lib/budeul-browser/runtime/budeul-engine
+          test ! -e /usr/share/applications/ai.budeul.Browser.desktop
+          test ! -L /usr/bin/budeul-browser
 
       - uses: actions/upload-artifact@v7
         with:

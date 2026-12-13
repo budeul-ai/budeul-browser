@@ -9,38 +9,50 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | `qa/run.sh selftest` | 로컬 채점, 브라우저 어댑터, 실행기 검사 |
 | `qa/run.sh build` | Podman 아키텍처에 맞춰 호스트에서 시험용 CLI와 fixture 서버 빌드 |
 | `qa/run.sh e2e` 또는 `scripts/e2e.sh` | 실제 Chromium 컨테이너에 대한 드라이버, 승인, 인계와 재시작 검사 |
-| `qa/run.sh bench workspace --help` | 데스크톱 설치본의 동작 대기와 반복 화면 전송량 |
+| `qa/run.sh desktop --help` | 설치된 Electron 앱의 탭과 직접 렌더링, 제어권 전환, CLI·MCP 연동 |
+| `qa/run.sh bench workspace --help` | 설치본의 이동·클릭·페이지 렌더링 시간과 외부 Chromium 호환 경로의 프레임 전송량 |
 | `qa/run.sh bench default-wait --help` | 로컬 페이지에서 행동과 첫 관찰까지의 소요 시간 |
 | `qa/run.sh bench fx-widget --help` | 공개 네이버 환율이 실제 화면에 보인 시점과 도구 응답 사이의 시간 |
 
-
 ## 데스크톱 설치본 검사
 
-두 플랫폼의 **작업 공간**에서 프로필별로 열린 탭과 제어 상태를 확인한다. 설치본 검사는 창을 열기 전의 빈 목록, 닫힌 프로필, 새 탭을 열고 닫을 때의 기본 탭, 회사 프로필에만 표시되는 도움 요청, 한 프로필이 읽히지 않을 때 다른 프로필의 상태를 확인한다. 전환 화면에서는 실제 탭 미리보기와 직접 조작하는 동안의 미리보기 차단을 검사한다. `workspaces`의 탭에는 ID·제목·활성 여부가 있고, 앱에서 제공하는 제목에는 `kind`도 있다. URL과 인증 토큰은 포함하지 않는다.
-
-macOS에서는 Budeul 앱의 창이 보이고 별도 Chromium 창이 없는지 확인한다. Ubuntu X11에서는 Workspaces 창의 `WM_CLASS`와 Chromium 창이 따로 표시되지 않는지 검사한다. Wayland CI에서는 compositor가 받은 `xdg_toplevel.set_app_id`를 확인한다. 데스크톱 항목 ID는 `ai.budeul.Browser.desktop`이다.
-
-macOS에서는 임시 디렉터리에 패키지 ZIP을 풀고, Ubuntu에서는 DEB를 설치한 뒤 로그인한 그래픽 세션에서 실행한다.
+macOS arm64와 Ubuntu Desktop 24.04 amd64·arm64에서 Electron 설치본을 검사한다. macOS는 배포 ZIP을 풀고, Ubuntu는 DEB를 설치한다. 로그인한 일반 사용자의 그래픽 세션에서 실행한다. Python 3과 함께 macOS는 Swift와 `lsof`, Ubuntu는 `dbus-run-session`이 필요하다. 검사마다 임시 데이터 디렉터리와 루프백 웹 서버를 만든다. 외부 사이트나 기존 프로필에 접속하지 않는다.
 
 ```sh
-# macOS, 예시 설치 경로
-python3 qa/desktop/smoke.py --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
+# macOS에서 응용 프로그램 폴더에 설치한 경우
+qa/run.sh desktop --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
 
-# Ubuntu Desktop, X11 세션에서는 실제 키보드 이벤트도 검증
-python3 qa/desktop/smoke.py --bin-dir /usr/lib/budeul-browser --native-input
+# Ubuntu에서 X11 또는 Wayland 공통 검사
+qa/run.sh desktop --bin-dir /usr/lib/budeul-browser
+
+# Ubuntu X11에서 운영체제 입력까지 검사
+qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
 ```
 
-검사는 OS에서 앱을 열고 임시 프로필 두 개와 loopback fixture를 사용한다. 같은 화면의 전송 생략, 창 크기 반영, 한글 입력, 기본 선택 상자, 사이트 대화상자, 탭과 방문 기록 전환을 확인한다. 이전 탭·문서·대화상자를 대상으로 보낸 입력은 거절돼야 한다. 사용자가 제어하는 동안에는 에이전트의 도구 호출을 거절하고, 반환 뒤에는 CLI와 stdio MCP가 같은 결과를 읽어야 한다. 앱을 닫고 다시 연 뒤에는 프로필별 쿠키를 확인한다. X11은 `--native-input`으로 테스트 앱에 키 이벤트를 추가로 보낸다. macOS에서 내려받은 Chromium이 키체인 접근을 처음 요청하면 시스템 창에서 확인한다. CI의 macOS 러너는 이 검사에 빈 임시 키체인을 사용한다. [데스크톱 CI 환경](../.github/workflows/release.yml)
+`qa/run.sh desktop`은 [설치본 검사](desktop/smoke.py)를 실행한다. macOS는 Finder와 같은 앱 실행 서비스를 사용하고, Ubuntu는 `ai.budeul.Browser.desktop`의 실행 명령으로 `/usr/lib/budeul-browser/runtime/budeul-engine`을 연다. `--bin-dir`은 CLI, 데몬, 데스크톱 헬퍼를 함께 설치한 폴더다. macOS에서 운영체제의 `HOME`은 유지한다. 릴리스 CI는 일회용 러너에만 빈 임시 키체인을 설정한다.
 
-X11 키보드 검사는 사이드바를 접고 펼친 뒤 실제 페이지 너비가 복원되는지, 주소 편집을 취소하면 이전 주소로 돌아가는지, 새 탭 명령 직후 입력한 주소로 한 번만 이동하는지 확인한다. 프로필 전환 직전의 키 입력은 원래 프로필에서만 읽혀야 한다.
+### 공통 검사
 
-`desktop_mcp.py`는 설치본 검사의 일부다. 같은 루프백 포트를 이미 사용 중이면 열기에 실패해야 한다. 새 포트에서는 대상 프로필만 인증된 `/mcp`로 접속할 수 있어야 한다. 인증 실패, 웹 Origin, 제어 및 화면 API의 거절, CLI와 같은 탭 조작, 사람 제어 중 거절과 세션 종료 후 리스너 정리를 확인한다. 별도 호스트에서 검사하려면 [Ubuntu VM 연결 절차](../README.md#ubuntu-vm의-앱과-외부-에이전트-연결)를 따른다.
+- **직접 렌더링.** 앱 창에서 페이지가 실제로 그려지고, 웹 페이지에 Node.js와 앱 전용 IPC가 노출되지 않는지 확인한다. 프로필마다 데몬이 별도 Chromium을 띄우지 않아야 한다. 로컬 control 소켓의 `/v1/desktop/native`가 탭과 문서의 식별자를 제공하는지 확인한다. agent 소켓은 이 경로를 403으로 거절하고, 이전 프레임 API는 404를 반환해야 한다.
+- **프로필과 탭.** 실행 전의 빈 목록, 닫힌 프로필, 두 프로필의 독립된 탭, 기본 탭 전환, 미리보기와 직접 제어 중 미리보기 차단을 검사한다. `workspaces`의 탭 정보에는 ID·제목·활성 여부와 선택적인 `kind`만 있다. 한 프로필을 읽을 수 없을 때 나머지 프로필 조회와 종료가 가능한지, 재실행 후 프로필별 쿠키가 유지되는지도 확인한다.
+- **이동과 인계.** 방문 기록 이동, 사이트 확인창과 프롬프트의 취소·한글 응답을 검사한다. 이전 탭·문서·대화상자를 대상으로 한 요청과 제어 API를 통한 마우스·키보드 입력은 거절돼야 한다. 사람이 제어하는 동안 해당 프로필의 에이전트 호출이 거절되고 반환 뒤에는 CLI와 stdio MCP가 그 탭에서 바뀐 내용을 읽어야 한다.
+- **외부 MCP.** [루프백 연결 검사](desktop/desktop_mcp.py)에서 포트 충돌, 인증, 웹 Origin 및 제어 API 거절, 대상 프로필과 CLI의 탭 공유, 사람 제어 중 호출 거절과 종료 후 포트 정리를 검증한다. 별도 호스트에서 연결하는 방법은 [Ubuntu VM 연결 절차](../README.md#ubuntu-vm의-앱과-외부-에이전트-연결)를 따른다.
 
-Mac에서 프로필을 격리할 때는 `BUDEUL_BROWSER_DESKTOP_HOME`만 변경하고 운영체제의 `HOME`은 유지한다. 설치본 검사에 사용자 키체인 초기화는 필요하지 않다.
+### 화면 환경별 검사
+
+| 환경 | 설치본에서 확인하는 범위 |
+| --- | --- |
+| macOS | 실행한 앱의 작업 창이 하나인지 확인한다. 프로필별 인계는 같은 탭에서 주소를 이동해 확인한다. |
+| Ubuntu X11의 `--native-input` | 프로세스 ID로 테스트 창을 찾고 `WM_CLASS`와 포커스를 확인한다. `xdotool`로 키보드·휠·클릭을 보낸다. 에이전트 제어 중 클릭 차단과 인계 후 실제 페이지 반응도 확인한다. |
+| Ubuntu Wayland | 공통 검사를 수행한다. 릴리스 CI는 Weston이 받은 `xdg_toplevel.set_app_id`가 `ai.budeul.Browser`인지 확인한다. 인계 검사는 macOS와 같은 경로를 사용한다. |
+
+X11 입력 검사에는 `xdotool`, `xprop`(`x11-utils`)과 창 관리자가 필요하다. 검사 도중 다른 창으로 전환하지 않는다. 페이지가 받은 수직 휠 이벤트와 스크롤 위치 변화, 사이드바 전환에 따른 페이지 너비, 주소 편집 취소, 새 탭 직후의 주소 입력과 단일 이동을 검사한다. 탭 검색·순환과 프로필 전환 직전의 입력도 확인한다. macOS와 Wayland에서는 `--native-input`을 생략한다.
+
+[릴리스 CI](../.github/workflows/release.yml)는 macOS 앱 서명과 Ubuntu 데스크톱 항목, 런타임 파일 권한을 검사한다. 두 Linux 아키텍처 모두 Xvfb·Openbox와 Weston에서 설치본 검사를 실행한다. amd64에서는 AppArmor 설정 파일을 옮긴 뒤 패키지를 제거하고 실행 파일과 데스크톱 항목이 정리됐는지 확인한다.
 
 ### 네이버 예약 로그인 환경 비교 (2026-12-05)
 
-사용자가 로그인 정보를 직접 입력한 뒤의 화면을 확인했다. 실제 예약을 제출한 사례는 없다.
+직접 렌더링 도입 전의 데스크톱 설치본과 당시 서버 환경에서 사용자가 로그인 정보를 직접 입력한 뒤의 화면을 확인했다. 실제 예약을 제출한 사례는 없다.
 
 | 환경 | 로그인 뒤 확인한 화면 |
 | --- | --- |
@@ -55,6 +67,7 @@ Ubuntu VM과 Pod는 Chromium 실행 파일의 SHA-256이 같았고, 로그인 �
 ```text
 qa/
 ├── run.sh
+├── desktop/                   설치본 실행과 프로필·MCP 검사
 ├── evals/
 │   ├── run.py
 │   ├── tasks/
@@ -136,17 +149,35 @@ qa/run.sh bench fx-widget --image localhost/budeul-browser:dev --label local --o
 
 ### 워크스페이스 벤치마크
 
-새 임시 프로필에서 실제 설치본의 데몬과 CLI를 실행한다. fixture와 Chromium은 같은 호스트에서 실행하며 외부 계정과 모델은 사용하지 않는다.
+**기본 경로는 Electron 설치본이다.** 로그인한 그래픽 세션에서 실행하고 측정 중에는 브라우저 창을 화면에 둔다. 실행할 때마다 별도 임시 프로필을 만든다. 페이지와 fixture 서버는 같은 호스트의 loopback을 사용한다. 기존 프로필, 외부 계정, 실제 사이트와 모델은 사용하지 않는다.
 
 ```sh
 cargo build --locked -p nb-fixture
 qa/run.sh bench workspace --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
-# Ubuntu에서는 --bin-dir /usr/lib/budeul-browser
+# Ubuntu
+qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 ```
 
-**클릭 후 결과 확인.** `nav/busy.html`은 200ms마다 장식을 바꾼다. 이동한 뒤 ‘눌러 보기’ 버튼을 찾고, 클릭한 뒤 관찰에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 실행 순서를 번갈아 가며 기본 대기와 `--until-text`를 비교한다. 명시한 문구는 첫 호출에서 ‘눌러 보기’, 두 번째 호출에서 ‘버튼을 눌렀습니다’다.
+`nav/busy.html`은 200ms마다 장식을 바꾼다. CLI의 `act`로 이동해 ‘눌러 보기’ 버튼을 찾고, 그 버튼을 누른 뒤 같은 탭에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 기본 대기(`default`)와 명시적 문구 대기(`until`)를 각각 7회 측정한다. `--repeat`로 횟수를 지정할 수 있다. 두 조건의 실행 순서는 회차마다 바뀐다.
 
-2026-12-13, macOS arm64 로컬 설치본에서 각 조건을 7회 측정한 중앙값이다. 이미 실행 중인 브라우저에 요청했다. 전체 중앙값은 회차별 합계에서 구했다.
+결과는 경로와 대기 조건별로 JSON 한 줄씩 출력한다. `load_ms`는 이동과 버튼 확인, `click_ms`는 클릭과 결과 확인, `total_ms`는 두 CLI 실행을 포함한 전체 시간이다. 각 값은 개별 회차에서 잰 뒤 중앙값을 낸다. 앱 시작과 검증용 메타데이터 조회 시간은 제외한다.
+
+기본 경로는 페이지 쪽의 `render_ms`도 잰다. 임시 fixture의 스크립트가 브라우저가 전달한 실제 클릭부터 두 번째 `requestAnimationFrame` 콜백까지 시간을 잰다. 결과 문구가 뷰포트 안에 있고 문서가 보이는 상태에서만 탭 제목에 회차와 측정값을 기록한다. 데몬의 `/v1/desktop/native` 응답에서 CLI와 같은 활성 탭·주소·회차를 확인한다. 이는 그리기 기회를 포함한 페이지 내부 지연이며 물리적인 디스플레이 출력 시각은 포함하지 않는다. 시작 전 `/v1/desktop/frame`이 404를 반환하는지 한 번 확인하고, 측정 중에는 JPEG 프레임을 요청하지 않는다.
+
+**외부 Chromium 호환 경로**는 `--chromium`으로 실행 파일의 절대 경로를 지정할 때만 실행한다. 셸에 설정한 `BUDEUL_BROWSER_CHROMIUM`은 적용되지 않는다. 이 경로는 CLI 측정 뒤 정지된 `real/result-list.html`에서 전체 프레임과 직전 토큰을 보낸 요청을 쌍으로 비교한다. 첫 한 쌍을 제외하고 기본 20쌍의 응답 크기와 시간을 잰다. `--frames`는 이 경로에서만 쓸 수 있다.
+
+```sh
+qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser --chromium /absolute/path/to/chromium --frames 20
+```
+
+**직접 렌더링 측정 기록.** 2026-12-13 macOS arm64용 배포 빌드를 임시 프로필에서 조건별로 7회 측정했다. 각 열은 해당 항목의 중앙값이다. 결과 문구를 아는 작업은 해당 문구를 기다리면 페이지의 다른 변화가 멎을 때까지 기다리는 시간을 줄일 수 있다.
+
+| 대기 조건 | 이동과 버튼 확인 | 클릭과 결과 확인 | 전체 | 클릭부터 두 번째 프레임 콜백까지 |
+| --- | ---: | ---: | ---: | ---: |
+| 기본 대기 | 557.55 ms | 148.65 ms | 706.20 ms | 12.30 ms |
+| 명시적 문구 대기 | 53.42 ms | 33.87 ms | 85.60 ms | 15.30 ms |
+
+**이전 호환 경로 측정 기록.** 2026-12-13 macOS arm64에서 직접 렌더링 도입 전의 설치본을 각 조건별로 7회 측정했다. 아래 표는 당시 환경의 중앙값이다.
 
 | 경로 | 이동과 버튼 확인 | 클릭과 결과 확인 | 전체 |
 | --- | ---: | ---: | ---: |
@@ -156,4 +187,4 @@ qa/run.sh bench workspace --bin-dir "/Applications/Budeul Browser.app/Contents/M
 
 Budeul은 두 번의 CLI 실행과 관찰 반환을 포함한다. Ego Lite는 한 Node.js 세션에서 `goto`, `snapshot`, 버튼 `click`, `waitForSelector`, `snapshot`을 호출했다. 같은 로컬 페이지에서 결과까지 확인했지만 두 제품의 호출 방식과 브라우저 실행 환경은 다르다. 한 페이지의 관찰값을 전체 사이트 성능으로 해석하지 않는다. 결과를 확실히 알 때는 명시적 조건을 사용하고, 모르면 기본 대기로 변화를 확인한다.
 
-**같은 프레임 재요청.** `real/result-list.html`에서 첫 한 쌍을 제외하고 전체 프레임 요청과 직전 토큰을 보낸 요청을 각각 20회 측정했다. 앱과 로컬 헬퍼 사이에서 응답 한 줄의 크기 중앙값은 68,619바이트와 19바이트였다. 왕복 시간 중앙값은 각각 47.51 ms와 50.37 ms였다. 같은 화면이면 이미지 전송과 앱의 JPEG 디코딩을 생략하지만 변경을 판단하는 Chromium 캡처 비용은 남는다. 기본 시작 화면은 이 캡처도 생략한다.
+**당시 호환 경로의 프레임 재요청.** `real/result-list.html`에서 첫 한 쌍을 제외하고 전체 프레임 요청과 직전 토큰을 보낸 요청을 각각 20회 측정했다. 앱과 로컬 헬퍼 사이에서 응답 한 줄의 크기 중앙값은 68,619바이트와 19바이트였다. 왕복 시간 중앙값은 각각 47.51 ms와 50.37 ms였다. 같은 화면이면 이미지 전송과 앱의 JPEG 디코딩을 생략하지만 변경을 판단하는 Chromium 캡처 비용은 남는다. 기본 시작 화면은 이 캡처도 생략한다.

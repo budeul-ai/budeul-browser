@@ -92,6 +92,7 @@ impl AppState {
                 batch_timeout: config.batch_timeout,
                 tab_limit: config.tab_limit,
                 desktop: config.desktop(),
+                native: config.native(),
                 allow_loopback: config.allow_loopback,
                 downloads_dir: config.downloads_dir(),
                 pictures: config.trace.then_some(TRACE_PICTURES),
@@ -132,8 +133,12 @@ pub fn router(state: AppState) -> Router {
         .merge(super::review::routes())
         .merge(super::trace::routes());
     if state.config.desktop() {
+        router = if state.config.native() {
+            router.route("/v1/desktop/native", get(super::desktop::native))
+        } else {
+            router.route("/v1/desktop/frame", get(super::desktop::frame))
+        };
         router = router
-            .route("/v1/desktop/frame", get(super::desktop::frame))
             .route("/v1/desktop/preview", get(super::desktop::preview))
             .route("/v1/desktop/input", post(super::desktop::input))
             .route("/v1/desktop/focus", post(desktop_focus))

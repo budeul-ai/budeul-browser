@@ -5,19 +5,27 @@ use serde::Serialize;
 use super::{Empty, protocol};
 
 #[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MouseEventType {
     MouseMoved,
     MousePressed,
     MouseReleased,
-    MouseWheel,
+    /// Chromium requires both deltas, including the stationary axis on a one-axis wheel.
+    MouseWheel {
+        delta_x: f64,
+        delta_y: f64,
+    },
 }
 
 /// Coordinates are CSS pixels in the viewport of the session's root frame.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchMouseEvent {
-    #[serde(rename = "type")]
+    #[serde(flatten)]
     pub kind: MouseEventType,
     pub x: f64,
     pub y: f64,
@@ -26,20 +34,8 @@ pub struct DispatchMouseEvent {
     /// The buttons held down during the event, as a bit mask: 1 is the left one.
     pub buttons: u8,
     pub click_count: u8,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub delta_x: f64,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub delta_y: f64,
 }
 protocol!(command DispatchMouseEvent = "Input.dispatchMouseEvent" => Empty);
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "the signature serde calls"
-)]
-fn is_zero(value: &f64) -> bool {
-    *value == 0.0
-}
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,3 +80,39 @@ pub struct ImeSetComposition<'a> {
     pub selection_end: i32,
 }
 protocol!(command ImeSetComposition<'_> = "Input.imeSetComposition" => Empty);
+
+#[cfg(test)]
+mod tests {
+    use super::{DispatchMouseEvent, MouseEventType};
+    use serde_json::json;
+
+    #[test]
+    fn only_wheel_events_include_deltas_even_when_both_are_zero() {
+        let params = |kind| {
+            json!(DispatchMouseEvent {
+                kind,
+                x: 7.0,
+                y: 9.0,
+                button: "none",
+                buttons: 0,
+                click_count: 0,
+            })
+        };
+        for (kind, name) in [
+            (MouseEventType::MouseMoved, "mouseMoved"),
+            (MouseEventType::MousePressed, "mousePressed"),
+            (MouseEventType::MouseReleased, "mouseReleased"),
+        ] {
+            let message = params(kind);
+            assert_eq!(message["type"], name);
+            assert!(message.get("deltaX").is_none());
+            assert!(message.get("deltaY").is_none());
+        }
+        for (delta_x, delta_y) in [(0.0, 0.0), (0.0, 42.5), (-4.0, 0.0), (3.25, -1.5)] {
+            let message = params(MouseEventType::MouseWheel { delta_x, delta_y });
+            assert_eq!(message["type"], "mouseWheel");
+            assert_eq!(message["deltaX"], delta_x);
+            assert_eq!(message["deltaY"], delta_y);
+        }
+    }
+}

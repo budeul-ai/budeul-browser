@@ -1,14 +1,21 @@
 # budeul-browser
 
-budeul Browser는 사람과 에이전트가 같은 Chromium 세션을 사용하는 브라우저다. macOS와 Ubuntu Desktop에서는 **Workspaces** 창 안에서 주소를 입력하고 탭을 전환하며 페이지를 조작한다. 서버에서는 컨테이너 안에 Chromium을 띄우고 웹 라이브 뷰로 같은 화면을 본다. 두 모드 모두 Rust 데몬이 CDP pipe를 소유하고 CLI와 MCP에 같은 다섯 도구를 제공한다.
+budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라우저다. 에이전트는 화면을 읽고 조작한 뒤 결과를 확인한다. 로그인이나 본인 확인이 필요하면 사람이 그 탭을 넘겨받고, 마치면 에이전트가 이어서 작업한다.
+
+| 실행 환경 | 사람이 보는 화면 | 에이전트 연결 |
+| --- | --- | --- |
+| [macOS·Ubuntu Desktop](#릴리스-설치) | 앱 창 안에서 Chromium이 그리는 웹 페이지 | 프로필별 CLI와 stdio MCP. [필요할 때만 해당 프로필에 HTTP MCP 허용](#ubuntu-vm의-앱과-외부-에이전트-연결) |
+| [Linux 컨테이너·Pod](#빌드와-실행) | [라이브 뷰](#라이브-뷰-열기)로 보는 가상 데스크톱 | 컨테이너 안의 CLI·stdio MCP와 인증된 HTTP MCP |
+
+두 환경 모두 Rust 데몬이 [다섯 도구](#다섯-도구), 제어권, 행동 승인과 호출 기록을 관리한다. StoneTread의 `McpToolset`을 비롯한 Streamable HTTP 클라이언트로 연결할 수 있다.
 
 ## 데스크톱에서 작업하기
 
-앱을 열면 `default` 프로필의 작업 공간이 보인다. 프로필마다 작업 공간이 하나씩 있고 로그인 정보·탭·제어권이 분리된다. **새 프로필**에서 `work`를 만들어 회사 계정을 별도로 사용할 수 있다. 한국어 환경에서는 메뉴와 안내가 한국어로 표시된다.
+앱을 열면 `default` 프로필로 시작한다. 프로필마다 작업 공간이 하나씩 있고 로그인 정보·탭·제어권이 분리된다. **새 프로필**에서 `work`를 만들면 같은 창에서 회사 계정으로 전환할 수 있다. 한국어 환경에서는 메뉴와 안내가 한국어로 표시된다.
 
-1. 사이드바에서 탭을 검색하거나 다른 프로필을 고른다. 왼쪽 위 격자 버튼으로 **작업 공간**을 열면 모든 프로필과 도움 요청을 볼 수 있다. 직접 제어 중인 화면은 카드에서 숨긴다.
-2. **직접 제어**를 누른다. 주소 입력, 탭 전환, 클릭·스크롤·한글 입력, 사이트의 대화상자에 답하기를 앱에서 처리한다. 새 탭이 열리는 동안에도 주소를 입력할 수 있다. 주소 편집 중 Esc를 누르면 원래 주소로 돌아간다.
-3. **에이전트에 반환**을 누른다. 에이전트는 같은 탭에서 새로 `snapshot`을 읽고 변경된 상태에서 이어간다.
+1. 왼쪽 위 격자 버튼으로 **작업 공간**을 열어 프로필을 고른다. 직접 제어 중인 프로필은 카드에 화면을 표시하지 않는다. 사이드바에서는 현재 프로필의 탭을 검색할 수 있다.
+2. **직접 제어**를 눌러 주소를 입력하거나 페이지를 조작한다. Electron의 `WebContentsView`가 탭마다 웹 페이지를 직접 그린다. 클릭과 스크롤, 한글 입력은 해당 탭에서 처리된다. 주소를 입력하다가 Esc를 누르면 원래 주소로 돌아간다.
+3. **에이전트에 반환**을 누른다. 에이전트는 같은 탭에서 새로 `snapshot`을 읽고 변경된 상태에서 이어간다. 다른 프로필에 연결된 에이전트는 계속 그 프로필에서 작업한다.
 
 | 작업 공간 전환 | 도움 요청을 받은 탭 |
 | --- | --- |
@@ -27,11 +34,13 @@ Ubuntu 설치본에서 테스트 페이지를 연 화면이다.
 | 새 탭 / 현재 탭 닫기 | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
 | 뒤로 / 앞으로 | ⌘[ / ⌘] | Alt+← / Alt+→ |
 | 새로고침 | ⌘R | Ctrl+R |
-| 평문 붙여넣기 | ⌘V | Ctrl+V |
+| 붙여넣기 | ⌘V | Ctrl+V |
 
-Mac에서는 왼쪽 위의 기본 윈도우 버튼과 메뉴 막대의 **윈도우** 메뉴로 창을 조절한다. ⌘M은 최소화, ⌃⌘F는 전체 화면 전환, ⇧⌘W는 창 닫기다. 창을 닫은 뒤 Dock에서 앱을 선택하면 같은 세션을 다시 볼 수 있다. 모든 세션을 종료하려면 ⌘Q를 누른다.
+Mac에서 창을 닫아도 Dock에서 앱을 선택하면 같은 세션으로 돌아간다. Mac에서 ⌘Q를 누르거나 Ubuntu에서 창을 닫으면 앱과 연결된 프로필의 세션이 종료된다.
 
-오른쪽 위 **⋯** 메뉴의 **MCP 명령 복사**는 설치된 CLI의 경로와 선택한 프로필을 포함하는 셸 명령을 복사한다. **브라우저 닫기**는 그 프로필의 세션만 종료한다. 작업 공간을 전환해도 실행 중인 CLI와 MCP의 대상은 바뀌지 않는다.
+오른쪽 위 **⋯** 메뉴에서 **브라우저 닫기**를 누르면 해당 프로필의 세션만 종료한다. **MCP 명령 복사**는 설치된 CLI의 경로와 선택한 프로필이 포함된 stdio MCP 실행 명령을 복사한다.
+
+앱에서 프로필을 연 뒤 같은 OS 계정으로 명령을 실행한다. CLI와 stdio MCP는 `--profile` 또는 `BUDEUL_BROWSER_PROFILE`로 대상을 지정한다. 둘 다 생략하면 앱에서 마지막으로 고른 프로필과 관계없이 `default`에 연결한다.
 
 ```sh
 budeul-browser snapshot                 # default 작업 공간
@@ -39,41 +48,61 @@ budeul-browser --profile work snapshot  # 회사 작업 공간
 budeul-browser --profile work mcp       # 같은 회사 세션에 연결하는 stdio MCP 서버
 ```
 
-데스크톱 앱은 프로필별로 번들 Chromium을 창 없이 실행한다. 선택한 탭의 화면을 로컬 소켓으로 받아 그리고 사용자의 입력을 같은 탭으로 전달한다. 화면 전송 방식이므로 시스템 파일 선택창, 브라우저 확장 메뉴, 동영상 재생과 같은 기능은 일반 Chromium과 동작이 다를 수 있다.
+도구만 허용할 에이전트에는 해당 프로필의 `agent.sock`만 노출하거나 전용 MCP 토큰을 제공한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 다른 프로필과 제어 소켓에도 접근할 수 있다. [프로필과 권한](docs/architecture.md#2-구조) · [외부 MCP 계약](docs/design.md#35-pod와-vm-외부-mcp-연결)
 
-프로필에 허용할 에이전트 도구만 제공하려면 실행 환경에 해당 프로필의 agent 소켓만 전달한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 프로필에 접근할 수 있다. 서버 모드에서는 외부 MCP 클라이언트의 전송 방식을 Streamable HTTP로 선택하고 agent bearer token을 설정한다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. [데스크톱 프로필](docs/design.md#34-데스크톱-앱) · [외부 MCP 연결](docs/design.md#35-pod와-vm-외부-mcp-연결)
-
-- 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정: [아키텍처](docs/architecture.md)
-- 계약과 규칙, 결정의 기록: [설계](docs/design.md)
-- 모델 QA: [qa/](qa/README.md)
-- 만든 과정(계획, 검토, 고친 기록): [docs/process/](docs/process/README.md)
-- 이 저장소에서 일하는 사람과 에이전트를 위한 명령과 검증: [AGENTS.md](AGENTS.md)
+[아키텍처](docs/architecture.md) · [설계](docs/design.md) · [검증](qa/README.md) · [개발 기록](docs/process/README.md) · [코딩 에이전트 안내](AGENTS.md)
 
 ## Ubuntu VM의 앱과 외부 에이전트 연결
 
-기본 실행에서는 TCP 포트가 열리지 않는다. VM 안의 CLI와 밖에 있는 StoneTread `McpToolset`이 같은 작업 공간을 사용하려면 데스크톱을 실행한 계정으로 공유할 프로필을 연다. 아래 예제는 새 `agent` 프로필을 만든다. 이미 만든 프로필은 `create`를 생략한다. 열려 있는 프로필은 진행 중인 작업을 마치고 앱에서 먼저 닫는다.
+**데스크톱 기본 실행은 로컬 Unix 소켓만 사용한다.** VM에서 앱을 먼저 열고 같은 계정으로 아래 명령을 실행한다. 탭은 앱이 관리하므로 공유가 끝날 때까지 앱을 실행해 둔다.
+
+아래 예제는 `agent` 프로필을 새로 만든다. 이미 있다면 `create`를 생략한다. 열려 있는 프로필은 작업을 마치고 먼저 닫는다. 기존 세션에 공유 설정을 추가할 수 없다.
 
 ```sh
-# Ubuntu VM 안
+# Ubuntu VM에서 앱을 실행한 사용자로 실행
 desktop=/usr/lib/budeul-browser/budeul-browser-desktop
-key=$(mktemp)
+key=$(mktemp /tmp/budeul-browser-mcp.XXXXXXXX)
 openssl rand -hex 32 > "$key"
 "$desktop" create agent
 "$desktop" open agent --mcp-port 7310 --mcp-token-file "$key"
 budeul-browser --profile agent snapshot
 ```
 
-토큰 파일은 실행 계정만 읽을 수 있는 일반 파일이어야 한다. 절대 경로를 사용하고 토큰은 공백 없는 인쇄 가능 ASCII 32자 이상으로 만든다. 외부 클라이언트에는 이 토큰을 비밀 저장소로 전달한다. 아래 `user@vm`을 실제 SSH 대상으로 바꿔 에이전트 쪽에서 터널을 연다.
+토큰 파일은 현재 사용자 소유의 비공개 일반 파일로 준비한다. 절대 경로를 사용하고, 공백 없는 인쇄 가능 ASCII 문자 32자 이상의 토큰을 4,096바이트 이내 파일에 저장한다. 토큰은 에이전트의 비밀 저장소로 안전하게 전달한다. 앱의 MCP 포트 표시는 해당 프로필에 연결을 허용한 상태를 뜻한다.
+
+VM의 `127.0.0.1:7310`에는 인증된 `/mcp`만 열린다. 에이전트 호스트에서 `user@vm`을 실제 SSH 대상으로 바꾸고 터널을 연다.
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17310:127.0.0.1:7310 user@vm
 ```
 
-클라이언트에서 **Streamable HTTP**를 선택하고 `http://127.0.0.1:17310/mcp`와 Bearer 토큰을 설정한다. 이 주소에는 `snapshot`, `find`, `act`, `extract`, `request_help`만 있다. 앱에 표시된 MCP 포트는 공유가 켜졌다는 뜻이다. 사용자가 직접 제어하는 동안에는 에이전트 호출이 거절된다.
+클라이언트는 **Streamable HTTP**로 `http://127.0.0.1:17310/mcp`에 접속한다. 요청 헤더는 `Authorization: Bearer <agent-token>`이다. 이 경로는 다섯 도구만 제공한다. 제어권 전환과 승인, 스크린샷은 로컬 제어 소켓에서 처리한다.
 
-공유를 끝낼 때는 VM에서 `"$desktop" quit agent`를 실행하고 터널을 종료한다. 토큰 파일은 시작할 때 한 번 읽으므로 파일만 지워도 기존 세션의 권한은 유지된다. 프로필을 닫은 후 임시 키 파일을 폐기한다. 다음 일반 실행에서는 공유가 꺼져 있다.
+StoneTread Python에서는 아래 객체를 에이전트의 `toolsets`에 등록한다. `BROWSER_MCP_TOKEN_FILE`은 이 예제에서 **에이전트 호스트**에 준비한 토큰 파일 경로다. 콜백은 토큰 값만 반환한다.
+
+```python
+import os
+from pathlib import Path
+
+from stonetread.mcp import McpToolset
+
+token_file = Path(os.environ["BROWSER_MCP_TOKEN_FILE"])
+browser = McpToolset(
+    "browser",
+    "http://127.0.0.1:17310/mcp",
+    account="agent",
+    credentials=lambda request: token_file.read_text().strip(),
+    timeout=900,
+)
+```
+
+`account`는 StoneTread의 연결 식별자다. 대상 프로필은 VM에서 해당 포트를 연 세션이 정한다. 도구 이름은 `browser__snapshot`, `browser__act`처럼 표시된다. `request_help`로 사람이 작업하는 시간까지 고려해 클라이언트 제한 시간을 정한다. 사람이 제어하는 동안에는 CLI와 MCP 모두 도구 호출을 거절한다.
+
+공유를 끝내려면 VM에서 `"$desktop" quit agent`를 실행하고 SSH 터널을 종료한다. 데몬은 토큰 파일을 시작할 때 한 번 읽으므로 파일만 지워서는 공유가 끝나지 않는다. 세션 종료 후 임시 토큰을 폐기한다. 다음 일반 실행에서는 공유가 꺼져 있다.
 
 ## 구조
+
+데스크톱 앱은 프로필마다 하나의 Rust 데몬에 연결한다. 앱이 웹 페이지를 표시하고 데몬이 같은 탭의 에이전트 요청을 담당한다. 서버 모드에서는 데몬이 아래처럼 Chromium과 가상 화면을 직접 실행한다.
 
 ```
 browser pod (one container)
@@ -93,12 +122,12 @@ crate마다의 일과 도구 호출의 길은 [아키텍처 §2](docs/architectu
 
 | 사용하는 환경 | 설치 파일 | 포함된 것 |
 | --- | --- | --- |
-| macOS 13 이상 arm64 (Apple Silicon) | `budeul-browser-desktop-macos-arm64.zip` | Budeul Browser.app, Chromium, CLI, daemon |
-| Ubuntu Desktop 24.04 amd64 (x86-64) | `budeul-browser-desktop-ubuntu-amd64.deb` | 앱 메뉴, Chromium, CLI, daemon |
-| Ubuntu Desktop 24.04 arm64 (AArch64) | `budeul-browser-desktop-ubuntu-arm64.deb` | 앱 메뉴, Chromium, CLI, daemon |
+| macOS 13 이상 arm64 (Apple Silicon) | `budeul-browser-desktop-macos-arm64.zip` | Budeul Browser.app, Electron, CLI, 데몬 |
+| Ubuntu Desktop 24.04 amd64 (x86-64) | `budeul-browser-desktop-ubuntu-amd64.deb` | 앱 메뉴, Electron, CLI, 데몬 |
+| Ubuntu Desktop 24.04 arm64 (AArch64) | `budeul-browser-desktop-ubuntu-arm64.deb` | 앱 메뉴, Electron, CLI, 데몬 |
 | 서버 접속용 CLI 또는 Linux daemon | `budeul-browser-{macos-arm64,linux-amd64,linux-arm64}.tar.gz` | CLI와 stdio MCP, Linux에는 daemon도 포함 |
 
-**macOS.** 체크섬을 확인하고 Finder에서 ZIP을 연다. 나온 `Budeul Browser.app`을 응용 프로그램 폴더로 옮긴다. 기존 버전을 갱신할 때는 앱을 종료하고 Finder에서 **대치**를 선택한다. 앱 안의 CLI를 터미널에서 쓰려면 아래 경로를 추가한다. 릴리스 빌드는 임시 서명(ad hoc)을 사용하므로 내려받은 앱은 첫 실행에 macOS의 개인정보 보호 및 보안에서 ‘그래도 열기’ 승인이 필요할 수 있다. Chromium이 로그인 쿠키를 암호화할 때 macOS가 `Chromium Safe Storage` 키체인 접근을 요청할 수 있다. 이때 브라우저의 첫 페이지 이동은 시스템 확인이 끝날 때까지 대기한다.
+**macOS.** 체크섬을 확인하고 Finder에서 ZIP을 연다. 나온 `Budeul Browser.app`을 응용 프로그램 폴더로 옮긴다. 기존 버전을 갱신할 때는 앱을 종료하고 Finder에서 **대치**를 선택한다. 앱 안의 CLI를 터미널에서 쓰려면 아래 경로를 추가한다. 릴리스 빌드는 임시 서명(ad hoc)을 사용하므로 내려받은 앱은 첫 실행에 macOS의 개인정보 보호 및 보안에서 ‘그래도 열기’ 승인이 필요할 수 있다.
 
 ```sh
 archive=budeul-browser-desktop-macos-arm64.zip
@@ -106,7 +135,7 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
 export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
-**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 Ubuntu 저장소에서 GTK와 시스템 라이브러리를 설치한다. Chromium과 프로필 제어용 CLI는 패키지에 들어 있다.
+**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 필요한 시스템 라이브러리와 AppArmor를 설치한다. 패키지에는 Chromium을 포함한 Electron 런타임과 CLI가 들어 있다.
 
 ```sh
 archive="budeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"
@@ -114,11 +143,11 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
   sudo apt install "./$archive"
 ```
 
-앱을 열면 기본 프로필에서 `budeul-browser snapshot`을 사용할 수 있다. 앱에서 `work` 같은 프로필을 만들고 열면 `budeul-browser --profile work snapshot` 또는 `budeul-browser --profile work mcp`로 지정할 수 있다. 엔진 보안 업데이트를 적용하려면 새 budeul Browser 패키지를 설치한다.
+**데스크톱 데이터와 업데이트.** 엔진을 갱신하려면 기존 앱을 종료한 뒤 새 패키지를 설치한다. 데스크톱 데이터의 기본 경로는 macOS에서 `~/Library/Application Support/Budeul Browser`, Linux에서 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다. 별도 경로를 쓸 때는 앱과 CLI에 같은 절대 경로를 `BUDEUL_BROWSER_DESKTOP_HOME`으로 지정한다.
 
-기존 데스크톱 프로필을 계속 쓰려면 두 버전의 앱을 종료한 뒤, 처음 실행하기 전에 기존 데이터 폴더를 새 경로로 옮긴다. 기본 경로는 macOS에서 `~/Library/Application Support/Budeul Browser`, Linux에서 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다.
+프로필별 웹 데이터는 `profiles/<id>/native-profile/`에 저장한다. 이전 방식의 Chromium 데이터인 `profiles/<id>/profile/`은 그대로 둔다. 기존 프로필 ID를 사용해도 처음에는 사이트에 다시 로그인해야 할 수 있다.
 
-Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
+**서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
 
 ```sh
 version=0.1.0
@@ -133,7 +162,30 @@ curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:17310/r
 
 ## 빌드와 실행
 
-podman, curl, openssl이 필요하다. Rust는 `rust-toolchain.toml`의 판을 rustup이 스스로 깐다. binary는 host에서 정적 musl로 cross-compile한다. 컨테이너 안에서는 아무것도 컴파일하지 않는다.
+Rust 버전과 Linux 빌드 대상은 `rust-toolchain.toml`에서 지정한다. 데스크톱 패키지 스크립트는 [공통 스크립트](scripts/electron.sh)에서 플랫폼별 Electron ZIP을 받아 SHA-256을 확인한다. 기본 캐시는 `target/desktop-cache`다. `BUDEUL_BROWSER_ELECTRON_CACHE`로 다른 경로를 지정할 수 있다.
+
+**Apple Silicon Mac**에서는 Xcode 명령줄 도구를 사용한다.
+
+```sh
+cargo build --locked --release -p nb-daemon -p nb-cli
+scripts/package-macos.sh target/release target/desktop-dist
+```
+
+**Ubuntu 24.04**에서는 binutils, dpkg, unzip과 CA 인증서가 필요하다.
+
+```sh
+arch=$(dpkg --print-architecture)
+case "$arch" in
+  amd64) target=x86_64-unknown-linux-musl ;;
+  arm64) target=aarch64-unknown-linux-musl ;;
+esac
+scripts/build.sh "--$arch"
+scripts/package-ubuntu.sh "$arch" "target/$target/release" target/desktop-dist
+```
+
+두 플랫폼 모두 Python 3과 curl을 사용한다. 빌드 후 [설치본 검사](qa/README.md#데스크톱-설치본-검사)로 앱과 CLI가 같은 탭을 보는지 확인한다.
+
+**컨테이너 개발**에는 Podman, curl, OpenSSL이 필요하다. 정적 musl 실행 파일을 호스트에서 빌드해 이미지에 넣는다.
 
 ```sh
 scripts/build.sh            # podman machine의 아키텍처로 정적 binary
@@ -160,7 +212,7 @@ podman exec budeul-browser-dev budeul-browser info                          # co
 podman exec --user 65534:65534 budeul-browser-dev budeul-browser snapshot   # 도구: nobody
 ```
 
-Pod 밖의 MCP 클라이언트에는 전송 방식 `Streamable HTTP`, URL `http://<브라우저 서비스>:7310/mcp`, 인증 헤더 `Authorization: Bearer <agent-token>`을 지정한다. 토큰은 클라이언트의 비밀 저장소에서 읽는다. 이 주소는 배포가 허용한 네트워크에서만 접근하며 TLS는 앞단에서 처리한다. MCP에서 `tools/list`를 호출하면 아래 다섯 도구를 받고, `tools/call`로 Pod 안의 CLI와 같은 탭을 조작한다.
+Pod 밖의 MCP 클라이언트에는 전송 방식 `Streamable HTTP`, URL `http://<브라우저 서비스>:7310/mcp`, 인증 헤더 `Authorization: Bearer <agent-token>`을 지정한다. 토큰은 클라이언트의 비밀 저장소에서 읽는다. 저장소의 Kubernetes 예시에서 접속을 허용한 네임스페이스의 주소는 `http://browser-a1.budeul-browser.svc:7310/mcp`다. 배포가 허용한 네트워크에서만 접근하고 TLS는 앞단에서 처리한다. MCP에서 `tools/list`를 호출하면 아래 다섯 도구를 받고, `tools/call`로 Pod 안의 CLI와 같은 탭을 조작한다.
 
 에이전트 대신 도는 것(MCP 서버, CLI의 도구 명령)은 컨테이너 안에서 nobody(65534)로 돌린다. 그 사용자는 도구만 받는 `agent.sock`을 열 수 있고, 모든 것을 받는 `control.sock`과 token 파일은 열지 못한다. Claude Code에서는 `.mcp.json`에 이렇게 둔다.
 
@@ -209,4 +261,4 @@ budeul-browser extract form --ref e40
 
 ## 라이선스
 
-아직 라이선스를 정하지 않았다(`UNLICENSED`). 이미지는 Debian 패키지를 각자의 라이선스로 다시 배포한다. viewer 페이지는 noVNC(MPL-2.0)를 담는다. `deploy/k8s/seccomp/`의 프로필은 containers-common(Apache-2.0)의 기본 프로필에서 만들었다.
+프로젝트는 `UNLICENSED`다. 데스크톱 설치본에는 Electron 라이선스와 Chromium의 제삼자 고지를 포함한다. 서버 이미지는 Debian 패키지를 각 라이선스에 따라 다시 배포한다. viewer 페이지는 noVNC(MPL-2.0)를 담는다. `deploy/k8s/seccomp/`의 프로필은 containers-common(Apache-2.0)의 기본 프로필에서 만들었다.

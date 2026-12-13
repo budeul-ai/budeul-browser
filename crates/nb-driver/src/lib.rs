@@ -50,7 +50,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 pub use crate::address::origin;
-pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind};
+pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind, NativeDesktop, NativeTab};
 use crate::model::State;
 pub use crate::picture::{Picture, Pictures, Traced};
 pub use crate::plan::{Judged, Planned};
@@ -80,6 +80,8 @@ pub struct Options {
     pub tab_limit: usize,
     /// Follow the selected native browser tab when the caller omits a tab id.
     pub desktop: bool,
+    /// The desktop app renders the tabs and receives human input directly.
+    pub native: bool,
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
     /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
     pub allow_loopback: bool,
@@ -97,6 +99,7 @@ impl Default for Options {
             batch_timeout: Duration::from_secs(30),
             tab_limit: 8,
             desktop: false,
+            native: false,
             allow_loopback: false,
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
@@ -176,6 +179,9 @@ impl Driver {
                 inner.control_changed();
             }
         }));
+        if inner.options.native {
+            inner.control_changed();
+        }
         Self { inner }
     }
 
@@ -533,7 +539,10 @@ impl Inner {
     /// Who has the browser changed. The call that runs ends its waits when it may not go on;
     /// every waiter looks again.
     fn control_changed(&self) {
-        let state = self.lock();
+        let mut state = self.lock();
+        if self.options.native {
+            state.native_control(self.policy.control() == nb_api::control::ControlState::Human);
+        }
         if let Some((tool, call)) = &state.call {
             let ended = match self.policy.admit(*tool) {
                 Err(refused) => Some(refused),

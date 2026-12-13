@@ -19,5 +19,16 @@
     <key>CFBundleShortVersionString</key><string>0.0.0</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSPrincipalClass</key><string>AtomApplication</string>
+    <key>NSMainNibFile</key><string>MainMenu</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrefersDisplaySafeAreaCompatibilityMode</key><false/>
+    <key>NSQuitAlwaysKeepsWindows</key><false/>
+    <key>NSRequiresAquaSystemAppearance</key><false/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocNanoZone</key><string>0</string>
+    </dict>
 </dict>
 </plist>
