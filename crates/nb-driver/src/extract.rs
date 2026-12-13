@@ -374,6 +374,7 @@ pub(crate) fn content(
 ) -> String {
     let range = range.start.min(tree.nodes.len())..range.end.min(tree.nodes.len());
     match what {
+        ExtractWhat::Downloads => unreachable!("workspace files are read separately"),
         ExtractWhat::Text => text_of(tree, range),
         ExtractWhat::Links => links_of(tree, range, issue),
         ExtractWhat::Table => tables_of(tree, range, issue),

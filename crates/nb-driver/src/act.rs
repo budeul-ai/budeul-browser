@@ -421,10 +421,30 @@ fn split(shot: picture::Shot) -> (Option<picture::Picture>, Option<PictureSkippe
     }
 }
 
+/// Bind approval to the bytes or screen coordinates, even on the same control.
+fn bind_target(step: &Step, target: &mut TargetSite) {
+    match step {
+        Step::Upload {
+            filename,
+            content_base64,
+            ..
+        } => {
+            use sha2::{Digest, Sha256};
+            target.option = Some(format!(
+                "{filename} SHA256(base64)={:x}",
+                Sha256::digest(content_base64)
+            ));
+        }
+        Step::Pointer { .. } => target.option = Some(step.to_string()),
+        _ => {}
+    }
+}
+
 /// What kind of step the guard is asked about.
 fn action_of(step: &Step) -> Action {
     match step {
-        Step::Click { .. } => Action::Click,
+        Step::Pointer { .. } | Step::Click { .. } => Action::Click,
+        Step::Upload { .. } => Action::Upload,
         Step::Press { key } => match keys::chord(key) {
             Ok((0, key)) if key.key == "Enter" => Action::PressEnter,
             Ok((0, key)) if key.key == " " => Action::PressSpace,
@@ -727,17 +747,26 @@ impl Run<'_> {
                 let tab = self.page()?;
                 self.goto(tab, number, step, url).await
             }
+            Step::Pointer { .. } => self.pointer(self.page()?, number, step).await,
+            Step::Upload { target, .. } => {
+                let tab = self.page()?;
+                let target = self.action_ref(tab, target).await?;
+                self.upload(tab, number, step, target).await
+            }
             Step::Click { target } => {
                 let tab = self.page()?;
-                self.point_at(tab, number, step, *target, true).await
+                let reference = self.action_ref(tab, target).await?;
+                self.point_at(tab, number, step, reference, true).await
             }
             Step::Hover { target } => {
                 let tab = self.page()?;
-                self.point_at(tab, number, step, *target, false).await
+                let reference = self.action_ref(tab, target).await?;
+                self.point_at(tab, number, step, reference, false).await
             }
             Step::Fill { target, text } => {
                 let tab = self.page()?;
-                self.fill(tab, number, step, *target, text).await
+                let reference = self.action_ref(tab, target).await?;
+                self.fill(tab, number, step, reference, text).await
             }
             Step::Type { text } => {
                 let tab = self.page()?;
@@ -749,11 +778,13 @@ impl Run<'_> {
             }
             Step::Select { target, option } => {
                 let tab = self.page()?;
-                self.select(tab, number, step, *target, option).await
+                let reference = self.action_ref(tab, target).await?;
+                self.select(tab, number, step, reference, option).await
             }
             Step::Check { target, checked } => {
                 let tab = self.page()?;
-                self.check(tab, number, step, *target, *checked).await
+                let reference = self.action_ref(tab, target).await?;
+                self.check(tab, number, step, reference, *checked).await
             }
             Step::Scroll { to, by, within } => {
                 let tab = self.page()?;
@@ -1066,7 +1097,9 @@ impl Run<'_> {
             target: opened_target.or_else(|| {
                 aim.map(|aim| {
                     let frames = frames_of(&aim);
-                    aim.target_site(frame_origin(&frames), frames)
+                    let mut target = aim.target_site(frame_origin(&frames), frames);
+                    bind_target(step, &mut target);
+                    target
                 })
             }),
             facts: StepFacts {

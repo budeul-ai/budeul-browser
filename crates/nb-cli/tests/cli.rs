@@ -225,6 +225,30 @@ async fn find_forwards_roles_outside_the_shell_suggestions() {
 }
 
 #[tokio::test]
+async fn named_action_sends_one_act_and_never_a_separate_find() {
+    let fake = Fake::start(StatusCode::OK, &tool_reply(true, "done")).await;
+    let run = fake
+        .run(&[
+            "act",
+            "--tab",
+            "t2",
+            "click",
+            "--role",
+            "button",
+            "--name",
+            "상품 선택",
+        ])
+        .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let sent = fake.only();
+    assert_eq!(sent.path, "/v1/tools/act");
+    assert_eq!(
+        sent.body["arguments"],
+        json!({"tab":"t2","steps":[{"do":"click","role":"button","name":"상품 선택"}]})
+    );
+}
+
+#[tokio::test]
 async fn a_text_without_a_final_line_break_gets_one() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "[browser] tab t1")).await;
     let run = fake
@@ -386,6 +410,10 @@ async fn a_step_the_daemon_would_refuse_is_named_without_calling() {
         ),
         (
             &["preflight", r#"[{"do":"click","reff":"e1"}]"#],
+            "invalid_argument: step 1: supply either ref or both role and name",
+        ),
+        (
+            &["preflight", r#"[{"do":"click","ref":"e1","reff":"e1"}]"#],
             "invalid_argument: step 1: unknown field `reff`",
         ),
         (

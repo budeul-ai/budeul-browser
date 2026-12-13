@@ -12,6 +12,8 @@ use crate::{ApiError, Ref, TabId};
 #[serde(deny_unknown_fields)]
 pub struct ExtractArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<TabId>,
     /// The element to read; default the page's main content.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -33,6 +35,7 @@ pub enum ExtractWhat {
     Table,
     /// Fields with their current values; secret values are hidden.
     Form,
+    Downloads,
 }
 
 impl ExtractWhat {
@@ -44,6 +47,7 @@ impl ExtractWhat {
             ExtractWhat::Links => "links",
             ExtractWhat::Table => "table",
             ExtractWhat::Form => "form",
+            ExtractWhat::Downloads => "downloads",
         }
     }
 }
@@ -53,6 +57,24 @@ impl Arguments for ExtractArgs {
     type Data = ExtractData;
 
     fn check(&self) -> Result<(), ApiError> {
+        if self.what == ExtractWhat::Downloads {
+            if self.scope.is_some()
+                || self.tab.is_some()
+                || self.offset.is_some()
+                || self.max_chars.is_some()
+            {
+                return Err(ApiError::invalid_argument("downloads accepts only file_id"));
+            }
+            if let Some(id) = &self.file_id
+                && (id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(ApiError::invalid_argument(
+                    "use a file_id from extract downloads",
+                ));
+            }
+        } else if self.file_id.is_some() {
+            return Err(ApiError::invalid_argument("file_id requires downloads"));
+        }
         check_max_chars(self.max_chars)
     }
 }

@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use nb_api::tools::{ActArgs, DialogOp, Receipt, ScrollTo, SnapshotMode, Step, TabOp, Until};
+use nb_api::tools::{
+    ActArgs, DialogOp, ElementTarget, Receipt, ScrollTo, SnapshotMode, Step, TabOp, Until,
+};
 use nb_api::{ApiError, Elapsed, ErrorCode, PageText, Quoted, Ref, TabId};
 use nb_cdp::CdpError;
 use nb_cdp::protocol::page::{
@@ -38,7 +40,9 @@ const STOP_WAIT: Duration = Duration::from_secs(1);
 pub(crate) fn puts_into_page(step: &Step) -> bool {
     matches!(
         step,
-        Step::Click { .. }
+        Step::Pointer { .. }
+            | Step::Upload { .. }
+            | Step::Click { .. }
             | Step::Fill { .. }
             | Step::Type { .. }
             | Step::Press { .. }
@@ -387,6 +391,51 @@ impl Run<'_> {
         }
         self.finish(tab, begun, None, Vec::new(), Expect::Navigation("the page"))
             .await
+    }
+
+    pub(crate) async fn upload(
+        &mut self,
+        tab: TabId,
+        number: usize,
+        step: &Step,
+        target: Ref,
+    ) -> Stepped {
+        let Step::Upload {
+            filename,
+            content_base64,
+            ..
+        } = step
+        else {
+            unreachable!()
+        };
+        let (element, shape, rebound) = self.shaped(tab, target, true, None).await?;
+        Self::usable(&element, &shape)?;
+        if shape.tag != "input" || !shape.kind.eq_ignore_ascii_case("file") {
+            return Err(
+                ApiError::new(ErrorCode::NotEditable, "upload requires a file input").into(),
+            );
+        }
+        self.guard(Some(tab), number, step, Some(element.aim(&shape)))?;
+        let begun = self.inner.begin(tab);
+        let attached: bool = self
+            .on(
+                tab,
+                &element,
+                "upload",
+                &[json!(filename), json!(content_base64)],
+            )
+            .await?;
+        if !attached {
+            return Err(ApiError::new(ErrorCode::PageChanged, "the file input changed").into());
+        }
+        self.finish(
+            tab,
+            begun,
+            Some(&element.site),
+            rebound.into_iter().collect(),
+            Expect::Anything,
+        )
+        .await
     }
 
     /// `click` and `hover`: finds a point of the element that a click reaches, and puts the
@@ -1369,9 +1418,48 @@ impl Run<'_> {
         }
     }
 
+    /// Resolve exactly once, inside the current act/preflight turn. The rest of
+    /// the operation uses the usual document-bound ref, even if the DOM changes.
+    pub(crate) async fn action_ref(
+        &self,
+        tab: TabId,
+        target: &ElementTarget,
+    ) -> Result<Ref, ApiError> {
+        match target {
+            ElementTarget::Reference { reference } => Ok(*reference),
+            ElementTarget::Named { role, name } => {
+                let capture =
+                    self.inner
+                        .capture_with_trust(tab, self.cancel, self.deadline, Duration::ZERO);
+                let capture = tokio::time::timeout_at(self.deadline, capture)
+                    .await
+                    .map_err(|_| ApiError::new(ErrorCode::Timeout, "element lookup timed out"))??;
+                if matches!(&capture, Captured::Page(page) if page.unstable) {
+                    return Err(ApiError::new(
+                        ErrorCode::PageChanged,
+                        "the document changed during lookup, read the page again",
+                    ));
+                }
+                self.read_capture(tab, capture, |tree| {
+                    self.inner.exact_target(tab, tree, role, name)
+                })?
+            }
+        }
+    }
+
     /// Asks a question of the tab's current outline.
     async fn reads<T>(&self, tab: TabId, question: impl FnOnce(&Tree) -> T) -> Result<T, ApiError> {
-        match self.inner.capture(tab, self.cancel, self.deadline).await? {
+        let capture = self.inner.capture(tab, self.cancel, self.deadline).await?;
+        self.read_capture(tab, capture, question)
+    }
+
+    fn read_capture<T>(
+        &self,
+        tab: TabId,
+        capture: Captured,
+        question: impl FnOnce(&Tree) -> T,
+    ) -> Result<T, ApiError> {
+        match capture {
             Captured::Page(capture) => {
                 let answer = question(&capture.tree);
                 self.inner.keep_capture(tab, *capture);
@@ -1744,7 +1832,7 @@ mod tests {
         assert_eq!(
             data.steps[0].step,
             Step::Fill {
-                target,
+                target: target.into(),
                 text: "<hidden>".to_owned()
             }
         );

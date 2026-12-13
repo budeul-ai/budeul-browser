@@ -286,6 +286,88 @@ impl Inner {
     }
 }
 
+/// The last screen stays local to a driver, with no image bytes retained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Screen {
+    pub id: nb_api::SnapshotId,
+    tab: TabId,
+    generation: u64,
+    pub stamp: crate::model::Stamp,
+    digest: [u8; 32],
+}
+
+pub(crate) fn changed() -> ApiError {
+    ApiError::new(
+        ErrorCode::PageChanged,
+        "take a fresh visual snapshot of the active tab",
+    )
+}
+
+impl Inner {
+    fn visual_state(&self, tab: TabId, id: nb_api::SnapshotId) -> Result<Screen, ApiError> {
+        let state = self.lock();
+        let page = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
+        if state.front != Some(tab)
+            || state.active != Some(tab)
+            || page.person_typed
+            || page.dialog.is_some()
+            || page.waiting_for().is_some()
+            || page
+                .frames
+                .values()
+                .any(|frame| self.policy.no_pictures_of(&frame.url))
+        {
+            return Err(ApiError::new(
+                ErrorCode::DeniedByPolicy,
+                "this tab cannot be captured for an agent",
+            ));
+        }
+        Ok(Screen {
+            id,
+            tab,
+            generation: state.generation,
+            stamp: page.stamp,
+            digest: [0; 32],
+        })
+    }
+
+    pub(crate) async fn visual(
+        &self,
+        tab: TabId,
+        id: nb_api::SnapshotId,
+    ) -> Result<(Screen, String, String), ApiError> {
+        use nb_cdp::protocol::page::GetLayoutMetrics;
+        use sha2::{Digest, Sha256};
+        let mut screen = self.visual_state(tab, id)?;
+        let (cdp, session) = {
+            let state = self.lock();
+            let page = state.tabs.get(&tab).ok_or_else(changed)?;
+            (state.cdp.clone().ok_or_else(changed)?, page.session.clone())
+        };
+        let view =
+            tokio::time::timeout(PICTURE_WAIT, cdp.call(Some(&session), &GetLayoutMetrics {}))
+                .await
+                .map_err(|_| changed())?
+                .map_err(crate::cdp_error)?
+                .css_layout_viewport;
+        let bytes = self.screenshot(Some(tab), 82).await?;
+        if screen != self.visual_state(tab, id)? {
+            return Err(changed());
+        }
+        let info = format!(
+            "[visual] {id} viewport {}x{} CSS pixels, origin top left",
+            view.client_width, view.client_height
+        );
+        let mut digest = Sha256::new();
+        digest.update(info.as_bytes());
+        digest.update(view.page_x.to_le_bytes());
+        digest.update(view.page_y.to_le_bytes());
+        digest.update(bytes.as_bytes());
+        screen.digest = digest.finalize().into();
+        Ok((screen, bytes, info))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

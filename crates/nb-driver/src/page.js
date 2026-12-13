@@ -625,6 +625,24 @@
   };
 
   const helpers = {
+    // Caller-supplied bytes only. Never ask Chromium to resolve a host path.
+    upload(filename, encoded) {
+      const el = elementOf(this);
+      if (!el || !el.isConnected || el.localName !== 'input' || el.type !== 'file' ||
+          disabled(el) || !shown(el)) return false;
+      const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+      const mime = { txt: 'text/plain', csv: 'text/csv', png: 'image/png', jpg: 'image/jpeg',
+        jpeg: 'image/jpeg', pdf: 'application/pdf', json: 'application/json' };
+      const ext = filename.split('.').pop().toLowerCase();
+      const type = Object.hasOwn(mime, ext) ? mime[ext] : 'application/octet-stream';
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([bytes], filename, { type }));
+      el.files = transfer.files;
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    },
+
     // What a step needs to know before it acts on the element. With `judged`, also what
     // the approval guard reads; with `option`, the option of a select that it names.
     state(judged, option) {

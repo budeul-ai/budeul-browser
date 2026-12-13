@@ -1,19 +1,24 @@
 # Read, act, verify
 
-Keep the assigned executable, connection, profile and workspace on every call. Replace example refs and tab IDs with the ones you just observed.
+Keep the assigned executable and connection. Omit `--profile` and `--workspace` unless explicitly assigned. Use a current ref if available. For a known, unique read-only action, use its exact role and accessible name directly, even offscreen. Verify context first for consequential actions.
+
+```sh
+budeul-browser act fill --role textbox --name '검색어' '기저귀'
+budeul-browser act --until-text '검색 결과' click --role button --name '검색'
+budeul-browser extract links
+```
+
+Use one target form per click, fill, select, check, uncheck or hover. On `ambiguous_target`, inspect the candidates and use one verified ref. On `not_found`, read the page or use `find`. Batch known steps when safe.
+
+```sh
+budeul-browser act '[{"do":"fill","role":"textbox","name":"검색어","text":"기저귀"},{"do":"press","key":"Enter"}]'
+```
+
+Read the page returned by `act`. Put options like `--tab` before the action and `--role` and `--name` after it. Wait for new text. If a click times out, check the result before retrying. For `not_editable` or `obscured`, check for overlays and refresh refs.
 
 ```sh
 budeul-browser snapshot
 budeul-browser act click e7
-budeul-browser find '검색' --role textbox
-budeul-browser act fill e9 '기저귀'
-budeul-browser act --until-text '검색 결과' press Enter
-budeul-browser extract links
-```
-
-Read the page returned by `act`. Put flags before the action. Wait for new text. If a click times out, check the result before retrying. For `not_editable` or `obscured`, check for overlays and refresh refs.
-
-```sh
 budeul-browser act tab new "$url"
 budeul-browser snapshot --tab t2 --mode interactive
 budeul-browser act --tab t2 click e4
@@ -30,6 +35,20 @@ budeul-browser find '오후 7:00' --role button
 ```
 
 For repeated button names, compare `hint` with the requested value. Reveal hidden choices with the list's next button. Verify date, time and party size after applying filters. When a candidate fails a requirement, check another. Report any unresolved condition.
+
+## Images and files
+
+Prefer refs or exact names. When the outline is insufficient, inspect a fresh JPEG. Use the reported CSS viewport to scale coordinates from the image. The pointer takes the latest visual ID, x and y. Two more coordinates drag on the same canvas. After any change get a new view. Verify the result.
+
+```sh
+budeul-browser snapshot --visual --save view.jpg
+budeul-browser act pointer s42 320 180
+budeul-browser act upload --role button --name 'File input' ./sample.txt
+budeul-browser extract downloads
+budeul-browser extract downloads --file-id "$id" --save out.csv
+```
+
+Only attach an authorized regular file (up to 512 KiB) to a visible file input. Selection can share it immediately. After a download, list files until the new ID appears, then save to a new path (up to 8 MiB). Stop at approval requests. Never run downloaded files.
 
 ## Human handoff
 

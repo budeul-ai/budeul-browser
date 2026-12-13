@@ -46,6 +46,8 @@ error_codes! {
         "No such ref was issued in this browser session; use a ref from the newest snapshot.";
     NotFound = "not_found",
         "Nothing on the page matched; try find with other words or take a new snapshot.";
+    AmbiguousTarget = "ambiguous_target",
+        "Inspect the matching candidates and use one explicit ref.";
     NotVisible = "not_visible",
         "The element has no visible area; scroll to it or open the menu or tab that holds it first.";
     Obscured = "obscured",
