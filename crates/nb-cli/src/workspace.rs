@@ -81,18 +81,26 @@ pub(crate) async fn manage(global: &Global, op: Op) -> Result<Exit, Failure> {
     if global.json {
         print(&result.to_string())?;
     } else {
-        show(profile, &op, &result)?;
+        show(profile, &op, &result, global)?;
     }
     Ok(Exit::Ok)
 }
 
-fn show(profile: &str, op: &Op, result: &Value) -> Result<(), Failure> {
+fn show(profile: &str, op: &Op, result: &Value, global: &Global) -> Result<(), Failure> {
     match op {
         Op::List => {
-            for row in result
+            let rows = result
                 .as_array()
-                .ok_or_else(|| Failure::unreachable("expected workspace list"))?
-            {
+                .ok_or_else(|| Failure::unreachable("expected workspace list"))?;
+            if global.styled() {
+                let target = if global.run_dir.is_some() {
+                    "server"
+                } else {
+                    profile
+                };
+                return print(&crate::output::workspaces(target, rows));
+            }
+            for row in rows {
                 let id = row["workspace"].as_str().unwrap_or_default();
                 let name = row["name"].as_str().unwrap_or_default();
                 let status = row["error"]
@@ -115,9 +123,9 @@ fn show(profile: &str, op: &Op, result: &Value) -> Result<(), Failure> {
             let id = value.parse::<WorkspaceId>().map_err(Failure::unreachable)?;
             print(id.as_str())
         }
-        Op::Create { id, .. } => print(&format!("created {profile}/{id}")),
-        Op::Open { id, .. } => print(&format!("opened {profile}/{id}")),
-        Op::Close { id } => print(&format!("closed {profile}/{id}")),
+        Op::Create { id, .. } => global.success(&format!("created {profile}/{id}")),
+        Op::Open { id, .. } => global.success(&format!("opened {profile}/{id}")),
+        Op::Close { id } => global.success(&format!("closed {profile}/{id}")),
     }
 }
 

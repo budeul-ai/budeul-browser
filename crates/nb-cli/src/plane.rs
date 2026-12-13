@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// The name a value of the daemon's types has on the wire, such as `sign_in`.
-fn wire<T: Serialize>(value: &T) -> String {
+pub(crate) fn wire<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(Value::String(name)) => name,
         _ => String::from("?"),
@@ -73,7 +73,7 @@ fn show<T: serde::de::DeserializeOwned>(
 pub async fn state(global: &Global) -> Result<Exit, Failure> {
     let path = "/v1/state";
     let answer = ask(global, path, None).await?;
-    show(global, &answer, path, state_text)?;
+    show(global, &answer, path, render_state(global))?;
     Ok(Exit::Ok)
 }
 
@@ -95,7 +95,7 @@ pub async fn control(global: &Global, control: Control) -> Result<Exit, Failure>
     put(&mut body, "live_token", control.live_token);
     let path = format!("/v1/control/{action}");
     let answer = ask(global, &path, Some(shaped::<ControlRequest>(body)?)).await?;
-    show(global, &answer, &path, state_text)?;
+    show(global, &answer, &path, render_state(global))?;
     Ok(Exit::Ok)
 }
 
@@ -212,11 +212,23 @@ async fn reclaim(global: &Global, control: Control) -> Result<Exit, Failure> {
     if global.json {
         print(&json!({"control": "agent", "reclaimed": reclaimed}).to_string())?;
     } else if reclaimed {
-        print("Control returned to the agent. Run snapshot on the same tab before continuing.")?;
+        global.success(
+            "Control returned to the agent. Run snapshot on the same tab before continuing.",
+        )?;
     } else {
-        print("The agent already has control. Run snapshot on the same tab before continuing.")?;
+        global.success(
+            "The agent already has control. Run snapshot on the same tab before continuing.",
+        )?;
     }
     Ok(Exit::Ok)
+}
+
+fn render_state(global: &Global) -> fn(&StateResponse) -> String {
+    if global.styled() {
+        crate::output::state
+    } else {
+        state_text
+    }
 }
 
 /// The state, one fact per line.
@@ -394,7 +406,7 @@ async fn revoke_live_token(global: &Global, live: LiveToken) -> Result<Exit, Fai
         return Err(refused(&answer, &path));
     }
     show(global, &answer, &path, |state: &StateResponse| {
-        format!("revoked live token {id}\n{}", state_text(state))
+        format!("revoked live token {id}\n{}", render_state(global)(state))
     })?;
     Ok(Exit::Ok)
 }
@@ -403,7 +415,14 @@ async fn revoke_live_token(global: &Global, live: LiveToken) -> Result<Exit, Fai
 pub async fn approvals(global: &Global) -> Result<Exit, Failure> {
     let path = "/v1/approvals";
     let answer = ask(global, path, None).await?;
-    show(global, &answer, path, approvals_text)?;
+    show(global, &answer, path, |waiting: &WaitingApprovals| {
+        let text = approvals_text(waiting);
+        if global.styled() && !waiting.approvals.is_empty() {
+            crate::output::records(&text)
+        } else {
+            text
+        }
+    })?;
     Ok(Exit::Ok)
 }
 
@@ -487,7 +506,14 @@ pub async fn preflight(global: &Global, preflight: Preflight) -> Result<Exit, Fa
     let path = "/v1/preflight";
     let body = json!({"call_id": call_id, "arguments": arguments});
     let answer = ask(global, path, Some(body)).await?;
-    show(global, &answer, path, preflight_text)?;
+    show(global, &answer, path, |preflight| {
+        let text = preflight_text(preflight);
+        if global.styled() {
+            crate::output::records(&text)
+        } else {
+            text
+        }
+    })?;
     Ok(Exit::Ok)
 }
 
@@ -531,7 +557,7 @@ pub async fn events(global: &Global, events: Events) -> Result<Exit, Failure> {
                 if let Ok(next) = tokio::time::timeout_at(deadline, stream.next()).await {
                     next
                 } else {
-                    eprintln!("budeul-browser: the time given with --timeout is up");
+                    global.error("the time given with --timeout is up");
                     return Ok(Exit::ToolFailed);
                 }
             }
@@ -552,7 +578,12 @@ pub async fn events(global: &Global, events: Events) -> Result<Exit, Failure> {
                 print(&if global.json {
                     data
                 } else {
-                    event_line(&name, &data)
+                    let text = event_line(&name, &data);
+                    if global.styled() {
+                        crate::output::records(&text)
+                    } else {
+                        text
+                    }
                 })?;
                 seen += 1;
                 if events.count.is_some_and(|count| seen >= count)
@@ -647,7 +678,12 @@ pub async fn trace(global: &Global, trace: Trace) -> Result<Exit, Failure> {
     if global.json {
         print(&String::from_utf8_lossy(&answer.body))?;
     } else {
-        print(&trace_text(&record))?;
+        let text = trace_text(&record);
+        if global.styled() {
+            print(&crate::output::fields(&text))?;
+        } else {
+            print(&text)?;
+        }
     }
     for (name, file) in files {
         if !record.screenshots.iter().any(|kept| kept == name) {

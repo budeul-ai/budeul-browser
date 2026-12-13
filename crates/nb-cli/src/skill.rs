@@ -13,7 +13,8 @@ use nix::unistd::{AccessFlags, Uid, UnlinkatFlags, faccessat, linkat, unlinkat};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::args::{SkillCommand, SkillTarget};
+use crate::args::{Global, SkillCommand, SkillTarget};
+use crate::output::{self, BOLD, DIM};
 use crate::{Exit, Failure, print};
 
 const NAME: &str = "budeul-browser";
@@ -38,7 +39,8 @@ struct Report {
     changed: bool,
 }
 
-pub(crate) fn run(command: Option<SkillCommand>, json: bool) -> Result<Exit, Failure> {
+pub(crate) fn run(command: Option<SkillCommand>, global: &Global) -> Result<Exit, Failure> {
+    let json = global.json;
     let Some(command) = command else {
         if json {
             print(&json!({"version": VERSION, "guide": GUIDE}).to_string())?;
@@ -97,15 +99,15 @@ pub(crate) fn run(command: Option<SkillCommand>, json: bool) -> Result<Exit, Fai
         }
     }
     drop(home);
-    report(&reports, desired, json)
+    report(&reports, desired, global)
 }
 
 fn file_error(path: &Path, error: &io::Error) -> Failure {
     Failure(Exit::ToolFailed, format!("{}: {error}", path.display()))
 }
 
-fn report(reports: &[Report], desired: Option<Status>, json: bool) -> Result<Exit, Failure> {
-    if json {
+fn report(reports: &[Report], desired: Option<Status>, global: &Global) -> Result<Exit, Failure> {
+    if global.json {
         print(&json!({"version": VERSION, "targets": reports}).to_string())?;
     } else {
         for r in reports {
@@ -117,7 +119,22 @@ fn report(reports: &[Report], desired: Option<Status>, json: bool) -> Result<Exi
                 Status::Missing if r.changed => "removed",
                 Status::Missing => "not installed",
             };
-            print(&format!("{}: {label}  {}", r.target, r.path.display()))?;
+            if global.styled() {
+                let tone = match r.status {
+                    Status::Installed => output::GOOD,
+                    Status::Missing if r.changed => DIM,
+                    Status::Missing => output::WARN,
+                    Status::Conflict => output::BAD,
+                };
+                let path = r.path.to_string_lossy();
+                print(&format!(
+                    "{tone}●{tone:#} {BOLD}{:<7}{BOLD:#} {tone}{label}{tone:#}\n  {DIM}{}{DIM:#}",
+                    r.target,
+                    nb_api::PageText(&path)
+                ))?;
+            } else {
+                print(&format!("{}: {label}  {}", r.target, r.path.display()))?;
+            }
         }
     }
     if reports.iter().any(|r| r.status == Status::Conflict) {
@@ -134,7 +151,7 @@ fn report(reports: &[Report], desired: Option<Status>, json: bool) -> Result<Exi
     {
         return Ok(Exit::ToolFailed);
     }
-    if !json && desired == Some(Status::Installed) {
+    if !global.json && desired == Some(Status::Installed) {
         print(
             "In a new agent session, ask for budeul-browser. Run `budeul-browser skill` for examples.",
         )?;

@@ -1,26 +1,32 @@
-//! The command line. The exact flags are listed in the repository's AGENTS.md.
+//! The command tree shared by execution, help, and shell completion.
 
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, ColorChoice, Parser, Subcommand, ValueHint};
 use nb_api::workspace::WorkspaceId;
 
 #[derive(Parser)]
 #[command(
     name = "budeul-browser",
+    bin_name = "budeul-browser",
     version,
-    about = "Drive a budeul Browser desktop profile or server",
-    after_help = "Exit codes: 0 ok; 1 the daemon answered and it did not happen: the tool ran and \
-                  failed (ok: false), health --ready says not ready, the control state does not \
-                  allow the call (HTTP 409), the approval or trace asked for is not there (HTTP \
-                  404), or events ran into --timeout; 2 bad flags or arguments, also when the \
-                  daemon refuses them (HTTP 400); 3 the daemon could not be reached, refused \
-                  the call or answered something unreadable. For skill, 1 means a missing or \
-                  conflicting installation or a local file error.\n\nThe control commands (state, \
-                  control, live-token, preflight, approvals, approve, events, trace, screenshot, \
-                  cancel, info) use control.sock, or --tcp with the control token. The desktop \
-                  command control reclaim only uses the selected workspace's control.sock."
+    about = "Drive a budeul Browser workspace from the terminal",
+    styles = crate::output::styles(),
+    max_term_width = 96,
+    after_help = "Examples:
+  budeul-browser snapshot
+  budeul-browser act click e7
+  budeul-browser --profile work workspace list
+  budeul-browser completion zsh
+
+Exit codes:
+  0  Success
+  1  Action failed, not ready, timeout, or skill not installed
+  2  Invalid arguments
+  3  Connection, response, or I/O error
+
+Use 'budeul-browser skill' for the agent guide."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -31,17 +37,21 @@ pub struct Cli {
 
 #[derive(Args)]
 pub struct Global {
-    /// Connect to this named desktop profile, independent of window focus.
-    #[arg(long, global = true, env = "BUDEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
+    /// Terminal styling. Auto uses a TTY unless `NO_COLOR` is set or `TERM` is dumb.
+    #[arg(long, global = true, value_enum, default_value_t = ColorChoice::Auto, help_heading = "Output")]
+    pub color: ColorChoice,
+    /// Desktop profile, independent of window focus.
+    #[arg(long, global = true, hide_env_values = true, help_heading = "Target", env = "BUDEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
     pub profile: Option<String>,
-    /// Workspace under --profile or --run-dir. Omit for the default workspace.
-    #[arg(long, global = true, env = "BUDEUL_BROWSER_WORKSPACE", conflicts_with_all = ["socket", "tcp"])]
+    /// Workspace ID under --profile or --run-dir.
+    #[arg(long, global = true, hide_env_values = true, help_heading = "Target", env = "BUDEUL_BROWSER_WORKSPACE", conflicts_with_all = ["socket", "tcp"])]
     pub workspace: Option<WorkspaceId>,
-    /// The daemon's Unix socket. Default: agent.sock in the run directory for the tools and
-    /// health, control.sock for the control commands.
+    /// Override agent.sock (tools, health) or control.sock (management).
     #[arg(
         long,
         global = true,
+        hide_env_values = true,
+        help_heading = "Connection",
         env = "BUDEUL_BROWSER_SOCKET",
         value_name = "PATH"
     )]
@@ -50,35 +60,55 @@ pub struct Global {
     #[arg(
         long,
         global = true,
+        hide_env_values = true,
+        help_heading = "Connection",
         env = "BUDEUL_BROWSER_RUN_DIR",
+        value_hint = ValueHint::DirPath,
         value_name = "DIR"
     )]
     pub run_dir: Option<PathBuf>,
-    /// Talk to the daemon over TCP instead, such as 127.0.0.1:17310. The bearer token comes
-    /// from --token-file or the `BUDEUL_BROWSER_TOKEN` variable; its scope decides what works.
+    /// Connect over TCP with --token-file or `BUDEUL_BROWSER_TOKEN`.
     #[arg(
         long,
         global = true,
+        hide_env_values = true,
+        help_heading = "Connection",
         env = "BUDEUL_BROWSER_TCP",
         value_name = "HOST:PORT"
     )]
     pub tcp: Option<String>,
-    /// A file that holds the bearer token for --tcp and nothing else.
+    /// File containing the bearer token for --tcp.
     #[arg(
         long,
         global = true,
+        hide_env_values = true,
+        help_heading = "Connection",
         env = "BUDEUL_BROWSER_TOKEN_FILE",
+        value_hint = ValueHint::FilePath,
         value_name = "PATH"
     )]
     pub token_file: Option<PathBuf>,
     /// Print structured JSON instead of the text summary.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Output")]
     pub json: bool,
 }
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Print the bundled agent guide or manage the local Codex and Claude Code skill.
+    /// Generate a Bash, Zsh, or Fish completion script.
+    #[command(
+        visible_alias = "completions",
+        after_help = r#"Load in the current shell:
+  Bash  eval "$(budeul-browser completion bash)"
+  Zsh   source <(budeul-browser completion zsh)  (after compinit)
+  Fish  budeul-browser completion fish | source"#
+    )]
+    Completion {
+        /// Shell that will load the generated script.
+        #[arg(value_parser = crate::completion::SHELLS)]
+        shell: String,
+    },
+    /// Read the agent guide or manage the Codex and Claude Code skill.
     #[command(
         after_help = "Examples:\n  budeul-browser skill install\n  budeul-browser skill status --target codex\n  budeul-browser skill\n  budeul-browser skill uninstall --target claude"
     )]
@@ -86,60 +116,61 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SkillCommand>,
     },
-    /// Manage workspaces in a desktop profile or via the owner socket under --run-dir.
+    /// List, create, open, or close workspaces.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
-    /// Read the open page as an outline with refs; by default what is in view.
+    /// Read the visible page as an outline with element references.
     Snapshot(Snapshot),
-    /// Do steps in the browser and read the page that results.
+    /// Run browser steps and read the resulting page.
     #[command(after_help = super::act_help())]
     Act(Act),
-    /// Search the whole page, out of view and in frames, by text and/or role.
+    /// Find elements by text or role, including inside frames.
     Find(Find),
     /// Read text, links, a table or a form's fields without acting.
     Extract(Extract),
-    /// Hand the browser to a person, for example to sign in, and wait until it comes back.
+    /// Ask a person for help and wait for control to return.
+    ///
     /// No time limit here: the daemon ends the wait (`BUDEUL_BROWSER_HELP_TIMEOUT`).
     #[command(name = "request-help", visible_alias = "request_help")]
     RequestHelp(RequestHelp),
-    /// Show who has the browser, the help request, the tabs and the last time a person had it.
+    /// Show control, tabs, and pending help.
     State,
-    /// Take or return browser control, reclaim it on desktop, or pause or resume the agent.
+    /// Take, return, or reclaim control. Pause or resume the agent.
     Control(Control),
-    /// Make a token for the live view. It is printed on stdout unless --out names a file.
+    /// Issue or revoke a live view token.
+    ///
+    /// Tokens go to stdout unless --out names a file.
     #[command(name = "live-token")]
     LiveToken(LiveToken),
-    /// Say which steps of an act would need a person's approval, without doing anything.
+    /// Check which steps require approval without executing them.
     #[command(after_help = super::act_help())]
     Preflight(Preflight),
-    /// List the approvals that wait for a person: their ids, what each step would do, until
-    /// when it waits, and whether a person approved it already.
+    /// List pending approvals and their expiration times.
     Approvals,
-    /// Approve a step that waits for a person. The token is printed on stdout unless --out
-    /// names a file; it goes into `act --approval-file` (or `--approval`).
+    /// Approve a pending step and issue a token.
+    ///
+    /// Use --out FILE to save the token for act --approval-file. Otherwise it goes to stdout.
     Approve(Approve),
-    /// Follow the daemon's events, one line each: help requests, control changes, approvals
-    /// that wait, browser restarts.
+    /// Follow control changes, approvals, and browser events.
     Events(Events),
-    /// Show what an act did, from the trace, and save its pictures.
+    /// Inspect a recorded action and save its screenshots.
     Trace(Trace),
-    /// Save a JPEG of the page in the active tab (or --tab), without the browser's own bars.
+    /// Save the current page as a JPEG.
     Screenshot(Screenshot),
     /// Cancel a running call, or every running call (control socket).
     Cancel {
         /// The call to cancel. Default: whatever runs.
         call_id: Option<String>,
     },
-    /// Show the daemon and browser versions, the screen, the language and the time zone
-    /// (control socket).
+    /// Show versions, uptime, display, and locale.
     Info,
-    /// Check that the daemon answers, and say whether the browser runs.
+    /// Check the daemon and browser readiness.
     Health {
         /// Ask /readyz instead: succeeds only when Chromium is attached and running.
         #[arg(long)]
         ready: bool,
     },
-    /// Serve the five tools over MCP on stdin and stdout, through the agent socket.
+    /// Serve the five browser tools over stdio MCP.
     Mcp,
 }
 
@@ -209,7 +240,7 @@ pub enum WorkspaceCommand {
 pub struct SecretOut {
     /// Write the token to this new file (mode 0600) instead of stdout; the file must not
     /// exist.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub out: Option<PathBuf>,
 }
 
@@ -265,7 +296,7 @@ pub struct Act {
     #[arg(long, value_name = "TOKEN", conflicts_with = "approval_file")]
     pub approval: Option<String>,
     /// A file that holds the approval token, as `approve --out` writes it.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub approval_file: Option<PathBuf>,
     #[command(flatten)]
     pub call: Call,
@@ -412,10 +443,10 @@ pub struct Trace {
     #[arg(value_name = "CALL_ID")]
     pub call_id: String,
     /// Save the picture taken before the act to this new file.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub before: Option<PathBuf>,
     /// Save the picture taken after the act to this new file.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub after: Option<PathBuf>,
 }
 
@@ -425,6 +456,6 @@ pub struct Screenshot {
     #[arg(long)]
     pub tab: Option<String>,
     /// The new file to write the JPEG to; `-` writes it to stdout unless that is a terminal.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub out: PathBuf,
 }

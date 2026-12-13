@@ -30,6 +30,8 @@ clap = { version = "4.6.10", default-features = false, features = [
   "error-context",
   "env",
 ] }
+# Dynamic completions reuse the CLI's option, value and subcommand definitions.
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 # Places the DevTools pipe on fds 3 and 4 of the Chromium process without `unsafe` here.
 command-fds = { version = "0.3.3", features = ["tokio"] }
 # nb-live tests and examples: the Sink and Stream methods of a WebSocket client.

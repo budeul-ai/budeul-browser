@@ -111,6 +111,50 @@ app=/usr/lib/budeul-browser/runtime/budeul-engine
 
 에이전트는 프로필과 작업 공간을 지정해 CLI 또는 MCP로 연결한다. 새 창을 띄우거나 매번 앱을 다시 시작할 필요가 없다. 준비 여부는 `budeul-browser --profile default health --ready`로 확인한다.
 
+### CLI 자동완성과 색상
+
+`v0.1.1` 이후의 소스에서 빌드한 CLI를 PATH에 두고 사용하는 셸의 명령 한 줄을 실행한다. 설치한 바이너리에서 `budeul-browser completion --help`로 지원 여부를 확인할 수 있다.
+
+```zsh
+# Zsh에서 compinit을 아직 실행하지 않았다면 먼저 초기화한다.
+autoload -Uz compinit
+compinit
+source <(budeul-browser completion zsh)
+```
+
+```bash
+# Bash
+eval "$(budeul-browser completion bash)"
+```
+
+```fish
+# Fish
+budeul-browser completion fish | source
+```
+
+매번 사용하려면 자동완성 등록 줄을 `~/.zshrc`, `~/.bashrc` 또는 `~/.config/fish/config.fish`에 넣는다. Zsh는 `compinit`을 실행한 뒤에 등록한다. 명령 자체는 셸 설정을 변경하지 않는다.
+
+| 입력 후 Tab | 후보 |
+| --- | --- |
+| `budeul-browser workspace ` | `list`, `ensure`, `create`, `open`, `close` |
+| `budeul-browser --profile ` | 로컬 프로필 ID |
+| `budeul-browser --profile work workspace open ` | `work`에 등록된 작업 공간 ID |
+| `budeul-browser snapshot --mode ` | `viewport`, `full`, `interactive` |
+| `budeul-browser find --role ` | `button`, `link`, `textbox` 등 자주 쓰는 역할 |
+| `budeul-browser act tab ` | `new`, `focus`, `close` |
+| `budeul-browser act scroll by 400 ` | 스크롤할 영역을 지정하는 `in` |
+
+터미널에서는 `state`에 제어권과 활성 탭을 표시하고, `workspace list`에서 작업 공간별 상태를 보여 준다. 데스크톱의 탭 수와 공유한 MCP 포트가 있으면 표에 함께 표시한다. `snapshot` 등은 구역과 요소 번호를 강조한다. 색상 옵션은 `act`나 `preflight`의 동작 이름 앞에 둔다.
+
+```sh
+budeul-browser state                       # 터미널에서 자동으로 강조
+budeul-browser --color never workspace list # 원래 탭 구분 형식
+budeul-browser --color always snapshot | less -R
+budeul-browser --json state | jq '.tabs'   # 항상 원본 JSON
+```
+
+기본값 `--color auto`는 파이프·파일, `TERM=dumb`, 비어 있지 않은 `NO_COLOR`에서 꾸밈을 끈다. `--color always`를 사용해도 MCP, JSON, 자동완성 스크립트, 토큰, 이미지, `workspace ensure`의 ID에는 색상을 넣지 않는다.
+
 ### CLI에서 대화별 작업 공간 사용하기
 
 앱을 실행한 계정에서 아래 명령을 사용한다. 예제는 앱에서 만든 `work` 프로필에 `출장 준비 · seoul`, `출장 준비 · busan` 두 작업 공간을 등록한다. 로컬에서만 사용할 때는 `--thread-id`를 생략할 수 있다.

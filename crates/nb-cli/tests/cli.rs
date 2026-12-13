@@ -217,6 +217,14 @@ async fn a_tool_prints_the_daemons_text_unchanged() {
 }
 
 #[tokio::test]
+async fn find_forwards_roles_outside_the_shell_suggestions() {
+    let fake = Fake::start(StatusCode::OK, &tool_reply(true, "[find] 0 matches")).await;
+    let run = fake.run(&["find", "--role", "treeitem"]).await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(fake.only().body["arguments"], json!({"role": "treeitem"}));
+}
+
+#[tokio::test]
 async fn a_text_without_a_final_line_break_gets_one() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "[browser] tab t1")).await;
     let run = fake
@@ -596,7 +604,7 @@ async fn a_token_that_cannot_be_a_header_exits_2_without_calling() {
 async fn mcp_serves_the_tools_through_the_agent_socket() {
     let text = "[browser] tab t1 of 1 · about:blank · \"\"\n";
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, text)).await;
-    let mut command = fake.command(&["mcp"]);
+    let mut command = fake.command(&["--color", "always", "mcp"]);
     command.stdin(Stdio::piped());
     let mut child = command.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -1153,7 +1161,7 @@ async fn screenshot_writes_the_picture_to_a_new_file() {
         (seen.listener, seen.path.as_str(), seen.query.as_deref()),
         ("control", "/v1/screenshot", Some("tab=t2"))
     );
-    let mut command = fake.command(&["screenshot", "--out", "-"]);
+    let mut command = fake.command(&["--color", "always", "screenshot", "--out", "-"]);
     command.stdout(Stdio::piped());
     let output = command.output().await.unwrap();
     assert!(output.status.success());
@@ -1269,4 +1277,66 @@ fn an_explicit_invalid_desktop_home_does_not_target_the_server() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("absolute desktop data directory"));
+}
+
+#[tokio::test]
+async fn highlighting_keeps_page_text_and_json_separate() {
+    let text = "[browser] tab t1\n[view] viewport\n- button \"목록 [ref=e10]\" [ref=e21]\n- text \"한글\"\n";
+    let body = tool_reply(true, text);
+    let fake = Fake::start(StatusCode::OK, &body).await;
+    let plain = fake.run(&["snapshot", "--color", "never"]).await;
+    assert_eq!(plain.stdout, text);
+    let styled = fake.run(&["--color=always", "snapshot"]).await;
+    assert_eq!(styled.code, 0);
+    assert!(styled.stdout.starts_with("\x1b["));
+    assert!(styled.stdout.contains("목록 [ref=e10]"));
+    assert!(styled.stdout.contains("[ref=e21]\x1b[0m"));
+    assert_eq!(styled.stderr, "");
+    for args in [
+        ["--json", "snapshot", "--color=always"],
+        ["--color=always", "--json", "snapshot"],
+    ] {
+        let json = fake.run(&args).await;
+        assert_eq!(json.stdout, format!("{body}\n"));
+    }
+
+    let stale = Fake::start(
+        StatusCode::OK,
+        &tool_reply(false, "[act] stopped\n\x1b[2J\u{202e}"),
+    )
+    .await;
+    let error = stale
+        .run(&["--color", "always", "act", "click", "e9"])
+        .await;
+    assert_eq!(error.code, 1);
+    assert!(error.stdout.contains("[act]"));
+    assert!(!error.stdout.contains("\x1b[2J") && !error.stdout.contains('\u{202e}'));
+}
+
+#[tokio::test]
+async fn color_does_not_change_control_data_or_secrets() {
+    let fake = Fake::start(StatusCode::OK, STATE).await;
+    let state = fake.run(&["state", "--color=always"]).await;
+    assert_eq!(state.code, 0);
+    assert!(state.stdout.contains("\x1b[") && state.stdout.contains("t1 (active)"));
+    assert!(state.stdout.contains("김철수") && state.stdout.contains("목록"));
+    let json = fake.run(&["state", "--color=always", "--json"]).await;
+    assert_eq!(json.stdout, format!("{STATE}\n"));
+
+    let body = json!({"token":LIVE_TOKEN, "id":3, "role":"viewer", "label":"review",
+        "expires_at_ms":1_796_360_590_250_u64})
+    .to_string();
+    let token = Fake::start(StatusCode::OK, &body).await;
+    let run = token
+        .run(&[
+            "--color",
+            "always",
+            "live-token",
+            "viewer",
+            "--label",
+            "review",
+        ])
+        .await;
+    assert_eq!((run.code, run.stdout), (0, format!("{LIVE_TOKEN}\n")));
+    assert!(!run.stderr.contains(LIVE_TOKEN));
 }
