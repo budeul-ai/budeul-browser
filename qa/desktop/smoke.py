@@ -536,9 +536,13 @@ def installed_test(args, root, origin):
         if catalog.exists():
             catalog.rename(root / "initial-catalog.json")
         assert not workspaces()["default"]["open"] and not catalog.exists()
-        app.launch()
+        app.launch(agent_start=args.native_input and not MAC)
         call(None, "act", "goto", origin + "/cookie")
         assert "Restored identity=personal" in call(None, "snapshot").stdout
+        if args.native_input and not MAC:
+            from x11 import check_agent_launch
+
+            check_agent_launch(app, workspace("default"), origin + "/cookie")
         desktop("open", "work")
         call("work", "act", "goto", origin + "/cookie")
         assert "Restored identity=company" in call("work", "snapshot").stdout

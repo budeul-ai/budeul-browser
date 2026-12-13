@@ -167,10 +167,12 @@ class InstalledApp:
                 raise RuntimeError("the background test instance is not running")
             self.run("swift", MAC_SERVICE, "hidden", self.bundle, self.pid)
 
-    def launch(self):
+    def launch(self, *, agent_start=False):
         if self.pid:
             raise RuntimeError("this test app is already running")
         if MAC:
+            if agent_start:
+                raise ValueError("X11 launch test requires an isolated Linux display")
             options = ["--show-window"] if self.show_window else []
             pid = self.run("swift", MAC_SERVICE, "launch", self.bundle, *options).stdout.strip()
             assert pid.isdecimal(), pid
@@ -178,7 +180,10 @@ class InstalledApp:
         else:
             # Start the installed .desktop command without a shell. A child
             # handle also identifies this app for shutdown under Wayland.
-            self.process = subprocess.Popen(self.command, env=self.env, stdin=subprocess.DEVNULL)
+            command = self.command
+            if agent_start:
+                command = [arg for arg in command if arg != "--show"] + ["--background"]
+            self.process = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL)
             self.pid = str(self.process.pid)
 
         def ready():

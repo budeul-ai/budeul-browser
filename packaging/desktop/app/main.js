@@ -1,18 +1,20 @@
 'use strict'
 
-const { app, BrowserWindow, WebContentsView, Menu, Tray, ipcMain, nativeImage } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { Profiles } = require('./profiles')
+const { launchMode, presentation, windowSystem } = require('./launch')
 const { privateDir, pagePreferences } = require('./targets')
 
 const mac = process.platform === 'darwin'
-const quiet = process.argv.includes('--background')
-let requested = !quiet && process.argv.includes('--show')
-let wantsStatus = mac && !quiet
-let presented = false
-let tray
+const mode = launchMode(process.argv.slice(1))
+const system = windowSystem(process.platform, app.commandLine.getSwitchValue('ozone-platform'), process.env)
+const launcher = presentation(app, mode, system)
+if (mode === 'hidden' && !path.isAbsolute(process.env.BUDEUL_BROWSER_DESKTOP_HOME || '')) {
+  throw new Error('Hidden QA needs an isolated desktop home')
+}
 const root = process.env.BUDEUL_BROWSER_DESKTOP_HOME || (mac
   ? path.join(app.getPath('home'), 'Library/Application Support/Budeul Browser')
   : path.join(process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local/share'), 'budeul-browser'))
@@ -44,35 +46,6 @@ let error = null
 let focusRevision = 0
 let revealSequence = 0
 let waitingForCover
-
-function show() {
-  requested = true
-  if (!ready || stopping || !window || window.isDestroyed()) return
-  if (mac && !presented) {
-    app.setActivationPolicy('regular')
-    tray?.destroy()
-    tray = undefined
-  }
-  presented = true
-  if (window.isMinimized()) window.restore()
-  window.show()
-  window.focus()
-}
-
-// A normal macOS launch starts as a menu bar app. An unattended launch
-// does not create even a status item. Neither mode activates a window.
-function statusItem() {
-  if (!wantsStatus || presented || tray || stopping) return
-  const icon = nativeImage.createFromPath(path.join(process.resourcesPath, 'status.png'))
-  tray = new Tray(icon)
-  if (icon.isEmpty()) tray.setTitle('budeul')
-  tray.setToolTip('budeul Browser')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: labels['Show Browser Window'] || 'Show Browser Window', click: show },
-    { type: 'separator' },
-    { role: 'quit' }
-  ]))
-}
 
 function shortcut(key) {
   if (!ready || stopping) return
@@ -158,7 +131,7 @@ function menus() {
     { label: t('Window'), role: 'windowMenu', submenu: [
       { role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' },
       { label: t('Close Window'), accelerator: 'CmdOrCtrl+Shift+W', click: () => window.close() },
-      { type: 'separator' }, { label: t('Show Browser Window'), click: show }
+      { type: 'separator' }, { label: t('Show Browser Window'), click: launcher.show }
     ] }
   ]
   // A hidden Linux menu would consume Alt when switching between profiles.
@@ -346,8 +319,7 @@ function chromeIPC() {
     lastState = null
     ready = true
     update()
-    if (requested && !presented) show()
-    else statusItem()
+    launcher.ready(window)
   })
   ipcMain.on('layout', (event, rect) => {
     if (!trusted(event) || !rect) return
@@ -410,18 +382,14 @@ async function start() {
   await profiles.start().catch(e => report(e.message))
 }
 
-// Once a user has opened the window, the Dock can reopen it after Close.
-// Initial activation and duplicate background launches are not show requests.
 app.on('activate', () => {
-  if (presented && !stopping && !window.isDestroyed() && !window.isVisible()) show()
+  if (mac && !stopping) launcher.activate()
 })
 app.on('before-quit', event => {
   if (exiting) return
   event.preventDefault()
   if (stopping) return
   stopping = true
-  tray?.destroy()
-  tray = undefined
   display()
   const finish = () => {
     exiting = true
@@ -432,14 +400,10 @@ app.on('before-quit', event => {
   Promise.resolve(profiles?.stop()).finally(() => { clearTimeout(timeout); finish() })
 })
 process.on('SIGTERM', () => app.quit())
-if (!app.requestSingleInstanceLock({ show: requested, status: wantsStatus })) app.exit()
+if (!app.requestSingleInstanceLock({ show: mode === 'interactive' })) app.exit()
 else {
   app.on('second-instance', (_event, _argv, _cwd, intent) => {
-    if (intent?.show === true) show()
-    else if (mac && intent?.status === true) {
-      wantsStatus = true
-      if (ready) statusItem()
-    }
+    if (!stopping) launcher.secondInstance(intent)
   })
   app.whenReady().then(start).catch(e => {
     console.error('Desktop startup failed:', e.message)

@@ -284,8 +284,11 @@ def check_closing(app, origin, alpha, beta, peer, pid):
     only = beta.live.page(origin + "/thread/beta")
     beta.desktop("take")
     beta.live.send("close", only, target=only["id"])
-    wait(lambda: not beta.desktop("state")["open"] and listener_closed(beta.port),
+    # The close response acknowledges the tab, before the workspace has
+    # drained. An HTTP state probe here can race the socket shutting down.
+    wait(lambda: not (beta.live.run / "control.sock").exists() and listener_closed(beta.port),
          "last tab closing only beta", seconds=15)
+    assert not beta.desktop("state")["open"]
     assert live.daemon_pid() == pid and "shared_thread=alpha" in alpha.call("snapshot").stdout
     app.desktop("quit", "work")
     wait(lambda: not manager.exists(), "workspace manager shutdown", seconds=10)
