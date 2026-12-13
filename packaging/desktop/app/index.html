@@ -43,12 +43,17 @@
   <main id="browser">
     <header id="toolbar">
       <div class="switcher">
-        <button id="toggle" data-label="Toggle Sidebar" data-icon="panel" aria-controls="sidebar"></button>
-        <button id="workspace" data-label="Workspaces" aria-controls="overview">
-          <span data-icon="grid"></span><bdi id="name"></bdi><span id="requests" hidden></span><span data-icon="down"></span>
+        <button id="workspace" class="switch" aria-controls="picker" aria-haspopup="menu" aria-expanded="false">
+          <span data-icon="grid"></span>
+          <span class="details">
+            <small><span data-text="Workspace"></span><span id="requests" class="badge" hidden></span></small>
+            <span class="workspace-title"><bdi id="name" class="name"></bdi><code id="key-suffix" hidden></code></span>
+          </span>
+          <span data-icon="down"></span>
         </button>
       </div>
       <div class="navigation">
+        <button id="toggle" data-label="Toggle Sidebar" data-icon="panel" aria-controls="sidebar"></button>
         <button id="back" data-icon="back" data-label="Back" disabled></button>
         <button id="forward" data-icon="forward" data-label="Forward" disabled></button>
         <button id="reload" data-icon="reload" data-label="Reload" disabled></button>
@@ -76,16 +81,36 @@
         <button id="clear-search" data-icon="close" data-label="Clear search" hidden></button>
       </label>
       <div id="tabs" data-label="Tabs" role="group"></div>
-      <section id="other">
-        <div class="heading" data-text="Other profiles"></div>
-        <div id="profiles"></div>
-      </section>
-      <button id="add-profile" class="accent" data-icon="plus" data-text="New Profile…"></button>
+      <footer>
+        <button id="account" class="switch" aria-controls="picker" aria-expanded="false" aria-haspopup="menu">
+          <span id="account-avatar" class="avatar"></span>
+          <span class="details">
+            <bdi class="name" id="profile-name"></bdi>
+            <small id="profile-description"></small>
+          </span>
+          <span class="badge" id="other-requests" hidden></span>
+          <span data-icon="forward"></span>
+        </button>
+      </footer>
     </aside>
+    <div id="picker" role="menu" aria-labelledby="picker-heading" hidden>
+      <div class="heading" id="picker-heading"></div>
+      <div id="choices"></div>
+      <hr>
+      <button id="all-workspaces" role="menuitem" data-icon="panel" data-text="View all workspaces"><kbd></kbd></button>
+      <button id="add-workspace" role="menuitem" class="accent" data-icon="plus" data-text="New Workspace"></button>
+      <button id="add-profile" role="menuitem" class="accent" data-icon="plus" data-text="New Profile"></button>
+    </div>
     <section id="content">
       <div id="help" class="notice" role="status" hidden><span data-icon="help"></span><span class="message" dir="auto"></span></div>
       <div id="page" data-label="Browser page">
-        <div id="loading" class="empty"><span class="spinner"></span><span id="loading-text" data-text="Opening browser…"></span></div>
+        <div id="loading" class="empty"><span class="spinner"></span><span id="loading-text" data-text="Opening workspace…"></span></div>
+        <section id="closed" class="empty" hidden>
+          <span data-icon="offline"></span>
+          <strong data-text="Workspace closed"></strong>
+          <bdi id="closed-name"></bdi>
+          <button id="reopen" class="primary" data-text="Open Workspace"></button>
+        </section>
         <section id="start" class="art" hidden>
           <div class="brand"><img src="icon.svg" alt="">budeul</div>
           <div class="identity"><span data-icon="human"></span><bdi id="start-name"></bdi></div>
@@ -110,27 +135,33 @@
       </div>
     </section>
   </main>
-  <main id="overview" data-label="Workspaces" hidden>
+  <main id="overview" data-label="Workspaces" aria-hidden="true" inert hidden>
     <div class="board">
       <header>
         <div class="brand"><img src="icon.svg" alt="">budeul</div>
-        <h1 data-text="Workspaces"></h1><span id="total" class="count"></span>
+        <h1 data-text="All Workspaces"></h1>
         <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
       </header>
+      <div class="board-tools">
+        <div id="filters" role="group" data-label="Filter by profile"></div>
+        <button class="primary" id="gallery-new" data-icon="plus" data-text="New Workspace"></button>
+      </div>
       <div id="cards"></div>
     </div>
   </main>
   <dialog id="menu" data-label="Workspace menu">
-    <button id="menu-overview" data-icon="grid" data-text="Workspaces"></button>
+    <button id="menu-overview" data-icon="grid" data-text="View all workspaces"></button>
+    <button id="menu-workspace" data-icon="plus" data-text="New Workspace"></button>
+    <button id="menu-profiles" data-icon="human" data-text="Switch profile"></button>
     <button id="menu-new" data-icon="plus" data-text="New Profile…"></button>
     <button id="menu-copy" data-icon="copy" data-text="Copy MCP Command"></button>
     <hr>
-    <button id="menu-quit" class="danger" data-icon="power" data-text="Close Browser"></button>
+    <button id="menu-quit" class="danger" data-icon="power" data-text="Close Workspace"></button>
   </dialog>
   <dialog id="create" class="sheet" aria-labelledby="create-title">
-    <h1 id="create-title" data-text="New Profile"></h1>
-    <label for="profile-id" data-text="Profile ID"></label>
-    <input id="profile-id" data-hint="Profile ID, e.g. work" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rules" autofocus>
+    <h1 id="create-title"></h1>
+    <label for="profile-id" id="create-label"></label>
+    <input id="profile-id" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rules" autofocus>
     <p id="rules" aria-live="polite"></p>
     <div class="actions">
       <button id="abort" data-text="Cancel"></button><button id="confirm" class="primary" data-text="Create and Open" disabled></button>

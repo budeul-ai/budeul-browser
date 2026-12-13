@@ -10,7 +10,7 @@ const READ_CHUNK: usize = 64 * 1024;
 const HEAD: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum FrameError {
+pub enum FrameError {
     #[error("the pipe closed in the middle of a message")]
     Truncated,
     #[error("cannot read the pipe: {0}")]
@@ -19,7 +19,7 @@ pub(crate) enum FrameError {
 
 /// What the stream held up to a NUL.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Frame {
+pub enum Frame {
     /// A message without its NUL.
     Message(Bytes),
     /// A message over the limit, which was read past and not kept: its first bytes and its
@@ -38,7 +38,7 @@ struct Skip {
 /// the limit is not an error of the stream: it is read past up to its NUL in chunks that are
 /// thrown away, so it costs no memory beyond the limit, and the messages after it are read as
 /// ever.
-pub(crate) struct FrameReader<R> {
+pub struct FrameReader<R> {
     inner: R,
     buf: BytesMut,
     /// How much of `buf` is known to hold no NUL, so a long message is searched only once.
@@ -48,7 +48,7 @@ pub(crate) struct FrameReader<R> {
 }
 
 impl<R: AsyncRead + Unpin> FrameReader<R> {
-    pub(crate) fn new(inner: R, max_message: usize) -> Self {
+    pub fn new(inner: R, max_message: usize) -> Self {
         Self {
             inner,
             buf: BytesMut::with_capacity(READ_CHUNK),
@@ -59,7 +59,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     }
 
     /// The next message, or `None` once the stream has ended between messages.
-    pub(crate) async fn next(&mut self) -> Result<Option<Frame>, FrameError> {
+    pub async fn next(&mut self) -> Result<Option<Frame>, FrameError> {
         loop {
             if let Some(skip) = &mut self.skipping {
                 if let Some(found) = memchr::memchr(0, &self.buf) {
@@ -77,9 +77,17 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                 self.buf.clear();
             } else if let Some(found) = memchr::memchr(0, &self.buf[self.scanned..]) {
                 let end = self.scanned + found;
+                self.scanned = 0;
+                // The read which exceeded the limit can also contain the NUL
+                // and the start of another message.
+                if end > self.max_message {
+                    let head = Bytes::copy_from_slice(&self.buf[..HEAD.min(end)]);
+                    // Do not pin the oversized allocation in the next message.
+                    self.buf = BytesMut::from(&self.buf[end + 1..]);
+                    return Ok(Some(Frame::Skipped { head, bytes: end }));
+                }
                 let mut message = self.buf.split_to(end + 1);
                 message.truncate(end);
-                self.scanned = 0;
                 return Ok(Some(Frame::Message(message.freeze())));
             } else {
                 self.scanned = self.buf.len();
@@ -222,6 +230,31 @@ mod tests {
         );
         assert_eq!(reader.next().await.unwrap().unwrap(), message(b"{\"b\":2}"));
         assert!(reader.next().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn enforces_the_bound_when_the_delimiter_is_in_the_same_read() {
+        let mut reader = FrameReader::new(Chunks::new(&[b"1234\0abcde\0ok\0"]), 4);
+        assert_eq!(reader.next().await.unwrap().unwrap(), message(b"1234"));
+        assert!(matches!(
+            reader.next().await.unwrap(),
+            Some(Frame::Skipped { bytes: 5, .. })
+        ));
+        assert_eq!(reader.next().await.unwrap().unwrap(), message(b"ok"));
+    }
+
+    #[tokio::test]
+    async fn the_tail_after_an_oversized_message_releases_the_large_allocation() {
+        let limit = 16 * READ_CHUNK;
+        let mut data = vec![b'x'; limit + 1];
+        data.extend_from_slice(b"\0ok\0");
+        let mut reader = FrameReader::new(Chunks::new(&[&data]), limit);
+        assert!(matches!(
+            reader.next().await.unwrap(),
+            Some(Frame::Skipped { bytes, .. }) if bytes == limit + 1
+        ));
+        assert!(reader.buf.capacity() <= READ_CHUNK);
+        assert_eq!(reader.next().await.unwrap().unwrap(), message(b"ok"));
     }
 
     #[tokio::test]

@@ -188,15 +188,25 @@ impl Driver {
     /// Takes over a browser that just started: forgets the old one's tabs and refs, attaches
     /// to every tab it has and to every tab it opens from now on. Needs a Tokio runtime.
     pub async fn attach(&self, cdp: &Cdp) -> Result<(), CdpError> {
+        self.attach_mode(cdp, self.inner.options.desktop).await
+    }
+
+    /// A workspace supervisor promises a usable first tab at readiness.
+    pub async fn attach_workspace(&self, cdp: &Cdp) -> Result<(), CdpError> {
+        self.attach_mode(cdp, true).await
+    }
+
+    async fn attach_mode(&self, cdp: &Cdp, wait_for_tab: bool) -> Result<(), CdpError> {
         // Subscribe first. Chromium can announce an existing tab either side of
         // the reply, especially when restoring a desktop session.
         let events = cdp.subscribe_all();
-        let generation = self.inner.lock().attach(cdp.clone());
+        let (generation, retired) = self.inner.lock().attach(cdp.clone());
         tokio::spawn(dispatch::run(
-            Arc::clone(&self.inner),
+            Arc::downgrade(&self.inner),
             cdp.clone(),
             events,
             generation,
+            retired,
         ));
         cdp.call(
             None,
@@ -217,7 +227,7 @@ impl Driver {
             tracing::warn!(%error, "downloads will not be reported");
         }
         self.inner.changed.notify_waiters();
-        if self.inner.options.desktop {
+        if wait_for_tab {
             // The daemon applies its startup timeout to the entire attach.
             // Returning before the first target is set up races the first CLI
             // command even when /readyz and the launcher both reported success.

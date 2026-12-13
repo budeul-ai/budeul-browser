@@ -7,13 +7,44 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import socket
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
 
 HOST = "127.0.0.1"
 VERSION = "2025-11-25"
+
+
+def mcp_snapshot(cli, env, profile, workspace=None):
+    messages = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": VERSION, "capabilities": {},
+                                                     "clientInfo": {"name": "desktop-smoke", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": "snapshot", "arguments": {}}},
+    ]
+    target = ["--profile", profile]
+    if workspace is not None:
+        target.extend(["--workspace", workspace])
+    with subprocess.Popen([cli, *target, "mcp"], env=env, text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        try:
+            for message in messages:
+                proc.stdin.write(json.dumps(dict(jsonrpc="2.0", **message)) + "\n")
+                proc.stdin.flush()
+                if "id" in message:
+                    if not select.select([proc.stdout], [], [], 35)[0]:
+                        raise RuntimeError("the stdio MCP server did not respond")
+                    reply = json.loads(proc.stdout.readline())
+                    assert reply["id"] == message["id"]
+            proc.stdin.close()
+            assert proc.wait(timeout=10) == 0
+            return reply["result"]
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def check_listener(run, port):
@@ -33,12 +64,26 @@ def check_listener(run, port):
         assert addresses == ["0100007F"], addresses
 
 
-def open_shared(run, helper, token_file):
+def private_token(root, name):
+    token = secrets.token_hex(32)
+    token_file = root.resolve() / name
+    with os.fdopen(os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+        stream.write(token + "\n")
+    return token, token_file
+
+
+def free_port():
+    with socket.socket() as reservation:
+        reservation.bind((HOST, 0))
+        return reservation.getsockname()[1]
+
+
+def open_shared(run, helper, token_file, workspace=None):
     for _ in range(4):
-        with socket.socket() as reservation:
-            reservation.bind((HOST, 0))
-            port = reservation.getsockname()[1]
+        port = free_port()
         args = [helper, "open", "work", "--mcp-port", str(port), "--mcp-token-file", token_file]
+        if workspace is not None:
+            args.extend(["--workspace", workspace])
         opened = run(*args, check=False)
         if opened.returncode == 0:
             return port, args
@@ -54,7 +99,7 @@ def open_shared(run, helper, token_file):
     raise RuntimeError("could not reserve an unused desktop MCP port")
 
 
-def verify_client(port, token, desktop, call, origin, workspace):
+def connect_mcp(port, token, origin, *, other_token=None):
     def exchange(body, expected=200, bearer=token, browser_origin=False, path="/mcp"):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if bearer:
@@ -81,6 +126,10 @@ def verify_client(port, token, desktop, call, origin, workspace):
         "protocolVersion": VERSION, "capabilities": {},
         "clientInfo": {"name": "desktop-smoke", "version": "1"},
     }}
+    if other_token is not None:
+        exchange(init, 401, bearer=other_token)
+        exchange({"jsonrpc": "2.0", "id": "other", "method": "tools/call",
+                  "params": {"name": "snapshot", "arguments": {}}}, 401, bearer=other_token)
     exchange(init, 401, bearer=None)
     exchange(init, 401, bearer=secrets.token_hex(32))
     exchange(init, 403, browser_origin=True)
@@ -101,6 +150,11 @@ def verify_client(port, token, desktop, call, origin, workspace):
         assert result["isError"] is denied, name
         return result["content"][0]["text"]
 
+    return tool
+
+
+def verify_client(port, token, desktop, call, origin, workspace):
+    tool = connect_mcp(port, token, origin)
     work = workspace("work")
     assert work.read()["mcp_port"] == port and workspace("default").read()["mcp_port"] is None
     call("work", "act", "goto", origin + "/shared")
@@ -122,11 +176,14 @@ def verify_client(port, token, desktop, call, origin, workspace):
     assert "MCP changed" in tool("snapshot", {})
 
 
+def listener_closed(port):
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        return probe.connect_ex((HOST, port)) == errno.ECONNREFUSED
+
+
 def check_desktop_mcp(root, run, helper, desktop, call, wait, origin, workspace):
-    token = secrets.token_hex(32)
-    token_file = root.resolve() / "mcp-token"
-    with os.fdopen(os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
-        stream.write(token + "\n")
+    token, token_file = private_token(root, "mcp-token")
     desktop("quit", "work")
     # A port already in use must not produce a silently unshared session or
     # leave the profile locked. The fixture owns this loopback port.
@@ -146,16 +203,11 @@ def check_desktop_mcp(root, run, helper, desktop, call, wait, origin, workspace)
     finally:
         desktop("quit", "work")
 
-    def closed():
-        with socket.socket() as probe:
-            probe.settimeout(1)
-            return probe.connect_ex((HOST, port)) == errno.ECONNREFUSED
-
-    wait(closed, "desktop MCP socket to close", seconds=10)
+    wait(lambda: listener_closed(port), "desktop MCP socket to close", seconds=10)
     desktop("open", "work")
-    assert closed(), "a normal profile launch inherited the previous listener"
+    assert listener_closed(port), "a normal profile launch inherited the previous listener"
     assert workspace("work").read()["mcp_port"] is None
     assert not any("mcp_port" in row for row in desktop("workspaces"))
     assert run(*args, check=False).returncode, "an open session accepted a new MCP listener"
-    assert closed()
+    assert listener_closed(port)
     print("Only the opted-in profile served authenticated MCP for one session", flush=True)

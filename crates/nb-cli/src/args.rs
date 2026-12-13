@@ -1,8 +1,10 @@
 //! The command line. The exact flags are listed in the repository's AGENTS.md.
 
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use nb_api::workspace::WorkspaceId;
 
 #[derive(Parser)]
 #[command(
@@ -30,6 +32,9 @@ pub struct Global {
     /// Connect to this named desktop profile, independent of window focus.
     #[arg(long, global = true, env = "BUDEUL_BROWSER_PROFILE", conflicts_with_all = ["run_dir", "socket", "tcp"])]
     pub profile: Option<String>,
+    /// Workspace under --profile or --run-dir. Omit for the default workspace.
+    #[arg(long, global = true, env = "BUDEUL_BROWSER_WORKSPACE", conflicts_with_all = ["socket", "tcp"])]
+    pub workspace: Option<WorkspaceId>,
     /// The daemon's Unix socket. Default: agent.sock in the run directory for the tools and
     /// health, control.sock for the control commands.
     #[arg(
@@ -71,6 +76,9 @@ pub struct Global {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Manage workspaces in a desktop profile or via the owner socket under --run-dir.
+    #[command(subcommand)]
+    Workspace(WorkspaceCommand),
     /// Read the open page as an outline with refs; by default what is in view.
     Snapshot(Snapshot),
     /// Do steps in the browser and read the page that results.
@@ -123,6 +131,43 @@ pub enum Command {
     },
     /// Serve the five tools over MCP on stdin and stdout, through the agent socket.
     Mcp,
+}
+
+#[derive(Subcommand)]
+pub enum WorkspaceCommand {
+    /// List this profile's registered workspaces, including those closed.
+    List,
+    /// Print this thread's workspace id, registering it once if necessary.
+    Ensure {
+        /// External conversation identifier, unique within this profile.
+        #[arg(long, allow_hyphen_values = true)]
+        thread_id: String,
+        /// Used only when a workspace is first registered.
+        #[arg(long, allow_hyphen_values = true)]
+        name: Option<String>,
+    },
+    /// Register a new workspace without starting a browser.
+    Create {
+        id: WorkspaceId,
+        /// Display label. Defaults to the id.
+        #[arg(long, allow_hyphen_values = true)]
+        name: Option<String>,
+        /// External conversation identifier, unique within this profile.
+        #[arg(long, allow_hyphen_values = true)]
+        thread_id: Option<String>,
+    },
+    /// Open or resume a workspace. Desktop sessions require the app to be running.
+    Open {
+        id: WorkspaceId,
+        /// Serve this workspace's authenticated MCP endpoint on 127.0.0.1.
+        #[arg(long, requires = "mcp_token_file")]
+        mcp_port: Option<NonZeroU16>,
+        /// Absolute path to the workspace's private agent token file on the daemon host.
+        #[arg(long, requires = "mcp_port")]
+        mcp_token_file: Option<PathBuf>,
+    },
+    /// Close just this workspace and its MCP endpoint, retaining the catalog entry.
+    Close { id: WorkspaceId },
 }
 
 /// Where a command that is given a secret writes it: a new file only its owner reads.

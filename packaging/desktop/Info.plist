@@ -18,6 +18,7 @@
     <key>CFBundleVersion</key><string>0.0.0</string>
     <key>CFBundleShortVersionString</key><string>0.0.0</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSPrincipalClass</key><string>AtomApplication</string>
     <key>NSMainNibFile</key><string>MainMenu</string>

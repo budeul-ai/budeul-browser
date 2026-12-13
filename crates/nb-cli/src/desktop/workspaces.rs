@@ -1,40 +1,95 @@
-//! One live workspace per profile. The list is a read-only view of existing daemons.
-//! Keep URLs, credentials, and daemon error bodies out of the native profile picker.
-
+//! Read the profile catalogs once per poll. The trusted host gets private
+//! paths. The picker gets only display text and current workspace state.
 use std::path::PathBuf;
 use std::time::Duration;
 
 use nb_api::control::{ControlState, StateResponse};
+use nb_api::workspace::{Catalog, WorkspaceId, WorkspaceSpec};
 use nb_api::{PageText, TabId};
-use nb_cli::profiles;
+use nb_cli::client::Endpoint;
+use nb_cli::profiles::{self, Profile, WorkspacePaths};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-use super::{Result, Target};
+use super::{Result, Target, state_at};
 
-/// Trusted app process only. This is deliberately separate from the profile
-/// picker, which must never receive absolute paths or wait on a starting daemon.
+#[derive(Serialize)]
+pub(super) struct Entry {
+    profile: String,
+    workspace: WorkspaceId,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_instance_id: Option<String>,
+}
+
+impl Entry {
+    pub(super) fn new(
+        profile: String,
+        spec: WorkspaceSpec,
+        agent_instance_id: Option<String>,
+    ) -> Self {
+        Self {
+            profile,
+            workspace: spec.id,
+            name: spec.name,
+            thread_id: spec.thread_id,
+            agent_instance_id,
+        }
+    }
+}
+
+/// An unavailable profile occupies a single error row. An inaccessible workspace
+/// does not prevent discovery of its siblings. Missing catalogs are legacy profiles.
+fn entries(only: Option<String>) -> Result<Vec<(Entry, Option<WorkspacePaths>)>> {
+    let mut rows = Vec::new();
+    let ids = if let Some(id) = only {
+        Profile::existing(&id)?;
+        vec![id]
+    } else {
+        profiles::list()?
+    };
+    for id in ids {
+        let loaded = Profile::existing(&id).and_then(|p| Ok((Catalog::read(&p.data)?, p)));
+        let Ok((catalog, profile)) = loaded else {
+            rows.push((Entry::new(id, WorkspaceSpec::default(), None), None));
+            continue;
+        };
+        for spec in catalog.workspaces {
+            let paths = profile.paths(&spec).ok();
+            let entry = Entry::new(id.clone(), spec, catalog.agent_instance_id.clone());
+            rows.push((entry, paths));
+        }
+    }
+    Ok(rows)
+}
+
+/// Trusted app process only. No IPC while discovering sockets: the daemon
+/// cannot finish opening a workspace until the app connects to native.sock.
 #[derive(Serialize)]
 pub(super) struct Host {
-    profile: String,
+    #[serde(flatten)]
+    entry: Entry,
     data: PathBuf,
     run: PathBuf,
+    profile_data: PathBuf,
 }
 
 pub(super) fn hosts() -> Result<Vec<Host>> {
-    // An unavailable profile must not prevent the app from serving the rest.
-    // Use metadata only: open waits for the app's connection on native.sock.
-    Ok(profiles::list()?
+    Ok(entries(None)?
         .into_iter()
-        .filter_map(|profile| {
-            let existing = profiles::Profile::existing(&profile).ok()?;
-            let run = existing.native_run_dir().ok()?;
+        .filter_map(|(entry, paths)| {
+            let paths = paths?;
+            paths.socket("native.sock").ok()?;
+            paths.socket("control.sock").ok()?;
             Some(Host {
-                profile,
-                data: existing.data,
-                run,
+                entry,
+                profile_data: paths.profile_data,
+                data: paths.data,
+                run: paths.run,
             })
         })
         .collect())
@@ -42,7 +97,8 @@ pub(super) fn hosts() -> Result<Vec<Host>> {
 
 #[derive(Serialize)]
 pub(super) struct Workspace {
-    profile: String,
+    #[serde(flatten)]
+    entry: Entry,
     open: bool,
     control: Option<ControlState>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,9 +119,9 @@ struct Tab {
 }
 
 impl Workspace {
-    fn new(profile: String, state: Option<StateResponse>, error: Option<&'static str>) -> Self {
+    fn new(entry: Entry, state: Option<StateResponse>, error: Option<&'static str>) -> Self {
         let mut workspace = Self {
-            profile,
+            entry,
             open: state.is_some(),
             control: None,
             mcp_port: None,
@@ -100,22 +156,25 @@ impl Workspace {
         workspace
     }
 
-    async fn read(profile: String) -> Self {
-        let target = Target { profile };
-        match timeout(Duration::from_millis(800), target.state()).await {
-            Ok(Ok(state)) => Self::new(target.profile, state, None),
-            Ok(Err(_)) => Self::new(target.profile, None, Some("Cannot read this profile")),
-            Err(_) => Self::new(target.profile, None, Some("Profile did not respond")),
+    async fn read(entry: Entry, paths: Option<WorkspacePaths>) -> Self {
+        let Some(socket) = paths.and_then(|p| p.socket("control.sock").ok()) else {
+            return Self::new(entry, None, Some("Cannot read this profile"));
+        };
+        let endpoint = Endpoint::Unix(socket);
+        match timeout(Duration::from_millis(800), state_at(&endpoint)).await {
+            Ok(Ok(state)) => Self::new(entry, state, None),
+            Ok(Err(_)) => Self::new(entry, None, Some("Cannot read this profile")),
+            Err(_) => Self::new(entry, None, Some("Profile did not respond")),
         }
     }
 }
 
-pub(super) async fn list() -> Result<Vec<Workspace>> {
+pub(super) async fn list(only: Option<String>) -> Result<Vec<Workspace>> {
     // Bound simultaneous socket use. One stalled daemon should not delay every other read.
     let mut pending = JoinSet::new();
     let mut rows = Vec::new();
-    for profile in profiles::list()? {
-        pending.spawn(Workspace::read(profile));
+    for (entry, paths) in entries(only)? {
+        pending.spawn(Workspace::read(entry, paths));
         if pending.len() == 16
             && let Some(row) = pending.join_next().await
         {
@@ -125,12 +184,27 @@ pub(super) async fn list() -> Result<Vec<Workspace>> {
     while let Some(row) = pending.join_next().await {
         rows.push(row?);
     }
-    rows.sort_unstable_by(|a, b| a.profile.cmp(&b.profile));
+    rows.sort_unstable_by(|a, b| {
+        a.entry
+            .profile
+            .cmp(&b.entry.profile)
+            .then_with(|| {
+                b.entry
+                    .workspace
+                    .is_default()
+                    .cmp(&a.entry.workspace.is_default())
+            })
+            .then_with(|| a.entry.workspace.cmp(&b.entry.workspace))
+    });
     Ok(rows)
 }
 
-async fn preview(profile: String, tab: Tab) -> Option<(String, Value)> {
-    let target = Target { profile };
+async fn preview(entry: Entry, tab: Tab) -> Option<(String, Value)> {
+    let key = entry.workspace.key(&entry.profile);
+    let target = Target {
+        profile: entry.profile,
+        workspace: Some(entry.workspace),
+    };
     let endpoint = target.endpoint().ok()?;
     let answer = timeout(
         Duration::from_millis(1200),
@@ -147,7 +221,7 @@ async fn preview(profile: String, tab: Tab) -> Option<(String, Value)> {
         return None;
     }
     image["title"] = Value::String(tab.title);
-    Some((target.profile, image))
+    Some((key, image))
 }
 
 /// Only the explicit overview request reads images. Keep the profile state poll
@@ -155,15 +229,15 @@ async fn preview(profile: String, tab: Tab) -> Option<(String, Value)> {
 pub(super) async fn overview() -> Result<Value> {
     let mut pictures = serde_json::Map::new();
     let mut pending = JoinSet::new();
-    let active = list().await?.into_iter().filter_map(|row| {
-        if row.control == Some(ControlState::Human) {
+    let active = list(None).await?.into_iter().filter_map(|row| {
+        if row.control != Some(ControlState::Agent) {
             return None;
         }
         let tab = row.tabs.into_iter().find(|tab| tab.active)?;
-        Some((row.profile, tab))
+        Some((row.entry, tab))
     });
-    for (profile, tab) in active.take(12) {
-        pending.spawn(preview(profile, tab));
+    for (entry, tab) in active.take(12) {
+        pending.spawn(preview(entry, tab));
         if pending.len() == 4
             && let Some(Ok(Some((id, picture)))) = pending.join_next().await
         {
@@ -195,11 +269,15 @@ mod tests {
                 {"id":"t4", "title":"New tab", "url":"https://example.com/news"}
             ]
         })).unwrap();
-        let row = Workspace::new("work".into(), Some(state), None);
+        let row = Workspace::new(
+            Entry::new("work".into(), WorkspaceSpec::default(), None),
+            Some(state),
+            None,
+        );
         assert_eq!(
             serde_json::to_value(row).unwrap(),
             json!({
-                "profile":"work", "control":"help_requested", "open":true,
+                "profile":"work", "workspace":"default", "name":"default", "control":"help_requested", "open":true,
                 "help":"Review this", "error":null,
                 "tabs":[
                     {"id":"t1", "title":"A B", "active":false},

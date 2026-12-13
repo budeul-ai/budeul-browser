@@ -12,7 +12,7 @@ mod connection;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
-mod frame;
+pub mod frame;
 mod message;
 mod pipe;
 pub mod protocol;

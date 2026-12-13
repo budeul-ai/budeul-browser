@@ -1,0 +1,375 @@
+"""Installed desktop: two independent conversations share one profile daemon."""
+from concurrent.futures import ThreadPoolExecutor
+from html import escape
+import json
+import re
+import subprocess
+import threading
+import time
+
+from desktop_mcp import (check_listener, connect_mcp, free_port, listener_closed, mcp_snapshot,
+                         open_shared, private_token)
+from installed import wait
+
+
+class Rendezvous:
+    """Neither HTTP response can finish until both distinct pages have clicked."""
+
+    def __init__(self):
+        self.arrived = set()
+        self.lock = threading.Lock()
+        self.barrier = threading.Barrier(2, timeout=8)
+
+    def join(self, name):
+        with self.lock:
+            if name not in ("alpha", "beta") or name in self.arrived:
+                return "duplicate"
+            self.arrived.add(name)
+        try:
+            self.barrier.wait()
+        except threading.BrokenBarrierError:
+            return "timeout"
+        return "ready"
+
+
+PAGES = ("home", "work", "peer", "alpha", "beta")
+
+
+def thread_page(name, cookie):
+    assert name in PAGES
+    link = (f'<a style="position:fixed;inset:25% 5%" href="/file/{name}" download>Save {name}</a>'
+            if name in ("alpha", "beta") else "")
+    return f"""<title>Thread {name}</title><h1>Thread {name}</h1><p>{escape(cookie)}</p>
+    <button id="join">Join</button><button id="advance">Advance</button>
+    <button id="count">Count</button><span id="result"></span>{link}
+    <script>
+    const show = text => document.title = document.querySelector("h1").textContent = text;
+    document.querySelector("#join").onclick = async event => {{
+        if (!event.isTrusted) return;
+        const result = await fetch("/join/{name}");
+        show((await result.text()) === "ready" ? "Joined {name}" : "Failed {name}");
+    }};
+    document.querySelector("#advance").onclick = event => {{
+        if (event.isTrusted) show("Advanced {name}");
+    }};
+    let count = 0;
+    document.querySelector("#count").onclick = event => {{
+        if (event.isTrusted) document.querySelector("#result").textContent = "Count {name} " + (++count);
+    }};
+    </script>"""
+
+
+def button(snapshot, label):
+    match = re.search(rf'button "{label}" \[ref=(e\d+)\]', snapshot)
+    assert match, snapshot
+    return match[1]
+
+
+class Target:
+    """Keep all three clients bound to the same explicit (profile, workspace)."""
+
+    def __init__(self, app, profile, workspace):
+        self.app, self.profile, self.workspace = app, profile, workspace
+        self.cli = app.binaries / "budeul-browser"
+        self.args = [self.cli, "--profile", profile, "--workspace", workspace]
+        self.live = app.workspace(profile, workspace)
+
+    def call(self, *args, check=True):
+        return self.app.run(*self.args, *args, check=check)
+
+    def desktop(self, op):
+        return self.app.desktop(op, self.profile, "--workspace", self.workspace)
+
+    def stdio(self):
+        return mcp_snapshot(self.cli, self.app.env, self.profile, self.workspace)
+
+    def goto(self, url):
+        self.call("act", "goto", url)
+        return self.live.page(url)
+
+
+def check_popup(app, origin, target=None):
+    """Exercise both the legacy default command and a named background workspace."""
+    if target is None:
+        cli = app.binaries / "budeul-browser"
+        key = "default"
+
+        def call(*args):
+            return app.run(cli, *args)
+    else:
+        key, call = target.live.name, target.call
+
+    def tabs():
+        return app.workspaces()[key]["tabs"]
+
+    parent = call("act", "goto", origin + "/parent").stdout
+    call("act", "click", button(parent, "Open child"))
+
+    def replied():
+        items = tabs()
+        if len(items) == 2 and {t["title"] for t in items} == {"Child replied", "Child"}:
+            return items
+
+    items = wait(replied, f"{key} popup with its original opener")
+    child = next(t for t in items if t["title"] == "Child")
+    call("act", "tab", "close", child["id"])
+    wait(lambda: len(tabs()) == 1, "child tab closed")
+    assert next(t["title"] for t in tabs() if t["active"]) == "Child replied"
+    print(f"Popup stayed in {key} and could reply to its opener", flush=True)
+
+
+def create_conversations(app):
+    cli = app.binaries / "budeul-browser"
+    primary = app.workspace("work")
+
+    def run_dirs():
+        # Linux can reuse the inode of a removed temporary home. Its private
+        # /tmp run tree may still have empty directories from a previous test.
+        found = {}
+        for name in ("alpha", "beta"):
+            path = primary.run / "ws" / name
+            if path.exists():
+                assert path.is_dir() and not path.is_symlink() and not any(path.iterdir()), path
+                found[name] = path.stat().st_ino
+        return found
+
+    before = run_dirs()
+
+    def manage(*args, profile="work", check=True):
+        return app.run(cli, "--profile", profile, "--json", "workspace", *args, check=check)
+
+    # External identifiers and human names are metadata, never socket or directory names.
+    fields = ["--name", "산책 일정", "--thread-id", "conversation/산책"]
+    manage("create", "alpha", *fields)
+    manage("create", "alpha", *fields, profile="default")
+    app.desktop("create-workspace", "work", "beta", "--name", "독서 모임", "--thread-id", "conversation/books")
+    assert manage("create", "duplicate", "--thread-id", "conversation/산책", check=False).returncode
+    assert manage("create", "beta", check=False).returncode
+    assert manage("open", "missing", check=False).returncode
+    for invalid in ("missing", "../alpha", "alpha"):
+        assert app.run(cli, "--profile", "work", "--workspace", invalid, "snapshot", check=False).returncode
+    listing = json.loads(manage("list").stdout)
+    assert len(listing) == 3 and all(row["profile"] == "work" for row in listing)
+    by_id = {row["workspace"]: row for row in listing}
+    assert set(by_id) == {"default", "alpha", "beta"}
+    assert by_id["alpha"]["thread_id"] == "conversation/산책"
+    assert by_id["alpha"]["name"] == "산책 일정"
+    assert all(row["agent_instance_id"] == "instance/work" for row in listing)
+    assert by_id["default"]["open"]
+    assert run_dirs() == before, "registration allocated a workspace runtime"
+    for name in ("alpha", "beta"):
+        assert not by_id[name]["open"] and not by_id[name]["tabs"]
+        assert not (primary.data / "workspaces" / name).exists()
+    manage("open", "alpha", profile="default")
+
+
+def join_conversations(alpha, beta, rendezvous):
+    refs = {t: button(t.call("snapshot").stdout, "Join") for t in (alpha, beta)}
+
+    def join(target):
+        # The same call ID must be independent in each workspace's journal.
+        expected = f"Joined {target.workspace}"
+        result = target.call("act", "--call-id", "simultaneous", "--until-text", expected, "click", refs[target])
+        assert expected in result.stdout, result.stdout
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(join, (alpha, beta)))
+        # Keep both tabs in the background and exercise repeated input before
+        # the first preview. A detached tab used to stall on every mouse move.
+        def count(target):
+            times = []
+            for i in range(1, 4):
+                ref = button(target.call("snapshot").stdout, "Count")
+                expected = f"Count {target.workspace} {i}"
+                began = time.monotonic()
+                result = target.call("act", "--until-text", expected, "click", ref)
+                times.append(round(1000 * (time.monotonic() - began)))
+                assert expected in result.stdout, result.stdout
+            return times
+        durations = list(pool.map(count, (alpha, beta)))
+        print("Consecutive background clicks in ms", durations, flush=True)
+    assert rendezvous.arrived == {"alpha", "beta"} and not rendezvous.barrier.broken
+    print("Two active pages in one daemon completed mutually dependent trusted clicks", flush=True)
+
+
+def check_handoff(app, origin, alpha, beta):
+    before = alpha.live.page(origin + "/thread/alpha")
+    stale = button(alpha.call("snapshot").stdout, "Advance")
+    other = button(beta.call("snapshot").stdout, "Advance")
+    a_turn, b_turn = alpha.live.read()["turn"], beta.live.read()["turn"]
+    message = "Review alpha only"
+    with subprocess.Popen([*alpha.args, "request-help", "other", message], env=app.env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as help_call:
+        try:
+            wait(lambda: alpha.live.read()["control"] == "help_requested", "alpha help request")
+            rows = app.workspaces()
+            assert rows["work/alpha"]["help"] == message
+            assert all(not row["help"] for key, row in rows.items() if key != "work/alpha")
+            alpha.desktop("take")
+            try:
+                state = alpha.live.read()
+                assert state["turn"] == a_turn + 1 and state["control"] == "human"
+                assert beta.live.read()["turn"] == b_turn and beta.live.read()["control"] == "agent"
+                assert "work/alpha" not in app.desktop("overview")
+                assert alpha.stdio()["isError"] and "human_in_control" in alpha.http("snapshot", {}, denied=True)
+                assert "Joined beta" in beta.http("snapshot", {})
+                assert "Thread peer" in app.run(alpha.cli, "--workspace", "alpha", "snapshot").stdout
+
+                # Hold a real modal in a second alpha tab. Its original document
+                # survives, so the old ref must be invalidated by the takeover.
+                created = alpha.live.send("new", before)["created_tab"]
+                blank = alpha.live.page("about:blank", tab=created)
+                alpha.live.send("navigate", blank, url=origin + "/editor")
+                modal = alpha.live.page(origin + "/editor", tab=created, dialog=True)
+                assert modal["dialog"]["kind"] == "confirm"
+                beta.call("act", "--until-text", "Advanced beta", "click", other)
+                assert "Advanced beta" in beta.http("snapshot", {})
+                assert help_call.poll() is None
+                alpha.live.send("dialog", modal, id=modal["dialog"]["id"], accept=True)
+                editor = alpha.live.page(origin + "/editor", tab=created)
+                alpha.live.send("focus", editor, target=before["id"])
+                current = alpha.live.page(before["url"], tab=before["id"])
+                assert current["document"] == before["document"]
+                alpha.live.send("close", current, target=created)
+            finally:
+                alpha.desktop("release")
+            reply, err = help_call.communicate(timeout=10)
+            assert help_call.returncode == 0 and "handed" in reply, (reply, err)
+        finally:
+            if help_call.poll() is None:
+                help_call.kill()
+    rejected = alpha.call("act", "click", stale, check=False)
+    assert rejected.returncode and "stale_ref" in rejected.stdout + rejected.stderr
+    assert "Joined alpha" in alpha.http("snapshot", {})
+    assert beta.live.read()["turn"] == b_turn
+    print("Help, a modal, handoff and stale refs were isolated from the sibling workspace", flush=True)
+
+
+def check_closing(app, origin, alpha, beta, peer, pid):
+    cli = alpha.cli
+    manager = app.workspace("work").run / "manager.sock"
+    assert manager.is_socket() and manager.stat().st_mode & 0o777 == 0o600
+    # An explicit default is one workspace. Bare profile-only tool calls must
+    # now fail rather than implicitly selecting a running named workspace.
+    app.desktop("quit", "work", "--workspace", "default")
+    assert app.run(cli, "--profile", "work", "snapshot", check=False).returncode
+    assert "Thread alpha" in alpha.call("snapshot").stdout
+    assert beta.live.daemon_pid() == pid
+
+    previous = alpha.live.page(origin + "/thread/alpha")
+    app.run(cli, "--profile", "work", "workspace", "close", "alpha")
+    wait(lambda: listener_closed(alpha.port), "closed alpha MCP listener", seconds=10)
+    assert not alpha.desktop("state")["open"]
+    assert not (alpha.live.run / "control.sock").exists()
+    assert alpha.call("snapshot", check=False).returncode
+    assert "Thread beta" in beta.http("snapshot", {}) and beta.live.daemon_pid() == pid
+    assert "Thread peer" in peer.call("snapshot").stdout
+
+    app.run(cli, "--profile", "work", "workspace", "open", "alpha")
+    live = app.workspace("work", "alpha")
+    current = live.page("about:blank")
+    assert current["target"] != previous["target"] and live.daemon_pid() == pid
+    assert live.read()["mcp_port"] is None and listener_closed(alpha.port)
+    assert app.workspaces()["work/alpha"]["thread_id"] == "conversation/산책"
+    alpha.desktop("take")
+    try:
+        live.send("new", previous, reject="wrong_state")
+    finally:
+        alpha.desktop("release")
+    alpha.goto(origin + "/cookie")
+    assert "shared_thread=alpha" in alpha.call("snapshot").stdout
+
+    # Closing the last tab ends beta alone. A subsequent profile quit must
+    # tear down the manager as well, without touching default/alpha.
+    only = beta.live.page(origin + "/thread/beta")
+    beta.desktop("take")
+    beta.live.send("close", only, target=only["id"])
+    wait(lambda: not beta.desktop("state")["open"] and listener_closed(beta.port),
+         "last tab closing only beta", seconds=15)
+    assert live.daemon_pid() == pid and "shared_thread=alpha" in alpha.call("snapshot").stdout
+    app.desktop("quit", "work")
+    wait(lambda: not manager.exists(), "workspace manager shutdown", seconds=10)
+    assert not alpha.desktop("state")["open"] and "Thread peer" in peer.call("snapshot").stdout
+
+    # A named workspace can also be the daemon's first and only workspace.
+    app.run(cli, "--profile", "work", "workspace", "open", "beta")
+    assert not app.desktop("state", "work")["open"] and not alpha.desktop("state")["open"]
+    fresh = app.workspace("work", "beta")
+    assert fresh.page("about:blank")["target"] != only["target"]
+    assert fresh.read()["mcp_port"] is None
+    app.run(cli, "--profile", "work", "workspace", "close", "beta")
+    wait(lambda: not manager.exists(), "last workspace releasing its manager", seconds=10)
+    app.desktop("open", "work")
+    assert not alpha.desktop("state")["open"] and not beta.desktop("state")["open"]
+    print("Workspace close, fresh reopen, last tab and whole-profile shutdown were independent", flush=True)
+
+
+def check_workspaces(app, root, origin, fixture, *, native_input):
+    cli = app.binaries / "budeul-browser"
+    helper = app.binaries / "budeul-browser-desktop"
+    create_conversations(app)
+    a_token, a_file = private_token(root, "alpha-token")
+    b_token, b_file = private_token(root, "beta-token")
+    a_port, args = open_shared(app.run, helper, a_file, workspace="alpha")
+    duplicate = app.run(helper, "open", "work", "--workspace", "beta", "--mcp-port", str(free_port()),
+                        "--mcp-token-file", a_file, check=False)
+    assert duplicate.returncode and "wrong_state" in duplicate.stderr
+    assert not app.desktop("state", "work", "--workspace", "beta")["open"]
+    b_port, _ = open_shared(app.run, helper, b_file, workspace="beta")
+    check_listener(app.run, a_port)
+    check_listener(app.run, b_port)
+    assert app.run(*args, check=False).returncode, "a second open must not change MCP access"
+
+    alpha = Target(app, "work", "alpha")
+    beta = Target(app, "work", "beta")
+    peer = Target(app, "default", "alpha")
+    default = app.workspace("work")
+    pid = default.daemon_pid()
+    assert alpha.live.daemon_pid() == beta.live.daemon_pid() == pid
+    assert peer.live.daemon_pid() == app.workspace("default").daemon_pid() != pid
+    assert len({w.run for w in (alpha.live, beta.live, default, peer.live)}) == 4
+    assert alpha.live.read()["mcp_port"] == a_port and beta.live.read()["mcp_port"] == b_port
+    assert default.read()["mcp_port"] is None and peer.live.read()["mcp_port"] is None
+    alpha.port, beta.port = a_port, b_port
+    alpha.http = connect_mcp(a_port, a_token, origin, other_token=b_token)
+    beta.http = connect_mcp(b_port, b_token, origin, other_token=a_token)
+
+    app.run(cli, "act", "goto", origin + "/thread/home")
+    app.run(cli, "--profile", "work", "act", "goto", origin + "/thread/work")
+    tabs = [target.goto(origin + "/thread/" + page)
+            for target, page in ((alpha, "alpha"), (beta, "beta"), (peer, "peer"))]
+    assert len({tab["target"] for tab in tabs}) == 3
+    assert "Thread alpha" in alpha.http("snapshot", {})
+    assert "invalid_argument" in alpha.http("snapshot", {"workspace": "beta"}, denied=True)
+    shared, isolated = beta.http("snapshot", {}), peer.stdio()["content"][0]["text"]
+    assert "Thread beta" in shared and "shared_thread=alpha" in shared and "identity=company" in shared
+    assert "Thread peer" in isolated and "shared_thread=" not in isolated and "identity=personal" in isolated
+    env = dict(app.env, BUDEUL_BROWSER_PROFILE="work", BUDEUL_BROWSER_WORKSPACE="beta")
+    assert "Thread beta" in app.run(cli, "snapshot", env=env).stdout
+    assert "Thread work" in app.run(cli, "--profile", "work", "snapshot").stdout
+    assert "Thread home" in app.run(cli, "snapshot").stdout
+
+    join_conversations(alpha, beta, fixture.rendezvous)
+    # The two profiles have the same workspace and conversation IDs. Match
+    # composite preview keys to page titles, even if their tab IDs coincide.
+    def previews():
+        pictures = app.desktop("overview")
+        return all(pictures.get(key, {}).get("title") == title
+                   for key, title in (("work/alpha", "Joined alpha"), ("work/beta", "Joined beta"),
+                                      ("default/alpha", "Thread peer")))
+
+    wait(previews, "distinct workspace previews", seconds=15)
+    print("One daemon per profile, shared cookies and independent CLI/MCP targets verified", flush=True)
+    check_handoff(app, origin, alpha, beta)
+    before = alpha.live.read()["tabs"]
+    check_popup(app, origin, beta)
+    assert alpha.live.read()["tabs"] == before and len(peer.live.read()["tabs"]) == 1
+    alpha.goto(origin + "/thread/alpha")
+    beta.goto(origin + "/thread/beta")
+    if native_input:
+        from x11 import check_switchers
+
+        check_switchers(app, fixture.focused, origin)
+    assert "Thread work" in app.run(cli, "--profile", "work", "snapshot").stdout
+    assert "Thread alpha" in alpha.http("snapshot", {}) and "Thread beta" in beta.http("snapshot", {})
+    check_closing(app, origin, alpha, beta, peer, pid)

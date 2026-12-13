@@ -9,6 +9,12 @@ contextBridge.exposeInMainWorld('budeul', {
     ipcRenderer.on('state', (_, state) => fn(state))
     ipcRenderer.send('ready')
   },
+  onFullscreen(fn) {
+    ipcRenderer.on('window-fullscreen', () => fn())
+  },
+  onWindowBlur(fn) {
+    ipcRenderer.on('window-blur', () => fn())
+  },
   onShortcut(fn) {
     ipcRenderer.on('shortcut', (_, key, current) => {
       if (process.platform === 'darwin') revision = current

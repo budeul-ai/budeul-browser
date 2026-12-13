@@ -7,6 +7,7 @@
 mod args;
 mod plane;
 mod steps;
+mod workspace;
 
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -115,7 +116,20 @@ fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<Exit, Failure> {
     let global = &cli.global;
+    // clap validates conflicts within one level. A global selector before
+    // the subcommand and a transport flag after it must fail just as early.
+    if (global.workspace.is_some() || global.profile.is_some())
+        && (global.socket.is_some() || global.tcp.is_some())
+    {
+        return Err(Failure::usage(
+            "--workspace and --profile cannot select a target over --socket or --tcp",
+        ));
+    }
+    if global.profile.is_some() && global.run_dir.is_some() {
+        return Err(Failure::usage("--profile and --run-dir cannot be combined"));
+    }
     match cli.command {
+        Command::Workspace(command) => workspace::manage(global, command).await,
         Command::Snapshot(snapshot) => {
             let mut arguments = Map::new();
             put(&mut arguments, "tab", snapshot.tab);
@@ -234,18 +248,31 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
     if let Some(path) = &global.socket {
         return Ok(Endpoint::Unix(path.clone()));
     }
-    let dir = match (&global.profile, &global.run_dir) {
-        (Some(id), _) => nb_cli::profiles::Profile::existing(id)
-            .and_then(|profile| profile.run_dir())
-            .map_err(|error| Failure::usage(error.to_string()))?,
-        (_, Some(dir)) => dir.clone(),
-        _ => nb_cli::profiles::default_run_dir()
-            .map_err(|error| Failure::usage(error.to_string()))?,
-    };
-    Ok(Endpoint::Unix(dir.join(match socket {
+    let name = match socket {
         Socket::Agent => "agent.sock",
         Socket::Control => "control.sock",
-    })))
+    };
+    if let (Some(dir), Some(id)) = (&global.run_dir, &global.workspace) {
+        return workspace::server_socket(dir, id, name).map(Endpoint::Unix);
+    }
+    if global.profile.is_some() || global.workspace.is_some() {
+        let profile = global
+            .profile
+            .as_deref()
+            .unwrap_or(nb_cli::profiles::DEFAULT);
+        let id = global.workspace.clone().unwrap_or_default();
+        let socket = nb_cli::profiles::Profile::existing(profile)
+            .and_then(|profile| profile.workspace(&id))
+            .and_then(|paths| paths.socket(name))
+            .map_err(|error| Failure::usage(error.to_string()))?;
+        return Ok(Endpoint::Unix(socket));
+    }
+    let dir = match &global.run_dir {
+        Some(dir) => dir.clone(),
+        None => nb_cli::profiles::default_run_dir()
+            .map_err(|error| Failure::usage(error.to_string()))?,
+    };
+    Ok(Endpoint::Unix(dir.join(name)))
 }
 
 async fn tool(
@@ -449,6 +476,12 @@ async fn mcp(global: &Global) -> Result<Exit, Failure> {
         ));
     }
     let endpoint = endpoint(global, Socket::Agent)?;
+    if (global.profile.is_some() || global.workspace.is_some())
+        && let Endpoint::Unix(socket) = &endpoint
+        && !socket.exists()
+    {
+        return Err(Failure::unreachable("the selected workspace is closed"));
+    }
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     nb_cli::mcp::serve(endpoint, stdin, tokio::io::stdout())
         .await

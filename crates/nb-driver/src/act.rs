@@ -1212,12 +1212,9 @@ impl Run<'_> {
     async fn popups_known(&mut self) {
         self.deadline = Instant::now() + POPUP_WAIT;
         let known = |state: &mut State| {
-            let waiting = state.noted_popups().any(|tab| {
-                let on_its_way = tab
-                    .main_frame()
-                    .is_none_or(|frame| frame.pending || !frame.loaded);
-                tab.dialog.is_none() && (!tab.ready || !tab.committed || on_its_way)
-            });
+            let waiting = state
+                .noted_popups()
+                .any(|tab| tab.dialog.is_none() && !tab.popup_ready());
             if waiting {
                 Check::Later
             } else {
@@ -1253,7 +1250,8 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
-    use nb_api::ErrorCode;
+    use nb_api::tools::PageEvent;
+    use nb_api::{ErrorCode, TabId};
     use nb_cdp::fake::{Answer, FakeEvent, Request};
     use serde_json::{Value, json};
     use tokio::time::{Duration, sleep};
@@ -1270,6 +1268,140 @@ mod tests {
     fn started(frame: &str, url: &str) -> FakeEvent {
         let started = json!({"frameId": frame, "url": url, "loaderId": "L2", "navigationType": "differentDocument"});
         event("Page.frameStartedNavigating", started)
+    }
+
+    fn popup_load(frame: &str, loader: &str) -> FakeEvent {
+        FakeEvent::new(
+            Some("popup"),
+            "Page.lifecycleEvent",
+            json!({"frameId":frame,"loaderId":loader,"name":"load"}),
+        )
+    }
+
+    /// A native popup can finish before attachment. Enabling lifecycle
+    /// events then replays load but there is no frameNavigated event.
+    async fn popup(url: &str, loader: &str, replay: Vec<FakeEvent>) -> Recorded {
+        let page = Recorded::open("form-post").await;
+        settle().await;
+        page.browser.answer_after(
+            "Page.setLifecycleEventsEnabled",
+            replay,
+            Answer::Result(json!({})),
+        );
+        let frame = json!({"id":"P","loaderId":loader,"url":url});
+        page.browser.answer(
+            "Page.getFrameTree",
+            Answer::Result(json!({"frameTree":{"frame":frame}})),
+        );
+        page.browser.answer(
+            "Target.getTargetInfo",
+            Answer::Result(json!({"targetInfo":{"title":"Child"}})),
+        );
+        page.browser.emit(
+            None,
+            "Target.attachedToTarget",
+            json!({"sessionId":"popup","waitingForDebugger":true,"targetInfo":{
+                "type":"page","targetId":"P","title":"","url":NEXT,"openerId":page.frame()
+            }}),
+        );
+        settle().await;
+        page
+    }
+
+    async fn reported_popup(page: &Recorded, title: &str, expected_url: &str) -> u64 {
+        let args = json!({"steps":[{"do":"wait","ms":10}],"observe":"none"});
+        let response = page.act(args, &Cancel::new()).await;
+        assert!(response.ok, "{}", response.text);
+        let data = response.data.unwrap();
+        assert_eq!(
+            data.events,
+            [PageEvent::Popup {
+                tab: TabId(2),
+                title: title.into(),
+                url: expected_url.into(),
+            }]
+        );
+        assert_eq!(page.driver.inner.lock().active, Some(TabId(1)));
+        data.elapsed_ms
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_loaded_popup_is_known_in_either_order_of_load_and_frame_tree() {
+        let page = popup(NEXT, "L", vec![popup_load("P", "L")]).await;
+        assert_eq!(reported_popup(&page, "Child", NEXT).await, 10);
+
+        let page = popup(NEXT, "L", vec![]).await;
+        let load = async {
+            sleep(Duration::from_millis(75)).await;
+            page.browser.emit(
+                Some("popup"),
+                "Page.lifecycleEvent",
+                json!({"frameId":"P","loaderId":"L","name":"load"}),
+            );
+        };
+        let (elapsed, ()) = tokio::join!(reported_popup(&page, "Child", NEXT), load);
+        assert_eq!(elapsed, 75);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_popup_needs_a_real_document_and_its_own_load_event() {
+        for (url, loader, events) in [
+            ("about:blank", "L", vec![popup_load("P", "L")]),
+            ("about:blank#wait", "L", vec![popup_load("P", "L")]),
+            (NEXT, "", vec![popup_load("P", "")]),
+            (NEXT, "L", vec![popup_load("P", "old")]),
+            (NEXT, "L", vec![popup_load("subframe", "L")]),
+            (NEXT, "L", vec![]),
+        ] {
+            let page = popup(url, loader, events).await;
+            assert_eq!(reported_popup(&page, "", url).await, 2_010, "{url}");
+        }
+
+        let page = popup(NEXT, "L", vec![]).await;
+        page.browser.emit(
+            Some("popup"),
+            "Target.attachedToTarget",
+            json!({"sessionId":"child","waitingForDebugger":false,"targetInfo":{
+                "type":"iframe","targetId":"F","parentFrameId":"P","title":"","url":NEXT
+            }}),
+        );
+        page.browser.emit(
+            Some("child"),
+            "Page.lifecycleEvent",
+            json!({"frameId":"P","loaderId":"L","name":"load"}),
+        );
+        assert_eq!(reported_popup(&page, "", NEXT).await, 2_010);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_popup_redirect_waits_for_the_next_document_to_load() {
+        let final_url = "https://example.com/final";
+        for initial in ["about:blank", NEXT] {
+            let page = popup(initial, "L", vec![popup_load("P", "L")]).await;
+            if initial == NEXT {
+                page.browser.emit(
+                    Some("popup"),
+                    "Page.frameStartedNavigating",
+                    json!({"frameId":"P","url":final_url,"loaderId":"new","navigationType":"differentDocument"}),
+                );
+            }
+            let redirect = async {
+                sleep(Duration::from_millis(100)).await;
+                page.browser.emit(
+                    Some("popup"),
+                    "Page.frameNavigated",
+                    json!({"frame":{"id":"P","url":final_url,"loaderId":"new"}}),
+                );
+                sleep(Duration::from_millis(100)).await;
+                page.browser.emit(
+                    Some("popup"),
+                    "Page.lifecycleEvent",
+                    json!({"frameId":"P","loaderId":"new","name":"load"}),
+                );
+            };
+            let (elapsed, ()) = tokio::join!(reported_popup(&page, "Child", final_url), redirect);
+            assert_eq!(elapsed, 200);
+        }
     }
 
     /// A browser that takes `Page.navigate` to a document that loads at once.

@@ -7,11 +7,12 @@ mod workspaces;
 use std::error::Error;
 use std::io;
 use std::num::NonZeroU16;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use nb_api::control::StateResponse;
+use nb_api::workspace::{OpenWorkspace, WorkspaceId, WorkspaceSpec};
 use nb_cli::client::{Answer, ClientError, Endpoint};
 use nb_cli::profiles::{self, DEFAULT, Profile};
 use serde_json::{Value, json};
@@ -22,6 +23,9 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Target {
     #[arg(default_value = DEFAULT)]
     profile: String,
+    /// Target a registered workspace. Omit for default, or for the whole profile with quit.
+    #[arg(long)]
+    workspace: Option<WorkspaceId>,
 }
 
 #[derive(Subcommand)]
@@ -29,13 +33,39 @@ enum Action {
     List,
     /// Private paths for the desktop host. Never pass these to a web page.
     Hosts,
-    /// Read the current workspace of every local profile without opening a browser.
-    Workspaces,
+    /// List registered workspaces and their current state without opening a browser.
+    Workspaces {
+        #[arg(long)]
+        profile: Option<String>,
+    },
     /// Request one set of eligible page previews when the user opens the overview.
     Overview,
     /// Serve the native window's frame and input messages on a private pipe.
     Bridge(Target),
-    Create(Target),
+    /// Create a login profile with its built-in default workspace.
+    Create {
+        #[arg(default_value = DEFAULT)]
+        profile: String,
+        #[arg(long, allow_hyphen_values = true)]
+        agent_instance_id: Option<String>,
+    },
+    /// Register a workspace in an existing profile. This does not open it.
+    CreateWorkspace {
+        profile: String,
+        id: WorkspaceId,
+        #[arg(long, allow_hyphen_values = true)]
+        name: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        thread_id: Option<String>,
+    },
+    /// Return a thread's workspace, registering it once if necessary.
+    EnsureWorkspace {
+        profile: String,
+        #[arg(long, allow_hyphen_values = true)]
+        thread_id: String,
+        #[arg(long, allow_hyphen_values = true)]
+        name: Option<String>,
+    },
     /// Open a profile while the desktop app is running under the same account and data home.
     /// Only a new session can opt into loopback MCP.
     Open {
@@ -46,12 +76,13 @@ enum Action {
         mcp_port: Option<NonZeroU16>,
         /// Absolute path to a private file containing a dedicated agent token.
         #[arg(long, requires = "mcp_port")]
-        mcp_token_file: Option<String>,
+        mcp_token_file: Option<PathBuf>,
     },
     Focus(Target),
     State(Target),
     Take(Target),
     Release(Target),
+    /// Close the whole profile, or just the workspace named by --workspace.
     Quit(Target),
     /// Close running profiles, trying every profile even if one fails.
     QuitAll,
@@ -101,42 +132,72 @@ async fn run(action: Action) -> Result<Value> {
     match action {
         Action::List => Ok(json!(profiles::list()?)),
         Action::Hosts => Ok(serde_json::to_value(workspaces::hosts()?)?),
-        Action::Workspaces => Ok(serde_json::to_value(workspaces::list().await?)?),
+        Action::Workspaces { profile } => {
+            Ok(serde_json::to_value(workspaces::list(profile).await?)?)
+        }
         Action::Overview => workspaces::overview().await,
         Action::Bridge(target) => {
             bridge::serve(&target.endpoint()?).await?;
             Ok(Value::Null)
         }
-        Action::Create(target) => {
-            Profile::create(&target.profile)?;
-            Ok(json!({"profile": target.profile}))
+        Action::Create {
+            profile,
+            agent_instance_id,
+        } => {
+            Profile::create(&profile, agent_instance_id.clone())?;
+            let mut response = json!({"profile": profile});
+            if let Some(id) = agent_instance_id {
+                response["agent_instance_id"] = Value::String(id);
+            }
+            Ok(response)
+        }
+        Action::CreateWorkspace {
+            profile,
+            id,
+            name,
+            thread_id,
+        } => {
+            let name = name.unwrap_or_else(|| id.to_string());
+            let spec = WorkspaceSpec {
+                id,
+                name,
+                thread_id,
+            };
+            let instance = Profile::existing(&profile)?.create_workspace(spec.clone())?;
+            Ok(serde_json::to_value(workspaces::Entry::new(
+                profile, spec, instance,
+            ))?)
+        }
+        Action::EnsureWorkspace {
+            profile,
+            thread_id,
+            name,
+        } => {
+            let (spec, instance) =
+                Profile::existing(&profile)?.ensure_workspace(thread_id, name)?;
+            Ok(serde_json::to_value(workspaces::Entry::new(
+                profile, spec, instance,
+            ))?)
         }
         Action::Open {
             target,
             mcp_port,
             mcp_token_file,
-        } => {
-            let mcp = mcp_port.zip(mcp_token_file.as_deref().map(Path::new));
-            if mcp.is_some_and(|(_, path)| !path.is_absolute()) {
-                return Err("--mcp-token-file needs an absolute path".into());
-            }
-            let profile = if target.profile == DEFAULT {
-                Profile::open_default()?
-            } else {
-                Profile::existing(&target.profile)?
-            };
-            session::open(&profile, mcp).await?;
-            Ok(json!({"open": true}))
-        }
+        } => target.open(mcp_port, mcp_token_file).await,
         Action::Quit(target) => {
-            session::quit(&Profile::existing(&target.profile)?).await?;
+            let profile = Profile::existing(&target.profile)?;
+            if let Some(workspace) = target.workspace {
+                session::close_workspace(&profile, &workspace).await?;
+            } else {
+                session::quit(&profile).await?;
+            }
             Ok(json!({"open": false}))
         }
         Action::QuitAll => {
             session::quit_all().await?;
             Ok(json!({"open": false}))
         }
-        Action::State(target) => Ok(match target.state().await? {
+        Action::State(target) => Ok(match state_at(&target.endpoint()?).await? {
             Some(state) => {
                 json!({"open": true, "control": state.control, "help": state.help.map(|h| h.message)})
             }
@@ -156,21 +217,50 @@ async fn run(action: Action) -> Result<Value> {
     }
 }
 
+async fn state_at(endpoint: &Endpoint) -> Result<Option<StateResponse>> {
+    let answer = match endpoint.get("/v1/state").await {
+        Ok(answer) => answer,
+        Err(error) if disconnected(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    check(&answer)?;
+    Ok(Some(serde_json::from_slice(&answer.body)?))
+}
+
 impl Target {
-    async fn state(&self) -> Result<Option<StateResponse>> {
-        let endpoint = self.endpoint()?;
-        let answer = match endpoint.get("/v1/state").await {
-            Ok(answer) => answer,
-            Err(error) if disconnected(&error) => return Ok(None),
-            Err(error) => return Err(error.into()),
+    async fn open(
+        self,
+        mcp_port: Option<NonZeroU16>,
+        mcp_token_file: Option<PathBuf>,
+    ) -> Result<Value> {
+        if mcp_token_file
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute() || path.to_str().is_none())
+        {
+            return Err("--mcp-token-file needs an absolute path".into());
+        }
+        let workspace = self.workspace.unwrap_or_default();
+        let profile = if self.profile == DEFAULT && workspace.is_default() {
+            Profile::open_default()?
+        } else {
+            Profile::existing(&self.profile)?
         };
-        check(&answer)?;
-        Ok(Some(serde_json::from_slice(&answer.body)?))
+        session::open(
+            &profile,
+            &OpenWorkspace {
+                workspace,
+                mcp_port,
+                mcp_token_file,
+            },
+        )
+        .await?;
+        Ok(json!({"open": true}))
     }
 
     fn endpoint(&self) -> Result<Endpoint> {
-        let dir = Profile::existing(&self.profile)?.run_dir()?;
-        Ok(Endpoint::Unix(dir.join("control.sock")))
+        let id = self.workspace.clone().unwrap_or_default();
+        let paths = Profile::existing(&self.profile)?.workspace(&id)?;
+        Ok(Endpoint::Unix(paths.socket("control.sock")?))
     }
 
     async fn post(&self, path: &str, body: &[u8]) -> Result<Value> {

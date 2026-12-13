@@ -6,12 +6,18 @@ from pathlib import Path
 import platform
 import shlex
 import socket
+import struct
 import subprocess
 import time
 
 MAC = platform.system() == "Darwin"
 DESKTOP_ENTRY = "/usr/share/applications/ai.budeul.Browser.desktop"
 MAC_SERVICE = Path(__file__).with_name("app.swift")
+
+
+def workspace_key(row):
+    profile, workspace = row["profile"], row["workspace"]
+    return profile if workspace == "default" else f"{profile}/{workspace}"
 
 
 def wait(check, description, seconds=60):
@@ -27,11 +33,26 @@ class Workspace:
     """Exercise the private interface used by the app. No synthesized page input."""
 
     def __init__(self, host):
-        self.name = host["profile"]
+        self.name = workspace_key(host)
+        self.data = Path(host["data"])
         self.run = Path(host["run"])
         assert self.run.is_absolute() and not (self.run / "native.sock").exists()
         assert (self.run / "control.sock").is_socket()
         assert (self.run / "agent.sock").is_socket()
+
+    def daemon_pid(self):
+        # Ask the kernel who actually owns this workspace's control connection.
+        # The native Chromium tabs have no independently launched browser PID.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.settimeout(5)
+            peer.connect(str(self.run / "control.sock"))
+            if MAC:
+                pid = peer.getsockopt(0, 2)  # Darwin SOL_LOCAL, LOCAL_PEERPID
+            else:
+                creds = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+                pid, _, _ = struct.unpack("iII", creds)
+            assert pid > 0
+            return pid
 
     def request(self, path, body=None, *, expected=200, agent=False):
         with contextlib.closing(http.client.HTTPConnection("localhost", timeout=30)) as con:
@@ -87,13 +108,16 @@ class Workspace:
 class InstalledApp:
     """Operate only the instance we launched. Never target an app by name alone."""
 
-    def __init__(self, bin_dir, env, desktop_entry=DESKTOP_ENTRY):
+    def __init__(self, bin_dir, env, desktop_entry=DESKTOP_ENTRY, *, show_window=False):
         self.binaries = Path(bin_dir).resolve()
         self.bundle = self.binaries.parent.parent
         self.home = Path(env["BUDEUL_BROWSER_DESKTOP_HOME"])
         if not self.home.is_absolute() or env.get("BUDEUL_BROWSER_CHROMIUM"):
             raise ValueError("native tests need their own absolute desktop home and the packaged browser")
         self.env = env
+        # Ubuntu's installed app entry explicitly requests a visible window.
+        # macOS callers, including the StoneTread probe, opt in individually.
+        self.show_window = not MAC or show_window
         self.pid = None
         self.process = None
         if not MAC:
@@ -104,8 +128,8 @@ class InstalledApp:
             if not Path(self.command[0]).resolve().is_relative_to(self.binaries):
                 raise ValueError("the desktop entry points outside the installation")
 
-    def run(self, *cmd, check=True):
-        result = subprocess.run(cmd, env=self.env, text=True, capture_output=True, timeout=70)
+    def run(self, *cmd, check=True, env=None):
+        result = subprocess.run(cmd, env=self.env if env is None else env, text=True, capture_output=True, timeout=70)
         if check and result.returncode:
             raise RuntimeError(f"{cmd} failed ({result.returncode}): {result.stderr} {result.stdout}")
         return result
@@ -113,16 +137,42 @@ class InstalledApp:
     def desktop(self, *params):
         return json.loads(self.run(self.binaries / "budeul-browser-desktop", *params).stdout)
 
-    def workspace(self, profile):
-        host = next(item for item in self.desktop("hosts") if item["profile"] == profile)
-        assert Path(host["data"]).resolve() == (self.home / "profiles" / profile).resolve()
+    def workspaces(self):
+        rows = self.desktop("workspaces")
+        profiles = [row["profile"] for row in rows]
+        assert profiles == sorted(profiles)
+        by_key = {workspace_key(row): row for row in rows}
+        assert len(by_key) == len(rows), "duplicate profile/workspace pair"
+        for row in rows:
+            assert not {"data", "profile_data", "run", "token"}.intersection(row)
+            for tab in row["tabs"]:
+                assert set(tab) - {"kind"} == {"id", "title", "active"}
+                assert tab.get("kind") in (None, "start", "untitled")
+        return by_key
+
+    def workspace(self, profile, workspace="default"):
+        hosts = {item["workspace"]: item for item in self.desktop("hosts") if item["profile"] == profile}
+        host = hosts[workspace]
+        base = (self.home / "profiles" / profile).resolve()
+        assert Path(host["profile_data"]).resolve() == base
+        if workspace != "default":
+            base = base / "workspaces" / workspace
+            assert Path(host["run"]) == Path(hosts["default"]["run"]) / "ws" / workspace
+        assert Path(host["data"]).resolve() == base
         return Workspace(host)
+
+    def check_background(self):
+        if MAC and not self.show_window:
+            if not self.pid:
+                raise RuntimeError("the background test instance is not running")
+            self.run("swift", MAC_SERVICE, "hidden", self.bundle, self.pid)
 
     def launch(self):
         if self.pid:
             raise RuntimeError("this test app is already running")
         if MAC:
-            pid = self.run("swift", MAC_SERVICE, "launch", self.bundle).stdout.strip()
+            options = ["--show-window"] if self.show_window else []
+            pid = self.run("swift", MAC_SERVICE, "launch", self.bundle, *options).stdout.strip()
             assert pid.isdecimal(), pid
             self.pid = pid
         else:
@@ -139,7 +189,9 @@ class InstalledApp:
             return result.returncode == 0
 
         try:
-            wait(ready, "app menu launch")
+            self.check_background()
+            wait(ready, "desktop app launch")
+            self.check_background()
         except BaseException:
             with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError):
                 self.quit()
@@ -149,7 +201,12 @@ class InstalledApp:
         if not self.pid:
             return
         if MAC:
-            self.run("swift", MAC_SERVICE, "quit", self.bundle, self.pid)
+            # A failed visibility check must never strand a foreground app.
+            try:
+                self.check_background()
+            finally:
+                self.run("swift", MAC_SERVICE, "quit", self.bundle, self.pid)
+                self.pid = None
         else:
             child = self.process
             self.process = None
@@ -165,7 +222,6 @@ class InstalledApp:
                 raise
             if status:
                 raise RuntimeError(f"the desktop app did not exit cleanly ({status})")
-        self.pid = None
 
     def __enter__(self):
         self.launch()

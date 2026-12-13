@@ -23,8 +23,10 @@
 //! is answered without being journaled: it did nothing, and the same id is a new call once
 //! the agent may act again.
 //!
-//! When the daemon stops, [`Calls::close`] ends every call that runs or waits for its turn,
-//! and every call listed after that; they say that the service is stopping.
+//! [`Calls::close`] asks all calls to stop. [`Calls::drain`] joins their workers before
+//! the workspace can reopen the journal and counter files.
+
+pub(crate) mod workers;
 
 use std::collections::HashMap;
 use std::io;
@@ -39,6 +41,7 @@ use tokio::sync::watch;
 
 use crate::journal::Journal;
 use crate::marks::Marks;
+use workers::Workers;
 
 /// Where a request waits for the response of an `act`; see [`outcome`]. Dropped before the
 /// response is there, it lets the call go, and the call is cancelled if no other request waits
@@ -63,11 +66,16 @@ impl Drop for Outcome {
         act.left += 1;
         let left = act.left;
         match (act.grace, tokio::runtime::Handle::try_current()) {
-            (Some(grace), Ok(runtime)) => {
+            (Some(grace), Ok(_)) => {
                 let (calls, id) = (self.calls.clone(), self.id.clone());
-                runtime.spawn(async move {
-                    tokio::time::sleep(grace).await;
-                    calls.cancel_if_still_left(&id, left);
+                let mut done = act.response.clone();
+                let cancel = act.cancel.clone();
+                self.calls.spawn(async move {
+                    tokio::select! {
+                        _ = done.changed() => {}
+                        () = cancel.cancelled() => {}
+                        () = tokio::time::sleep(grace) => calls.cancel_if_still_left(&id, left),
+                    }
                 });
             }
             // Too late for a call whose steps all ran: it goes on to its result.
@@ -79,7 +87,10 @@ impl Drop for Outcome {
 }
 
 #[derive(Clone)]
-pub struct Calls(Arc<Mutex<State>>);
+pub struct Calls {
+    state: Arc<Mutex<State>>,
+    workers: Workers,
+}
 
 struct State {
     journal: Journal,
@@ -180,12 +191,18 @@ impl Calls {
             acts: HashMap::new(),
             closed: false,
         };
-        Ok((Self(Arc::new(Mutex::new(state))), start))
+        Ok((
+            Self {
+                state: Arc::new(Mutex::new(state)),
+                workers: Workers::new(),
+            },
+            start,
+        ))
     }
 
     /// Never held across an await.
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Lists a call as running. Once the daemon is stopping, the call is cancelled before it
@@ -222,6 +239,18 @@ impl Calls {
             running.cancel.cancel_for_shutdown();
         }
         state.running.len()
+    }
+
+    /// Own the worker even when the last client hangs up. Reads also reserve
+    /// counters on disk, so they share the journaled calls' shutdown barrier.
+    pub fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        self.workers.spawn(work);
+    }
+
+    /// After [`Self::close`], finish any in-flight writes before the next
+    /// generation opens these files. A dropped ticket remains unfinished.
+    pub async fn drain(&self, deadline: tokio::time::Instant) {
+        self.workers.drain(deadline).await;
     }
 
     /// Cancels the running calls with this id, or all of them, and says which. A call whose
@@ -546,6 +575,79 @@ mod tests {
         ));
         assert!(matches!(
             next.begin(&id("act"), 1, None, ADMIT),
+            Begin::Unfinished
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reopening_waits_for_the_last_disconnected_writer_and_skips_its_retry_grace() {
+        let scratch = Scratch::new();
+        let calls = open(&scratch);
+        let grace = Some(Duration::from_secs(30));
+        let Begin::Run(ticket, client) = calls.begin(&id("old"), 1, grace, ADMIT) else {
+            panic!("a new call runs");
+        };
+        let (finish, paused) = tokio::sync::oneshot::channel();
+        let done = calls.clone();
+        let old = br#"{"answer":"old"}"#;
+        calls.spawn(async move {
+            paused.await.unwrap();
+            done.finish(ticket, old.to_vec());
+        });
+        drop(client);
+        assert_eq!(calls.close(), 1);
+        let began = tokio::time::Instant::now();
+        let closing = tokio::spawn({
+            let calls = calls.clone();
+            async move { calls.drain(began + crate::DRAIN_GRACE).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!closing.is_finished(), "the ticket still owns the journal");
+        finish.send(()).unwrap();
+        closing.await.unwrap();
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        assert!(calls.lock().running.is_empty());
+        let previous = Arc::downgrade(&calls.state);
+        drop(calls);
+        assert!(previous.upgrade().is_none(), "no leftover grace timer");
+
+        let reopened = open(&scratch);
+        let Begin::Run(ticket, _client) = reopened.begin(&id("new"), 1, None, ADMIT) else {
+            panic!("a new call runs");
+        };
+        let new = br#"{"answer":"new"}"#;
+        reopened.finish(ticket, new.to_vec());
+        for (call, expected) in [("old", old), ("new", new)] {
+            let Begin::Replay(body) = reopened.begin(&id(call), 1, None, ADMIT) else {
+                panic!("both generations must replay");
+            };
+            assert_eq!(body, expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_writer_is_dropped_by_the_deadline_and_never_replayed_as_new() {
+        let scratch = Scratch::new();
+        let calls = open(&scratch);
+        let Begin::Run(ticket, client) = calls.begin(&id("stuck"), 1, None, ADMIT) else {
+            panic!("a new call runs");
+        };
+        calls.spawn(async move {
+            std::future::pending::<()>().await;
+            drop(ticket);
+        });
+        calls.close();
+        let began = tokio::time::Instant::now();
+        calls.drain(began + crate::DRAIN_GRACE).await;
+        assert_eq!(began.elapsed(), crate::DRAIN_GRACE);
+        assert!(outcome(client).await.is_none());
+        assert!(calls.lock().running.is_empty());
+
+        let (ran, late) = tokio::sync::oneshot::channel();
+        calls.spawn(async move { ran.send(()).unwrap() });
+        assert!(late.await.is_err(), "a drained workspace accepts no worker");
+        assert!(matches!(
+            open(&scratch).begin(&id("stuck"), 1, None, ADMIT),
             Begin::Unfinished
         ));
     }

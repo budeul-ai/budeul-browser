@@ -1,4 +1,4 @@
-//! One Chromium connection from the desktop application per profile.
+//! One Chromium connection from the desktop application per workspace.
 //! The daemon holds both profile leases and owns the 0700 run directory
 //! before binding here. Only the accepted stream survives the rendezvous.
 
@@ -22,7 +22,7 @@ pub(super) async fn accept(config: &Config) -> io::Result<UnixStream> {
     }
 }
 
-fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketFile)> {
+pub(super) fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketFile)> {
     // The run-directory lease excludes another live daemon. Recover its
     // predecessor's stale socket, preserving symlinks and unrelated files.
     match fs::symlink_metadata(&path) {
@@ -32,7 +32,7 @@ fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketFile)> {
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "native.sock is not a socket owned by the daemon user",
+                "expected a socket owned by the daemon user",
             ));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

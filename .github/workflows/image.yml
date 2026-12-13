@@ -60,6 +60,9 @@ jobs:
           fi
           podman exec --user 65534:65534 "$container" budeul-browser snapshot
 
+      - name: Verify concurrent workspaces on the same Chromium
+        run: qa/server-workspaces/run.sh "localhost/budeul-browser:$ARCH"
+
       - name: Push the tested image by digest
         id: stage
         if: github.event_name == 'push' && github.ref_type == 'tag'

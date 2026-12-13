@@ -4,33 +4,44 @@ budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라
 
 | 실행 환경 | 사람이 보는 화면 | 에이전트 연결 |
 | --- | --- | --- |
-| [macOS·Ubuntu Desktop](#릴리스-설치) | 앱 창 안에서 Chromium이 그리는 웹 페이지 | 프로필별 CLI와 stdio MCP. [필요할 때만 해당 프로필에 HTTP MCP 허용](#ubuntu-vm의-앱과-외부-에이전트-연결) |
-| [Linux 컨테이너·Pod](#빌드와-실행) | [라이브 뷰](#라이브-뷰-열기)로 보는 가상 데스크톱 | 컨테이너 안의 CLI·stdio MCP와 인증된 HTTP MCP |
+| [macOS·Ubuntu Desktop](#릴리스-설치) | 앱 창 안에서 Chromium이 그리는 웹 페이지 | 작업 공간별 CLI와 stdio MCP. [선택한 작업 공간만 HTTP MCP로 공유](#ubuntu-vm의-앱과-외부-에이전트-연결) |
+| [Linux 컨테이너·Pod](#빌드와-실행) | 기본 모드는 [라이브 뷰](#라이브-뷰-열기)를 제공한다. 다중 작업 공간 모드에서는 화면을 공유하지 않는다. | 컨테이너 안의 CLI·stdio MCP와 인증된 HTTP MCP |
 
 두 환경 모두 Rust 데몬이 [다섯 도구](#다섯-도구), 제어권, 행동 승인과 호출 기록을 관리한다. StoneTread의 `McpToolset`을 비롯한 Streamable HTTP 클라이언트로 연결할 수 있다.
 
 ## 데스크톱에서 작업하기
 
-앱을 열면 `default` 프로필로 시작한다. 프로필마다 작업 공간이 하나씩 있고 로그인 정보·탭·제어권이 분리된다. **새 프로필**에서 `work`를 만들면 같은 창에서 회사 계정으로 전환할 수 있다. 한국어 환경에서는 메뉴와 안내가 한국어로 표시된다.
+**프로필은 로그인 환경이고, 작업 공간은 대화 하나에 쓰는 탭 묶음이다.** 한 프로필 안에서 여러 작업 공간을 동시에 열 수 있다. 예를 들어 회사 계정으로 숙소와 교통편을 각각 조사할 때, 숙소 탭을 직접 넘겨받아도 교통편 조사는 계속된다.
 
-1. 왼쪽 위 격자 버튼으로 **작업 공간**을 열어 프로필을 고른다. 직접 제어 중인 프로필은 카드에 화면을 표시하지 않는다. 사이드바에서는 현재 프로필의 탭을 검색할 수 있다.
-2. **직접 제어**를 눌러 주소를 입력하거나 페이지를 조작한다. Electron의 `WebContentsView`가 탭마다 웹 페이지를 직접 그린다. 클릭과 스크롤, 한글 입력은 해당 탭에서 처리된다. 주소를 입력하다가 Esc를 누르면 원래 주소로 돌아간다.
-3. **에이전트에 반환**을 누른다. 에이전트는 같은 탭에서 새로 `snapshot`을 읽고 변경된 상태에서 이어간다. 다른 프로필에 연결된 에이전트는 계속 그 프로필에서 작업한다.
+같은 프로필에서는 쿠키와 사이트 저장소를 공유한다. 한 작업 공간에서 로그아웃하거나 장바구니를 바꾸면 다른 대화에도 영향을 줄 수 있다. 계정이나 접근 권한을 분리하려면 **새 프로필**을 만든다.
+
+**앱은 백그라운드에서 시작한다.** Mac에서는 메뉴 막대의 budeul 아이콘에서 **브라우저 창 보기**를 선택한다. Ubuntu에서는 앱 목록의 **budeul Browser**를 선택하면 창이 열린다. 에이전트가 작업 공간이나 팝업을 열고 도움을 요청해도 다른 앱에서 입력하던 위치는 유지된다.
+
+1. 브라우저는 `default` 프로필의 기본 작업 공간에서 시작한다. 사이드바 하단의 **프로필** 메뉴에서 프로필별 작업 공간 수와 도움 요청을 확인하고, 다른 프로필로 전환하거나 새로 만든다.
+2. 상단 **작업 공간** 메뉴에서 현재 프로필의 작업 공간을 선택하거나 **새 작업 공간**을 만든다. 탭 수와 제어 상태도 여기서 확인한다. **전체 작업 공간 보기**에서는 프로필별로 카드를 걸러 볼 수 있다.
+3. **직접 제어**를 누르면 선택한 작업 공간의 에이전트가 멈춘다. 같은 창에서 주소를 입력하고 탭을 전환하거나 페이지를 조작한다. **에이전트에 반환**을 누르면 에이전트가 새 `snapshot`으로 결과를 확인하고 이어서 작업한다.
+
+**새 작업 공간**에서 같은 표시 이름을 여러 번 쓸 수 있다. 같은 프로필 안에 이름이 겹치면 메뉴에 작업 공간 ID도 함께 표시한다.
+
+작업 공간을 전환하는 것만으로 제어권이 바뀌지는 않는다. 프로필로 돌아오면 이전에 선택한 작업 공간을 다시 볼 수 있다. 직접 제어 중인 화면은 미리보기 카드에서 숨긴다.
 
 에이전트가 제어하는 탭에서는 청록색 테두리를 따라 빛이 흐르고 오른쪽 아래에 소라가 보인다. 소라 위에 마우스를 올리면 가려진 내용을 볼 수 있다. **직접 제어**를 가져오거나 에이전트가 도움을 요청하면 테두리와 소라가 사라진다.
 
+메뉴는 누른 버튼 쪽에서 열리고, 탭이나 작업 공간을 바꾸면 새 선택이 잠깐 강조된다. 효과가 끝나기 전에 바로 다음 동작을 할 수 있다. 운영체제에서 동작 줄이기를 켜면 전환과 테두리 움직임이 멈추고 선택 표시와 상태 문구는 그대로 남는다.
+
 | 에이전트 제어 중 | 도움 요청을 받은 탭 | 작업 공간 전환 |
 | --- | --- | --- |
-| ![웹 탭 테두리와 오른쪽 아래 소라](docs/images/desktop-agent.png) | ![탭과 주소 표시줄, 도움 요청과 페이지가 한 창에 표시된 모습](docs/images/desktop-help.png) | ![세 프로필과 새 프로필 카드](docs/images/desktop-workspaces.png) |
+| ![웹 탭 테두리와 오른쪽 아래 소라](docs/images/desktop-agent.png) | ![탭과 주소 표시줄, 도움 요청과 페이지가 한 창에 표시된 모습](docs/images/desktop-help.png) | ![프로필별로 필터링할 수 있는 작업 공간 카드](docs/images/desktop-workspaces.png) |
 
-Ubuntu 설치본에서 테스트 페이지를 연 화면이다.
+Ubuntu 설치본에서 테스트 페이지를 연 화면이다. [작업 공간 드롭다운](docs/images/desktop-workspace-picker.png) · [프로필 드롭다운](docs/images/desktop-profile-picker.png)
 
 | 동작 | macOS | Ubuntu |
 | --- | --- | --- |
 | 작업 공간 모두 보기 / 돌아가기 | ⌘1 / Esc | Ctrl+1 / Esc |
+| 창 전체 화면 전환 | ⌃⌘F | F11 |
 | 열린 프로필 순환 | ⌥S | Alt+S |
 | 사이드바 접기 / 펼치기 | ⌘⇧S | Ctrl+Shift+S |
-| 현재 프로필의 탭 검색 | ⌘⇧A | Ctrl+Shift+A |
+| 현재 작업 공간의 탭 검색 | ⌘⇧A | Ctrl+Shift+A |
 | 다음 탭 / 이전 탭 | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | 주소 입력 | ⌘L | Ctrl+L |
 | 새 탭 / 현재 탭 닫기 | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
@@ -38,19 +49,71 @@ Ubuntu 설치본에서 테스트 페이지를 연 화면이다.
 | 새로고침 | ⌘R | Ctrl+R |
 | 붙여넣기 | ⌘V | Ctrl+V |
 
-Mac에서 창을 닫아도 Dock에서 앱을 선택하면 같은 세션으로 돌아간다. Mac에서 ⌘Q를 누르거나 Ubuntu에서 창을 닫으면 앱과 연결된 프로필의 세션이 종료된다.
+마지막 탭을 닫거나 **⋯** 메뉴에서 **작업 공간 닫기**를 선택하면 해당 작업 공간만 닫힌다. 다시 열면 이름과 대화 연결 정보, 프로필의 로그인 환경을 유지한 채 새 세션을 시작한다. 이전 양식을 자동으로 제출하지 않는다.
 
-오른쪽 위 **⋯** 메뉴에서 **브라우저 닫기**를 누르면 해당 프로필의 세션만 종료한다. **MCP 명령 복사**는 설치된 CLI의 경로와 선택한 프로필이 포함된 stdio MCP 실행 명령을 복사한다.
+Mac에서 창을 닫은 뒤에는 Dock에서 앱을 선택해 돌아올 수 있다. Mac에서 ⌘Q를 누르거나 Ubuntu에서 창을 닫으면 앱과 연결된 모든 작업 공간이 종료된다.
 
-앱에서 프로필을 연 뒤 같은 OS 계정으로 명령을 실행한다. CLI와 stdio MCP는 `--profile` 또는 `BUDEUL_BROWSER_PROFILE`로 대상을 지정한다. 둘 다 생략하면 앱에서 마지막으로 고른 프로필과 관계없이 `default`에 연결한다.
+### 창을 띄우지 않고 에이전트 실행하기
+
+로그인한 그래픽 세션에서 실행한다. 기본 실행과 `--background`는 창을 앞으로 가져오지 않는다. Mac의 `--background`는 메뉴 막대 아이콘도 생략한다. 창을 직접 보고 싶을 때만 `--show`를 사용한다. 같은 데이터 경로의 앱이 이미 실행 중이면 그 창과 탭을 재사용한다.
 
 ```sh
-budeul-browser snapshot                 # default 작업 공간
-budeul-browser --profile work snapshot  # 회사 작업 공간
-budeul-browser --profile work mcp       # 같은 회사 세션에 연결하는 stdio MCP 서버
+# macOS에서 화면을 가리지 않고 시작
+app="/Applications/Budeul Browser.app"
+open -gn "$app" --args --background
+
+# 직접 보려는 경우에만 실행
+open -gn "$app" --args --show
 ```
 
-도구만 허용할 에이전트에는 해당 프로필의 `agent.sock`만 노출하거나 전용 MCP 토큰을 제공한다. 같은 OS 계정에서 제한 없이 셸을 쓰는 프로세스는 그 계정의 다른 프로필과 제어 소켓에도 접근할 수 있다. [프로필과 권한](docs/architecture.md#2-구조) · [외부 MCP 계약](docs/design.md#35-pod와-vm-외부-mcp-연결)
+```sh
+# Ubuntu에서 백그라운드로 시작
+app=/usr/lib/budeul-browser/runtime/budeul-engine
+"$app" --background &
+
+# 직접 보려는 경우에만 실행
+"$app" --show &
+```
+
+에이전트는 프로필과 작업 공간을 지정해 CLI 또는 MCP로 연결한다. 새 창을 띄우거나 매번 앱을 다시 시작할 필요가 없다. 준비 여부는 `budeul-browser --profile default health --ready`로 확인한다.
+
+### CLI에서 대화별 작업 공간 사용하기
+
+앱을 실행한 계정에서 아래 명령을 사용한다. 예제는 앱에서 만든 `work` 프로필에 `출장 준비 · seoul`, `출장 준비 · busan` 두 작업 공간을 등록한다. 로컬에서만 사용할 때는 `--thread-id`를 생략할 수 있다.
+
+```sh
+budeul-browser --profile work workspace create seoul --name "출장 준비" --thread-id thread-21
+budeul-browser --profile work workspace create busan --name "출장 준비" --thread-id thread-22
+budeul-browser --profile work workspace list
+budeul-browser --profile work workspace open seoul
+budeul-browser --profile work workspace open busan
+budeul-browser --profile work --workspace seoul snapshot
+budeul-browser --profile work workspace close seoul
+budeul-browser --profile work --workspace busan snapshot
+```
+
+`create`는 처음 한 번만 실행한다. 프로필과 작업 공간 ID는 영문 소문자나 숫자로 시작하고 영문 소문자, 숫자, 하이픈, 밑줄을 1~40자까지 쓸 수 있다.
+
+**대화를 이어가거나 재시도할 때** 플랫폼은 `ensure`로 대화 ID에 연결된 작업 공간을 찾는다. 처음이면 새 `thread-N` ID를 배정한다. 이미 등록한 대화면 기존 ID와 이름을 유지한다. `--json`을 쓰면 등록 정보를, 생략하면 ID만 출력한다.
+
+```sh
+budeul-browser --profile work --json workspace ensure --thread-id travel:23 --name "출장 준비"
+ws=$(budeul-browser --profile work workspace ensure --thread-id travel:23) &&
+  budeul-browser --profile work workspace open "$ws" &&
+  budeul-browser --profile work --workspace "$ws" snapshot
+```
+
+`create`와 `ensure`는 등록만 한다. `ensure`는 대화 ID로 대상을 찾으므로 `--workspace`나 `BUDEUL_BROWSER_WORKSPACE`를 함께 지정하지 않는다. 탭은 `workspace open`에서 열린다.
+
+| 대상 | 프로필 | 작업 공간 |
+| --- | --- | --- |
+| `budeul-browser snapshot` | `default` | `default` |
+| `budeul-browser --profile work snapshot` | `work` | `default` |
+| `budeul-browser --profile work --workspace busan mcp` | `work` | `busan` |
+
+표는 `BUDEUL_BROWSER_PROFILE`과 `BUDEUL_BROWSER_WORKSPACE`를 설정하지 않은 경우다. 두 환경변수로도 각각의 ID를 지정할 수 있다. 도구를 호출할 때 대상이 없거나 닫혀 있으면 실패한다. 앱에서 보고 있는 작업 공간으로 자동 전환하지 않는다.
+
+**MCP 명령 복사**는 선택한 작업 공간에 연결하는 stdio MCP 실행 명령을 복사한다. 도구만 허용할 에이전트에는 그 작업 공간의 `agent.sock`만 노출하거나 전용 MCP 토큰을 제공한다. 같은 OS 계정에서 셸을 자유롭게 쓸 수 있는 프로세스는 다른 작업 공간과 관리 소켓에도 접근할 수 있다. [대화와 작업 공간 연결 규칙](docs/design.md#341-프로필과-대화별-작업-공간)
 
 [아키텍처](docs/architecture.md) · [설계](docs/design.md) · [검증](qa/README.md) · [개발 기록](docs/process/README.md) · [코딩 에이전트 안내](AGENTS.md)
 
@@ -58,19 +121,21 @@ budeul-browser --profile work mcp       # 같은 회사 세션에 연결하는 s
 
 **데스크톱 기본 실행은 로컬 Unix 소켓만 사용한다.** VM에서 앱을 먼저 열고 같은 계정으로 아래 명령을 실행한다. 탭은 앱이 관리하므로 공유가 끝날 때까지 앱을 실행해 둔다.
 
-아래 예제는 `agent` 프로필을 새로 만든다. 이미 있다면 `create`를 생략한다. 열려 있는 프로필은 작업을 마치고 먼저 닫는다. 기존 세션에 공유 설정을 추가할 수 없다.
+아래 예제는 `agent` 프로필의 `booking` 작업 공간만 공유한다. 이미 등록한 프로필이나 작업 공간은 해당 `create` 단계를 생략한다. 공유할 작업 공간이 열려 있으면 먼저 그 작업을 마치고 닫는다. 같은 프로필의 다른 작업 공간은 계속 열어 둘 수 있다.
 
 ```sh
 # Ubuntu VM에서 앱을 실행한 사용자로 실행
 desktop=/usr/lib/budeul-browser/budeul-browser-desktop
+"$desktop" create agent --agent-instance-id travel-assistant
+budeul-browser --profile agent workspace create booking --name "숙소 비교" --thread-id thread-21
+
 key=$(mktemp /tmp/budeul-browser-mcp.XXXXXXXX)
 openssl rand -hex 32 > "$key"
-"$desktop" create agent
-"$desktop" open agent --mcp-port 7310 --mcp-token-file "$key"
-budeul-browser --profile agent snapshot
+budeul-browser --profile agent workspace open booking --mcp-port 7310 --mcp-token-file "$key"
+budeul-browser --profile agent --workspace booking snapshot
 ```
 
-토큰 파일은 현재 사용자 소유의 비공개 일반 파일로 준비한다. 절대 경로를 사용하고, 공백 없는 인쇄 가능 ASCII 문자 32자 이상의 토큰을 4,096바이트 이내 파일에 저장한다. 토큰은 에이전트의 비밀 저장소로 안전하게 전달한다. 앱의 MCP 포트 표시는 해당 프로필에 연결을 허용한 상태를 뜻한다.
+토큰 파일은 현재 사용자 소유의 비공개 일반 파일로 준비한다. 절대 경로를 사용하고, 공백 없는 인쇄 가능 ASCII 문자 32자 이상의 토큰을 4,096바이트 이내 파일에 저장한다. 여러 작업 공간을 동시에 공유할 때는 각각 다른 포트와 토큰을 쓴다. 토큰은 에이전트의 비밀 저장소로 안전하게 전달한다. 앱의 MCP 포트 표시는 해당 작업 공간에 연결을 허용한 상태를 뜻한다.
 
 VM의 `127.0.0.1:7310`에는 인증된 `/mcp`만 열린다. 에이전트 호스트에서 `user@vm`을 실제 SSH 대상으로 바꾸고 터널을 연다.
 
@@ -78,7 +143,7 @@ VM의 `127.0.0.1:7310`에는 인증된 `/mcp`만 열린다. 에이전트 호스�
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17310:127.0.0.1:7310 user@vm
 ```
 
-클라이언트는 **Streamable HTTP**로 `http://127.0.0.1:17310/mcp`에 접속한다. 요청 헤더는 `Authorization: Bearer <agent-token>`이다. 이 경로는 다섯 도구만 제공한다. 제어권 전환과 승인, 스크린샷은 로컬 제어 소켓에서 처리한다.
+클라이언트는 **Streamable HTTP**로 `http://127.0.0.1:17310/mcp`에 접속한다. 요청 헤더는 `Authorization: Bearer <agent-token>`이다. 이 경로에서 다섯 도구는 모두 `agent` 프로필의 `booking` 작업 공간에 연결된다. 도구 인자로 다른 작업 공간을 선택할 수 없다. 제어권 전환과 승인, 스크린샷은 로컬 제어 소켓에서 처리한다.
 
 StoneTread Python에서는 아래 객체를 에이전트의 `toolsets`에 등록한다. `BROWSER_MCP_TOKEN_FILE`은 이 예제에서 **에이전트 호스트**에 준비한 토큰 파일 경로다. 콜백은 토큰 값만 반환한다.
 
@@ -92,19 +157,42 @@ token_file = Path(os.environ["BROWSER_MCP_TOKEN_FILE"])
 browser = McpToolset(
     "browser",
     "http://127.0.0.1:17310/mcp",
-    account="agent",
+    account="agent-booking",
     credentials=lambda request: token_file.read_text().strip(),
     timeout=900,
 )
 ```
 
-`account`는 StoneTread의 연결 식별자다. 대상 프로필은 VM에서 해당 포트를 연 세션이 정한다. 도구 이름은 `browser__snapshot`, `browser__act`처럼 표시된다. `request_help`로 사람이 작업하는 시간까지 고려해 클라이언트 제한 시간을 정한다. 사람이 제어하는 동안에는 CLI와 MCP 모두 도구 호출을 거절한다.
+`account`는 StoneTread의 연결 식별자다. 대상 작업 공간은 VM에서 해당 포트를 열 때 정한다. 도구 이름은 `browser__snapshot`, `browser__act`처럼 표시된다. `request_help`로 사람이 작업하는 시간까지 고려해 클라이언트 제한 시간을 정한다. 사람이 제어하는 동안에는 해당 작업 공간의 CLI와 MCP 도구 호출이 거절된다.
 
-공유를 끝내려면 VM에서 `"$desktop" quit agent`를 실행하고 SSH 터널을 종료한다. 데몬은 토큰 파일을 시작할 때 한 번 읽으므로 파일만 지워서는 공유가 끝나지 않는다. 세션 종료 후 임시 토큰을 폐기한다. 다음 일반 실행에서는 공유가 꺼져 있다.
+공유를 끝내려면 VM에서 `budeul-browser --profile agent workspace close booking`을 실행하고 SSH 터널을 종료한다. 데몬은 작업 공간을 열 때 토큰 파일을 한 번 읽으므로 파일만 지워서는 공유가 끝나지 않는다. 세션 종료 후 임시 토큰을 폐기한다. 다음 일반 실행에서는 공유가 꺼져 있다.
+
+## 서버에서 여러 대화 병렬 실행하기
+
+컨테이너 하나에 동일한 로그인 환경을 사용하는 에이전트 인스턴스를 하나 배정한다. 컨테이너를 시작할 때 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`을 설정하면 데몬 하나와 Chromium 프로세스 하나로 여러 대화의 브라우저 작업을 동시에 처리한다. 각 작업 공간은 동작 순서, 제어권, 승인과 기록이 분리된다. 탭과 요소 번호는 작업 공간 안에서만 의미가 있다.
+
+다음은 다중 작업 공간 서버의 **소유자 계정**으로 실행하는 예다. 앱의 프로필 ID 자리에 서버의 실행 디렉터리를 지정한다. `workspace ensure`는 같은 대화로 다시 호출하면 기존 ID를 돌려준다.
+
+```sh
+root=/run/budeul-browser
+a=$(budeul-browser --run-dir "$root" workspace ensure --thread-id room-1 --name "숙소 조사")
+b=$(budeul-browser --run-dir "$root" workspace ensure --thread-id room-2 --name "교통 조사")
+budeul-browser --run-dir "$root" workspace open "$a"
+budeul-browser --run-dir "$root" workspace open "$b"
+budeul-browser --run-dir "$root" --workspace "$a" snapshot
+budeul-browser --run-dir "$root" --workspace "$b" snapshot
+budeul-browser --run-dir "$root" workspace list
+```
+
+외부 MCP를 쓰려면 해당 공간을 처음 열 때 전용 `--mcp-port`와 `--mcp-token-file`을 함께 전달한다. 포트는 서버의 `BUDEUL_BROWSER_LISTEN`과 같은 IP에 바인딩된다. 컨테이너에서 허용할 포트와 네트워크 경로를 별도로 정한다. 같은 토큰을 동시 사용 중인 다른 공간에 전달하면 거절된다. `workspace close "$a"`로 닫으면 그 공간의 탭과 공유만 종료된다.
+
+**다중 서버에서는 실행 디렉터리와 관리 소켓을 데몬 계정만 사용할 수 있다.** 에이전트에는 담당 공간에 한정한 MCP 연결을 제공한다. 디스플레이 전체가 보이는 라이브 뷰와 원시 CDP는 제공하지 않는다. 탭을 사람이 직접 조작하는 협업은 데스크톱 앱에서 지원한다. 아래의 기본 서버 예제와 라이브 뷰 사용법은 다중 모드를 끈 경우에 해당한다.
+
+[서버 설계와 복구 동작](docs/architecture.md#서버의-다중-작업-공간) · [병렬 실행 재현](qa/server-workspaces/README.md) · [실제 StoneTread 두 대화 검사](qa/stonetread/README.md)
 
 ## 구조
 
-데스크톱 앱은 프로필마다 하나의 Rust 데몬에 연결한다. 앱이 웹 페이지를 표시하고 데몬이 같은 탭의 에이전트 요청을 담당한다. 서버 모드에서는 데몬이 아래처럼 Chromium과 가상 화면을 직접 실행한다.
+데스크톱 앱은 열려 있는 프로필마다 Rust 데몬 하나를 사용한다. 데몬 안에서는 작업 공간별로 탭과 제어권, 승인, 호출 기록을 관리한다. 서버 모드에서는 데몬이 아래처럼 Chromium과 가상 화면을 직접 실행한다.
 
 ```
 browser pod (one container)
@@ -147,7 +235,9 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 
 **데스크톱 데이터와 업데이트.** 엔진을 갱신하려면 기존 앱을 종료한 뒤 새 패키지를 설치한다. 데스크톱 데이터의 기본 경로는 macOS에서 `~/Library/Application Support/Budeul Browser`, Linux에서 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다. 별도 경로를 쓸 때는 앱과 CLI에 같은 절대 경로를 `BUDEUL_BROWSER_DESKTOP_HOME`으로 지정한다.
 
-프로필별 웹 데이터는 `profiles/<id>/native-profile/`에 저장한다. 이전 방식의 Chromium 데이터인 `profiles/<id>/profile/`은 그대로 둔다. 기존 프로필 ID를 사용해도 처음에는 사이트에 다시 로그인해야 할 수 있다.
+기존 프로필에는 `default` 작업 공간이 있다. 로그인 정보와 기본 작업 공간의 기록은 기존 경로를 사용하므로 기존 명령도 그대로 쓸 수 있다. 새 작업 공간의 기록은 `profiles/<프로필 ID>/workspaces/<작업 공간 ID>/`에 저장한다. [저장소와 소켓 경로](docs/architecture.md#저장소와-소켓)
+
+Electron으로 전환하기 전의 Chromium 데이터(`profile/`)는 그대로 둔다. 현재 앱은 프로필 안의 `native-profile/`을 공유하므로 이전 엔진에서 처음 전환할 때는 사이트에 다시 로그인해야 할 수 있다.
 
 **서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
 

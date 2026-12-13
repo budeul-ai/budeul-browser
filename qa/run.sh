@@ -10,6 +10,7 @@ qa/run.sh eval [options]                            Run model tasks (local by de
 qa/run.sh list                                      List registered tasks and variants
 qa/run.sh e2e [--no-build] [NAME ...]               Run the Chromium container tests
 qa/run.sh desktop --bin-dir DIR [--native-input]    Test the installed app (OS input on X11 only)
+qa/run.sh desktop --macos-archive ZIP [options]     Test the macOS package and remove its isolated copy
 qa/run.sh bench workspace --bin-dir DIR [options]   Measure desktop actions and rendering
 qa/run.sh bench default-wait [options]              Measure default action readiness on local pages
 qa/run.sh bench fx-widget [options]                 Measure visible FX widget to first response
@@ -37,6 +38,39 @@ case "$command" in
     # Keep sibling imports and assertions enabled, including after the private D-Bus relaunch.
     unset PYTHONPATH PYTHONOPTIMIZE
     export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+    if [[ ${1:-} == --macos-archive ]]; then
+      if [[ $OSTYPE != darwin* || ! -f ${2:-} ]]; then
+        echo 'desktop: --macos-archive needs a local desktop ZIP on macOS' >&2
+        exit 2
+      fi
+      archive=$2
+      shift 2
+      for arg in "$@"; do
+        case "$arg" in
+          --bin-dir|--bin-dir=*) echo 'desktop: choose either an archive or an installation' >&2; exit 2 ;;
+        esac
+      done
+      # Spotlight and Launch Services can otherwise retain every tested
+      # bundle as a separate app. Only unregister the copy in our own tmpdir.
+      scratch=$(mktemp -d "${TMPDIR:-/tmp}/budeul-desktop.XXXXXXXX")
+      bundle="$scratch/qa.noindex/Budeul Browser.app"
+      cleanup_qa_bundle() {
+        if [[ -d $bundle && ! -L $bundle ]]; then
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$bundle" >/dev/null 2>&1 || true
+        fi
+        rm -rf -- "$scratch"
+      }
+      trap 'cleanup_qa_bundle' EXIT
+      ditto -x -k "$archive" "$scratch/qa.noindex"
+      codesign --verify --deep --strict "$bundle"
+      test -x "$bundle/Contents/MacOS/BudeulBrowser"
+      test -s "$bundle/Contents/Resources/app/main.js"
+      test ! -e "$bundle/Contents/Resources/default_app.asar"
+      python3 "$here/desktop/smoke.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      trap - EXIT
+      cleanup_qa_bundle
+      exit
+    fi
     exec python3 "$here/desktop/smoke.py" "$@" ;;
   bench)
     case "${1:-}" in

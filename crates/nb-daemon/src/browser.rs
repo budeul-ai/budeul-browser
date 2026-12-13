@@ -1,6 +1,6 @@
 //! Chromium: how it is started, kept running, and closed.
 //!
-//! The desktop app owns its native tabs and connects once per profile over a Unix socket.
+//! The desktop app owns its native tabs and connects once per workspace over a Unix socket.
 //! For a browser the daemon launches, the transport is Chromium's private pipe on fds 3 and
 //! 4. If container Chromium exits on its own, or its connection ends while it still runs, it is
 //! started again after a pause that grows while it keeps failing. On shutdown it is asked to
@@ -149,8 +149,9 @@ async fn native_session(
         s.ready_at = None;
     });
     driver.detach();
-    // An app that disconnects first has already closed this profile.
+    // An app that disconnects first has already closed this workspace.
     request_close(&cdp, tokio::time::Instant::now() + CLOSE_GRACE).await;
+    cdp.disconnect();
     outcome
 }
 
@@ -291,6 +292,15 @@ fn launch(
     executable: &Path,
     display: Option<&Client>,
 ) -> io::Result<(Child, Cdp)> {
+    let (child, pipe) = spawn_chromium(config, executable, display)?;
+    Ok((child, Cdp::start(pipe, &CdpOptions::default())?))
+}
+
+fn spawn_chromium(
+    config: &Config,
+    executable: &Path,
+    display: Option<&Client>,
+) -> io::Result<(Child, ChromiumPipe)> {
     let profile = config.profile_dir();
     let mut command = child::command(executable);
     command
@@ -316,6 +326,16 @@ fn launch(
                 config.screen.width, config.screen.height
             ))
             .env("TZ", &config.time_zone);
+        if config.multi_server() {
+            // Keep background workspaces schedulable even with no frontmost
+            // window. The hub never publishes an unassigned restored target.
+            command.args([
+                "--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "about:blank",
+            ]);
+        }
         display.grant(&mut command);
     } else {
         // Only the Workspaces window is visible. Chromium owns profile storage and
@@ -336,8 +356,7 @@ fn launch(
     // The command holds the browser's ends of the pipe; while they are open here, the browser
     // exiting would not close the pipe.
     drop(command);
-    let cdp = Cdp::start(pipe, &CdpOptions::default())?;
-    Ok((child, cdp))
+    Ok((child, pipe))
 }
 
 /// Resolves when the DevTools connection ends, from either side: Chromium closed its end, or
@@ -517,3 +536,6 @@ mod tests {
         assert_eq!(backoff.after(quick), Duration::from_secs(1));
     }
 }
+
+mod shared;
+pub(super) use shared::{SharedBrowser, shared_profile};

@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, Tray, ipcMain, nativeImage } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
@@ -8,6 +8,11 @@ const { Profiles } = require('./profiles')
 const { privateDir, pagePreferences } = require('./targets')
 
 const mac = process.platform === 'darwin'
+const quiet = process.argv.includes('--background')
+let requested = !quiet && process.argv.includes('--show')
+let wantsStatus = mac && !quiet
+let presented = false
+let tray
 const root = process.env.BUDEUL_BROWSER_DESKTOP_HOME || (mac
   ? path.join(app.getPath('home'), 'Library/Application Support/Budeul Browser')
   : path.join(process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local/share'), 'budeul-browser'))
@@ -37,10 +42,32 @@ let error = null
 let focusRevision = 0
 
 function show() {
-  if (!window || window.isDestroyed()) return
+  requested = true
+  if (!ready || stopping || !window || window.isDestroyed()) return
+  if (mac && !presented) {
+    app.setActivationPolicy('regular')
+    tray?.destroy()
+    tray = undefined
+  }
+  presented = true
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
+}
+
+// A normal macOS launch starts as a menu bar app. An unattended launch
+// does not create even a status item. Neither mode activates a window.
+function statusItem() {
+  if (!wantsStatus || presented || tray || stopping) return
+  const icon = nativeImage.createFromPath(path.join(process.resourcesPath, 'status.png'))
+  tray = new Tray(icon)
+  if (icon.isEmpty()) tray.setTitle('budeul')
+  tray.setToolTip('budeul Browser')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: labels['Show Browser Window'] || 'Show Browser Window', click: show },
+    { type: 'separator' },
+    { role: 'quit' }
+  ]))
 }
 
 function shortcut(key) {
@@ -58,6 +85,14 @@ function key(page, event, key, shell = false) {
   if (page && (locked || page !== mounted || !profiles.interactive)) {
     // Native input is consumed by the overlay. CDP-driven keys belong to
     // the daemon and must not invoke an application shortcut.
+    return
+  }
+  // macOS supplies the native Window menu accelerator. Linux has no menu.
+  if (!mac && key.code === 'F11' && !key.alt && !key.meta && !key.control && !key.shift) {
+    event.preventDefault()
+    if (key.type === 'keyDown' && !key.isAutoRepeat && ready && !stopping) {
+      window.setFullScreen(!window.isFullScreen())
+    }
     return
   }
   const primary = mac ? key.meta && !key.control : key.control && !key.meta
@@ -126,17 +161,44 @@ function menus() {
   Menu.setApplicationMenu(mac ? Menu.buildFromTemplate(items) : null)
 }
 
-// A detached Wayland/X11 surface has no compositor frame. Only for an explicit
-// screenshot, place the background view outside the window's visible bounds.
-// This path never drives the interactive display.
-async function capture(page, params) {
-  if (mounted === page) return page.wc.debugger.sendCommand('Page.captureScreenshot', params)
+// A detached view can wait five seconds for the next compositor frame before
+// acknowledging mouseMoved. Give only a working page a surface outside the
+// viewport. Never focus it or change which workspace is displayed.
+function attachBackground(page) {
   const root = window.contentView
   if (!root.children.includes(page.view)) {
     const { width, height } = page.view.getBounds()
     page.view.setBounds({ x: -width, y: 0, width, height })
     root.addChildView(page.view, 0)
   }
+}
+
+function detachBackground(page) {
+  if (mounted === page || page.captures || page.frameTimer || window.isDestroyed()) return
+  const root = window.contentView
+  if (root.children.includes(page.view)) root.removeChildView(page.view)
+}
+
+function prepareFrame(page) {
+  if (stopping || window.isDestroyed() || page.wc.isDestroyed()) return
+  if (mounted === page && window.isVisible() && !window.isMinimized() && window.isFocused()) return
+  attachBackground(page)
+  page.wc.setBackgroundThrottling(false)
+  // Cover a burst of input and the resulting page update, then let idle
+  // background tabs sleep again. Do not keep an interval per workspace.
+  clearTimeout(page.frameTimer)
+  page.frameTimer = setTimeout(() => {
+    page.frameTimer = null
+    if (!page.wc.isDestroyed()) page.wc.setBackgroundThrottling(true)
+    detachBackground(page)
+  }, 750)
+  return true
+}
+
+// Explicit Linux captures share the surface, never the input or focus.
+async function capture(page, params) {
+  if (mounted === page) return page.wc.debugger.sendCommand('Page.captureScreenshot', params)
+  attachBackground(page)
   page.captures = (page.captures || 0) + 1
   try {
     const image = await page.wc.capturePage(undefined, { stayHidden: true, stayAwake: false })
@@ -144,25 +206,31 @@ async function capture(page, params) {
     return { data: image.toJPEG(params.quality).toString('base64') }
   } finally {
     page.captures--
-    if (!page.captures && mounted !== page && !window.isDestroyed() && root.children.includes(page.view)) {
-      root.removeChildView(page.view)
-    }
+    detachBackground(page)
   }
 }
 
-// Only the selected page is mounted. The trusted local renderer supplies
-// geometry, never a WebContents id. Stale bounds cannot expose another tab.
+// Only the selected page is in the viewport. The trusted local renderer supplies
+// geometry, never a WebContents id. A reopened workspace may reuse tab and
+// document numbers, so bounds must match the live attachment as well.
 function display() {
   if (!window || window.isDestroyed() || !shield) return
   const active = profiles.active
   const page = profiles.currentPage
+  const currentTurn = layout?.turn === profiles.current?.state.turn
+  // A handoff of the same document must not tear down its native surface.
+  // Until the new layout arrives, keep the shield in front and focus outside.
   const visible = ready && !stopping && layout?.visible && active && page && !page.wc.isDestroyed() &&
-    layout.profile === profiles.selected && layout.tab === active.id && layout.document === active.document &&
+    layout.profile === profiles.selected && layout.generation === profiles.current.generation &&
+    (currentTurn || mounted === page) &&
+    layout.tab === active.id && layout.document === active.document &&
     !profiles.current.state.dialog && !(page.start && active.url === 'about:blank')
   const root = window.contentView
   const next = visible ? page : null
   const changed = mounted !== next
-  const blocked = !visible || !profiles.interactive
+  const blocked = !visible || !currentTurn || !profiles.interactive
+  const reveal = layout?.fade === true && visible && currentTurn && blocked
+  if (layout) layout.fade = false
   // Paused and help-requested tabs also block input. Only the agent owns
   // the edge highlight, and the shield never needs any page or profile data.
   const agent = Boolean(visible && profiles.current.state.control === 'agent')
@@ -171,6 +239,7 @@ function display() {
     shield.webContents.send('agent-control', agent)
   }
   if (changed) {
+    if (!shield.webContents.isDestroyed()) shield.webContents.send('workspace-fade', 'cancel')
     if (root.children.includes(shield)) root.removeChildView(shield)
     if (mounted && root.children.includes(mounted.view)) root.removeChildView(mounted.view)
     mounted = next
@@ -187,12 +256,13 @@ function display() {
     }
     if (blocked) {
       if (!root.children.includes(shield)) root.addChildView(shield)
+      if (reveal) shield.webContents.send('workspace-fade', 'reveal')
       // Replacing or hiding a view on Linux can leave no focused contents.
       // Keep shortcuts available even when the old view has already blurred.
       if (window.isFocused() && !window.webContents.isFocused()) window.webContents.focus()
     } else {
       if (root.children.includes(shield)) root.removeChildView(shield)
-      if (layout.focus && layout.revision === focusRevision) {
+      if (layout.focus && layout.revision === focusRevision && window.isFocused()) {
         const page = mounted
         const revision = focusRevision
         page.wc.focus()
@@ -206,6 +276,9 @@ function display() {
     }
     layout.focus = false
   }
+  // In particular, an HTML confirm/prompt replaces the focused native view.
+  // Focus its local UI so Escape/Enter work before the first mouse click.
+  if (changed && !mounted && window.isFocused() && !window.webContents.isFocused()) window.webContents.focus()
   locked = blocked
 }
 
@@ -237,9 +310,14 @@ function chromeIPC() {
     lastState = null
     ready = true
     update()
+    if (requested && !presented) show()
+    else statusItem()
   })
   ipcMain.on('layout', (event, rect) => {
     if (!trusted(event) || !rect) return
+    const current = profiles.current
+    if (!current || rect.profile !== profiles.selected || rect.generation !== current.generation ||
+        rect.turn !== current.state.turn) return
     if (![rect.x, rect.y, rect.width, rect.height].every(v => Number.isFinite(v) && v >= 0 && v < 65536)) return
     layout = { ...rect, x: Math.round(rect.x), y: Math.round(rect.y),
       width: Math.round(rect.width), height: Math.round(rect.height) }
@@ -261,13 +339,21 @@ async function start() {
     backgroundColor: '#f4f8f6',
     webPreferences: { ...pagePreferences, preload: path.join(__dirname, 'preload.js') }
   })
-  profiles = new Profiles({ key, update, report, capture })
+  profiles = new Profiles({ key, update, report, capture, prepareFrame })
   const shell = window.webContents
   shell.setWindowOpenHandler(() => ({ action: 'deny' }))
   shell.on('will-navigate', e => e.preventDefault())
   shell.on('before-input-event', (e, input) => key(null, e, input, true))
   shell.on('render-process-gone', () => app.quit())
   shell.on('did-start-loading', () => { ready = false; layout = null; display() })
+  for (const event of ['enter-full-screen', 'leave-full-screen']) window.on(event, () => {
+    if (ready && !stopping && !shell.isDestroyed()) shell.send('window-fullscreen')
+    if (ready && !stopping && mounted && locked) shield.webContents.send('workspace-fade', 'fullscreen')
+  })
+  window.on('blur', () => {
+    if (ready && !stopping && !shell.isDestroyed()) shell.send('window-blur')
+    if (ready && !stopping && mounted && locked) shield.webContents.send('workspace-fade', 'cancel')
+  })
   window.on('focus', display)
   window.on('close', e => {
     if (exiting) return
@@ -284,16 +370,21 @@ async function start() {
   menus()
   await shield.webContents.loadFile(path.join(__dirname, 'shield.html'))
   await window.loadFile(html)
-  show()
   await profiles.start().catch(e => report(e.message))
 }
 
-app.on('activate', show)
+// Once a user has opened the window, the Dock can reopen it after Close.
+// Initial activation and duplicate background launches are not show requests.
+app.on('activate', () => {
+  if (presented && !stopping && !window.isDestroyed() && !window.isVisible()) show()
+})
 app.on('before-quit', event => {
   if (exiting) return
   event.preventDefault()
   if (stopping) return
   stopping = true
+  tray?.destroy()
+  tray = undefined
   display()
   const finish = () => {
     exiting = true
@@ -304,9 +395,15 @@ app.on('before-quit', event => {
   Promise.resolve(profiles?.stop()).finally(() => { clearTimeout(timeout); finish() })
 })
 process.on('SIGTERM', () => app.quit())
-if (!app.requestSingleInstanceLock()) app.exit()
+if (!app.requestSingleInstanceLock({ show: requested, status: wantsStatus })) app.exit()
 else {
-  app.on('second-instance', show)
+  app.on('second-instance', (_event, _argv, _cwd, intent) => {
+    if (intent?.show === true) show()
+    else if (mac && intent?.status === true) {
+      wantsStatus = true
+      if (ready) statusItem()
+    }
+  })
   app.whenReady().then(start).catch(e => {
     console.error('Desktop startup failed:', e.message)
     app.quit()

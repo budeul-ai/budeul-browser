@@ -3,7 +3,7 @@ Type=Application
 Version=1.0
 Name=budeul Browser
 Comment=Open a browser profile and manage agent control
-Exec=/usr/lib/budeul-browser/runtime/budeul-engine --class=ai.budeul.Browser
+Exec=/usr/lib/budeul-browser/runtime/budeul-engine --class=ai.budeul.Browser --show
 Icon=budeul-browser
 Terminal=false
 Categories=Network;WebBrowser;

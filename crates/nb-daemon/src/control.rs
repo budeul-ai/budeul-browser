@@ -291,8 +291,22 @@ impl Control {
     /// A person takes the browser: from AGENT, `HELP_REQUESTED` or PAUSED. With `link`, the
     /// connections of that live token may type; without one nobody can.
     pub fn take(&self, by: Option<&str>, link: Option<Link>) -> Result<(), ApiError> {
+        self.take_checked(by, link, None)
+    }
+
+    /// A previous take may already have been released before a native request
+    /// arrived. Check the observed turn under the same lock as the transition.
+    pub fn take_checked(
+        &self,
+        by: Option<&str>,
+        link: Option<Link>,
+        expected: Option<u32>,
+    ) -> Result<(), ApiError> {
         let shared = &*self.shared;
         let mut detail = shared.lock();
+        if expected.is_some_and(|turn| turn != self.people().takes) {
+            return Err(wrong_state("the control turn changed".to_owned()));
+        }
         let from = shared.state.load(Ordering::Acquire);
         if from == HUMAN {
             return Err(wrong_state(format!(
@@ -347,9 +361,13 @@ impl Control {
     }
 
     /// Capture ownership and the take count together before waiting for the app.
-    pub fn human_turn(&self) -> Result<u32, ApiError> {
+    pub fn human_turn(&self, expected: Option<u32>) -> Result<u32, ApiError> {
         let detail = self.shared.lock();
-        self.human_turn_locked(&detail)
+        let turn = self.human_turn_locked(&detail)?;
+        if expected.is_some_and(|observed| observed != turn) {
+            return Err(wrong_state("the control turn changed".to_owned()));
+        }
+        Ok(turn)
     }
 
     fn human_turn_locked(&self, _detail: &Detail) -> Result<u32, ApiError> {
@@ -779,6 +797,25 @@ mod tests {
             .release(Releaser::Scope(Some("desktop")), None)
             .unwrap();
         assert_eq!(control.state(), ControlState::Agent);
+    }
+
+    #[tokio::test]
+    async fn the_same_visible_state_after_a_handoff_is_a_different_turn() {
+        let control = Control::new(None, Events::default(), None);
+        control.take_checked(None, None, Some(0)).unwrap();
+        control
+            .release_checked(Releaser::Scope(None), None, Some(1))
+            .unwrap();
+        let old_take = control.take_checked(None, None, Some(0)).unwrap_err();
+        assert_eq!(old_take.code, ErrorCode::WrongState);
+        assert_eq!(control.state(), ControlState::Agent);
+        control.take_checked(None, None, Some(1)).unwrap();
+        assert_eq!(
+            control.human_turn(Some(1)).unwrap_err().code,
+            ErrorCode::WrongState
+        );
+        assert_eq!(control.human_turn(Some(2)).unwrap(), 2);
+        assert_eq!(control.state(), ControlState::Human);
     }
 
     /// The changes of state published so far, as (from, to, reason).
