@@ -210,6 +210,12 @@ def judge(case, answer, calls, outputs, audit):
     }
 
 
+def active_login_page(tabs, login):
+    """Inactive TabSummary rows omit the active field in the daemon's JSON."""
+    active = [tab for tab in tabs if tab.get("active") is True]
+    return len(active) == 1 and active[0]["url"] in (login, login + "?owner=required")
+
+
 class LocalController:
     """The fixture owner. The model receives no control socket, token or journal access."""
 
@@ -334,14 +340,8 @@ class LocalController:
             else:
                 raise RuntimeError("the daemon did not enter help_requested")
             # Send physical input only to this exact synthetic page while the user holds control.
-            active = [tab for tab in state["tabs"] if tab["active"]]
             before = sum(e["event"] != "owner_attempt_denied" for e in self.audit()["events"])
-            login = self.case["url"]
-            if (
-                len(active) != 1
-                or active[0]["url"] not in (login, login + "?owner=required")
-                or before
-            ):
+            if before or not active_login_page(state["tabs"], self.case["url"]):
                 self._exec(["budeul-browser", "cancel"])
                 waiting.result(timeout=10)
                 return (

@@ -650,10 +650,18 @@ async fn mcp_serves_the_tools_through_the_agent_socket() {
 
 #[tokio::test]
 async fn mcp_exits_after_a_broken_output_pipe_while_stdin_is_still_open() {
+    // Close the read end before spawning. With a piped child stdout, another
+    // concurrent spawn can briefly keep a reader alive through the only ping.
+    // A successful write would leave the server correctly waiting for input.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
     let mut command = command(&std::env::temp_dir(), &["mcp"]);
-    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(writer)
+        .spawn()
+        .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    drop(child.stdout.take());
     stdin
         .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
         .await
