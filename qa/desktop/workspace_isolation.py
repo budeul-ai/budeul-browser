@@ -202,6 +202,8 @@ def check_handoff(app, origin, alpha, beta):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as help_call:
         try:
             wait(lambda: alpha.live.read()["control"] == "help_requested", "alpha help request")
+            assert alpha.call("control", "reclaim", check=False).returncode == 1
+            assert alpha.live.read()["control"] == "help_requested"
             rows = app.workspaces()
             assert rows["work/alpha"]["help"] == message
             assert all(not row["help"] for key, row in rows.items() if key != "work/alpha")
@@ -231,8 +233,16 @@ def check_handoff(app, origin, alpha, beta):
                 current = alpha.live.page(before["url"], tab=before["id"])
                 assert current["document"] == before["document"]
                 alpha.live.send("close", current, target=created)
+                # Simulate the owner finishing in chat. No click on the app's
+                # return button is necessary, even on a background workspace.
+                result = alpha.call("--json", "control", "reclaim")
+                assert json.loads(result.stdout) == {"control": "agent", "reclaimed": True}
+                assert alpha.live.page(before["url"], tab=before["id"])["document"] == before["document"]
+                again = alpha.call("--json", "control", "reclaim")
+                assert json.loads(again.stdout) == {"control": "agent", "reclaimed": False}
             finally:
-                alpha.desktop("release")
+                if alpha.live.read()["control"] == "human":
+                    alpha.desktop("release")
             reply, err = help_call.communicate(timeout=10)
             assert help_call.returncode == 0 and "handed" in reply, (reply, err)
         finally:
@@ -242,7 +252,7 @@ def check_handoff(app, origin, alpha, beta):
     assert rejected.returncode and "stale_ref" in rejected.stdout + rejected.stderr
     assert "Joined alpha" in alpha.http("snapshot", {})
     assert beta.live.read()["turn"] == b_turn
-    print("Help, a modal, handoff and stale refs were isolated from the sibling workspace", flush=True)
+    print("CLI reclaim resumed the same tab once and left the sibling workspace untouched", flush=True)
 
 
 def check_closing(app, origin, alpha, beta, peer, pid):

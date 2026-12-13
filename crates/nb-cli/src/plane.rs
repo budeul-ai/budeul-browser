@@ -13,20 +13,22 @@ use std::time::Duration;
 
 use nb_api::control::{
     ApprovalRequest, ControlRequest, ControlState, DaemonEvent, LiveTokenRequest,
-    LiveTokenResponse, PreflightResponse, PreflightVerdict, StateResponse, TraceRecord,
-    WaitingApprovals,
+    LiveTokenResponse, MAX_NOTE_CHARS, PreflightResponse, PreflightVerdict, StateResponse,
+    TraceRecord, WaitingApprovals,
 };
 use nb_api::tools::{StepOutcome, StepStatus};
 use nb_api::{CallId, Elapsed, PageText, Quoted, Utc};
 use nb_cli::client::{Answer, StreamItem};
 use nb_cli::reply::new_call_id;
 use nb_cli::shape;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::args::{Approve, Control, Events, Global, LiveToken, Preflight, Screenshot, Trace};
-use crate::{Exit, Failure, Socket, decode, endpoint, print, put, refused, request};
+use crate::{
+    Exit, Failure, Socket, decode, desktop_endpoint, endpoint, print, put, refused, request,
+};
 
 /// The name a value of the daemon's types has on the wire, such as `sign_in`.
 fn wire<T: Serialize>(value: &T) -> String {
@@ -75,14 +77,17 @@ pub async fn state(global: &Global) -> Result<Exit, Failure> {
     Ok(Exit::Ok)
 }
 
-/// `take`, `release`, `pause` or `resume`; prints the state that results.
+/// Change control or check and reclaim a local desktop handoff.
 pub async fn control(global: &Global, control: Control) -> Result<Exit, Failure> {
     let action = control.action.as_str();
-    if control.note.is_some() && action != "release" {
-        return Err(Failure::usage("--note goes with release only"));
-    }
     if control.live_token.is_some() && action != "take" {
         return Err(Failure::usage("--live-token goes with take only"));
+    }
+    if action == "reclaim" {
+        return reclaim(global, control).await;
+    }
+    if control.note.is_some() && action != "release" {
+        return Err(Failure::usage("--note goes with release or reclaim only"));
     }
     let mut body = Map::new();
     put(&mut body, "by", control.by);
@@ -91,6 +96,126 @@ pub async fn control(global: &Global, control: Control) -> Result<Exit, Failure>
     let path = format!("/v1/control/{action}");
     let answer = ask(global, &path, Some(shaped::<ControlRequest>(body)?)).await?;
     show(global, &answer, &path, state_text)?;
+    Ok(Exit::Ok)
+}
+
+#[derive(Deserialize)]
+struct NativeControl {
+    control: ControlState,
+    generation: CallId,
+    turn: u32,
+}
+
+#[derive(Deserialize)]
+struct Ownership {
+    control: ControlState,
+}
+
+/// A missing or malformed response cannot confirm ownership. In particular, a
+/// timed out release may already have completed, so a retry is not safe.
+fn desktop_reply<T: DeserializeOwned>(
+    answer: Result<Answer, nb_cli::client::ClientError>,
+    path: &str,
+) -> Result<T, Failure> {
+    let result = answer.map_err(Failure::from).and_then(|answer| {
+        if answer.status != hyper::StatusCode::OK {
+            return Err(refused(&answer, path));
+        }
+        serde_json::from_slice(&answer.body)
+            .map_err(|_| Failure::unreachable(format!("invalid desktop control state from {path}")))
+    });
+    result.map_err(|Failure(exit, reason)| {
+        Failure(
+            exit,
+            format!("{reason}. Check control in the selected desktop workspace before continuing."),
+        )
+    })
+}
+
+/// Never fall back to an unguarded release, even if a different daemon answers
+/// at the same desktop socket between our read and the handoff.
+async fn reclaim(global: &Global, control: Control) -> Result<Exit, Failure> {
+    const NATIVE: &str = "/v1/desktop/native";
+    const RELEASE: &str = "/v1/control/release";
+    if global.socket.is_some() || global.run_dir.is_some() || global.tcp.is_some() {
+        return Err(Failure::usage(
+            "control reclaim requires a local desktop workspace. It cannot use --socket, \
+             --run-dir, --tcp or their environment variables.",
+        ));
+    }
+    if control.by.as_deref().is_some_and(|by| by != "agent") {
+        return Err(Failure::usage("control reclaim always uses --by agent"));
+    }
+    if control
+        .note
+        .as_deref()
+        .is_some_and(|note| note.trim().chars().count() > MAX_NOTE_CHARS)
+    {
+        return Err(Failure::usage(format!(
+            "--note accepts at most {MAX_NOTE_CHARS} characters"
+        )));
+    }
+    let desktop = desktop_endpoint(global, "control.sock").map_err(|Failure(exit, reason)| {
+        Failure(
+            exit,
+            format!(
+                "cannot select the desktop workspace: {reason}. Check --profile and --workspace."
+            ),
+        )
+    })?;
+    let current: NativeControl = desktop_reply(desktop.get(NATIVE).await, NATIVE)?;
+    match current.control {
+        ControlState::Agent => {}
+        ControlState::Human => {
+            if current.turn == 0 {
+                return Err(Failure::unreachable(
+                    "invalid desktop control turn for human",
+                ));
+            }
+            let body = ControlRequest {
+                by: Some("agent".to_owned()),
+                note: control.note,
+                live_token: None,
+            };
+            let answer = desktop
+                .release_native(
+                    &current.generation,
+                    current.turn,
+                    json!(body).to_string().into_bytes(),
+                )
+                .await;
+            let state: Ownership = desktop_reply(answer, RELEASE)?;
+            if state.control != ControlState::Agent {
+                return Err(Failure(
+                    Exit::ToolFailed,
+                    format!(
+                        "control changed to {}. Check the workspace before continuing.",
+                        state.control
+                    ),
+                ));
+            }
+        }
+        ControlState::HelpRequested => {
+            return Err(Failure(
+                Exit::ToolFailed,
+                "help requested. Wait for the person to finish the handoff.".to_owned(),
+            ));
+        }
+        ControlState::Paused => {
+            return Err(Failure(
+                Exit::ToolFailed,
+                "the agent is paused. Wait for the user to resume it.".to_owned(),
+            ));
+        }
+    }
+    let reclaimed = current.control == ControlState::Human;
+    if global.json {
+        print(&json!({"control": "agent", "reclaimed": reclaimed}).to_string())?;
+    } else if reclaimed {
+        print("Control returned to the agent. Run snapshot on the same tab before continuing.")?;
+    } else {
+        print("The agent already has control. Run snapshot on the same tab before continuing.")?;
+    }
     Ok(Exit::Ok)
 }
 

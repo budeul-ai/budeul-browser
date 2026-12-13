@@ -19,7 +19,8 @@ use nb_api::workspace::WorkspaceId;
                   the call or answered something unreadable. For skill, 1 means a missing or \
                   conflicting installation or a local file error.\n\nThe control commands (state, \
                   control, live-token, preflight, approvals, approve, events, trace, screenshot, \
-                  cancel, info) use control.sock, or --tcp with the control token."
+                  cancel, info) use control.sock, or --tcp with the control token. The desktop \
+                  command control reclaim only uses the selected workspace's control.sock."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -103,7 +104,7 @@ pub enum Command {
     RequestHelp(RequestHelp),
     /// Show who has the browser, the help request, the tabs and the last time a person had it.
     State,
-    /// Take the browser for a person or hand it back; pause or resume the agent.
+    /// Take or return browser control, reclaim it on desktop, or pause or resume the agent.
     Control(Control),
     /// Make a token for the live view. It is printed on stdout unless --out names a file.
     #[command(name = "live-token")]
@@ -322,13 +323,14 @@ pub struct RequestHelp {
 
 #[derive(Args)]
 pub struct Control {
-    #[arg(value_parser = ["take", "release", "pause", "resume"])]
+    /// Use reclaim only when the user asks the agent to continue after direct control.
+    /// It uses the local desktop profile and workspace (both default to "default").
+    #[arg(value_parser = ["take", "release", "reclaim", "pause", "resume"])]
     pub action: String,
-    /// Who takes, hands back, pauses or resumes; shown to the agent. Default: "a person".
+    /// Who changes control. Defaults to "a person". Reclaim always uses "agent".
     #[arg(long, value_name = "NAME")]
     pub by: Option<String>,
-    /// With release: what the person did, returned to the agent's `request_help` (500
-    /// characters at most).
+    /// With release or reclaim, a handoff note for the agent (up to 500 characters).
     #[arg(long, value_name = "TEXT")]
     pub note: Option<String>,
     /// With take: the id of the controller live token whose connection gets the input.

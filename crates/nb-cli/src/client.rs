@@ -155,6 +155,29 @@ impl Endpoint {
             .await
     }
 
+    /// Return only the native desktop turn that the caller just observed.
+    pub async fn release_native(
+        &self,
+        generation: &CallId,
+        turn: u32,
+        json: Vec<u8>,
+    ) -> Result<Answer, ClientError> {
+        const PATH: &str = "/v1/control/release";
+        let mut request = self.request(Method::POST, PATH, Some(json))?;
+        let generation = header::HeaderValue::from_str(generation.as_str()).map_err(|source| {
+            ClientError::Request {
+                path: PATH.to_owned(),
+                source: source.into(),
+            }
+        })?;
+        request
+            .headers_mut()
+            .insert("x-budeul-generation", generation);
+        request.headers_mut().insert("x-budeul-turn", turn.into());
+        self.exchange_with_limit(request, PATH, Some(REQUEST_LIMIT))
+            .await
+    }
+
     pub async fn delete(&self, path: &str) -> Result<Answer, ClientError> {
         self.send(Method::DELETE, path, None, Some(REQUEST_LIMIT))
             .await
@@ -189,6 +212,15 @@ impl Endpoint {
         limit: Option<Duration>,
     ) -> Result<Answer, ClientError> {
         let request = self.request(method, path, json)?;
+        self.exchange_with_limit(request, path, limit).await
+    }
+
+    async fn exchange_with_limit(
+        &self,
+        request: Request<Full<Bytes>>,
+        path: &str,
+        limit: Option<Duration>,
+    ) -> Result<Answer, ClientError> {
         let Some(limit) = limit else {
             return self.exchange(request).await;
         };

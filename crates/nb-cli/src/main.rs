@@ -258,16 +258,7 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
         return workspace::server_socket(dir, id, name).map(Endpoint::Unix);
     }
     if global.profile.is_some() || global.workspace.is_some() {
-        let profile = global
-            .profile
-            .as_deref()
-            .unwrap_or(nb_cli::profiles::DEFAULT);
-        let id = global.workspace.clone().unwrap_or_default();
-        let socket = nb_cli::profiles::Profile::existing(profile)
-            .and_then(|profile| profile.workspace(&id))
-            .and_then(|paths| paths.socket(name))
-            .map_err(|error| Failure::usage(error.to_string()))?;
-        return Ok(Endpoint::Unix(socket));
+        return desktop_endpoint(global, name);
     }
     let dir = match &global.run_dir {
         Some(dir) => dir.clone(),
@@ -275,6 +266,20 @@ pub(crate) fn endpoint(global: &Global, socket: Socket) -> Result<Endpoint, Fail
             .map_err(|error| Failure::usage(error.to_string()))?,
     };
     Ok(Endpoint::Unix(dir.join(name)))
+}
+
+/// Resolve a named desktop workspace, never the server fallback or an arbitrary socket.
+fn desktop_endpoint(global: &Global, name: &str) -> Result<Endpoint, Failure> {
+    let profile = global
+        .profile
+        .as_deref()
+        .unwrap_or(nb_cli::profiles::DEFAULT);
+    let id = global.workspace.clone().unwrap_or_default();
+    nb_cli::profiles::Profile::existing(profile)
+        .and_then(|profile| profile.workspace(&id))
+        .and_then(|paths| paths.socket(name))
+        .map(Endpoint::Unix)
+        .map_err(|error| Failure::usage(error.to_string()))
 }
 
 async fn tool(
