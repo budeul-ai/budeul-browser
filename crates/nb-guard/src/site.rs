@@ -43,6 +43,7 @@ impl fmt::Debug for Site<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action<'a> {
     Click,
+    Upload,
     /// A key that submits or activates: Enter anywhere, or Space on a focused button. The
     /// target is the element with the focus.
     PressEnter,
@@ -89,6 +90,7 @@ impl Action<'_> {
     pub fn kind(&self) -> ActionKind {
         match self {
             Action::Click => ActionKind::Click,
+            Action::Upload => ActionKind::Upload,
             Action::PressEnter => ActionKind::PressEnter,
             Action::Select => ActionKind::Select,
             Action::Check { .. } => ActionKind::Check,
@@ -105,6 +107,7 @@ impl Action<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionKind {
     Click,
+    Upload,
     PressEnter,
     Select,
     Check,
@@ -120,6 +123,7 @@ impl ActionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             ActionKind::Click => "click",
+            ActionKind::Upload => "upload",
             ActionKind::PressEnter => "press Enter",
             ActionKind::Select => "select",
             ActionKind::Check => "check",

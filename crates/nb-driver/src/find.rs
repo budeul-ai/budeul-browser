@@ -32,7 +32,7 @@
 use std::fmt::Write;
 
 use nb_api::tools::{DEFAULT_FIND_LIMIT, FindArgs, FindData, FindMatch, Position};
-use nb_api::{ApiError, Ref, TabId, ToolName};
+use nb_api::{ApiError, ErrorCode, Ref, TabId, ToolName};
 
 use crate::act::dialog_open;
 use crate::capture::Capture;
@@ -408,6 +408,55 @@ fn excerpt(name: &str, at: usize, needle_chars: usize) -> Option<String> {
 }
 
 impl Inner {
+    /// A named action is stricter than find. Never fall back to a substring,
+    /// a field value, a hint, or a parent holding another node's text.
+    pub(crate) fn exact_target(
+        &self,
+        tab: TabId,
+        tree: &Tree,
+        role: &str,
+        name: &str,
+    ) -> Result<Ref, ApiError> {
+        if tree.truncated {
+            return Err(ApiError::new(
+                ErrorCode::AmbiguousTarget,
+                "cannot establish a unique target on a truncated page, use an explicit ref",
+            ));
+        }
+        let role = role.trim().to_ascii_lowercase();
+        let role = outline_name(&role);
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut matches = tree.nodes.iter().filter(|node| {
+            node.backend != 0
+                && node.has(flag::REFABLE)
+                && node.has(flag::CONTROL)
+                && node.role == role
+                && *node.name == name
+        });
+        let Some(first) = matches.next() else {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                "no control has that exact role and accessible name",
+            ));
+        };
+        let mut state = self.lock();
+        let reference = state.refs.issue(binding(tab, tree, first));
+        let Some(second) = matches.next() else {
+            return Ok(reference);
+        };
+        let mut candidates = vec![reference.to_string()];
+        for node in std::iter::once(second).chain(matches).take(4) {
+            candidates.push(state.refs.issue(binding(tab, tree, node)).to_string());
+        }
+        Err(ApiError::new(
+            ErrorCode::AmbiguousTarget,
+            format!(
+                "multiple controls match (candidate refs: {})",
+                candidates.join(", ")
+            ),
+        ))
+    }
+
     pub(crate) async fn find(
         &self,
         args: &FindArgs,

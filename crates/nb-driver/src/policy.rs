@@ -72,6 +72,7 @@ impl std::fmt::Debug for StepSite {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Click,
+    Upload,
     /// An Enter without modifiers with the focus in the target: of a `press`, or inside the
     /// text of a `type`.
     PressEnter,

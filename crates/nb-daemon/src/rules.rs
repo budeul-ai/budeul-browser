@@ -283,6 +283,37 @@ fn reason(reason: &Reason) -> String {
     format!("{} (rule {})", clause(reason), reason.rule)
 }
 
+fn guard_action(site: &StepSite) -> nb_guard::Action<'_> {
+    match site.action {
+        Action::Click => nb_guard::Action::Click,
+        Action::Upload => nb_guard::Action::Upload,
+        // In a field of several lines a plain Enter adds a line; the guard is told the
+        // field is one (`Target::multiline`) and decides.
+        Action::PressEnter => nb_guard::Action::PressEnter,
+        Action::PressSpace => nb_guard::Action::PressSpace,
+        Action::PressKey(held) => nb_guard::Action::Press {
+            key: &site.key,
+            modifiers: Modifiers {
+                ctrl: held.ctrl,
+                meta: held.meta,
+                alt: held.alt,
+                shift: held.shift,
+            },
+        },
+        Action::Select => nb_guard::Action::Select,
+        Action::Check { checked } => nb_guard::Action::Check { checked },
+        Action::Dialog { accept } => match &site.dialog {
+            Some(dialog) => nb_guard::Action::Dialog {
+                kind: dialog.kind,
+                message: &dialog.message,
+                accept,
+            },
+            None => nb_guard::Action::Other,
+        },
+        Action::Fill | Action::Type | Action::Navigate => nb_guard::Action::Other,
+    }
+}
+
 /// Hands `site` to `with` as the guard reads it.
 pub fn judge<T>(site: &StepSite, with: impl FnOnce(&Site<'_>) -> T) -> T {
     let target = site.facts.target.as_ref().zip(site.target.as_ref());
@@ -321,33 +352,7 @@ pub fn judge<T>(site: &StepSite, with: impl FnOnce(&Site<'_>) -> T) -> T {
         target.frames.iter().map(String::as_str).collect()
     });
     let action_origin = site.form.as_ref().map(nb_driver::FormSite::action_origin);
-    let action = match site.action {
-        Action::Click => nb_guard::Action::Click,
-        // In a field of several lines a plain Enter adds a line; the guard is told the
-        // field is one (`Target::multiline`) and decides.
-        Action::PressEnter => nb_guard::Action::PressEnter,
-        Action::PressSpace => nb_guard::Action::PressSpace,
-        Action::PressKey(held) => nb_guard::Action::Press {
-            key: &site.key,
-            modifiers: Modifiers {
-                ctrl: held.ctrl,
-                meta: held.meta,
-                alt: held.alt,
-                shift: held.shift,
-            },
-        },
-        Action::Select => nb_guard::Action::Select,
-        Action::Check { checked } => nb_guard::Action::Check { checked },
-        Action::Dialog { accept } => match &site.dialog {
-            Some(dialog) => nb_guard::Action::Dialog {
-                kind: dialog.kind,
-                message: &dialog.message,
-                accept,
-            },
-            None => nb_guard::Action::Other,
-        },
-        Action::Fill | Action::Type | Action::Navigate => nb_guard::Action::Other,
-    };
+    let action = guard_action(site);
     let read = Site {
         call_id: &site.call,
         step: site.facts.step,

@@ -203,13 +203,17 @@ impl<D: Daemon> Session<D> {
         let calls = Arc::clone(&self.calls);
         let task_key = key.clone();
         let task = tokio::spawn(async move {
-            let (text, is_error) = match new_call_id(CALLER) {
+            let response = match new_call_id(CALLER) {
                 Ok(call_id) => run(&*daemon, tool, call_id, arguments).await,
-                Err(error) => (error, true),
+                Err(error) => Err(error),
             };
             // An abort racing with completion may already have released this JSON-RPC
             // id for another call. Only its current owner can send and retire an answer.
-            let answer = protocol::success(&id, &protocol::tool_result(era, &text, is_error));
+            let result = match response {
+                Ok(reply) => reply.content(era),
+                Err(text) => protocol::tool_result(era, &text, true),
+            };
+            let answer = protocol::success(&id, &result);
             let mut running = calls.lock().unwrap_or_else(PoisonError::into_inner);
             if running
                 .get(&task_key)
@@ -229,18 +233,18 @@ async fn run<D: Daemon>(
     tool: ToolName,
     call_id: CallId,
     arguments: Value,
-) -> (String, bool) {
+) -> Result<protocol::ToolReply, String> {
     // The model's own arguments, checked before they are wrapped: the daemon's error would
     // name a column of the request built here.
     if let Err(error) = shape::arguments(tool, &arguments) {
-        return (error.to_string(), true);
+        return Err(error.to_string());
     }
     let path = format!("/v1/tools/{}", tool.as_str());
     match daemon.call(tool, call_id, arguments).await {
         Ok(answer) => match Outcome::of(&answer, &path) {
-            Outcome::Tool(reply) => (reply.text, !reply.ok),
-            Outcome::Invalid(text) | Outcome::Refused(text) => (text, true),
+            Outcome::Tool(reply) => Ok(reply),
+            Outcome::Invalid(text) | Outcome::Refused(text) => Err(text),
         },
-        Err(error) => (error.to_string(), true),
+        Err(error) => Err(error.to_string()),
     }
 }

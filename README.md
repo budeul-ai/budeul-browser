@@ -221,7 +221,7 @@ VM의 `127.0.0.1:7310`에는 인증된 `/mcp`만 열린다. 에이전트 호스�
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17310:127.0.0.1:7310 user@vm
 ```
 
-클라이언트는 **Streamable HTTP**로 `http://127.0.0.1:17310/mcp`에 접속한다. 요청 헤더는 `Authorization: Bearer <agent-token>`이다. 이 경로에서 다섯 도구는 모두 `agent` 프로필의 `booking` 작업 공간에 연결된다. 도구 인자로 다른 작업 공간을 선택할 수 없다. 제어권 전환과 승인, 스크린샷은 로컬 제어 소켓에서 처리한다.
+클라이언트는 **Streamable HTTP**로 `http://127.0.0.1:17310/mcp`에 접속한다. 요청 헤더는 `Authorization: Bearer <agent-token>`이다. 이 경로에서 다섯 도구는 모두 `agent` 프로필의 `booking` 작업 공간에 연결된다. 도구 인자로 다른 작업 공간을 선택할 수 없다. 제어권 전환과 승인, 관리자 스크린샷은 로컬 제어 소켓에서 처리한다. 도구 토큰으로도 해당 작업 공간에서 허용된 시각 스냅샷과 다운로드를 요청할 수 있다.
 
 StoneTread Python에서는 아래 객체를 에이전트의 `toolsets`에 등록한다. `BROWSER_MCP_TOKEN_FILE`은 이 예제에서 **에이전트 호스트**에 준비한 토큰 파일 경로다. 콜백은 토큰 값만 반환한다.
 
@@ -422,7 +422,7 @@ MCP, CLI, HTTP(`POST /v1/tools/<이름>`)가 같은 인자를 받고 같은 글�
 | `snapshot` | 페이지 또는 지정한 패널을 접근성 트리의 개요로 읽는다. 행동할 수 있는 요소에 `[ref=eN]` | `budeul-browser snapshot`, `budeul-browser snapshot --ref e59` |
 | `act` | 1~20단계를 차례로 하고, 기다리고, 결과 페이지를 같은 답에 싣는다 | `budeul-browser act goto https://www.naver.com` |
 | `find` | 화면 밖과 프레임 안까지 요소를 찾는다 | `budeul-browser find "결제하기" --role button` |
-| `extract` | 행동하지 않고 글, 링크, 표, 양식을 읽는다 | `budeul-browser extract text --max-chars 4000` |
+| `extract` | 글, 링크, 표, 양식과 작업 공간의 다운로드를 읽는다 | `budeul-browser extract text --max-chars 4000` |
 | `request_help` | 사람에게 브라우저를 넘기고 돌려받을 때까지 기다린다 | `budeul-browser request-help sign_in "네이버에 로그인해 주세요"` |
 
 ```sh
@@ -430,6 +430,51 @@ budeul-browser act fill e7 "한강 공원"                   # 단계 하나를 
 budeul-browser act --until-text "한강공원" '{"do":"fill","ref":"e7","text":"한강 공원"}' '[{"do":"press","key":"Enter"}]'
 budeul-browser extract form --ref e40
 ```
+
+### 역할과 이름으로 바로 조작하기
+
+`act`와 `preflight`에서 `click`, `fill`, `select`, `check`, `uncheck`, `hover`는 요소 번호 대신 역할과 접근성 이름을 함께 받을 수 있다. `--tab`과 `--until-text`는 동작 앞에, `--role`과 `--name`은 동작 뒤에 쓴다.
+
+```sh
+budeul-browser act fill --role textbox --name "검색어" "한강 공원"
+budeul-browser act --until-text "검색 결과" click --role button --name "검색"
+budeul-browser preflight click --role button --name "신청하기"
+```
+
+MCP의 `act` 인자와 CLI의 JSON 입력에도 같은 형식을 쓴다.
+
+```json
+{"steps":[{"do":"fill","role":"textbox","name":"검색어","text":"한강 공원"},{"do":"click","role":"button","name":"검색"}]}
+```
+
+이름은 연속 공백을 정리한 뒤 대소문자를 구분해 전체가 일치해야 한다. 일치하지 않으면 `not_found`, 여러 개이면 `ambiguous_target`으로 멈춘다. 후보를 `snapshot`이나 `find`에서 확인한 뒤 한 개의 ref를 지정한다. 기존 승인과 제어권 규칙도 동일하게 적용한다.
+
+### 이미지로 조작하고 파일 주고받기
+
+```sh
+budeul-browser snapshot --visual --save view.jpg
+budeul-browser act pointer s42 320 180
+# 새 화면을 관찰한 뒤 캔버스 안에서 끌기
+budeul-browser snapshot --visual --save next.jpg
+budeul-browser act pointer s44 80 120 260 140
+
+budeul-browser act upload e7 ./sample.txt
+budeul-browser act upload --role button --name "File input" ./sample.txt
+budeul-browser extract downloads
+budeul-browser extract downloads --file-id "$id" --save out.csv
+```
+
+| 도구 | MCP 인자 예 | 동작 |
+|---|---|---|
+| snapshot | `{"visual":true}` | 접근성 정보, 화면 번호, CSS 크기 및 JPEG image 블록 |
+| act | `{"steps":[{"do":"pointer","snapshot_id":"s42","x":320,"y":180}]}` | 최상위 문서에서 해당 위치를 확인하고 클릭. `"to":[400,230]`을 추가하면 같은 캔버스 안에서 드래그 |
+| act | `{"steps":[{"do":"upload","ref":"e7","filename":"sample.txt","content_base64":"dGVzdA=="}]}` | 보이는 파일 입력에 4바이트 시험 파일 선택. 서버 경로를 받지 않음 |
+| extract | `{"what":"downloads"}` | 작업 공간의 최신 다운로드 최대 100개와 파일 ID |
+| extract | `{"what":"downloads","file_id":"목록의 64자리 ID"}` | 선택한 파일을 Base64가 든 resource 블록으로 반환 |
+
+이미지는 기본으로 꺼져 있다. 좌표는 화면 왼쪽 위 기준 CSS 픽셀이며, 화면이 바뀌면 다시 관찰한다. 민감 출처와 사람 확인 화면, 사용자가 조작한 문서에서는 거절될 수 있다. 이미지가 필요한 클라이언트는 MCP image 블록을 모델에 전달해야 한다. 제어 소켓의 스크린샷 권한은 공유할 필요가 없다.
+
+파일을 선택하는 순간 웹페이지가 내용을 읽을 수 있다. 허가받은 파일만 선택하고 `file_transfer` 승인 요청이 나오면 중지한다. 업로드는 일반 파일 하나당 512 KiB이고 요청 본문 전체의 제한도 적용된다. 다운로드가 완료되면 목록을 다시 읽고 8 MiB 이하의 파일을 새 경로에 저장한다. CLI에서 `--json`으로 요청하면 첨부 본문도 출력되므로 로그에 남기지 않는다. 공유 토큰 보유자는 해당 작업 공간의 다운로드를 읽을 수 있다.
 
 ## QA
 

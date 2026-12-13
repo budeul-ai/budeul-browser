@@ -969,6 +969,7 @@ pub(crate) struct State {
     pub acting: Option<Opener>,
     /// The screen as the last `act` left it.
     pub left: Option<LeftScreen>,
+    pub visual: Option<crate::picture::Screen>,
     /// Whether this machine's own loopback is opened, as for `goto`
     /// ([`crate::Options::allow_loopback`]).
     allow_loopback: bool,
@@ -1008,6 +1009,7 @@ impl State {
             call: None,
             acting: None,
             left: None,
+            visual: None,
             allow_loopback,
             to_blank: None,
             to_release: None,
@@ -1086,6 +1088,7 @@ impl State {
     /// not known any more. When the person `held` the browser, they may have typed into any
     /// tab that is open: no picture of it is kept until it has loaded a new page.
     pub fn person_drove(&mut self, held: bool) {
+        self.visual = None;
         self.refs.forget_all();
         self.cuts.clear();
         self.notes.clear();

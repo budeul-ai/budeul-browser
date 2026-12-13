@@ -12,6 +12,8 @@ use crate::{ApiError, Ref, SnapshotId, TabId};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotArgs {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub visual: bool,
     /// Default: the active tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<TabId>,
@@ -46,6 +48,11 @@ impl Arguments for SnapshotArgs {
 
     fn check(&self) -> Result<(), ApiError> {
         check_max_chars(self.max_chars)?;
+        if self.visual && (self.scope.is_some() || self.snapshot_id.is_some()) {
+            return Err(ApiError::invalid_argument(
+                "visual needs a fresh whole viewport",
+            ));
+        }
         if self.scope.is_some() && self.snapshot_id.is_some() {
             return Err(ApiError::invalid_argument(
                 "snapshot_id already identifies the saved outline and its scope; omit ref to continue it",

@@ -8,14 +8,28 @@ use serde_json::{Map, Value, json};
 /// The short forms, as `act --help` lists them.
 pub const FORMS: &[(&str, &str)] = &[
     ("goto", "goto URL"),
-    ("click", "click REF"),
-    ("fill", "fill REF TEXT"),
+    ("click", "click REF  or  click --role ROLE --name NAME"),
+    (
+        "upload",
+        "upload REF FILE  or  upload --role ROLE --name NAME FILE",
+    ),
+    ("pointer", "pointer SNAPSHOT_ID X Y [TO_X TO_Y]"),
+    (
+        "fill",
+        "fill REF TEXT  or  fill --role ROLE --name NAME TEXT",
+    ),
     ("type", "type TEXT"),
     ("press", "press KEY"),
-    ("select", "select REF OPTION"),
-    ("check", "check REF"),
-    ("uncheck", "uncheck REF"),
-    ("hover", "hover REF"),
+    (
+        "select",
+        "select REF OPTION  or  select --role ROLE --name NAME OPTION",
+    ),
+    ("check", "check REF  or  check --role ROLE --name NAME"),
+    (
+        "uncheck",
+        "uncheck REF  or  uncheck --role ROLE --name NAME",
+    ),
+    ("hover", "hover REF  or  hover --role ROLE --name NAME"),
     (
         "scroll",
         "scroll top|bottom|REF [in REF]  or  scroll by PIXELS [in REF]",
@@ -99,10 +113,77 @@ fn from_json(values: Vec<Value>) -> Result<Map<String, Value>, String> {
     Ok(arguments)
 }
 
+fn upload(mut step: Value, path: &str) -> Result<Value, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = std::path::Path::new(path);
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or("upload needs a filename")?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 524_288 {
+        return Err("expected a regular file up to 512 KiB".into());
+    }
+    let mut data = Vec::new();
+    file.take(524_289)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() > 524_288 {
+        return Err("upload exceeds 512 KiB".into());
+    }
+    step["filename"] = json!(name);
+    step["content_base64"] = json!(STANDARD.encode(data));
+    Ok(step)
+}
+
+fn pointer(id: &str, x: &str, y: &str, end: &[&str]) -> Result<Value, String> {
+    let pixel = |s: &str| s.parse::<u32>().map_err(|_| usage("pointer"));
+    let mut step = json!({"do":"pointer","snapshot_id":id,"x":pixel(x)?,"y":pixel(y)?});
+    match end {
+        [] => {}
+        [u, v] => step["to"] = json!([pixel(u)?, pixel(v)?]),
+        _ => return Err(usage("pointer")),
+    }
+    Ok(step)
+}
+
 /// One step from its short form.
 fn short(words: &[String]) -> Result<Value, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let [
+        verb @ ("click" | "upload" | "fill" | "select" | "check" | "uncheck" | "hover"),
+        "--role" | "--name",
+        ..,
+    ] = words.as_slice()
+    {
+        let (role, name, tail) = match &words[1..] {
+            ["--role", role, "--name", name, rest @ ..]
+            | ["--name", name, "--role", role, rest @ ..] => (*role, *name, rest),
+            _ => return Err(usage(verb)),
+        };
+        let mut step = json!({"do": verb, "role": role, "name": name});
+        match (*verb, tail) {
+            ("upload", [path]) => return upload(step, path),
+            ("fill", [text]) => step["text"] = json!(text),
+            ("select", [option]) => step["option"] = json!(option),
+            ("check" | "uncheck", []) => {
+                step["do"] = json!("check");
+                step["checked"] = json!(*verb == "check");
+            }
+            ("click" | "hover", []) => {}
+            _ => return Err(usage(verb)),
+        }
+        return Ok(step);
+    }
     let step = match words.as_slice() {
+        ["upload", reference, path] => return upload(json!({"do":"upload","ref":reference}), path),
+        ["pointer", id, x, y, tail @ ..] => return pointer(id, x, y, tail),
         ["goto", url] => json!({"do": "goto", "url": url}),
         [verb @ ("click" | "hover"), target] => json!({"do": verb, "ref": target}),
         ["fill", target, text] => json!({"do": "fill", "ref": target, "text": text}),
@@ -177,6 +258,50 @@ mod tests {
         let steps = arguments["steps"].as_array().unwrap();
         assert_eq!(steps.len(), 1);
         steps[0].clone()
+    }
+
+    #[test]
+    fn named_steps_use_the_same_wire_shape_as_mcp() {
+        for verb in ["click", "hover", "check", "uncheck", "fill", "select"] {
+            let mut args = vec![verb, "--role", "button", "--name", "상품 선택"];
+            if matches!(verb, "fill" | "select") {
+                args.push("-5");
+            }
+            let mut expected = json!({"do":verb,"role":"button","name":"상품 선택"});
+            match verb {
+                "check" | "uncheck" => {
+                    expected["do"] = json!("check");
+                    expected["checked"] = json!(verb == "check");
+                }
+                "select" => expected["option"] = json!("-5"),
+                "fill" => expected["text"] = json!("-5"),
+                _ => {}
+            }
+            assert_eq!(one(&args), expected);
+            args[1..5].rotate_left(2);
+            assert_eq!(one(&args), expected);
+        }
+        assert!(short(&words(&["click", "--name", "검색"])).is_err());
+        assert!(
+            short(&words(&[
+                "click", "e1", "--role", "button", "--name", "검색"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pointer_requires_whole_pixel_pairs() {
+        assert_eq!(
+            one(&["pointer", "s1", "10", "20"]),
+            json!({"do":"pointer","snapshot_id":"s1","x":10,"y":20})
+        );
+        assert_eq!(
+            one(&["pointer", "s2", "1", "2", "10", "20"])["to"],
+            json!([10, 20])
+        );
+        assert!(short(&words(&["pointer", "s2", "1", "2", "3"])).is_err());
+        assert!(short(&words(&["pointer", "s2", "-1", "2"])).is_err());
     }
 
     #[test]

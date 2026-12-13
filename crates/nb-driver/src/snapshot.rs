@@ -144,16 +144,57 @@ impl Inner {
         &self,
         args: &SnapshotArgs,
         cancel: &Cancel,
-    ) -> Result<Observation, ApiError> {
+    ) -> Result<(Observation, Option<String>), ApiError> {
         let _turn = self.enter(ToolName::Snapshot, cancel).await?;
         let max = max_chars(args.max_chars);
         if let Some(id) = args.snapshot_id {
-            return self.lock().continued(id, args.offset.unwrap_or(0), max);
+            return self
+                .lock()
+                .continued(id, args.offset.unwrap_or(0), max)
+                .map(|o| (o, None));
         }
         let tab = self.ready_tab(args.tab, cancel).await?;
         let patience = Instant::now() + self.options.step_timeout;
-        self.observe(tab, args.mode, args.scope, max, cancel, patience)
-            .await
+        if !args.visual {
+            let observation = self
+                .observe(tab, args.mode, args.scope, max, cancel, patience)
+                .await?;
+            return Ok((observation, None));
+        }
+        let captured = self
+            .capture_with_trust(tab, cancel, patience, Duration::ZERO)
+            .await?;
+        let Captured::Page(page) = &captured else {
+            return Err(crate::picture::changed());
+        };
+        if page.unstable
+            || page.tree.truncated
+            || page
+                .tree
+                .nodes
+                .iter()
+                .any(|node| node.has(flag::SECRET) && node.has(flag::FILLED))
+        {
+            return Err(ApiError::new(
+                ErrorCode::DeniedByPolicy,
+                "cannot capture an incomplete page or a filled secret field",
+            ));
+        }
+        let stamp = page.stamp;
+        let mut observation = self.observe_captured(tab, args.mode, args.scope, max, captured)?;
+        if observation.check.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::BotCheck,
+                "visual snapshot unavailable during a human check",
+            ));
+        }
+        let (screen, bytes, info) = self.visual(tab, observation.data.view.snapshot_id).await?;
+        if screen.stamp != stamp {
+            return Err(crate::picture::changed());
+        }
+        self.lock().visual = Some(screen);
+        observation.body.insert_str(0, &format!("{info}\n"));
+        Ok((observation, Some(bytes)))
     }
 
     /// The tab as it is now, in `mode`, with at most `max_chars` characters of outline. A tab
@@ -301,6 +342,18 @@ impl Inner {
         cancel: &Cancel,
         patience: Instant,
     ) -> Result<Captured, ApiError> {
+        self.capture_with_trust(tab, cancel, patience, TRUST).await
+    }
+
+    /// Resolving a named action must also notice changes during the normal
+    /// read cache window, e.g. when a second matching button just appeared.
+    pub(crate) async fn capture_with_trust(
+        &self,
+        tab: TabId,
+        cancel: &Cancel,
+        patience: Instant,
+        trust: Duration,
+    ) -> Result<Captured, ApiError> {
         let mut attempt = 0;
         loop {
             let held = self
@@ -344,7 +397,7 @@ impl Inner {
                     // of other frames than are read now.
                     Some(capture) if !plan.reads_the_frames_of(capture) => lent.capture = None,
                     Some(capture)
-                        if capture.stamp == stamp && capture.verified.elapsed() < TRUST => {}
+                        if capture.stamp == stamp && capture.verified.elapsed() < trust => {}
                     // No event said the DOM changed: one cheap look tells whether that is so,
                     // and brings where everything is now.
                     Some(capture) if capture.stamp.same_structure(&stamp) => {

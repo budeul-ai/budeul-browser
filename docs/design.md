@@ -26,7 +26,7 @@ budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 1. 인스턴스마다 pod 하나, 그 안에 컨테이너 하나. daemon이 X 서버(Xvnc), 창 관리자(openbox), Chromium을 직접 띄운다. 프로필은 volume의 `/data/profile`에 있다. (§3)
 2. 우리 Rust CDP driver. Chromium을 `--remote-debugging-pipe`로 띄우고 daemon이 유일한 CDP client다. CDP TCP 포트와 CDP crate는 쓰지 않는다. (§5)
-3. 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 결과는 모델에게 쓰는 평문이고, 모델은 스크린샷을 받지 않는다. (§4)
+3. 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 기본 결과는 평문이다. 명시적으로 요청한 시각 스냅샷과 다운로드에는 첨부가 추가된다. (§4)
 4. `act`는 1~20단계를 실행하고, 조건이 맞을 때까지 기다리고, 다음 관찰을 같은 결과에 담는다. 실패한 단계에서 멈추고, 실행하지 않은 단계를 그렇다고 적는다. (§4)
 5. 스냅샷은 모든 프레임의 접근성 트리로 만든다. 기본은 viewport 범위와 20,000자 상한이다. 화면 밖은 `find`와 `extract`로 닿는다. 비밀 입력란의 값은 결과에 나오지 않는다. (§4, §5)
 6. ref는 문서에 묶이고, 문서가 바뀌면 소리 내어 실패한다. 행동이 navigation을 일으켰는지는 행동마다 여는 barrier로 안다. (§5)
@@ -59,7 +59,7 @@ budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 - CAPTCHA와 봇 확인을 지나가기. 만들지 않고 에이전트에게 맡기지 않는다. 결과가 봇 확인이나 차단 페이지라고 말하고, 에이전트의 입력을 `bot_check`로 거절한다(§4.2, §4.3). 사람이 라이브 뷰로 한다. QA도 지나가지 않고 막혔다고 기록한다(§14.4).
 - 자동화 신호 감추기. 기본은 하지 않는다 [열림] (§15).
-- 모델에게 스크린샷 주기. StoneTread의 메시지와 도구 결과가 텍스트뿐이다(§13.1).
+- 모든 호출에 스크린샷 자동 첨부. 이미지 지원 클라이언트에서만 visual을 요청한다.
 - 자격 증명 vault.
 - 사용자 자신의 브라우저를 모는 길(B9).
 - 개발자 기계에서의 부하 시험. 용량 수치는 통합 단계에 실제 amd64 노드에서 잰다.
@@ -238,11 +238,11 @@ Pod 안의 budeul-browser CLI ──────────────── a
 | `request_help` | `browser__request_help` |
 
 - StoneTread는 모델에게 `{toolset}__{tool}`로 보이고, 전체 이름은 1~64자다([ST] `toolset.rs:346`, `limits.rs:163-171`). toolset 이름은 `browser`다.
-- 모든 결과는 모델이 읽도록 쓴 평문이다. StoneTread의 `ToolsetOutput.content`가 String이기 때문이다([ST] `toolset.rs:232-239`). 응답은 `{ok, text, data, error}`다(§8.1). `text`가 모델이 읽는 결과다. daemon은 같은 결과를 구조화된 JSON(`data`)으로도 돌려주고, 프로그램과 테스트는 그것을 쓴다.
+- 모든 결과에는 모델이 읽을 평문이 있다. 요청한 이미지와 파일은 선택 필드 `attachment`로 따로 전송한다. StoneTread의 `ToolsetOutput.content`가 String이기 때문이다([ST] `toolset.rs:232-239`). 응답은 `{ok, text, data, error}`다(§8.1). `text`가 모델이 읽는 결과다. daemon은 같은 결과를 구조화된 JSON(`data`)으로도 돌려주고, 프로그램과 테스트는 그것을 쓴다.
 - **[결정, 2026-12-04]** `text`는 daemon만 만든다. CLI, MCP, adapter는 `text`를 바꾸지 않고 내보내고, 자기 글을 따로 만들지 않는다. 그래서 결과 글의 문법은 daemon 한 곳에서 정하고 시험한다.
 - 페이지의 글은 데이터이고 지시가 아니다. 도구 설명에 그렇게 적는다. 결과에서 도구 자신의 말처럼 보이는 형식은 대괄호로 시작하는 머리 줄(`[browser]`, `[view]`, `[act]` 등)뿐이다.
 - **[결정, 2026-12-04]** 그래서 페이지의 글은 줄을 시작하거나 줄 순서를 바꾸지 못한다. 이름, 힌트, 제목, 주소, 대화상자 메시지, 파일 이름, `extract`와 `find`의 글에서 C0와 C1 제어 문자, U+0085, U+2028, U+2029, 방향 제어 문자는 `\u{...}`로 쓴다. 오류 메시지는 한 줄이다. 마지막으로 결과 글 전체에서 줄바꿈 말고 그런 문자를 한 번 더 escape한다.
-- **[결정, 2026-12-04]** 이 정리는 `text`와 `error`에만 한다. `data`는 페이지의 문자열을 그대로 싣는다. 그래서 `data`의 문자열을 사람이나 모델에게 보이는 쪽(adapter, 웹, 승인 카드)은 스스로 escape해야 한다. MCP는 `text`만 모델에게 보이고 `data`는 보이지 않는다.
+- **[결정, 2026-12-04]** 이 정리는 `text`와 `error`에만 한다. `data`는 페이지의 문자열을 그대로 싣는다. 그래서 `data`의 문자열을 사람이나 모델에게 보이는 쪽(adapter, 웹, 승인 카드)은 스스로 escape해야 한다. MCP는 `text`와 요청한 첨부를 전송하며 `data`는 생략한다.
 - **[해석]** 도구 호출은 한 번에 하나씩 돈다. `act`가 도는 동안 온 `snapshot`은 그것을 기다린다. `act`는 focus, 스크롤, 활성 탭을 바꾸므로, 그 가운데 읽으면 어느 호출도 청하지 않은 상태를 그리게 된다.
 - `tab`은 탭 id(`t1`, `t2` ...)다. 없으면 활성 탭이다.
 - 모든 호출은 `call_id`를 가진다(§4.8).
@@ -315,7 +315,18 @@ Pod 안의 budeul-browser CLI ──────────────── a
 - **캡처 중 문서가 바뀔 때.** 캡처하는 동안 어느 프레임의 문서 id가 바뀌면(탭 모델로 안다) 다시 찍는다. agent-browser는 이 경우 "The document changed while the snapshot was being captured"로 실패했다(probe B절, D절). **[결정, 2026-12-04]** 캡처는 세 번까지 찍는다. 셋째는 프레임이 무엇을 하든 끝까지 읽고, 결과의 `[note]`가 페이지가 읽는 동안 계속 새 문서를 읽어 들였다고 말한다. 셋째도 10초 안에 읽지 못하면 `timeout`이다.
 - **기다리는 탭.** 최상위 프레임이 navigation의 응답을 기다리는 탭은 읽을 수 없다(Chromium이 명령을 붙든다, §5.1). `snapshot`은 단계 한도만큼 기다린 뒤 머리 줄, 마지막 `[view]`, 그리고 그 탭이 어느 주소의 답을 기다린다는 `[note]`를 `ok: true`로 돌려준다.
 
+### 4.2.1 시각 조작과 파일 전송
+
+- `snapshot --visual --save screen.jpg`은 현재 탭의 접근성 정보와 JPEG, 화면 번호를 반환한다. CLI는 이미지를 지정한 새 파일에 쓰며 `--json`은 첨부를 그대로 출력한다. MCP에서는 `visual: true`로 요청하며 결과에 image 블록이 추가된다. 사람이 조작한 문서, 민감한 출처, 값이 채워진 비밀 입력란, 사람 확인 화면, 비활성 탭에서는 이미지를 거부한다. 일반 스냅샷에는 이미지 비용이 없다.
+- `act pointer s42 320 180`은 해당 화면의 CSS 픽셀을 클릭한다. 끝점 두 개를 덧붙이면 같은 캔버스 안에서 드래그한다. 마지막 시각 스냅샷과 탭·문서·화면을 대조하고 좌표 아래 실제 요소를 찾아 클릭 정책을 적용한다. 화면이 바뀌었으면 새로 관찰한다. 드래그는 일반 링크나 입력란을 가로지르는 입력 수단으로 사용하지 않는다.
+- `act upload e7 ./sample.txt` 또는 `act upload --role button --name "첨부" ./sample.txt`는 클라이언트가 읽은 파일 하나를 현재 문서의 file 입력에 연결한다. MCP는 파일명과 최대 512 KiB의 내용을 Base64로 전달한다. 서버 파일 경로는 허용하지 않는다. 첨부 즉시 페이지가 읽을 수 있으므로 선택 전에 file_transfer 정책으로 판정하며 승인에는 파일명과 내용 지문을 묶는다. 응답·저널·추적에 원본 바이트를 남기지 않는다.
+- `extract downloads`는 해당 작업 공간의 다운로드 목록과 파일 ID를 제공한다. `--file-id ID --save out.bin`은 선택한 파일만 가져온다. MCP는 resource 블록에 내용을 반환한다. 부분 파일·링크·경로 입력을 거부하고, 로컬 출력은 기존 파일을 덮어쓰지 않는다. 파일을 받는 작업과 외부 사이트로 올리는 작업은 독립적이다.
+
 ### 4.3 `act`
+
+`click`, `fill`, `select`, `check`, `hover`는 기존 `ref` 하나 또는 `role`과 `name` 한 쌍으로 대상을 지정한다. CLI의 `act click --role button --name "검색"`과 MCP의 `{"steps":[{"do":"click","role":"button","name":"검색"}]}`은 같은 요청이다. CLI의 `uncheck`도 `check`와 같은 규칙을 쓴다. 새 최상위 명령이나 MCP 도구는 추가하지 않는다.
+
+각 단계 직전에 현재 탭의 프레임 전체에서 접근성 역할과 이름이 일치하는 조작 대상을 찾는다. 이름은 연속 공백을 정리한 뒤 대소문자를 구별해 전체를 비교한다. 부분 문자열, 입력값, 힌트와는 일치시키지 않는다. 후보가 없으면 `not_found`, 여럿이면 `ambiguous_target`과 구별에 쓸 수 있는 후보 ref를 반환하고 그 단계부터 멈춘다. 하나만 있으면 같은 탭·문서의 ref로 연결한 뒤 기존 가시성, 제어권, 비밀 입력과 승인 검사를 거친다. `preflight`도 같은 기준을 쓰며 대상을 확정할 수 없으면 판정 불가로 표시한다.
 
 **[결정, 2026-12-05] `until` 없이 마지막 행동의 화면을 읽을 때.** 마지막 입력·선택·이동 단계가 관찰을 반환할 때는 화면에서 읽을 수 있는 변화와 캐시 무효화를 구분한다. 이 규칙은 `click`, `press`, `goto`, `fill`, `type`, `check`, `select`에 적용한다. 목록·표·제목·상태 영역 등에서 새 결과가 보이면 짧은 안정 시간(100ms)을 거친다. 일반 본문의 글 교체는 300ms를 기준으로 한다. 숨긴 장식, 포커스·애니메이션, 행동 전에 이미 반복해서 갱신되던 일반 글은 캐시에는 반영하되 결과 신호로 세지 않는다.
 
@@ -351,13 +362,15 @@ Pod 안의 budeul-browser CLI ──────────────── a
 | `do` | 필드 | 하는 일 |
 |---|---|---|
 | `goto` | `url` | 탭을 그 URL로 옮긴다. URL 규칙(§8.6)을 거친다 |
-| `click` | `ref` | §5.5의 순서로 누른다 |
-| `fill` | `ref`, `text` | 입력란의 내용을 `text`로 바꾼다 |
+| `pointer` | `snapshot_id`, `x`, `y`, 선택적 `to: [x, y]` | 최근 시각 화면의 좌표를 클릭하거나 같은 캔버스 안에서 드래그한다 |
+| `upload` | `ref` 또는 (`role`, `name`), `filename`, `content_base64` | 선택 전에 파일 전송 정책을 확인한다 |
+| `click` | `ref` 또는 (`role`, `name`) | §5.5의 순서로 누른다 |
+| `fill` | `ref` 또는 (`role`, `name`), `text` | 입력란의 내용을 `text`로 바꾼다 |
 | `type` | `text` | 지금 focus가 있는 요소에 친다 |
 | `press` | `key` | 키를 누른다(예: `Enter`) |
-| `select` | `ref`, `option` | native `<select>`의 항목을 고른다. 다른 요소면 `not_editable`이다(§5.5) |
-| `check` | `ref`, `checked` | checkbox나 radio를 그 상태로 만든다 |
-| `hover` | `ref` | 마우스를 요소 위로 옮긴다 |
+| `select` | `ref` 또는 (`role`, `name`), `option` | native `<select>`의 항목을 고른다. 다른 요소면 `not_editable`이다(§5.5) |
+| `check` | `ref` 또는 (`role`, `name`), `checked` | checkbox나 radio를 그 상태로 만든다 |
+| `hover` | `ref` 또는 (`role`, `name`) | 마우스를 요소 위로 옮긴다 |
 | `scroll` | `to`(`top`, `bottom`, `ref`), `ref`, `by` | 맨 위, 맨 아래, 요소까지, 또는 `by`만큼 스크롤한다 |
 | `back`, `forward`, `reload` | 없음 | 탭 기록을 움직이거나 다시 읽는다 |
 | `wait` | `text`, `gone`(ref), `ms` 가운데 하나 | 조건을 명시적으로 기다린다 |
@@ -482,7 +495,8 @@ viewport만이 아니라 페이지 전체(모든 프레임)를 찾는다. 결과
 |---|---|---|
 | `tab` | 탭 id | 활성 탭 |
 | `ref` | 범위로 쓸 요소 | 본문(main content) |
-| `what` | `text`, `links`, `table`, `form` | |
+| `what` | `text`, `links`, `table`, `form`, `downloads` | `text` |
+| `file_id` | `downloads`에서만 사용하는 64자리 ID. 이 모드에서는 탭, ref, 글자 수, offset을 지정하지 않는다 | 목록 조회 |
 | `max_chars` | 글자 상한 | **[해석]** 20,000 |
 | `offset` | 이어 읽을 위치 | 0 |
 
@@ -553,6 +567,7 @@ StoneTread에서는 이 도구를 다르게 돈다(§13.1의 5행).
 |---|---|---|
 | `stale_ref` | ref의 문서가 사라졌다(이동, 새로고침, 탭 닫힘, 사람의 제어, Chromium이나 daemon의 재시작). 노드가 다른 role이나 이름을 보이고 다시 묶을 후보가 없다. ref 표가 그 ref를 잊었다(§5.4) | 결과의 관찰이나 새 스냅샷의 ref를 쓴다 |
 | `unknown_ref` | 이 daemon이 낸 적 없는 ref다 **[해석]** 다른 탭의 ref도 여기에 든다 | 스냅샷으로 ref를 얻는다 |
+| `ambiguous_target` | 일치하는 요소가 여러 개이거나 전체 트리가 잘려 유일성을 확인할 수 없다 | 후보와 주변 문맥을 검토한 뒤 하나의 ref로 지정한다 |
 | `not_found` | 이름 댄 것이 없다. 같은 문서에서 ref의 노드가 사라졌고 다시 묶을 후보가 정확히 하나가 아니다. select 항목, 탭 id, 이어 읽을 snapshot id가 없다 **[해석]** 이 범위. **[결정, 2026-12-04]** 호출 중에 페이지가 묶음의 탭을 닫았다. 남은 단계는 실행하지 않고 다른 탭으로 가지 않는다 | `find`나 새 스냅샷으로 다시 찾는다 |
 | `not_visible` | 요소가 보이지 않는다(크기 0, 숨김, 스크롤해도 화면에 들지 않음) | 그것을 여는 동작(메뉴, 펼치기)을 먼저 한다 |
 | `obscured` | 누를 점을 모두 다른 요소가 덮었다. 덮은 것을 이름으로, 지금 스냅샷에 있으면 ref로도 댄다(§4.3 규칙 2). **[결정, 2026-12-04]** 마우스가 간 뒤 그 점에 나타난 덮개도 이 코드다 | 덮은 것(쿠키 배너, 모달)을 닫는다 |
@@ -719,8 +734,8 @@ renderer의 효율 규칙:
 - **누른 것은 놓는다.** **[결정, 2026-12-04]** 어떤 단계도 마우스 버튼이나 키를 눌린 채로 두지 않는다. 누름에 답이 오지 않으면(시간 초과 등) 놓기를 답을 기다리지 않고 보낸다.
   - 누름이 대화상자를 열었으면 Chromium은 대화상자가 열린 동안의 입력을 버리므로, 놓기를 탭에 두었다가 대화상자가 닫힌 뒤 보낸다. 진짜 마우스라면 대화상자가 놓기를 가져가 페이지는 `click`을 보지 못한다. 그래서 둔 마우스 놓기는 누른 자리에서 오른쪽 버튼의 놓기로 보낸다. 페이지는 `mouseup`과 `auxclick`을 받고 `click`과 `contextmenu`는 받지 않으며, 다음 click은 된다(Chromium 156, 두 답 모두. 누름 1, 뗌 1, click 0). 왼쪽 버튼으로 놓으면 `click`이 되고, 가운데 버튼은 링크를 새 탭에 연다.
 - **대화상자.** `Page.javascriptDialogOpening`을 기록한다. 다음 단계가 `dialog`가 아니면 묶음은 `dialog_open`으로 멈춘다. `Page.handleJavaScriptDialog`로 답한다. 기다리는 동안 열린 대화상자는 §4.3의 기다리기를 따른다. **[결정, 2026-12-04]** `beforeunload`도 다른 대화상자처럼 알린다(종류 `beforeunload`). `tab` 단계의 `close`는 `beforeunload` handler를 돌리지 않고 target을 닫는다.
-- **file chooser.** `Page.setInterceptFileChooserDialog`로 가로채서 native 선택 창이 뜨지 않게 하고, 이벤트로 알린다. 올리기는 파일 전송 단계에서 낸다.
-- **다운로드.** `Browser.setDownloadBehavior`(이벤트 켬)로 `/data/downloads`에 받고, 이벤트로 알린다. 승인 범주는 `file_transfer`다. **[해석]** 이번 빌드는 받아서 알리는 데까지 한다. 받은 파일을 밖으로 건네는 일은 뒤 단계다(§2.3).
+- **file chooser.** `Page.setInterceptFileChooserDialog`로 가로채서 native 선택 창이 뜨지 않게 하고, 이벤트로 알린다. 파일 입력 요소에 직접 upload를 실행한다.
+- **다운로드.** `Browser.setDownloadBehavior`(이벤트 켬)로 `/data/downloads`에 받고, 이벤트로 알린다. 승인 범주는 `file_transfer`다. 완료 파일의 목록과 내용은 해당 작업 공간의 extract downloads에서 제공한다.
 - **popup과 새 탭.** `Target.attachedToTarget`과 opener id로 안다.
 - **비밀 입력란.** **[결정, 2026-12-04]** 비밀 입력란은 `input[type=password]`, 그리고 autocomplete가 `current-password`, `new-password`, `one-time-code`, `cc-number`, `cc-csc`인 입력란이다. `cc-exp`와 `cc-name`은 비밀이 아니다. `-webkit-text-security`가 `none`이 아닌 입력란도 비밀 입력란이다. 이유: 그 style로 가린 PIN 입력란도 값이 결과에 찍히고 `fill`이 들어갈 수 있다.
   - 에이전트가 비밀 입력란에 `fill`이나 `type`을 하거나, 비밀 입력란에 focus가 있을 때 글자를 내는 키를 `press`하면 `secret_field`로 실패한다. Enter나 Tab 같은 키는 막지 않는다.
@@ -1048,7 +1063,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 ### 8.1 HTTP
 
 - HTTP/1.1과 JSON이다.
-- `POST /v1/tools/{snapshot|act|find|extract|request_help}`는 도구 인자와 envelope(`call_id`, 호출한 쪽의 라벨)을 받고 `{ok, text, data, error}`를 돌려준다.
+- `POST /v1/tools/{snapshot|act|find|extract|request_help}`는 도구 인자와 envelope(`call_id`, 호출한 쪽의 라벨)을 받고 `{ok, text, data, error}`를 돌려준다. 시각 스냅샷과 파일 조회는 `attachment`를 추가할 수 있다.
   - `text`는 모델에게 줄 평문이고 daemon만 만든다(§4.1).
   - `data`는 같은 결과의 구조화된 형태다. 결과를 만들기 전에 실패하면 없다.
   - `error`는 §4.9의 코드와 문장을 담는다. `ok`는 `error`가 없을 때만 true다.
@@ -1193,7 +1208,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
 
 - **지금.** `budeul-browser mcp`가 같은 다섯 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
-- **[결정, 2026-12-04]** 도구 결과는 daemon의 `text` 하나이고, `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
+- **[결정, 2026-12-04]** 첫 블록은 daemon의 `text`이며 요청한 경우에만 이미지나 파일 블록을 뒤에 붙인다.  `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
 - **외부 MCP 연결.** daemon의 TCP 리스너는 `POST /mcp`에서 세션 ID 없이 JSON으로 답한다. 각 요청을 bearer token으로 인증한다. Accept 헤더가 JSON 응답을 허용하지 않으면 도구 실행 전에 406을 돌려준다. 독립 클라이언트는 Origin을 보내지 않는다. 브라우저 Origin이 있는 요청은 403으로 거절한다. 2026-07-28 판은 요청 본문과 버전·메서드·도구 이름 헤더의 일치를 검사한다. 2025-11-25와 2025-06-18 클라이언트는 initialize로 연결한다. 알림은 빈 202, 별도 SSE 연결을 위한 GET은 405로 응답한다. 이 주소는 agent 자격이 있는 MCP 클라이언트가 사용한다. `tools/list`와 `tools/call`은 stdio 버전의 도구 스키마와 결과 계약을 재사용하고, 호출은 CLI와 동일한 daemon 처리기로 보낸다. 제어권 전환과 승인 발급은 사람용 control API가 담당한다. 기존 `POST /v1/tools/{name}`은 일반 HTTP 도구 API다.

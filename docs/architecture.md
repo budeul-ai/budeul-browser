@@ -200,7 +200,7 @@ budeul-browserd
 Chromium
 ```
 
-응답은 `{ok, text, data, error}`다. `text`는 daemon만 만들고 CLI, MCP, adapter는 그대로 낸다. 같은 `call_id`의 `act`는 다시 행동하지 않고 journal의 결과를 24시간 돌려준다(design.md §4.8).
+응답은 `{ok, text, data, error}`이며 명시적 이미지·파일 요청에는 `attachment`가 추가된다. `text`는 daemon만 만들고 CLI, MCP, adapter는 그대로 낸다. 같은 `call_id`의 `act`는 다시 행동하지 않고 journal의 결과를 24시간 돌려준다(design.md §4.8).
 
 CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검증한다. 준비 중인 브라우저와 잘못된 응답을 종료 코드 1과 3으로 구분한다. stdio MCP는 출력이 끊기면 진행 중인 호출을 정리하고 입력 종료를 기다리지 않는다.
 
@@ -220,6 +220,10 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 
 ## 3. 도구
 
+`snapshot.visual`, `act.pointer`, `act.upload`, `extract`의 `downloads`는 기존 다섯 도구에서 처리한다. 시각 응답과 파일 본문은 읽기 호출의 첨부로만 전달한다. 드라이버는 작업 공간마다 마지막 시각 캡처의 식별 정보와 지문만 보관한다. 입력 직전 이미지가 일치하고 브라우저의 hit test가 실제 조작 대상을 확인해야 한다. CLI가 지정된 로컬 파일을 읽고 쓰며 두 MCP 전송 경로는 동일한 image와 resource 블록을 반환한다. 파일 입력에는 격리된 실행 환경에서 File과 DataTransfer를 사용한다. 다운로드 ID는 작업 공간별 다운로드 디렉터리 내부의 파일만 가리킨다. 자세한 동작은 [설계 계약](design.md#421-시각-조작과-파일-전송)을 따른다.
+
+`act`의 요소 지정은 CLI와 두 MCP 전송 방식에서 같은 단계 스키마를 사용한다. 브라우저 드라이버가 각 단계를 실행할 때 해당 탭의 접근성 트리에서 `role`과 `name`을 함께 확인한다. 유일한 대상의 ref를 발급하고 일반 ref 경로로 처리하므로 별도 `find` 도구 호출과 중간 왕복이 필요 없다. 선택이 모호하면 후보 ref를 읽어 하나를 명시해야 한다.
+
 동일한 접근성 이름 때문에 선택지를 구별할 수 없는 버튼은 캡처에 있는 표시 텍스트를 보조 단서로 쓴다. 기존 접근성 이름과 제어 대상은 유지하고, 보조 단서를 만들 때도 비밀 값 마스킹과 표시 여부를 검사한다. 추가 네트워크 요청이나 사이트별 선택자는 사용하지 않는다.
 
 | 도구 | 하는 일 |
@@ -227,7 +231,7 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 | `snapshot` | 모든 프레임의 접근성 트리를 개요로 읽는다. `ref`가 있으면 지정한 패널과 자손만 읽는다. 기본은 화면에 보이는 부분(`viewport`), `full`은 범위 전체, `interactive`는 컨트롤만. 20,000자 상한, 넘으면 결과가 이어 읽을 위치를 말한다 |
 | `act` | 1~20단계(`goto`, `click`, `fill`, `type`, `press`, `select`, `check`, `hover`, `scroll`, `back`, `forward`, `reload`, `wait`, `tab`, `dialog`)를 차례로 하고, `until` 조건을 기다리고, 결과 페이지를 같은 글에 담는다. `observe`는 `viewport`(기본), `full`, `interactive`, `none` |
 | `find` | 화면 밖과 프레임 안까지 이름, 글, role로 요소를 찾는다. 결과마다 ref, 가까운 heading이나 landmark, 위치 |
-| `extract` | 행동 없이 읽는다. 본문의 글, 링크, 표, 양식의 입력란과 지금 값(비밀 값은 가림). ref로 범위를 좁힌다. 긴 내용은 잘리고 이어 읽을 위치를 말한다 |
+| `extract` | 행동 없이 읽는다. 본문의 글, 링크, 표, 양식의 입력란과 지금 값(비밀 값은 가림). ref로 범위를 좁힌다. 긴 내용은 잘리고 이어 읽을 위치를 말한다. `downloads`로 해당 작업 공간의 파일 목록이나 지정 파일을 읽는다 |
 | `request_help` | 에이전트가 해서는 안 되거나 할 수 없는 일(로그인, 일회용 코드, CAPTCHA, 결제 인증)을 사람에게 넘기고, 돌려받을 때까지(기본 한도 10분) 기다린다. 결과는 `handed_back`과 사람의 note, 또는 아무도 오지 않았다는 것이다 |
 
 모델 턴을 줄이는 결과의 모양:

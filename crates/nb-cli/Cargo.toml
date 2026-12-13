@@ -21,6 +21,7 @@ name = "budeul-browser-desktop"
 path = "src/desktop/main.rs"
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 clap = { workspace = true, features = ["color", "wrap_help"] }
 clap_complete.workspace = true

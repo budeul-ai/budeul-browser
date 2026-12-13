@@ -247,7 +247,7 @@ fn strict_applies(site: &Site<'_>) -> bool {
     let role = site.target.map(|t| role_kind(t.role));
     match site.action {
         Action::Click => role.is_none_or(|kind| matches!(kind, RoleKind::Acts | RoleKind::Unknown)),
-        Action::PressEnter => true,
+        Action::Upload | Action::PressEnter => true,
         // On the page itself a Space scrolls; in a field it is a character.
         Action::PressSpace => role.is_some_and(|kind| kind != RoleKind::Field),
         Action::Press { key, modifiers } => !moves_or_edits(key, modifiers, role),
@@ -370,6 +370,12 @@ fn matching(rule: &Rule, folded: &Folded) -> Option<Pat> {
 
 fn by_words(site: &Site<'_>) -> Option<Reason> {
     match site.action {
+        Action::Upload => Some(Reason::new(
+            GuardCategory::FileTransfer,
+            "file/upload",
+            Source::TargetOption,
+            "upload",
+        )),
         Action::Click => click(site, &site.target?),
         Action::Check { .. } | Action::Select => choose(site, &site.target?),
         Action::PressEnter => enter(site, false),
