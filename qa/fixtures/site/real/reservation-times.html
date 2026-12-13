@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>저녁 시간 선택</title>
+<style>
+  #times { display: flex; gap: 8px; width: 340px; overflow-x: auto }
+  button { flex: none; width: 106px; height: 40px }
+  .helper { position: absolute; width: 1px; height: 1px; overflow: hidden }
+</style>
+<main>
+  <h1>방문 시간</h1>
+  <div id="times" role="group" aria-label="시간 선택"></div>
+  <p id="picked">미선택</p>
+</main>
+<script>
+  // The visible times differ but the site's accessible name is stale.
+  for (let i = 0; i < 48; i++) {
+    const label = (i < 24 ? '오전 ' : '오후 ') + (Math.floor(i / 2) % 12 || 12)
+      + (i % 2 ? ':30' : ':00')
+    const button = document.createElement('button')
+    button.setAttribute('aria-label', '오후 6시')
+    button.innerHTML = '<span class="helper">보조 문구</span><span aria-hidden="true"></span>'
+    button.lastElementChild.textContent = label
+    button.onclick = event => {
+      if (event.isTrusted) document.getElementById('picked').textContent = '고른 시간 ' + label
+    }
+    document.getElementById('times').appendChild(button)
+  }
+</script>
+</html>

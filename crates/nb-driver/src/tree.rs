@@ -19,6 +19,8 @@ use crate::layout::{
 };
 use crate::roles::{Kind, is_inline, is_wrapper, outline_role, says_nothing_when_empty};
 
+mod button_hints;
+
 /// A capture holds at most this many outline nodes; the rest of a larger page is left out and
 /// the result says so.
 pub(crate) const MAX_NODES: usize = 60_000;
@@ -230,7 +232,7 @@ pub(crate) fn build(frames: &[FrameSource<'_, '_>], view: Rect, answered: Answer
             })
             .collect(),
         truncated: builder.truncated,
-        checks: builder.checks,
+        checks: std::mem::take(&mut builder.checks),
         page_check: None,
     };
     for piece in top {
@@ -250,6 +252,8 @@ pub(crate) fn build(frames: &[FrameSource<'_, '_>], view: Rect, answered: Answer
         for node in &mut tree.nodes {
             node.flags &= !(flag::REFABLE | flag::CONTROL | flag::CLICKABLE);
         }
+    } else {
+        builder.distinguish_buttons(&mut tree.nodes);
     }
     let layouts: Vec<Option<&DocLayout>> = frames.iter().map(|frame| frame.layout).collect();
     tree.place(&layouts, view);
