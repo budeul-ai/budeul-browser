@@ -258,10 +258,9 @@ async fn the_state_names_the_holder_the_tabs_and_the_last_time_a_person_had_it()
         (span.by.as_deref(), span.held, span.ended),
         (Some("김철수"), true, ControlReason::Release)
     );
-    assert!(
-        span.from_ms == taken.since_ms && span.to_ms >= span.from_ms,
-        "{span:?}"
-    );
+    assert_eq!(span.from_ms, taken.since_ms, "{span:?}");
+    assert_eq!(span.to_ms, back.since_ms, "{span:?}");
+    assert!(span.to_ms >= span.from_ms, "{span:?}");
     s.close_tab(second).await;
 }
 

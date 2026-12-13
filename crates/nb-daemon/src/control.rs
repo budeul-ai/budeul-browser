@@ -314,19 +314,22 @@ impl Control {
                 person(detail.by.as_deref())
             )));
         }
-        let now = shared.now_ms();
+        let now = Instant::now();
         // A pause that becomes a take is one time without the agent.
-        let began = detail.open.map_or(now, |(began, _)| began);
+        let began = detail
+            .open
+            .map_or_else(|| shared.timestamp(now), |(began, _)| began);
         detail.open = Some((began, true));
         detail.by = by.map(str::to_owned);
-        shared
-            .input_at
-            .store(millis(shared.born.elapsed()), Ordering::Release);
+        shared.input_at.store(
+            millis(now.saturating_duration_since(shared.born)),
+            Ordering::Release,
+        );
         shared
             .holder
             .store(link.map_or(0, |link| link.token.0), Ordering::Release);
         detail.link_ends_ms = link.map(|link| link.expires_at_ms);
-        shared.become_state(&mut detail, HUMAN, by, ControlReason::Take);
+        shared.become_state(&mut detail, HUMAN, by, ControlReason::Take, now);
         Ok(())
     }
 
@@ -426,9 +429,10 @@ impl Control {
                 state_of(from)
             )));
         }
-        detail.open = Some((shared.now_ms(), false));
+        let now = Instant::now();
+        detail.open = Some((shared.timestamp(now), false));
         detail.by = by.map(str::to_owned);
-        shared.become_state(&mut detail, PAUSED, by, ControlReason::Pause);
+        shared.become_state(&mut detail, PAUSED, by, ControlReason::Pause, now);
         Ok(())
     }
 
@@ -444,8 +448,15 @@ impl Control {
             )));
         }
         let by = by.map(str::to_owned).or_else(|| detail.by.clone());
-        shared.close_span(&mut detail, ControlReason::Resume);
-        shared.become_state(&mut detail, AGENT, by.as_deref(), ControlReason::Resume);
+        let now = Instant::now();
+        shared.close_span(&mut detail, ControlReason::Resume, now);
+        shared.become_state(
+            &mut detail,
+            AGENT,
+            by.as_deref(),
+            ControlReason::Resume,
+            now,
+        );
         Ok(())
     }
 
@@ -454,14 +465,14 @@ impl Control {
         let shared = &*self.shared;
         let mut detail = shared.lock();
         admitted(shared.state.load(Ordering::Acquire), ToolName::RequestHelp)?;
+        let asked = Instant::now();
         let request = HelpRequest {
             reason,
             message: message.to_owned(),
-            requested_at_ms: shared.now_ms(),
+            requested_at_ms: shared.timestamp(asked),
         };
         detail.helps += 1;
         let number = detail.helps;
-        let asked = Instant::now();
         let (answer, receive) = oneshot::channel();
         detail.help = Some(Help {
             number,
@@ -479,6 +490,7 @@ impl Control {
             HELP_REQUESTED,
             None,
             ControlReason::HelpRequested,
+            asked,
         );
         Ok(PendingHelp {
             number,
@@ -535,13 +547,21 @@ impl Shared {
         self.detail.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The wall clock, counted on from the daemon's start with the clock the timers use.
-    fn now_ms(&self) -> u64 {
-        self.born_ms + millis(self.born.elapsed())
+    /// Convert the instant sampled once under the control lock. A second
+    /// clock read could put the state and its history on different milliseconds.
+    fn timestamp(&self, at: Instant) -> u64 {
+        self.born_ms + millis(at.saturating_duration_since(self.born))
     }
 
     /// Sets the state under the lock and tells everyone.
-    fn become_state(&self, detail: &mut Detail, to: u8, by: Option<&str>, reason: ControlReason) {
+    fn become_state(
+        &self,
+        detail: &mut Detail,
+        to: u8,
+        by: Option<&str>,
+        reason: ControlReason,
+        at: Instant,
+    ) {
         let from = self.state.swap(to, Ordering::AcqRel);
         // Counted after the state is set: a call that reads the count and then the state
         // either is refused by the state or sees the count move later. The other order
@@ -559,7 +579,7 @@ impl Shared {
             self.holder.store(0, Ordering::Release);
             detail.link_ends_ms = None;
         }
-        detail.since_ms = self.now_ms();
+        detail.since_ms = self.timestamp(at);
         if to == AGENT {
             detail.by = None;
         }
@@ -581,11 +601,16 @@ impl Shared {
 
     /// Ends the time without the agent that lasts now, for the next call of the agent to be
     /// told of. A time no call was told of before this one began is told with it.
-    fn close_span(&self, detail: &mut Detail, ended: ControlReason) -> Option<HumanSpan> {
+    fn close_span(
+        &self,
+        detail: &mut Detail,
+        ended: ControlReason,
+        at: Instant,
+    ) -> Option<HumanSpan> {
         let (from_ms, held) = detail.open.take()?;
         let span = HumanSpan {
             from_ms,
-            to_ms: self.now_ms(),
+            to_ms: self.timestamp(at),
             by: detail.by.clone(),
             held,
             ended,
@@ -616,11 +641,12 @@ impl Shared {
         why: ControlReason,
     ) {
         let holder = detail.by.clone();
-        detail.released_at = Some(Instant::now());
-        self.close_span(detail, why);
+        let now = Instant::now();
+        detail.released_at = Some(now);
+        self.close_span(detail, why, now);
         let answered = detail.help.take().map(|help| {
             let by = by.or(holder.as_deref()).unwrap_or("a person").to_owned();
-            let waited_ms = millis(help.asked.elapsed());
+            let waited_ms = millis(now.saturating_duration_since(help.asked));
             // The person did not hand it back: the limit without input passed, or their
             // link stopped working; either way it is since their last input that counts.
             let data = if why == ControlReason::Idle {
@@ -634,7 +660,10 @@ impl Shared {
                 HelpData::LeftIdle {
                     by,
                     waited_ms,
-                    idle_ms: millis(self.born.elapsed().saturating_sub(last)),
+                    idle_ms: millis(
+                        now.saturating_duration_since(self.born)
+                            .saturating_sub(last),
+                    ),
                 }
             } else {
                 HelpData::HandedBack {
@@ -647,7 +676,7 @@ impl Shared {
             self.untold.store(false, Ordering::Release);
             (help.answer, Answer { data, span })
         });
-        self.become_state(detail, AGENT, by, why);
+        self.become_state(detail, AGENT, by, why, now);
         if let Some((sender, answer)) = answered {
             let _ = sender.send(answer);
         }
@@ -663,8 +692,9 @@ impl Shared {
         let Some(help) = detail.help.take_if(|help| help.number == number) else {
             return;
         };
-        let waited_ms = millis(help.asked.elapsed());
-        self.become_state(&mut detail, AGENT, None, ControlReason::HelpTimeout);
+        let now = Instant::now();
+        let waited_ms = millis(now.saturating_duration_since(help.asked));
+        self.become_state(&mut detail, AGENT, None, ControlReason::HelpTimeout, now);
         let _ = help.answer.send(Answer {
             data: HelpData::NobodyCame { waited_ms },
             span: None,
@@ -682,8 +712,9 @@ impl Shared {
             return;
         }
         let state = self.state.load(Ordering::Acquire);
+        let now = Instant::now();
         if state == HELP_REQUESTED {
-            self.become_state(&mut detail, AGENT, None, ControlReason::HelpWithdrawn);
+            self.become_state(&mut detail, AGENT, None, ControlReason::HelpWithdrawn, now);
         } else {
             let state = state_of(state);
             tracing::info!(%state, "a help request was withdrawn while a person has the browser");
@@ -692,7 +723,7 @@ impl Shared {
                 to: state,
                 by: detail.by.clone(),
                 reason: ControlReason::HelpWithdrawn,
-                at_ms: self.now_ms(),
+                at_ms: self.timestamp(now),
             });
         }
     }
@@ -797,6 +828,31 @@ mod tests {
             .release(Releaser::Scope(Some("desktop")), None)
             .unwrap();
         assert_eq!(control.state(), ControlState::Agent);
+    }
+
+    #[tokio::test]
+    async fn a_handoff_uses_the_same_instant_for_state_events_and_history() {
+        let (control, mut heard) = control();
+        let mut transition = || {
+            let state = control.view();
+            let event = heard.try_recv().unwrap();
+            let DaemonEvent::ControlChanged { at_ms, .. } = &*event else {
+                panic!("expected a control change");
+            };
+            assert_eq!(*at_ms, state.since_ms);
+            state
+        };
+        // Exercise real millisecond boundaries without assuming how fast the
+        // clock advances. Compare recorded values, never elapsed test time.
+        for _ in 0..4096 {
+            control.take(Some("operator"), None).unwrap();
+            let take = transition();
+            control.release(Releaser::Scope(None), None).unwrap();
+            let release = transition();
+            let span = release.last_human.unwrap();
+            assert_eq!(span.from_ms, take.since_ms);
+            assert_eq!(span.to_ms, release.since_ms);
+        }
     }
 
     #[tokio::test]
@@ -1191,11 +1247,19 @@ mod tests {
         let (control, _) = control();
         assert_eq!(control.handed_back(), None);
         control.pause(Some("김철수")).unwrap();
+        let first_pause = control.view().since_ms;
         pass(Duration::from_secs(5)).await;
         control.resume(None).unwrap();
+        let resumed = control.view();
+        let first = resumed.last_human.unwrap();
+        assert_eq!(
+            (first.from_ms, first.to_ms),
+            (first_pause, resumed.since_ms)
+        );
         // Before the agent made a call, the same person takes the browser from a new pause.
         pass(Duration::from_secs(1)).await;
         control.pause(Some("김철수")).unwrap();
+        let second_pause = control.view().since_ms;
         pass(Duration::from_secs(2)).await;
         control.take(Some("김철수"), Some(link())).unwrap();
         pass(Duration::from_secs(3)).await;
@@ -1207,6 +1271,7 @@ mod tests {
         assert_eq!(control.handed_back(), None);
         // What `GET /v1/state` shows is the last time by itself.
         let last = control.view().last_human.unwrap();
+        assert_eq!(last.from_ms, second_pause);
         assert_eq!(last.to_ms - last.from_ms, 5_000);
     }
 
@@ -1357,7 +1422,9 @@ mod tests {
             panic!("nothing was published");
         };
         let DaemonEvent::HelpRequested {
-            reason, message, ..
+            reason,
+            message,
+            at_ms,
         } = &*event
         else {
             panic!("{event:?}");
@@ -1366,6 +1433,9 @@ mod tests {
             (*reason, message.as_str()),
             (HelpReason::SignIn, "로그인해 주세요")
         );
+        let waiting = control.view();
+        assert_eq!(waiting.since_ms, *at_ms);
+        assert_eq!(waiting.help.unwrap().requested_at_ms, *at_ms);
         // Who took the browser is in the event; the log has no names.
         control.take(Some("김철수"), None).unwrap();
         let by = std::iter::from_fn(|| heard.try_recv().ok()).find_map(|event| match &*event {
