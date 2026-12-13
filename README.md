@@ -9,6 +9,31 @@ budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라
 
 두 환경 모두 Rust 데몬이 [다섯 도구](#다섯-도구), 제어권, 행동 승인과 호출 기록을 관리한다. StoneTread의 `McpToolset`을 비롯한 Streamable HTTP 클라이언트로 연결할 수 있다.
 
+## 에이전트 스킬 설치
+
+[v0.1.1 이상 앱을 설치](#릴리스-설치)한 뒤 터미널에서 한 번 실행한다. 앱에 CLI가 포함돼 있다.
+
+```sh
+# macOS
+"/Applications/Budeul Browser.app/Contents/MacOS/budeul-browser" skill install
+```
+
+```sh
+# Ubuntu 또는 PATH에 CLI가 있는 환경
+budeul-browser skill install
+```
+
+Codex나 Claude Code의 새 대화에서 **“budeul-browser로 이 페이지의 검색창에 기저귀를 입력하고 검색 결과에서 첫 상품명을 확인해 줘”**처럼 요청한다. Codex에서는 `$budeul-browser`, Claude Code에서는 `/budeul-browser`로 직접 선택할 수도 있다.
+
+| CLI 명령 | 동작 |
+| --- | --- |
+| `budeul-browser skill` | 설치된 버전에 맞는 [조작 예시](skills/budeul-browser/guide.md)를 출력한다. |
+| `budeul-browser skill install --target codex` | Codex만 설치한다. Claude Code만 설치하려면 `--target claude`를 쓴다. |
+| `budeul-browser skill status` | 두 곳의 경로와 설치 상태를 확인한다. |
+| `budeul-browser skill uninstall` | 배포본과 같은 스킬 파일만 제거한다. |
+
+기본 설치 위치는 `~/.agents/skills/budeul-browser/`와 `~/.claude/skills/budeul-browser/`다. 두 곳에 같은 [SKILL.md](skills/budeul-browser/SKILL.md)를 설치한다. 기존 파일이 다르거나 심볼릭 링크가 있으면 충돌 경로를 표시하고 보존한다. 설치와 삭제는 브라우저 실행, 프로필, 셸 설정, MCP 연결에 영향을 주지 않는다.
+
 ## 데스크톱에서 작업하기
 
 **프로필은 로그인 환경이고, 작업 공간은 대화 하나에 쓰는 탭 묶음이다.** 한 프로필 안에서 여러 작업 공간을 동시에 열 수 있다. 예를 들어 회사 계정으로 숙소와 교통편을 각각 조사할 때, 숙소 탭을 직접 넘겨받아도 교통편 조사는 계속된다.
@@ -239,10 +264,10 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 
 Electron으로 전환하기 전의 Chromium 데이터(`profile/`)는 그대로 둔다. 현재 앱은 프로필 안의 `native-profile/`을 공유하므로 이전 엔진에서 처음 전환할 때는 사이트에 다시 로그인해야 할 수 있다.
 
-**서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
+**서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. GHCR 이미지는 비공개이므로 패키지 읽기 권한이 있는 계정으로 로그인해야 한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다.
 
 ```sh
-version=0.1.0
+version=0.1.1
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"

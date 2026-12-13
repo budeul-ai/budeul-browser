@@ -1167,6 +1167,14 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 `health`와 `health --ready`는 `--json` 여부와 관계없이 HTTP 상태와 본문의 `{ok, browser}`가 §8.2와 일치하는지 확인한다. 정상 응답은 종료 코드 0, 브라우저가 준비되지 않았다는 유효한 `/readyz` 응답은 1이다. 본문을 해석할 수 없거나 상태가 모순되면 3이다.
 
+#### 에이전트 스킬
+
+앱 또는 CLI 설치 후 `budeul-browser skill install`을 한 번 실행하면 현재 계정의 Codex와 Claude Code에서 `budeul-browser` 스킬을 찾을 수 있다. `--target codex` 또는 `--target claude`로 한 곳만 선택할 수 있다. 설치에는 네트워크나 실행 중인 브라우저가 필요 없다. 셸 설정, MCP 설정, 토큰과 프로필은 바꾸지 않는다.
+
+설치하는 `SKILL.md`는 짧은 진입점이다. 에이전트는 작업을 시작할 때 `budeul-browser skill`로 실행 중인 CLI 버전에 맞는 안내를 읽는다. 명시한 연결 대상과 대화별 작업 공간을 유지하고 데스크톱을 시작할 때만 `--background`를 쓴다. 승인과 직접 제어가 필요하면 사람에게 넘기고 반환 뒤 같은 탭을 다시 읽는다. 스킬로 권한이나 MCP 도구를 추가하지 않는다.
+
+같은 내용의 재설치는 파일을 바꾸지 않는다. `skill status`는 쓰기 없이 설치 상태를 확인하고 `skill uninstall`은 배포본과 일치하는 파일만 제거한다. 동일 경로의 사용자 파일이나 심볼릭 링크가 있으면 보존하고 충돌 경로를 알린다.
+
 ### 8.8 MCP
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.

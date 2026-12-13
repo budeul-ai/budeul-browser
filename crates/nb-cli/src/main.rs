@@ -6,6 +6,7 @@
 
 mod args;
 mod plane;
+mod skill;
 mod steps;
 mod workspace;
 
@@ -129,6 +130,7 @@ async fn run(cli: Cli) -> Result<Exit, Failure> {
         return Err(Failure::usage("--profile and --run-dir cannot be combined"));
     }
     match cli.command {
+        Command::Skill { command } => skill::run(command, global.json),
         Command::Workspace(command) => workspace::manage(global, command).await,
         Command::Snapshot(snapshot) => {
             let mut arguments = Map::new();

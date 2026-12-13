@@ -15,6 +15,7 @@ Agent N 같은 플랫폼은 VM·Pod 안에서 CLI 또는 stdio MCP를 실행하�
 - **데스크톱**에서는 Electron 앱의 `WebContentsView`가 탭을 직접 그린다. 메인 프로세스가 프로필별 Rust 데몬과 작업 공간별 `native.sock`으로 CDP를 주고받는다. 앱의 preload와 IPC는 로컬 UI에만 제공한다.
 - **서버**에서는 데몬이 Chromium을 실행하고 CDP 파이프로 연결한다. 사람이 보는 화면은 Xvnc·라이브 뷰로 제공한다.
 - **외부 연결**은 서버의 인증된 `/mcp` 또는 데스크톱에서 명시적으로 공유한 작업 공간의 루프백 `/mcp`를 사용한다. 외부 에이전트에는 도구용 토큰만 제공한다. 관리·제어 소켓과 제어 토큰을 노출하지 않는다. [VM 연결 방법](README.md#ubuntu-vm의-앱과-외부-에이전트-연결)
+- **CLI 스킬**은 [SKILL.md](skills/budeul-browser/SKILL.md)에서 실행 파일을 찾고 `budeul-browser skill`로 [현재 버전 예제](skills/budeul-browser/guide.md)를 읽는다. 명령을 바꿀 때는 예제도 함께 검증한다. 설치·삭제 검사는 임시 `HOME`에서만 실행한다.
 
 ## 데스크톱의 대화별 작업 공간
 
@@ -40,6 +41,7 @@ Agent N 같은 플랫폼은 VM·Pod 안에서 CLI 또는 stdio MCP를 실행하�
 ├── packaging/
 │   └── desktop/      # macOS·Ubuntu 공용 번역과 패키지 리소스
 │       └── app/      # Electron 메인 프로세스, 작업 공간별 탭 연결과 로컬 UI
+├── skills/budeul-browser/  # CLI에 포함할 Codex·Claude Code 스킬과 실행 예제
 ├── qa/
 │   ├── desktop/     # 데스크톱 설치본 테스트
 │   ├── server-workspaces/ # 다중 작업 공간 서버의 Chromium·MCP 연동
