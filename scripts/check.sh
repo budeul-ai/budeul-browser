@@ -18,4 +18,4 @@ for script in packaging/desktop/app/*.js; do
 done
 node --check qa/benchmarks/fx-widget/fx_widget_observer.js
 scripts/k8s-check.sh | grep -v '^ok '
-node --test crates/nb-live/tests/viewer/*.test.mjs
+node --test crates/nb-live/tests/viewer/*.test.mjs qa/desktop/*.test.cjs

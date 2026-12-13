@@ -4,13 +4,26 @@
 const { ipcRenderer } = require('electron')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 let fade
-ipcRenderer.on('agent-control', (_, active) => {
+let pending
+function stop() {
   fade?.cancel()
+  fade = null
+  pending = null
+}
+async function covered(id) {
+  return ipcRenderer.invoke('surface-covered', id).catch(() => false)
+}
+ipcRenderer.on('agent-control', (_, active) => {
+  stop()
   document.getElementById('glow').hidden = active !== true
 })
-ipcRenderer.on('workspace-fade', (_, action) => {
-  fade?.cancel()
-  if (reduced.matches || action === 'cancel') return
+ipcRenderer.on('workspace-fade', (_, action, id) => {
+  stop()
+  if (action === 'cancel') return
+  if (reduced.matches) {
+    if (action === 'reveal') void covered(id)
+    return
+  }
   const fullscreen = action === 'fullscreen'
   const animation = document.getElementById('surface-fade').animate([
     { opacity: fullscreen ? 0 : 1 }, { opacity: fullscreen ? .35 : 1, offset: .375 }, { opacity: 0 }
@@ -20,10 +33,25 @@ ipcRenderer.on('workspace-fade', (_, action) => {
   // before the board opened. Start on its first fresh compositor frame.
   animation.pause()
   animation.currentTime = 0
-  requestAnimationFrame(() => {
+  function play() {
     if (fade !== animation || animation.playState === 'idle' || reduced.matches) return
     animation.currentTime = 0
     animation.play()
-  })
+  }
+  if (fullscreen) return requestAnimationFrame(play)
+  // Keep the cover opaque for one paint. Only the main process knows
+  // whether the same document is still selected underneath this shield.
+  pending = id
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    if (fade !== animation || pending !== id) return
+    const current = await covered(id)
+    if (fade !== animation) return
+    pending = null
+    if (current) play()
+    else stop()
+  }))
 })
-reduced.addEventListener('change', () => fade?.cancel())
+reduced.addEventListener('change', () => {
+  if (pending) void covered(pending)
+  stop()
+})
