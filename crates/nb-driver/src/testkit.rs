@@ -30,15 +30,18 @@ pub(crate) fn pages_dir() -> PathBuf {
     std::env::current_dir().unwrap().join("testdata/pages")
 }
 
-/// The styles `testdata/record.py` asks for with each layout box, in its order. Recordings
-/// made before the last two were added hold four.
-const RECORDED_STYLES: [&str; 6] = [
+/// The styles `testdata/record.py` asks for with each layout box, in its order.
+/// Older recordings contain just the first four or six columns.
+const RECORDED_STYLES: [&str; 9] = [
     "overflow-x",
     "overflow-y",
     "position",
     "cursor",
     "visibility",
     "-webkit-text-security",
+    "opacity",
+    "clip-path",
+    "clip",
 ];
 
 /// The recorded layout snapshot with the styles `request` asks for, as the browser gives only
@@ -54,12 +57,10 @@ fn snapshot_for(snapshot: &Value, request: &Request) -> Value {
     for document in snapshot["documents"].as_array_mut().unwrap() {
         for row in document["layout"]["styles"].as_array_mut().unwrap() {
             let recorded = row.as_array().unwrap();
-            if recorded.len() == RECORDED_STYLES.len() {
-                *row = asked
-                    .iter()
-                    .map(|&column| recorded[column].clone())
-                    .collect();
-            }
+            *row = asked
+                .iter()
+                .filter_map(|&column| recorded.get(column).cloned())
+                .collect();
         }
     }
     snapshot

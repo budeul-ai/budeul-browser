@@ -8,21 +8,24 @@ use nb_cdp::protocol::dom::BackendNodeId;
 use nb_cdp::protocol::dom_snapshot::{Document, Snapshot};
 
 /// The computed styles a capture asks for, in the order [`DocLayout`] reads them.
-///
-/// `visibility` is not read here: it is asked for so that a menu a style rule shows and hides
-/// with it changes what the capture is told apart by ([`crate::capture`]), which no attribute,
-/// node or box does.
-pub(crate) const COMPUTED_STYLES: [&str; 6] = [
+pub(crate) const COMPUTED_STYLES: [&str; 9] = [
     "overflow-x",
     "overflow-y",
     "position",
     "cursor",
     "visibility",
     "-webkit-text-security",
+    "opacity",
+    "clip-path",
+    "clip",
 ];
 /// The columns of [`COMPUTED_STYLES`] that place a node, and the one that masks its text.
 const PLACING_STYLES: usize = 4;
+const VISIBILITY: usize = 4;
 const TEXT_SECURITY: usize = 5;
+const OPACITY: usize = 6;
+const CLIP_PATH: usize = 7;
+const CLIP: usize = 8;
 
 /// A box with its corners, in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,7 +96,7 @@ impl Rect {
     }
 
     /// Whether `inner` reaches outside this box by more than a pixel.
-    fn overflown_by(&self, inner: &Rect) -> bool {
+    pub fn overflown_by(&self, inner: &Rect) -> bool {
         inner.x0 < self.x0 - 1.0
             || inner.y0 < self.y0 - 1.0
             || inner.x1 > self.x1 + 1.0
@@ -117,6 +120,8 @@ pub(crate) const POINTER: u8 = 1 << 4;
 /// The page draws the node's text as dots (`-webkit-text-security`), as bank and card pages
 /// do with a PIN field that is not `type=password`.
 pub(crate) const MASKED: u8 = 1 << 5;
+/// Text in this subtree cannot safely be used as a visible button label.
+pub(crate) const HIDDEN_TEXT: u8 = 1 << 6;
 
 /// Indexes into a snapshot's string table of the strings the layout and the outline look for.
 /// `-1` where the snapshot does not hold the string.
@@ -131,6 +136,7 @@ pub(crate) struct Keys {
     sticky: i32,
     pointer: i32,
     none: i32,
+    zero: i32,
     empty: i32,
     html: i32,
     body: i32,
@@ -159,6 +165,7 @@ impl Keys {
             sticky: -1,
             pointer: -1,
             none: -1,
+            zero: -1,
             empty: -1,
             html: -1,
             body: -1,
@@ -185,6 +192,7 @@ impl Keys {
                 "sticky" => &mut keys.sticky,
                 "pointer" => &mut keys.pointer,
                 "none" => &mut keys.none,
+                "0" => &mut keys.zero,
                 "" => &mut keys.empty,
                 "HTML" => &mut keys.html,
                 "BODY" => &mut keys.body,
@@ -331,6 +339,17 @@ impl DocLayout {
             if security >= 0 && security != keys.none && security != keys.empty {
                 layout.flags[node] |= MASKED;
             }
+            // A box can have area even when no glyph is painted. Be
+            // conservative about clipping shapes we cannot reconstruct.
+            if (style(VISIBILITY) >= 0 && style(VISIBILITY) != keys.visible)
+                || (style(OPACITY) >= 0 && style(OPACITY) == keys.zero)
+                || (style(CLIP_PATH) >= 0 && style(CLIP_PATH) != keys.none)
+                || (style(CLIP) >= 0 && style(CLIP) != keys.auto)
+                || (nodes.node_type.get(node) == Some(&3)
+                    && (style(VISIBILITY) < 0 || security < 0))
+            {
+                layout.flags[node] |= HIDDEN_TEXT;
+            }
             if styles.len() >= PLACING_STYLES {
                 let tag = nodes.node_name.get(node).copied().unwrap_or(-1);
                 let is_root = tag == keys.html || tag == keys.body;
@@ -365,6 +384,9 @@ impl DocLayout {
                 .and_then(|&parent| usize::try_from(parent).ok())
                 .filter(|&parent| parent < node);
             let inherited = parent.map_or(top, |parent| contexts[parent]);
+            if parent.is_some_and(|p| layout.flags[p] & (HIDDEN_TEXT | MASKED) != 0) {
+                layout.flags[node] |= HIDDEN_TEXT;
+            }
             if let Some(parent) = parent
                 && pointer[node]
                 && !pointer[parent]

@@ -2,12 +2,22 @@
 
 import json
 import unittest
-from local_workflows import judge, load_tasks, parse_audit
+from local_workflows import active_login_page, judge, load_tasks, parse_audit
 
 
 class WorkflowGrades(unittest.TestCase):
     tasks = load_tasks()
     receipt = "R-AA11-1"
+
+    def test_login_handoff_identifies_one_active_tab_among_inactive_tabs(self):
+        url = self.tasks["human-sign-in"]["url"]
+        empty = {"id": "t1", "url": "about:blank"}
+        login = {"id": "t2", "url": url, "active": True}
+        self.assertTrue(active_login_page([empty, login], url))
+        self.assertTrue(active_login_page([dict(login, url=url + "?owner=required"), empty], url))
+        self.assertFalse(active_login_page([empty, dict(login, active=False)], url))
+        self.assertFalse(active_login_page([dict(empty, active=True), login], url))
+        self.assertFalse(active_login_page([dict(empty, active=True), dict(login, active=False)], url))
 
     def selection(self, value="west-basic", event="selection", edition="today", repeat=1):
         return {

@@ -9,6 +9,31 @@ budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라
 
 두 환경 모두 Rust 데몬이 [다섯 도구](#다섯-도구), 제어권, 행동 승인과 호출 기록을 관리한다. StoneTread의 `McpToolset`을 비롯한 Streamable HTTP 클라이언트로 연결할 수 있다.
 
+## 에이전트 스킬 설치
+
+[v0.1.1 이상 앱을 설치](#릴리스-설치)한 뒤 터미널에서 한 번 실행한다. 앱에 CLI가 포함돼 있다.
+
+```sh
+# macOS
+"/Applications/Budeul Browser.app/Contents/MacOS/budeul-browser" skill install
+```
+
+```sh
+# Ubuntu 또는 PATH에 CLI가 있는 환경
+budeul-browser skill install
+```
+
+Codex나 Claude Code의 새 대화에서 **“budeul-browser로 이 페이지의 검색창에 기저귀를 입력하고 검색 결과에서 첫 상품명을 확인해 줘”**처럼 요청한다. Codex에서는 `$budeul-browser`, Claude Code에서는 `/budeul-browser`로 직접 선택할 수도 있다.
+
+| CLI 명령 | 동작 |
+| --- | --- |
+| `budeul-browser skill` | 설치된 버전에 맞는 [조작 예시](skills/budeul-browser/guide.md)를 출력한다. |
+| `budeul-browser skill install --target codex` | Codex만 설치한다. Claude Code만 설치하려면 `--target claude`를 쓴다. |
+| `budeul-browser skill status` | 두 곳의 경로와 설치 상태를 확인한다. |
+| `budeul-browser skill uninstall` | 배포본과 같은 스킬 파일만 제거한다. |
+
+기본 설치 위치는 `~/.agents/skills/budeul-browser/`와 `~/.claude/skills/budeul-browser/`다. 두 곳에 같은 [SKILL.md](skills/budeul-browser/SKILL.md)를 설치한다. 기존 파일이 다르거나 심볼릭 링크가 있으면 충돌 경로를 표시하고 보존한다. 설치와 삭제는 브라우저 실행, 프로필, 셸 설정, MCP 연결에 영향을 주지 않는다.
+
 ## 데스크톱에서 작업하기
 
 **프로필은 로그인 환경이고, 작업 공간은 대화 하나에 쓰는 탭 묶음이다.** 한 프로필 안에서 여러 작업 공간을 동시에 열 수 있다. 예를 들어 회사 계정으로 숙소와 교통편을 각각 조사할 때, 숙소 탭을 직접 넘겨받아도 교통편 조사는 계속된다.
@@ -24,6 +49,15 @@ budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라
 **새 작업 공간**에서 같은 표시 이름을 여러 번 쓸 수 있다. 같은 프로필 안에 이름이 겹치면 메뉴에 작업 공간 ID도 함께 표시한다.
 
 작업 공간을 전환하는 것만으로 제어권이 바뀌지는 않는다. 프로필로 돌아오면 이전에 선택한 작업 공간을 다시 볼 수 있다. 직접 제어 중인 화면은 미리보기 카드에서 숨긴다.
+
+직접 작업을 마쳤다면 채팅에서 **“로그인했어, 계속해”**라고 요청해도 된다. 로컬 데스크톱에서만 에이전트가 같은 작업 공간의 제어권을 돌려받고 최신 화면을 읽을 수 있다. 사용자가 작업 중이거나 일시정지한 경우에는 기다린다.
+
+```sh
+budeul-browser --profile work --workspace seoul control reclaim &&
+  budeul-browser --profile work --workspace seoul snapshot
+```
+
+이미 에이전트가 제어 중이면 상태를 유지한다. 도움 요청 대기, 일시정지, 인계 도중 세션 변경은 거절한다. 도구용 소켓이나 원격 MCP에는 제어권을 가져오는 권한이 없다.
 
 에이전트가 제어하는 탭에서는 청록색 테두리를 따라 빛이 흐르고 오른쪽 아래에 소라가 보인다. 소라 위에 마우스를 올리면 가려진 내용을 볼 수 있다. **직접 제어**를 가져오거나 에이전트가 도움을 요청하면 테두리와 소라가 사라진다.
 
@@ -225,6 +259,12 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
 export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
+이미 `~/.local/bin`이 PATH에 있다면 이 폴더에 CLI 링크를 한 번 만들어도 된다. 앱을 같은 위치에 교체하면 링크가 새 버전을 가리킨다.
+
+```sh
+ln -s "/Applications/Budeul Browser.app/Contents/MacOS/budeul-browser" "$HOME/.local/bin/budeul-browser"
+```
+
 **Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 시스템 라이브러리, AppArmor와 X11의 최소화 시작에 쓰는 `python3-xlib`를 설치한다. 패키지에는 Chromium을 포함한 Electron 런타임과 CLI가 들어 있다.
 
 ```sh
@@ -239,10 +279,10 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 
 Electron으로 전환하기 전의 Chromium 데이터(`profile/`)는 그대로 둔다. 현재 앱은 프로필 안의 `native-profile/`을 공유하므로 이전 엔진에서 처음 전환할 때는 사이트에 다시 로그인해야 할 수 있다.
 
-**서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다. 비공개 패키지는 GHCR 읽기 권한이 있는 계정으로 로그인해 받는다.
+**서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. GHCR 이미지는 비공개이므로 패키지 읽기 권한이 있는 계정으로 로그인해야 한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다.
 
 ```sh
-version=0.1.0
+version=0.1.1
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"

@@ -16,9 +16,11 @@ use nb_api::workspace::WorkspaceId;
                   allow the call (HTTP 409), the approval or trace asked for is not there (HTTP \
                   404), or events ran into --timeout; 2 bad flags or arguments, also when the \
                   daemon refuses them (HTTP 400); 3 the daemon could not be reached, refused \
-                  the call or answered something unreadable.\n\nThe control commands (state, \
+                  the call or answered something unreadable. For skill, 1 means a missing or \
+                  conflicting installation or a local file error.\n\nThe control commands (state, \
                   control, live-token, preflight, approvals, approve, events, trace, screenshot, \
-                  cancel, info) use control.sock, or --tcp with the control token."
+                  cancel, info) use control.sock, or --tcp with the control token. The desktop \
+                  command control reclaim only uses the selected workspace's control.sock."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -69,13 +71,21 @@ pub struct Global {
         value_name = "PATH"
     )]
     pub token_file: Option<PathBuf>,
-    /// Print the daemon's whole JSON answer instead of its text.
+    /// Print structured JSON instead of the text summary.
     #[arg(long, global = true)]
     pub json: bool,
 }
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Print the bundled agent guide or manage the local Codex and Claude Code skill.
+    #[command(
+        after_help = "Examples:\n  budeul-browser skill install\n  budeul-browser skill status --target codex\n  budeul-browser skill\n  budeul-browser skill uninstall --target claude"
+    )]
+    Skill {
+        #[command(subcommand)]
+        command: Option<SkillCommand>,
+    },
     /// Manage workspaces in a desktop profile or via the owner socket under --run-dir.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
@@ -94,7 +104,7 @@ pub enum Command {
     RequestHelp(RequestHelp),
     /// Show who has the browser, the help request, the tabs and the last time a person had it.
     State,
-    /// Take the browser for a person or hand it back; pause or resume the agent.
+    /// Take or return browser control, reclaim it on desktop, or pause or resume the agent.
     Control(Control),
     /// Make a token for the live view. It is printed on stdout unless --out names a file.
     #[command(name = "live-token")]
@@ -131,6 +141,30 @@ pub enum Command {
     },
     /// Serve the five tools over MCP on stdin and stdout, through the agent socket.
     Mcp,
+}
+
+#[derive(Subcommand)]
+pub enum SkillCommand {
+    /// Install SKILL.md without overwriting custom files or modifying shell or MCP settings.
+    Install(SkillOptions),
+    /// Check selected installations without writing files. Exits 1 if any are missing or differ.
+    Status(SkillOptions),
+    /// Remove only an unchanged copy of this skill, keeping other files.
+    Uninstall(SkillOptions),
+}
+
+#[derive(Args)]
+pub struct SkillOptions {
+    /// Install location under HOME. Codex uses .agents/skills, Claude Code uses .claude/skills.
+    #[arg(long, value_enum, default_value_t = SkillTarget::All)]
+    pub target: SkillTarget,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum SkillTarget {
+    All,
+    Codex,
+    Claude,
 }
 
 #[derive(Subcommand)]
@@ -289,13 +323,14 @@ pub struct RequestHelp {
 
 #[derive(Args)]
 pub struct Control {
-    #[arg(value_parser = ["take", "release", "pause", "resume"])]
+    /// Use reclaim only when the user asks the agent to continue after direct control.
+    /// It uses the local desktop profile and workspace (both default to "default").
+    #[arg(value_parser = ["take", "release", "reclaim", "pause", "resume"])]
     pub action: String,
-    /// Who takes, hands back, pauses or resumes; shown to the agent. Default: "a person".
+    /// Who changes control. Defaults to "a person". Reclaim always uses "agent".
     #[arg(long, value_name = "NAME")]
     pub by: Option<String>,
-    /// With release: what the person did, returned to the agent's `request_help` (500
-    /// characters at most).
+    /// With release or reclaim, a handoff note for the agent (up to 500 characters).
     #[arg(long, value_name = "TEXT")]
     pub note: Option<String>,
     /// With take: the id of the controller live token whose connection gets the input.

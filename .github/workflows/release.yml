@@ -62,6 +62,19 @@ jobs:
           version=$("$cli" --version)
           echo "$version"
           "$cli" mcp --help
+          (
+            skill_home=$(mktemp -d "$RUNNER_TEMP/skill.XXXXXXXX")
+            trap 'rm -rf "$skill_home"' EXIT
+            export HOME="$skill_home"
+            "$cli" skill install
+            "$cli" skill status
+            for base in .agents .claude; do
+              cmp skills/budeul-browser/SKILL.md "$HOME/$base/skills/budeul-browser/SKILL.md"
+            done
+            "$cli" skill > "$HOME/guide"
+            { printf '%s\n\n' "$version"; cat skills/budeul-browser/guide.md; } | cmp - "$HOME/guide"
+            "$cli" skill uninstall
+          )
           if [[ "$GITHUB_EVENT_NAME" == push && "$version" != "budeul-browser ${GITHUB_REF_NAME#v}" ]]; then
             echo "Tag $GITHUB_REF_NAME does not match the built CLI ($version)" >&2
             exit 1

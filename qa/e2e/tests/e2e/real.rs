@@ -62,6 +62,32 @@ async fn find_text(s: &Session, arguments: Value) -> (String, FindData) {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn repeated_button_names_keep_their_visible_time_across_search_and_click() {
+    let s = Session::open("/real/reservation-times.html").await;
+    let text = outline(&s, "full").await;
+    assert_eq!(
+        lines_with(&text, &["button \"오후 6시\"", "hint="]).len(),
+        48,
+        "{text}"
+    );
+    // The separate accessible child may be read, but a one-pixel span
+    // must never become part of the visible time used for disambiguation.
+    assert!(
+        lines_with(&text, &["hint=", "보조 문구"]).is_empty(),
+        "{text}"
+    );
+    let slots = lines_with(&text, &["button", "hint=\"오후 7:00\""]);
+    assert_eq!(slots.len(), 1, "{text}");
+    let (result, data) = find_text(&s, json!({"text": "오후 7:00", "role": "button"})).await;
+    assert_eq!(data.total, 1, "{result}");
+    assert_eq!(data.matches[0].target.to_string(), ref_on(slots[0]));
+    s.run(json!([{"do": "click", "ref": data.matches[0].target}]))
+        .await;
+    s.sees("고른 시간 오후 7:00").await;
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_click_reaches_a_link_under_its_own_pseudo_element() {
     let s = Session::open("/real/stretched-link.html").await;
     s.sees("아직 누르지 않았습니다.").await;

@@ -122,7 +122,10 @@ fn show(profile: &str, op: &Op, result: &Value) -> Result<(), Failure> {
 }
 
 async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
+    // macOS can report the symlink used to launch the CLI. Only use the
+    // helper next to the installed executable, never one next to the link.
     let path = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
         .map_err(|err| Failure::unreachable(err.to_string()))?
         .with_file_name("budeul-browser-desktop");
     let mut helper = Command::new(path);

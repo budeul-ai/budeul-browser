@@ -20,7 +20,10 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BASE = "http://127.0.0.1:17310"
-STYLES = ["overflow-x", "overflow-y", "position", "cursor", "visibility", "-webkit-text-security"]
+STYLES = [
+    "overflow-x", "overflow-y", "position", "cursor", "visibility",
+    "-webkit-text-security", "opacity", "clip-path", "clip",
+]
 
 
 def token():

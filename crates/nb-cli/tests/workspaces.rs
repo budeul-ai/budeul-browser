@@ -76,6 +76,22 @@ fn rejected(output: &Output) {
 }
 
 #[test]
+fn linked_cli_finds_the_helper_in_the_app_bundle() {
+    let home = Home::new();
+    home.helper(&["create", "work"]);
+    let link = home.0.join("budeul-browser");
+    symlink(CLI, &link).expect("link to bundled CLI");
+    let args = ["--json", "--profile", "work", "workspace", "list"];
+    let output = home
+        .command(link.to_str().expect("CLI path"), &args)
+        .output()
+        .expect("linked CLI");
+    let list = succeeded(&output);
+    assert_eq!(list[0]["profile"], "work");
+    assert_eq!(list[0]["workspace"], "default");
+}
+
+#[test]
 fn legacy_profile_keeps_default_layout_and_new_registrations_allocate_no_storage() {
     let home = Home::new();
     let data = home.profile("default");
