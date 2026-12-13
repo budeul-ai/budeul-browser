@@ -26,7 +26,7 @@ budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 1. 인스턴스마다 pod 하나, 그 안에 컨테이너 하나. daemon이 X 서버(Xvnc), 창 관리자(openbox), Chromium을 직접 띄운다. 프로필은 volume의 `/data/profile`에 있다. (§3)
 2. 우리 Rust CDP driver. Chromium을 `--remote-debugging-pipe`로 띄우고 daemon이 유일한 CDP client다. CDP TCP 포트와 CDP crate는 쓰지 않는다. (§5)
-3. 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 결과는 모델에게 쓰는 평문이고, 모델은 스크린샷을 받지 않는다. (§4)
+3. 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 기본 결과는 평문이다. 명시적으로 요청한 시각 스냅샷과 다운로드에는 첨부가 추가된다. (§4)
 4. `act`는 1~20단계를 실행하고, 조건이 맞을 때까지 기다리고, 다음 관찰을 같은 결과에 담는다. 실패한 단계에서 멈추고, 실행하지 않은 단계를 그렇다고 적는다. (§4)
 5. 스냅샷은 모든 프레임의 접근성 트리로 만든다. 기본은 viewport 범위와 20,000자 상한이다. 화면 밖은 `find`와 `extract`로 닿는다. 비밀 입력란의 값은 결과에 나오지 않는다. (§4, §5)
 6. ref는 문서에 묶이고, 문서가 바뀌면 소리 내어 실패한다. 행동이 navigation을 일으켰는지는 행동마다 여는 barrier로 안다. (§5)
@@ -59,7 +59,7 @@ budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 - CAPTCHA와 봇 확인을 지나가기. 만들지 않고 에이전트에게 맡기지 않는다. 결과가 봇 확인이나 차단 페이지라고 말하고, 에이전트의 입력을 `bot_check`로 거절한다(§4.2, §4.3). 사람이 라이브 뷰로 한다. QA도 지나가지 않고 막혔다고 기록한다(§14.4).
 - 자동화 신호 감추기. 기본은 하지 않는다 [열림] (§15).
-- 모델에게 스크린샷 주기. StoneTread의 메시지와 도구 결과가 텍스트뿐이다(§13.1).
+- 모든 호출에 스크린샷 자동 첨부. 이미지 지원 클라이언트에서만 visual을 요청한다.
 - 자격 증명 vault.
 - 사용자 자신의 브라우저를 모는 길(B9).
 - 개발자 기계에서의 부하 시험. 용량 수치는 통합 단계에 실제 amd64 노드에서 잰다.
@@ -314,6 +314,13 @@ Pod 안의 budeul-browser CLI ──────────────── a
 - **사람이 제어한 뒤.** 사람이 제어를 돌려준 뒤 첫 결과는 사람이 언제부터 언제까지 제어했는지 말하는 줄로 시작한다(§6.1).
 - **캡처 중 문서가 바뀔 때.** 캡처하는 동안 어느 프레임의 문서 id가 바뀌면(탭 모델로 안다) 다시 찍는다. agent-browser는 이 경우 "The document changed while the snapshot was being captured"로 실패했다(probe B절, D절). **[결정, 2026-12-04]** 캡처는 세 번까지 찍는다. 셋째는 프레임이 무엇을 하든 끝까지 읽고, 결과의 `[note]`가 페이지가 읽는 동안 계속 새 문서를 읽어 들였다고 말한다. 셋째도 10초 안에 읽지 못하면 `timeout`이다.
 - **기다리는 탭.** 최상위 프레임이 navigation의 응답을 기다리는 탭은 읽을 수 없다(Chromium이 명령을 붙든다, §5.1). `snapshot`은 단계 한도만큼 기다린 뒤 머리 줄, 마지막 `[view]`, 그리고 그 탭이 어느 주소의 답을 기다린다는 `[note]`를 `ok: true`로 돌려준다.
+
+### 4.2.1 시각 조작과 파일 전송
+
+- `snapshot --visual --save screen.jpg`은 현재 탭의 접근성 정보와 JPEG, 화면 번호를 반환한다. MCP에서는 `visual: true`로 요청하며 결과에 image 블록이 추가된다. 사람이 조작한 문서, 민감한 출처, 사람 확인 화면, 비활성 탭에서는 이미지를 거부한다. 일반 스냅샷에는 이미지 비용이 없다.
+- `act pointer s42 320 180`은 해당 화면의 CSS 픽셀을 클릭한다. 끝점 두 개를 덧붙이면 같은 캔버스 안에서 드래그한다. 마지막 시각 스냅샷과 탭·문서·화면을 대조하고 좌표 아래 실제 요소를 찾아 클릭 정책을 적용한다. 화면이 바뀌었으면 새로 관찰한다. 드래그는 일반 링크나 입력란을 가로지르는 입력 수단으로 사용하지 않는다.
+- `act upload e7 ./sample.txt` 또는 `act upload --role button --name "첨부" ./sample.txt`는 클라이언트가 읽은 파일 하나를 현재 문서의 file 입력에 연결한다. MCP는 파일명과 최대 512 KiB의 내용을 Base64로 전달한다. 서버 파일 경로는 허용하지 않는다. 첨부 즉시 페이지가 읽을 수 있으므로 선택 전에 file_transfer 정책으로 판정하며 승인에는 파일명과 내용 지문을 묶는다. 응답·저널·추적에 원본 바이트를 남기지 않는다.
+- `extract downloads`는 해당 작업 공간의 다운로드 목록과 파일 ID를 제공한다. `--file-id ID --save out.bin`은 선택한 파일만 가져온다. MCP는 resource 블록에 내용을 반환한다. 부분 파일·링크·경로 입력을 거부하고, 로컬 출력은 기존 파일을 덮어쓰지 않는다. 파일을 받는 작업과 외부 사이트로 올리는 작업은 독립적이다.
 
 ### 4.3 `act`
 
@@ -724,8 +731,8 @@ renderer의 효율 규칙:
 - **누른 것은 놓는다.** **[결정, 2026-12-04]** 어떤 단계도 마우스 버튼이나 키를 눌린 채로 두지 않는다. 누름에 답이 오지 않으면(시간 초과 등) 놓기를 답을 기다리지 않고 보낸다.
   - 누름이 대화상자를 열었으면 Chromium은 대화상자가 열린 동안의 입력을 버리므로, 놓기를 탭에 두었다가 대화상자가 닫힌 뒤 보낸다. 진짜 마우스라면 대화상자가 놓기를 가져가 페이지는 `click`을 보지 못한다. 그래서 둔 마우스 놓기는 누른 자리에서 오른쪽 버튼의 놓기로 보낸다. 페이지는 `mouseup`과 `auxclick`을 받고 `click`과 `contextmenu`는 받지 않으며, 다음 click은 된다(Chromium 156, 두 답 모두. 누름 1, 뗌 1, click 0). 왼쪽 버튼으로 놓으면 `click`이 되고, 가운데 버튼은 링크를 새 탭에 연다.
 - **대화상자.** `Page.javascriptDialogOpening`을 기록한다. 다음 단계가 `dialog`가 아니면 묶음은 `dialog_open`으로 멈춘다. `Page.handleJavaScriptDialog`로 답한다. 기다리는 동안 열린 대화상자는 §4.3의 기다리기를 따른다. **[결정, 2026-12-04]** `beforeunload`도 다른 대화상자처럼 알린다(종류 `beforeunload`). `tab` 단계의 `close`는 `beforeunload` handler를 돌리지 않고 target을 닫는다.
-- **file chooser.** `Page.setInterceptFileChooserDialog`로 가로채서 native 선택 창이 뜨지 않게 하고, 이벤트로 알린다. 올리기는 파일 전송 단계에서 낸다.
-- **다운로드.** `Browser.setDownloadBehavior`(이벤트 켬)로 `/data/downloads`에 받고, 이벤트로 알린다. 승인 범주는 `file_transfer`다. **[해석]** 이번 빌드는 받아서 알리는 데까지 한다. 받은 파일을 밖으로 건네는 일은 뒤 단계다(§2.3).
+- **file chooser.** `Page.setInterceptFileChooserDialog`로 가로채서 native 선택 창이 뜨지 않게 하고, 이벤트로 알린다. 파일 입력 요소에 직접 upload를 실행한다.
+- **다운로드.** `Browser.setDownloadBehavior`(이벤트 켬)로 `/data/downloads`에 받고, 이벤트로 알린다. 승인 범주는 `file_transfer`다. 완료 파일의 목록과 내용은 해당 작업 공간의 extract downloads에서 제공한다.
 - **popup과 새 탭.** `Target.attachedToTarget`과 opener id로 안다.
 - **비밀 입력란.** **[결정, 2026-12-04]** 비밀 입력란은 `input[type=password]`, 그리고 autocomplete가 `current-password`, `new-password`, `one-time-code`, `cc-number`, `cc-csc`인 입력란이다. `cc-exp`와 `cc-name`은 비밀이 아니다. `-webkit-text-security`가 `none`이 아닌 입력란도 비밀 입력란이다. 이유: 그 style로 가린 PIN 입력란도 값이 결과에 찍히고 `fill`이 들어갈 수 있다.
   - 에이전트가 비밀 입력란에 `fill`이나 `type`을 하거나, 비밀 입력란에 focus가 있을 때 글자를 내는 키를 `press`하면 `secret_field`로 실패한다. Enter나 Tab 같은 키는 막지 않는다.
