@@ -18,6 +18,26 @@ use crate::{Exit, Failure};
 pub const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 const ENV: &str = "BUDEUL_BROWSER_COMPLETE";
 const BIN: &str = "budeul-browser";
+// Examples for find, not an exhaustive list of roles a browser can expose.
+const COMMON_ROLES: &[&str] = &[
+    "button",
+    "cell",
+    "checkbox",
+    "combobox",
+    "dialog",
+    "form",
+    "heading",
+    "link",
+    "menuitem",
+    "option",
+    "radio",
+    "row",
+    "searchbox",
+    "switch",
+    "tab",
+    "table",
+    "textbox",
+];
 
 fn shell(name: &str) -> Option<&'static dyn EnvCompleter> {
     match name {
@@ -99,6 +119,16 @@ fn model(words: &mut [OsString], shell: &str) -> Command {
             c.mut_arg("step", |a| a.value_parser(PossibleValuesParser::new(forms)))
         });
     }
+    command = command.mut_subcommand("find", |c| {
+        c.mut_arg("role", |a| {
+            a.add(ArgValueCandidates::new(|| {
+                COMMON_ROLES
+                    .iter()
+                    .map(|&role| CompletionCandidate::new(role))
+                    .collect::<Vec<_>>()
+            }))
+        })
+    });
     if let Some(profile) = profile {
         let workspaces = ArgValueCandidates::new(move || {
             Profile::existing(&profile)
@@ -175,11 +205,14 @@ fn step_tail(prefix: &[OsString]) -> Option<Command> {
         _ => return None,
     };
     let command = Command::new(BIN).disable_help_flag(true);
-    let options: &[&str] = match (step.len(), step.first()?.as_str()) {
-        (1, "tab") => &["new", "focus", "close"],
-        (1, "scroll") => &["top", "bottom", "by"],
-        (1, "wait") => &["text", "gone"],
-        (1, "dialog") => &["accept", "dismiss"],
+    let (verb, args) = step.split_first()?;
+    let options: &[&str] = match (verb.as_str(), args) {
+        ("tab", []) => &["new", "focus", "close"],
+        ("scroll", []) => &["top", "bottom", "by"],
+        ("scroll", [target]) if target != "by" => &["in"],
+        ("scroll", [by, pixels]) if by == "by" && pixels.parse::<i64>().is_ok() => &["in"],
+        ("wait", []) => &["text", "gone"],
+        ("dialog", []) => &["accept", "dismiss"],
         _ => return Some(command),
     };
     Some(

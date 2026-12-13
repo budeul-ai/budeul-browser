@@ -140,7 +140,9 @@ budeul-browser completion fish | source
 | `budeul-browser --profile ` | 로컬 프로필 ID |
 | `budeul-browser --profile work workspace open ` | `work`에 등록된 작업 공간 ID |
 | `budeul-browser snapshot --mode ` | `viewport`, `full`, `interactive` |
+| `budeul-browser find --role ` | `button`, `link`, `textbox` 등 자주 쓰는 역할 |
 | `budeul-browser act tab ` | `new`, `focus`, `close` |
+| `budeul-browser act scroll by 400 ` | 스크롤할 영역을 지정하는 `in` |
 
 터미널에서는 `state`에 제어권과 활성 탭을 표시하고, `workspace list`에서 작업 공간별 상태를 보여 준다. 데스크톱의 탭 수와 공유한 MCP 포트가 있으면 표에 함께 표시한다. `snapshot` 등은 구역과 요소 번호를 강조한다. 색상 옵션은 `act`나 `preflight`의 동작 이름 앞에 둔다.
 

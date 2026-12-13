@@ -217,6 +217,14 @@ async fn a_tool_prints_the_daemons_text_unchanged() {
 }
 
 #[tokio::test]
+async fn find_forwards_roles_outside_the_shell_suggestions() {
+    let fake = Fake::start(StatusCode::OK, &tool_reply(true, "[find] 0 matches")).await;
+    let run = fake.run(&["find", "--role", "treeitem"]).await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(fake.only().body["arguments"], json!({"role": "treeitem"}));
+}
+
+#[tokio::test]
 async fn a_text_without_a_final_line_break_gets_one() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "[browser] tab t1")).await;
     let run = fake

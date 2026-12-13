@@ -196,7 +196,7 @@ pub fn records(text: &str) -> String {
         let mut parts = line.splitn(3, ' ');
         let id = parts.next().unwrap_or_default();
         let word = parts.next().unwrap_or_default();
-        let tone = status(word.trim_end_matches(':'));
+        let tone = status(word.trim_end_matches([':', ',']));
         let _ = write!(out, "{ACCENT}{id}{ACCENT:#} {tone}{word}{tone:#}");
         if let Some(rest) = parts.next() {
             let _ = write!(out, " {rest}");
@@ -363,6 +363,14 @@ pub fn workspaces(target: &str, rows: &[serde_json::Value]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn punctuation_is_kept_but_does_not_change_the_status_color() {
+        let text =
+            records("a4 approved, token not used yet\n12:36:44 lagged: 3 events were missed\n");
+        assert!(text.contains(&format!("{GOOD}approved,{GOOD:#} token not used yet")));
+        assert!(text.contains(&format!("{WARN}lagged:{WARN:#} 3 events were missed")));
+    }
 
     #[test]
     fn workspace_columns_match_the_available_data() {
