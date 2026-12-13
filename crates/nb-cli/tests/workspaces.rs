@@ -747,3 +747,114 @@ mod routing {
         assert_eq!(run(env).await.stdout, b"other\n");
     }
 }
+
+#[test]
+fn tab_completion_reads_only_local_ids_and_never_opens_workspaces() {
+    let home = Home::new();
+    for (profile, id) in [("default", "home"), ("state", "secret-work")] {
+        home.helper(&["create", profile]);
+        home.cli(&[
+            "--profile",
+            profile,
+            "workspace",
+            "create",
+            id,
+            "--name",
+            "private name",
+            "--thread-id",
+            "private-thread",
+        ]);
+    }
+    let complete = |words: &[&str], vars: &[(&str, &str)]| {
+        let mut cmd = home.command(CLI, &["--", "budeul-browser"]);
+        for &(key, value) in vars {
+            cmd.env(key, value);
+        }
+        let result = cmd
+            .args(words)
+            .env("BUDEUL_BROWSER_COMPLETE", "bash")
+            .env("_CLAP_COMPLETE_INDEX", words.len().to_string())
+            .output()
+            .unwrap();
+        assert!(result.status.success() && result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    assert_eq!(complete(&["--profile", "s"], &[]), "state");
+    assert_eq!(complete(&["--workspace", "h"], &[]), "home");
+    assert_eq!(
+        complete(&["--profile", "state", "workspace", "open", "se"], &[]),
+        "secret-work"
+    );
+    assert_eq!(
+        complete(&["--profile=state", "--workspace=se"], &[]),
+        "--workspace=secret-work"
+    );
+    assert_eq!(
+        complete(
+            &["workspace", "close", "se"],
+            &[("BUDEUL_BROWSER_PROFILE", "state")]
+        ),
+        "secret-work"
+    );
+    assert_eq!(
+        complete(
+            &["--profile", "default", "--workspace", "se"],
+            &[("BUDEUL_BROWSER_PROFILE", "state")]
+        ),
+        ""
+    );
+    assert_eq!(
+        complete(&["--profile", "missing", "--workspace", ""], &[]),
+        ""
+    );
+    assert_eq!(
+        complete(&["--run-dir", "/unused", "--profile", "s"], &[]),
+        ""
+    );
+    assert_eq!(
+        complete(
+            &["--profile", "s"],
+            &[("BUDEUL_BROWSER_TCP", "127.0.0.1:1")]
+        ),
+        ""
+    );
+    assert_eq!(complete(&["--socket=/unused", "--workspace", "h"], &[]), "");
+    let ids = complete(&["--profile", "state", "--workspace", ""], &[]);
+    assert_eq!(ids.lines().collect::<Vec<_>>(), ["default", "secret-work"]);
+    for profile in ["state", "default"] {
+        assert!(!home.profile(profile).join("workspaces").exists());
+    }
+    let rows = home.helper(&["workspaces"]);
+    assert!(rows.as_array().unwrap().iter().all(|r| r["open"] == false));
+}
+
+#[test]
+fn workspace_output_keeps_identifiers_copyable_and_never_styles_ensure() {
+    let home = Home::new();
+    home.helper(&["create", "default"]);
+    let run = |args: &[&str]| {
+        let result = home.command(CLI, args).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let id = run(&[
+        "--color=always",
+        "workspace",
+        "ensure",
+        "--thread-id",
+        "demo",
+        "--name",
+        "조사",
+    ]);
+    assert_eq!(id, "thread-1\n");
+    let plain = run(&["workspace", "list"]);
+    assert!(plain.contains("default/thread-1\tclosed\t조사\n"));
+    let human = run(&["workspace", "list", "--color=always"]);
+    assert!(human.contains("Workspaces") && human.contains("Control") && human.contains("Tabs"));
+    assert!(human.contains("\x1b[") && human.contains("조사") && human.contains("thread-1"));
+    let json = run(&["workspace", "--color=always", "list", "--json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&json).unwrap(),
+        home.cli(&["workspace", "list"])
+    );
+}

@@ -1,10 +1,12 @@
 //! `budeul-browser`: the command line client of the browser daemon, for use inside the
 //! container. The tools go to the agent socket, the control commands to the control socket, and
 //! `--tcp` talks to the TCP listener with a bearer token instead. A tool's result is printed as
-//! the daemon's `text`, unchanged; `--json` prints the whole answer. `mcp` serves the same tools
-//! over MCP on stdio.
+//! the daemon's `text`, optionally highlighted on a terminal. `--json` prints the whole answer.
+//! `mcp` serves the same tools over MCP on stdio.
 
 mod args;
+mod completion;
+mod output;
 mod plane;
 mod skill;
 mod steps;
@@ -88,22 +90,33 @@ fn act_help() -> String {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    if let Some(result) = completion::callback() {
+        return if result.is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => return output::parser_message(&error),
+    };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("budeul-browser: cannot start the async runtime: {error}");
+            cli.global
+                .error(&format!("cannot start the async runtime: {error}"));
             return ExitCode::from(Exit::Unreachable as u8);
         }
     };
     let is_mcp = matches!(cli.command, Command::Mcp);
-    let exit = match runtime.block_on(run(cli)) {
+    let exit = match runtime.block_on(run(&cli.global, cli.command)) {
         Ok(exit) => exit,
         Err(Failure(exit, message)) => {
-            eprintln!("budeul-browser: {message}");
+            cli.global.error(&message);
             exit
         }
     };
@@ -115,8 +128,7 @@ fn main() -> ExitCode {
     ExitCode::from(exit as u8)
 }
 
-async fn run(cli: Cli) -> Result<Exit, Failure> {
-    let global = &cli.global;
+async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
     // clap validates conflicts within one level. A global selector before
     // the subcommand and a transport flag after it must fail just as early.
     if (global.workspace.is_some() || global.profile.is_some())
@@ -129,8 +141,16 @@ async fn run(cli: Cli) -> Result<Exit, Failure> {
     if global.profile.is_some() && global.run_dir.is_some() {
         return Err(Failure::usage("--profile and --run-dir cannot be combined"));
     }
-    match cli.command {
-        Command::Skill { command } => skill::run(command, global.json),
+    match command {
+        Command::Completion { shell } => {
+            if global.json {
+                return Err(Failure::usage(
+                    "completion writes a shell script. Omit --json",
+                ));
+            }
+            completion::register(&shell)
+        }
+        Command::Skill { command } => skill::run(command, global),
         Command::Workspace(command) => workspace::manage(global, command).await,
         Command::Snapshot(snapshot) => {
             let mut arguments = Map::new();
@@ -306,7 +326,9 @@ async fn tool(
     }
     match outcome {
         Outcome::Tool(reply) => {
-            if !global.json {
+            if global.styled() {
+                print(&output::tool(&reply.text, reply.ok))?;
+            } else if !global.json {
                 print(&reply.text)?;
             }
             Ok(if reply.ok { Exit::Ok } else { Exit::ToolFailed })
@@ -411,7 +433,12 @@ async fn info(global: &Global) -> Result<Exit, Failure> {
     print_json(global, &answer)?;
     if !global.json {
         let info: InfoResponse = decode(&answer, path)?;
-        print(&info_text(&info))?;
+        let text = info_text(&info);
+        if global.styled() {
+            print(&output::fields(&text))?;
+        } else {
+            print(&text)?;
+        }
     }
     Ok(Exit::Ok)
 }
@@ -471,7 +498,16 @@ async fn health(global: &Global, ready: bool) -> Result<Exit, Failure> {
             (true, true) => "ready",
             (true, false) => "not ready",
         };
-        print(&format!("{word}, browser {}", health.browser))?;
+        if global.styled() {
+            let tone = output::status(word);
+            let browser = output::status(&health.browser.to_string());
+            print(&format!(
+                "{tone}● {word}{tone:#}  browser {browser}{}{browser:#}",
+                health.browser
+            ))?;
+        } else {
+            print(&format!("{word}, browser {}", health.browser))?;
+        }
     }
     Ok(if ok { Exit::Ok } else { Exit::ToolFailed })
 }
