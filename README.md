@@ -142,7 +142,7 @@ budeul-browser completion fish | source
 | `budeul-browser snapshot --mode ` | `viewport`, `full`, `interactive` |
 | `budeul-browser act tab ` | `new`, `focus`, `close` |
 
-터미널에서는 `state`에 제어권과 활성 탭을 표시하고, `workspace list`에서 작업 공간별 상태와 탭 수를 보여 준다. `snapshot` 등은 구역과 요소 번호를 강조한다. 색상 옵션은 `act`나 `preflight`의 동작 이름 앞에 둔다.
+터미널에서는 `state`에 제어권과 활성 탭을 표시하고, `workspace list`에서 작업 공간별 상태를 보여 준다. 데스크톱의 탭 수와 공유한 MCP 포트가 있으면 표에 함께 표시한다. `snapshot` 등은 구역과 요소 번호를 강조한다. 색상 옵션은 `act`나 `preflight`의 동작 이름 앞에 둔다.
 
 ```sh
 budeul-browser state                       # 터미널에서 자동으로 강조

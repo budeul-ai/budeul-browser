@@ -293,9 +293,9 @@ pub fn state(state: &StateResponse) -> String {
     text
 }
 
-pub fn workspaces(profile: &str, rows: &[serde_json::Value]) -> String {
+pub fn workspaces(target: &str, rows: &[serde_json::Value]) -> String {
     let mut out = format!(
-        "{BOLD}Workspaces{BOLD:#}  {ACCENT}{profile}{ACCENT:#}  {DIM}{}{DIM:#}\n",
+        "{BOLD}Workspaces{BOLD:#}  {ACCENT}{target}{ACCENT:#}  {DIM}{}{DIM:#}\n",
         rows.len()
     );
     if rows.is_empty() {
@@ -312,11 +312,16 @@ pub fn workspaces(profile: &str, rows: &[serde_json::Value]) -> String {
         .max()
         .unwrap_or_default()
         .clamp(9, 40);
-    let _ = writeln!(
-        out,
-        "\n{DIM}{:<width$}  {:<16}  {:>4}  Name{DIM:#}",
-        "Workspace", "Control", "Tabs"
-    );
+    let tabs = rows.iter().any(|r| r["tabs"].is_array());
+    let ports = rows.iter().any(|r| r["mcp_port"].is_u64());
+    let _ = write!(out, "\n{DIM}{:<width$}  {:<16}", "Workspace", "Control");
+    if tabs {
+        out.push_str("  Tabs");
+    }
+    if ports {
+        out.push_str("    MCP");
+    }
+    let _ = writeln!(out, "  Name{DIM:#}");
     for row in rows {
         let workspace = id(row);
         let name = row["name"].as_str().unwrap_or_default();
@@ -329,18 +334,48 @@ pub fn workspaces(profile: &str, rows: &[serde_json::Value]) -> String {
         };
         let tone = status(control);
         let marker = if control == "closed" { "○" } else { "●" };
-        let tabs = row["tabs"]
-            .as_array()
-            .map_or_else(|| "–".to_owned(), |t| t.len().to_string());
         let control = PageText(control).to_string();
-        let _ = writeln!(
+        let _ = write!(
             out,
-            "{BOLD}{workspace:<width$}{BOLD:#}  {tone}{marker} {control:<14}{tone:#}  {tabs:>4}  {}",
-            PageText(name)
+            "{BOLD}{workspace:<width$}{BOLD:#}  {tone}{marker} {control:<14}{tone:#}"
         );
+        if tabs {
+            let count = row["tabs"]
+                .as_array()
+                .map_or_else(|| "–".to_owned(), |v| v.len().to_string());
+            let _ = write!(out, "  {count:>4}");
+        }
+        if ports {
+            let port = row["mcp_port"]
+                .as_u64()
+                .map_or_else(|| "–".to_owned(), |p| p.to_string());
+            let _ = write!(out, "  {port:>5}");
+        }
+        let _ = writeln!(out, "  {}", PageText(name));
         if let Some(message) = error.or_else(|| row["help"].as_str()) {
             let _ = writeln!(out, "  {WARN}{}{WARN:#}", PageText(message));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn workspace_columns_match_the_available_data() {
+        let row = json!({"workspace":"w1","control":"human","name":"한글\u{202e}이름"});
+        let mut shared = row.clone();
+        shared["mcp_port"] = json!(7310);
+        let server = workspaces("server", &[row.clone(), shared.clone()]);
+        assert!(server.contains("MCP") && server.contains("7310"));
+        assert!(!server.contains("Tabs") && !server.contains('\u{202e}'));
+        let local = workspaces("work", &[json!({"workspace":"w2","tabs":[{},{}]})]);
+        assert!(local.contains("Tabs") && local.contains("  2 "));
+        assert!(!local.contains("MCP"));
+        let unshared = workspaces("server", &[row]);
+        assert!(!unshared.contains("MCP") && !unshared.contains("Tabs"));
+    }
 }

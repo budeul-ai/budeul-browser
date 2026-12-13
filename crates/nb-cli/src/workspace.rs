@@ -93,7 +93,12 @@ fn show(profile: &str, op: &Op, result: &Value, global: &Global) -> Result<(), F
                 .as_array()
                 .ok_or_else(|| Failure::unreachable("expected workspace list"))?;
             if global.styled() {
-                return print(&crate::output::workspaces(profile, rows));
+                let target = if global.run_dir.is_some() {
+                    "server"
+                } else {
+                    profile
+                };
+                return print(&crate::output::workspaces(target, rows));
             }
             for row in rows {
                 let id = row["workspace"].as_str().unwrap_or_default();
