@@ -36,6 +36,20 @@ budeul-browser find '오후 7:00' --role button
 
 For repeated button names, compare `hint` with the requested value. Reveal hidden choices with the list's next button. Verify date, time and party size after applying filters. When a candidate fails a requirement, check another. Report any unresolved condition.
 
+## Images and files
+
+Prefer refs or exact names. When the outline is insufficient, inspect a fresh JPEG. Use the reported CSS viewport to scale coordinates from the image. The pointer takes the latest visual ID, x and y. Two more coordinates drag on the same canvas. After any change get a new view. Verify the result.
+
+```sh
+budeul-browser snapshot --visual --save view.jpg
+budeul-browser act pointer s42 320 180
+budeul-browser act upload --role button --name 'File input' ./sample.txt
+budeul-browser extract downloads
+budeul-browser extract downloads --file-id "$id" --save out.csv
+```
+
+Only attach an authorized regular file (up to 512 KiB) to a visible file input. Selection can share it immediately. After a download, list files until the new ID appears, then save to a new path (up to 8 MiB). Stop at approval requests. Never run downloaded files.
+
 ## Human handoff
 
 ```sh

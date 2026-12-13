@@ -76,6 +76,10 @@ def call(name, args):
 
 
 assert "/guard/search.html" in call("snapshot", {})
+picture = modern_request("tools/call", {"name": "snapshot", "arguments": {"visual": True}})["result"]
+assert not picture["isError"], picture["content"][0]["text"]
+assert picture["content"][1]["mimeType"] == "image/jpeg"
+assert picture["content"][1]["data"].startswith("/9j/")
 # Resolve an exact name over HTTP before exercising the existing ref path.
 call("act", {"steps": [{"do": "click", "role": "button", "name": "결제 내역 조회"}]})
 assert "결제 내역을 조회했습니다" in call("extract", {"what": "text"})

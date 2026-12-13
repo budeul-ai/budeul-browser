@@ -1,0 +1,14 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>시각 입력 시험</title>
+<style>button,canvas{position:absolute;left:20px;top:20px;width:160px;height:60px}canvas{top:120px;width:350px;height:150px;background:#cde}#pay{left:240px}p{position:absolute;top:290px}</style>
+<button id="view">확인</button><button id="pay">결제하기</button>
+<canvas width="350" height="150"></canvas><p role="status">준비됨</p>
+<script>
+const result=document.querySelector("p")
+document.querySelector("#view").onclick=()=>{ result.textContent="버튼 확인 완료" }
+document.querySelector("#pay").onclick=()=>{ result.textContent="잘못된 클릭" }
+const area=document.querySelector("canvas")
+let moved=0
+area.onmousedown=()=>{moved=0}
+area.onmousemove=ev=>{if(ev.buttons===1)moved++}
+area.onmouseup=()=>{result.textContent=moved>5?"드래그 완료":"이동 없음"}
+</script></html>

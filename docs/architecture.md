@@ -200,7 +200,7 @@ budeul-browserd
 Chromium
 ```
 
-응답은 `{ok, text, data, error}`다. `text`는 daemon만 만들고 CLI, MCP, adapter는 그대로 낸다. 같은 `call_id`의 `act`는 다시 행동하지 않고 journal의 결과를 24시간 돌려준다(design.md §4.8).
+응답은 `{ok, text, data, error}`이며 명시적 이미지·파일 요청에는 `attachment`가 추가된다. `text`는 daemon만 만들고 CLI, MCP, adapter는 그대로 낸다. 같은 `call_id`의 `act`는 다시 행동하지 않고 journal의 결과를 24시간 돌려준다(design.md §4.8).
 
 CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검증한다. 준비 중인 브라우저와 잘못된 응답을 종료 코드 1과 3으로 구분한다. stdio MCP는 출력이 끊기면 진행 중인 호출을 정리하고 입력 종료를 기다리지 않는다.
 
@@ -231,7 +231,7 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 | `snapshot` | 모든 프레임의 접근성 트리를 개요로 읽는다. `ref`가 있으면 지정한 패널과 자손만 읽는다. 기본은 화면에 보이는 부분(`viewport`), `full`은 범위 전체, `interactive`는 컨트롤만. 20,000자 상한, 넘으면 결과가 이어 읽을 위치를 말한다 |
 | `act` | 1~20단계(`goto`, `click`, `fill`, `type`, `press`, `select`, `check`, `hover`, `scroll`, `back`, `forward`, `reload`, `wait`, `tab`, `dialog`)를 차례로 하고, `until` 조건을 기다리고, 결과 페이지를 같은 글에 담는다. `observe`는 `viewport`(기본), `full`, `interactive`, `none` |
 | `find` | 화면 밖과 프레임 안까지 이름, 글, role로 요소를 찾는다. 결과마다 ref, 가까운 heading이나 landmark, 위치 |
-| `extract` | 행동 없이 읽는다. 본문의 글, 링크, 표, 양식의 입력란과 지금 값(비밀 값은 가림). ref로 범위를 좁힌다. 긴 내용은 잘리고 이어 읽을 위치를 말한다 |
+| `extract` | 행동 없이 읽는다. 본문의 글, 링크, 표, 양식의 입력란과 지금 값(비밀 값은 가림). ref로 범위를 좁힌다. 긴 내용은 잘리고 이어 읽을 위치를 말한다. `downloads`로 해당 작업 공간의 파일 목록이나 지정 파일을 읽는다 |
 | `request_help` | 에이전트가 해서는 안 되거나 할 수 없는 일(로그인, 일회용 코드, CAPTCHA, 결제 인증)을 사람에게 넘기고, 돌려받을 때까지(기본 한도 10분) 기다린다. 결과는 `handed_back`과 사람의 note, 또는 아무도 오지 않았다는 것이다 |
 
 모델 턴을 줄이는 결과의 모양:
