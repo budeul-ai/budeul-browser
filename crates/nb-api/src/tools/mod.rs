@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use act::{
-    ActArgs, ActData, DialogOp, ECHO_CHARS, HIDDEN, MAX_STEPS, Observe, PageEvent, Receipt,
-    ScrollTo, Step, StepOutcome, StepStatus, TabOp, Until, UntilOutcome,
+    ActArgs, ActData, DialogOp, ECHO_CHARS, ElementTarget, HIDDEN, MAX_STEPS, Observe, PageEvent,
+    Receipt, ScrollTo, Step, StepOutcome, StepStatus, TabOp, Until, UntilOutcome,
 };
 pub use extract::{ExtractArgs, ExtractData, ExtractWhat};
 pub use find::{DEFAULT_FIND_LIMIT, FindArgs, FindData, FindMatch, MAX_FIND_LIMIT, Position};

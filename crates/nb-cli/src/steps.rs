@@ -8,14 +8,23 @@ use serde_json::{Map, Value, json};
 /// The short forms, as `act --help` lists them.
 pub const FORMS: &[(&str, &str)] = &[
     ("goto", "goto URL"),
-    ("click", "click REF"),
-    ("fill", "fill REF TEXT"),
+    ("click", "click REF  or  click --role ROLE --name NAME"),
+    (
+        "fill",
+        "fill REF TEXT  or  fill --role ROLE --name NAME TEXT",
+    ),
     ("type", "type TEXT"),
     ("press", "press KEY"),
-    ("select", "select REF OPTION"),
-    ("check", "check REF"),
-    ("uncheck", "uncheck REF"),
-    ("hover", "hover REF"),
+    (
+        "select",
+        "select REF OPTION  or  select --role ROLE --name NAME OPTION",
+    ),
+    ("check", "check REF  or  check --role ROLE --name NAME"),
+    (
+        "uncheck",
+        "uncheck REF  or  uncheck --role ROLE --name NAME",
+    ),
+    ("hover", "hover REF  or  hover --role ROLE --name NAME"),
     (
         "scroll",
         "scroll top|bottom|REF [in REF]  or  scroll by PIXELS [in REF]",
@@ -102,6 +111,30 @@ fn from_json(values: Vec<Value>) -> Result<Map<String, Value>, String> {
 /// One step from its short form.
 fn short(words: &[String]) -> Result<Value, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let [
+        verb @ ("click" | "fill" | "select" | "check" | "uncheck" | "hover"),
+        "--role" | "--name",
+        ..,
+    ] = words.as_slice()
+    {
+        let (role, name, tail) = match &words[1..] {
+            ["--role", role, "--name", name, rest @ ..]
+            | ["--name", name, "--role", role, rest @ ..] => (*role, *name, rest),
+            _ => return Err(usage(verb)),
+        };
+        let mut step = json!({"do": verb, "role": role, "name": name});
+        match (*verb, tail) {
+            ("fill", [text]) => step["text"] = json!(text),
+            ("select", [option]) => step["option"] = json!(option),
+            ("check" | "uncheck", []) => {
+                step["do"] = json!("check");
+                step["checked"] = json!(*verb == "check");
+            }
+            ("click" | "hover", []) => {}
+            _ => return Err(usage(verb)),
+        }
+        return Ok(step);
+    }
     let step = match words.as_slice() {
         ["goto", url] => json!({"do": "goto", "url": url}),
         [verb @ ("click" | "hover"), target] => json!({"do": verb, "ref": target}),
@@ -177,6 +210,36 @@ mod tests {
         let steps = arguments["steps"].as_array().unwrap();
         assert_eq!(steps.len(), 1);
         steps[0].clone()
+    }
+
+    #[test]
+    fn named_steps_use_the_same_wire_shape_as_mcp() {
+        for verb in ["click", "hover", "check", "uncheck", "fill", "select"] {
+            let mut args = vec![verb, "--role", "button", "--name", "상품 선택"];
+            if matches!(verb, "fill" | "select") {
+                args.push("-5");
+            }
+            let mut expected = json!({"do":verb,"role":"button","name":"상품 선택"});
+            match verb {
+                "check" | "uncheck" => {
+                    expected["do"] = json!("check");
+                    expected["checked"] = json!(verb == "check");
+                }
+                "select" => expected["option"] = json!("-5"),
+                "fill" => expected["text"] = json!("-5"),
+                _ => {}
+            }
+            assert_eq!(one(&args), expected);
+            args[1..5].rotate_left(2);
+            assert_eq!(one(&args), expected);
+        }
+        assert!(short(&words(&["click", "--name", "검색"])).is_err());
+        assert!(
+            short(&words(&[
+                "click", "e1", "--role", "button", "--name", "검색"
+            ]))
+            .is_err()
+        );
     }
 
     #[test]

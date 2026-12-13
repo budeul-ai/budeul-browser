@@ -431,6 +431,24 @@ budeul-browser act --until-text "한강공원" '{"do":"fill","ref":"e7","text":"
 budeul-browser extract form --ref e40
 ```
 
+### 역할과 이름으로 바로 조작하기
+
+`act`와 `preflight`에서 `click`, `fill`, `select`, `check`, `uncheck`, `hover`는 요소 번호 대신 역할과 접근성 이름을 함께 받을 수 있다. `--tab`과 `--until-text`는 동작 앞에, `--role`과 `--name`은 동작 뒤에 쓴다.
+
+```sh
+budeul-browser act fill --role textbox --name "검색어" "한강 공원"
+budeul-browser act --until-text "검색 결과" click --role button --name "검색"
+budeul-browser preflight click --role button --name "신청하기"
+```
+
+MCP의 `act` 인자와 CLI의 JSON 입력에도 같은 형식을 쓴다.
+
+```json
+{"steps":[{"do":"fill","role":"textbox","name":"검색어","text":"한강 공원"},{"do":"click","role":"button","name":"검색"}]}
+```
+
+이름은 연속 공백을 정리한 뒤 대소문자를 구분해 전체가 일치해야 한다. 일치하지 않으면 `not_found`, 여러 개이면 `ambiguous_target`으로 멈춘다. 후보를 `snapshot`이나 `find`에서 확인한 뒤 한 개의 ref를 지정한다. 기존 승인과 제어권 규칙도 동일하게 적용한다.
+
 ## QA
 
 브라우저 검증은 `qa/`에 모여 있다. Terra 6.1과 Luna가 과제를 완수했는지는 `qa/run.sh eval`, Chromium 동작은 `scripts/e2e.sh`, 모델 없는 대기 시간은 `qa/run.sh bench`로 확인한다. 모델 평가의 기본 대상은 로컬 페이지다. 네이버 지도·네이버 쇼핑/스마트스토어·쿠팡은 공개 UI의 후보 선택·조건 변경·옵션 확인을 시험한다. [실행 방법과 판정 기준](qa/README.md)

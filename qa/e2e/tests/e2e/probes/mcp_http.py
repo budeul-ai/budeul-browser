@@ -76,6 +76,9 @@ def call(name, args):
 
 
 assert "/guard/search.html" in call("snapshot", {})
+# Resolve an exact name over HTTP before exercising the existing ref path.
+call("act", {"steps": [{"do": "click", "role": "button", "name": "결제 내역 조회"}]})
+assert "결제 내역을 조회했습니다" in call("extract", {"what": "text"})
 # Pick the button using the same advertised tool and ref the agent would use.
 found = call("find", {"role": "button", "text": "더보기"})
 ref = re.search(r"\be[0-9]+\b", found)

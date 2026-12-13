@@ -301,6 +301,18 @@ impl Inner {
         cancel: &Cancel,
         patience: Instant,
     ) -> Result<Captured, ApiError> {
+        self.capture_with_trust(tab, cancel, patience, TRUST).await
+    }
+
+    /// Resolving a named action must also notice changes during the normal
+    /// read cache window, e.g. when a second matching button just appeared.
+    pub(crate) async fn capture_with_trust(
+        &self,
+        tab: TabId,
+        cancel: &Cancel,
+        patience: Instant,
+        trust: Duration,
+    ) -> Result<Captured, ApiError> {
         let mut attempt = 0;
         loop {
             let held = self
@@ -344,7 +356,7 @@ impl Inner {
                     // of other frames than are read now.
                     Some(capture) if !plan.reads_the_frames_of(capture) => lent.capture = None,
                     Some(capture)
-                        if capture.stamp == stamp && capture.verified.elapsed() < TRUST => {}
+                        if capture.stamp == stamp && capture.verified.elapsed() < trust => {}
                     // No event said the DOM changed: one cheap look tells whether that is so,
                     // and brings where everything is now.
                     Some(capture) if capture.stamp.same_structure(&stamp) => {

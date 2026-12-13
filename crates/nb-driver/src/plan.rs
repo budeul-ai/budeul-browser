@@ -169,7 +169,8 @@ impl Inner {
 /// The steps [`crate::Policy::before_step`] is not asked about.
 fn never_asked(step: &Step) -> bool {
     match step {
-        Step::Hover { .. } | Step::Scroll { .. } | Step::Wait { .. } => true,
+        Step::Hover { target } => matches!(target, nb_api::tools::ElementTarget::Reference { .. }),
+        Step::Scroll { .. } | Step::Wait { .. } => true,
         Step::Tab { op, .. } => *op != TabOp::New,
         _ => false,
     }
@@ -189,7 +190,8 @@ impl Run<'_> {
             Step::Click { target }
             | Step::Fill { target, .. }
             | Step::Select { target, .. }
-            | Step::Check { target, .. } => Some(*target),
+            | Step::Hover { target }
+            | Step::Check { target, .. } => Some(target),
             _ => None,
         };
         let page = |run: &Self| match tab {
@@ -203,6 +205,13 @@ impl Run<'_> {
                     Ok(tab) => tab,
                     Err(why) => return unknown(self, why),
                 };
+                let target = match self.action_ref(tab, target).await {
+                    Ok(reference) => reference,
+                    Err(error) => return unknown(self, error.to_string()),
+                };
+                if matches!(step, Step::Hover { .. }) {
+                    return (self.site(Some(tab), number, step, None), Judged::Free);
+                }
                 let option = match step {
                     Step::Select { option, .. } => Some(option.as_str()),
                     _ => None,

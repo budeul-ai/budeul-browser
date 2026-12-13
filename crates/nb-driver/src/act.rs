@@ -729,15 +729,18 @@ impl Run<'_> {
             }
             Step::Click { target } => {
                 let tab = self.page()?;
-                self.point_at(tab, number, step, *target, true).await
+                let reference = self.action_ref(tab, target).await?;
+                self.point_at(tab, number, step, reference, true).await
             }
             Step::Hover { target } => {
                 let tab = self.page()?;
-                self.point_at(tab, number, step, *target, false).await
+                let reference = self.action_ref(tab, target).await?;
+                self.point_at(tab, number, step, reference, false).await
             }
             Step::Fill { target, text } => {
                 let tab = self.page()?;
-                self.fill(tab, number, step, *target, text).await
+                let reference = self.action_ref(tab, target).await?;
+                self.fill(tab, number, step, reference, text).await
             }
             Step::Type { text } => {
                 let tab = self.page()?;
@@ -749,11 +752,13 @@ impl Run<'_> {
             }
             Step::Select { target, option } => {
                 let tab = self.page()?;
-                self.select(tab, number, step, *target, option).await
+                let reference = self.action_ref(tab, target).await?;
+                self.select(tab, number, step, reference, option).await
             }
             Step::Check { target, checked } => {
                 let tab = self.page()?;
-                self.check(tab, number, step, *target, *checked).await
+                let reference = self.action_ref(tab, target).await?;
+                self.check(tab, number, step, reference, *checked).await
             }
             Step::Scroll { to, by, within } => {
                 let tab = self.page()?;

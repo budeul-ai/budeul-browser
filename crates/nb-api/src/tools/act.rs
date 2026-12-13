@@ -63,6 +63,70 @@ pub enum Observe {
     None,
 }
 
+/// Exactly one way to address a control. Both forms are flat in the step object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, try_from = "TargetFields")]
+pub enum ElementTarget {
+    Reference {
+        #[serde(rename = "ref")]
+        reference: Ref,
+    },
+    Named {
+        role: String,
+        name: String,
+    },
+}
+
+// A flattened struct consumes only these three keys. Leave every other key
+// for the step's deny_unknown_fields check. Explicit null is not omission.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetFields {
+    #[serde(default, rename = "ref", deserialize_with = "present")]
+    reference: Option<Ref>,
+    #[serde(default, deserialize_with = "present")]
+    role: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    name: Option<String>,
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl TryFrom<TargetFields> for ElementTarget {
+    type Error = &'static str;
+
+    fn try_from(fields: TargetFields) -> Result<Self, Self::Error> {
+        match (fields.reference, fields.role, fields.name) {
+            (Some(reference), None, None) => Ok(Self::Reference { reference }),
+            (None, Some(role), Some(name))
+                if !role.trim().is_empty() && !name.trim().is_empty() =>
+            {
+                Ok(Self::Named { role, name })
+            }
+            _ => Err("supply either ref or both role and name (non-empty)"),
+        }
+    }
+}
+
+impl From<Ref> for ElementTarget {
+    fn from(reference: Ref) -> Self {
+        Self::Reference { reference }
+    }
+}
+
+impl fmt::Display for ElementTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reference { reference } => write!(f, "{reference}"),
+            Self::Named { role, name } => {
+                write!(f, "{} {}", PageText(&cut(role)), Quoted(&cut(name)))
+            }
+        }
+    }
+}
+
 /// One step, tagged by `do`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
@@ -71,13 +135,13 @@ pub enum Step {
         url: String,
     },
     Click {
-        #[serde(rename = "ref")]
-        target: Ref,
+        #[serde(flatten)]
+        target: ElementTarget,
     },
     /// Replaces the field's content with `text`.
     Fill {
-        #[serde(rename = "ref")]
-        target: Ref,
+        #[serde(flatten)]
+        target: ElementTarget,
         text: String,
     },
     /// Types into the focused element.
@@ -90,19 +154,19 @@ pub enum Step {
     },
     /// Picks an option of a native select by its label or value.
     Select {
-        #[serde(rename = "ref")]
-        target: Ref,
+        #[serde(flatten)]
+        target: ElementTarget,
         option: String,
     },
     Check {
-        #[serde(rename = "ref")]
-        target: Ref,
+        #[serde(flatten)]
+        target: ElementTarget,
         #[serde(default = "checked_by_default")]
         checked: bool,
     },
     Hover {
-        #[serde(rename = "ref")]
-        target: Ref,
+        #[serde(flatten)]
+        target: ElementTarget,
     },
     /// Exactly one of `to` and `by`; `ref` scrolls inside that element instead of the page.
     Scroll {
@@ -300,7 +364,7 @@ impl Step {
         };
         match self {
             Step::Fill { target, text } => Step::Fill {
-                target: *target,
+                target: target.clone(),
                 text: written(text),
             },
             Step::Type { text } => Step::Type {
@@ -744,7 +808,7 @@ mod tests {
         assert_eq!(
             parsed.steps,
             vec![Step::Check {
-                target: Ref(1),
+                target: Ref(1).into(),
                 checked: true
             }]
         );
@@ -823,7 +887,7 @@ mod tests {
             steps: vec![
                 outcome(
                     Step::Fill {
-                        target: Ref(12),
+                        target: Ref(12).into(),
                         text: "한강".to_owned(),
                     },
                     StepStatus::Ok,
@@ -869,14 +933,24 @@ mod tests {
 
     #[test]
     fn reports_where_a_batch_stopped() {
-        let mut click = outcome(Step::Click { target: Ref(99) }, StepStatus::Failed);
+        let mut click = outcome(
+            Step::Click {
+                target: Ref(99).into(),
+            },
+            StepStatus::Failed,
+        );
         click.error = Some(ApiError::new(
             ErrorCode::StaleRef,
             "e99 belongs to a document that is gone",
         ));
         let data = ActData {
             steps: vec![
-                outcome(Step::Click { target: Ref(12) }, StepStatus::Ok),
+                outcome(
+                    Step::Click {
+                        target: Ref(12).into(),
+                    },
+                    StepStatus::Ok,
+                ),
                 click,
                 outcome(Step::Back {}, StepStatus::NotRun),
                 outcome(Step::Reload {}, StepStatus::NotRun),
@@ -925,7 +999,12 @@ mod tests {
     fn reports_steps_that_never_began_as_not_run() {
         let data = ActData {
             steps: vec![
-                outcome(Step::Click { target: Ref(12) }, StepStatus::Ok),
+                outcome(
+                    Step::Click {
+                        target: Ref(12).into(),
+                    },
+                    StepStatus::Ok,
+                ),
                 outcome(Step::Back {}, StepStatus::NotRun),
                 outcome(Step::Reload {}, StepStatus::NotRun),
             ],
@@ -952,7 +1031,12 @@ mod tests {
 
     #[test]
     fn reports_a_condition_that_did_not_hold_and_a_page_that_stayed_busy() {
-        let mut click = outcome(Step::Click { target: Ref(4) }, StepStatus::Ok);
+        let mut click = outcome(
+            Step::Click {
+                target: Ref(4).into(),
+            },
+            StepStatus::Ok,
+        );
         click.receipts = vec![Receipt::Unsettled { after_ms: 3_000 }];
         let timeout = ApiError::new(
             ErrorCode::Timeout,
@@ -992,7 +1076,12 @@ mod tests {
     /// one does.
     #[test]
     fn a_call_that_ended_on_a_bot_check_says_so_once() {
-        let mut click = outcome(Step::Click { target: Ref(7) }, StepStatus::Ok);
+        let mut click = outcome(
+            Step::Click {
+                target: Ref(7).into(),
+            },
+            StepStatus::Ok,
+        );
         click.receipts = vec![
             Receipt::Navigation {
                 url: "https://www.gmarket.co.kr/n/search?keyword=x".to_owned(),
@@ -1053,7 +1142,12 @@ mod tests {
     /// A step the page showed no answer to says so after its wait.
     #[test]
     fn reports_a_step_the_page_showed_no_answer_to() {
-        let mut click = outcome(Step::Click { target: Ref(4) }, StepStatus::Ok);
+        let mut click = outcome(
+            Step::Click {
+                target: Ref(4).into(),
+            },
+            StepStatus::Ok,
+        );
         click.receipts = vec![Receipt::Settled { after_ms: 304 }, Receipt::NoChange];
         let data = ActData {
             steps: vec![click],
