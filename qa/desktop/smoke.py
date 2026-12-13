@@ -9,7 +9,6 @@ import json
 import os
 import plistlib
 import re
-import select
 import subprocess
 import sys
 import tempfile
@@ -18,8 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from desktop_mcp import check_desktop_mcp
+from desktop_mcp import check_desktop_mcp, mcp_snapshot
 from installed import DESKTOP_ENTRY, MAC, MAC_SERVICE, InstalledApp, wait
+from workspace_isolation import PAGES, Rendezvous, check_popup, check_workspaces, thread_page
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -27,10 +27,16 @@ class Fixture(BaseHTTPRequestHandler):
     observed = threading.Event()
     wheel = threading.Event()
     scrolled = threading.Event()
+    sandboxed = threading.Event()
     painted = threading.Event()
+    show_window = not MAC
+    cancelled = threading.Event()
     width = 0
     typing_visits = 0
     focused = {path: threading.Event() for path in ("company", "native", "native/restored", "extra", "typing")}
+
+    focused.update({"thread/" + page: threading.Event() for page in PAGES})
+    rendezvous = Rendezvous()
 
     def log_message(self, *_):
         pass
@@ -39,14 +45,30 @@ class Fixture(BaseHTTPRequestHandler):
         path = self.path.strip("/")
         cookie = self.headers.get("Cookie", "")
         self.send_response(200)
+        if path in ("file/alpha", "file/beta"):
+            name = path[5:]
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}.txt"')
+            self.end_headers()
+            self.wfile.write(name.encode())
+            return
+        if path == "thread/alpha":
+            self.send_header("Set-Cookie", "shared_thread=alpha; Max-Age=3600; Path=/; SameSite=Strict")
         if path in ("personal", "company"):
             self.send_header("Set-Cookie", f"identity={path}; Max-Age=3600; Path=/; SameSite=Strict")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         signals = {"personal-edited": self.personal, "changed": self.observed, "wheel": self.wheel,
-                   "scrolled": self.scrolled, "painted": self.painted}
-        if path in signals:
+                   "scrolled": self.scrolled, "sandboxed": self.sandboxed, "painted": self.painted,
+                   "cancelled": self.cancelled}
+        if path.startswith("join/"):
+            # Both fetches stay pending until a trusted click arrives from each tab.
+            self.wfile.write(self.rendezvous.join(path[5:]).encode())
+            return
+        if path.startswith("thread/"):
+            body = thread_page(path[7:], cookie)
+        elif path in signals:
             signals[path].set()
             body = "ok"
         elif path.startswith("focused/") and path[8:] in self.focused:
@@ -94,16 +116,24 @@ class Fixture(BaseHTTPRequestHandler):
             if path in ("personal", "company", "shared"):
                 body += "<style>button {position:fixed;inset:20% 4% 4%}</style>"
             if path == "personal":
-                body += """<script>
-                // Check an actual render in the web view, without Node or the app's IPC.
+                # A hidden web view can suspend animation frames indefinitely.
+                # Check its sandbox directly. Visible runs also require a paint.
+                paint = ('requestAnimationFrame(() => requestAnimationFrame(() => fetch("/painted")));'
+                         if self.show_window else "")
+                body += f"""<script>
                 if (typeof require === "undefined" && typeof process === "undefined" &&
-                    typeof window.budeul === "undefined") {
-                    requestAnimationFrame(() => requestAnimationFrame(() => fetch("/painted")));
-                }
+                    typeof window.budeul === "undefined") {{
+                    void fetch("/sandboxed");
+                    {paint}
+                }}
                 document.querySelector("button").onclick = () => fetch("/personal-edited");
                 </script>"""
             if path == "native":
                 body += """<style>body {height: 3800px}</style><script>
+                addEventListener("keydown", event => {
+                    if (event.isTrusted && event.key === "F8" && !confirm("Confirm keyboard test?"))
+                        void fetch("/cancelled");
+                });
                 const size = () => fetch("/width/" + innerWidth);
                 addEventListener("resize", size);
                 size();
@@ -133,32 +163,6 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(("<!doctype html><meta charset=utf-8>" + body).encode())
 
 
-def mcp_snapshot(cli, env, profile):
-    messages = [
-        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {},
-                                                     "clientInfo": {"name": "desktop-smoke", "version": "1"}}},
-        {"method": "notifications/initialized"},
-        {"id": 2, "method": "tools/call", "params": {"name": "snapshot", "arguments": {}}},
-    ]
-    with subprocess.Popen([cli, "--profile", profile, "mcp"], env=env, text=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE) as proc:
-        try:
-            for message in messages:
-                proc.stdin.write(json.dumps(dict(jsonrpc="2.0", **message)) + "\n")
-                proc.stdin.flush()
-                if "id" in message:
-                    if not select.select([proc.stdout], [], [], 35)[0]:
-                        raise RuntimeError("the stdio MCP server did not respond")
-                    reply = json.loads(proc.stdout.readline())
-                    assert reply["id"] == message["id"]
-            proc.stdin.close()
-            assert proc.wait(timeout=10) == 0
-            return reply["result"]
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-
-
 def installed_test(args, root, origin):
     binaries = args.bin_dir.resolve()
     if MAC:
@@ -174,20 +178,14 @@ def installed_test(args, root, origin):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BUDEUL_BROWSER_", "ELECTRON_"))}
     env.update(BUDEUL_BROWSER_DESKTOP_HOME=str(root / "data"), BUDEUL_BROWSER_ALLOW_LOOPBACK="1",
                PODMAN_HOST="unix:///nonexistent/budeul-test", DOCKER_HOST="unix:///nonexistent/budeul-test")
+    if args.no_trace:
+        env["BUDEUL_BROWSER_TRACE"] = "0"
 
-    app = InstalledApp(binaries, env, args.desktop_entry)
+    app = InstalledApp(binaries, env, args.desktop_entry, show_window=args.show_window)
+    Fixture.show_window = app.show_window
     run, desktop, workspace = app.run, app.desktop, app.workspace
 
-    def workspaces():
-        rows = desktop("workspaces")
-        profiles = [row["profile"] for row in rows]
-        assert profiles == sorted(set(profiles))
-        for row in rows:
-            assert not {"data", "run", "token"}.intersection(row)
-            for tab in row["tabs"]:
-                assert set(tab) - {"kind"} == {"id", "title", "active"}
-                assert tab.get("kind") in (None, "start", "untitled")
-        return {row["profile"]: row for row in rows}
+    workspaces = app.workspaces
 
     def active_title(profile):
         return next((tab["title"] for tab in workspaces()[profile]["tabs"] if tab["active"]), None)
@@ -202,57 +200,14 @@ def installed_test(args, root, origin):
              "application shutdown")
 
     def native_input():
-        from PIL import ImageGrab
+        from x11 import X11Window
 
-        windows = run("xdotool", "search", "--onlyvisible", "--all", "--pid", app.pid,
-                      "--name", "^budeul Browser — Workspaces$").stdout.splitlines()
-        assert len(windows) == 1, windows
-        window = windows[0]
-        assert run("xdotool", "getwindowname", window).stdout.strip() == "budeul Browser — Workspaces"
-        assert run("xprop", "-id", window, "WM_CLASS").stdout.strip().endswith('"ai.budeul.Browser"')
-        run("xdotool", "windowactivate", "--sync", window)
-        geometry = run("xdotool", "getwindowgeometry", "--shell", window).stdout
-        width = int(re.search(r"^WIDTH=(\d+)$", geometry, re.MULTILINE)[1])
-        height = int(re.search(r"^HEIGHT=(\d+)$", geometry, re.MULTILINE)[1])
-
-        # The fixture has a neutral right margin. Sample the actual X11
-        # client area: a CDP screenshot would omit the separate input shield.
-        client = run("xwininfo", "-id", window).stdout
-        right = int(re.search(r"Absolute upper-left X:\s*(-?\d+)", client)[1]) + width
-        middle = int(re.search(r"Absolute upper-left Y:\s*(-?\d+)", client)[1]) + height // 2
-
-        def agent_edge():
-            strip = ImageGrab.grab(bbox=(right - 6, middle, right, middle + 1), xdisplay=os.environ["DISPLAY"])
-            return any(g > r + 45 and b > r + 30 for r, g, b in strip.convert("RGB").getdata())
-
-        def input_to_app(command, *values):
-            if app.process.poll() is not None or run("xdotool", "getactivewindow").stdout.strip() != window:
-                raise RuntimeError("the test workspace lost focus")
-            run("xdotool", command, *values)
-
-        def key(shortcut):
-            input_to_app("key", shortcut)
-
-        def type_text(text):
-            input_to_app("type", "--delay", "10", text)
-
-        def pointer(button):
-            input_to_app("mousemove", "--window", window, str(width * 3 // 5), str(height // 2))
-            input_to_app("click", str(button))
+        window = X11Window(app, Fixture.focused)
+        key, type_text, pointer = window.key, window.type_text, window.pointer
+        focused, agent_edge = window.focused, window.agent_edge
 
         def page(profile, title):
             wait(lambda: active_title(profile) == title, f"X11 {profile} tab {title!r}", seconds=15)
-
-        def focused(path):
-            # A WebContents can be alive without being attached or focused. Require
-            # acknowledgement from the exact page. Its listener suppresses End.
-            ack = Fixture.focused[path]
-            ack.clear()
-            for _ in range(20):
-                key("End")
-                if ack.wait(.25):
-                    return
-            raise RuntimeError(f"the app did not deliver the OS keystroke to /{path}")
 
         def new_tab(path, title, *, immediate=False):
             key("ctrl+t")
@@ -290,12 +245,23 @@ def installed_test(args, root, origin):
             key("Return")
             page("default", "Address bar fixture")
             focused("native")
+            # A dialog unmounts the focused native view. Verify that Escape
+            # reaches the shell without a click and the page regains focus.
+            key("F8")
+            dialog = workspace("default").page(origin + "/native", dialog=True)
+            assert dialog["dialog"]["kind"] == "confirm"
+            for _ in range(8):
+                key("Escape")
+                if Fixture.cancelled.wait(.25):
+                    break
+            assert Fixture.cancelled.is_set(), "Escape did not cancel the page dialog"
+            focused("native")
             # Check both a real vertical wheel event and actual content movement.
             # A keyboard scroll or a dispatched JS event cannot satisfy both.
             pointer(5)
             assert Fixture.wheel.wait(10), "no native vertical wheel event reached the page"
             assert Fixture.scrolled.wait(10), "the page did not scroll in response to the wheel"
-            wait(lambda: 0 < Fixture.width < width - 100, "the expanded tab sidebar", seconds=10)
+            wait(lambda: 0 < Fixture.width < window.width - 100, "the expanded tab sidebar", seconds=10)
             expanded = Fixture.width
             key("ctrl+shift+s")
             wait(lambda: Fixture.width > expanded + 60, "the collapsed tab sidebar", seconds=10)
@@ -420,14 +386,20 @@ def installed_test(args, root, origin):
         personal.request("/v1/desktop/native", agent=True, expected=403)
         personal.request("/v1/desktop/frame", expected=404)
         assert personal.read()["mcp_port"] is None
+        Fixture.sandboxed.clear()
+        Fixture.painted.clear()
         call(None, "act", "goto", origin + "/personal")
         home = personal.page(origin + "/personal", tab=initial["id"])
         assert home["target"] == initial["target"] and home["document"] != initial["document"]
         assert "Personal fixture" in call(None, "snapshot").stdout
-        assert Fixture.painted.wait(15), "an isolated page never rendered in the desktop window"
+        assert Fixture.sandboxed.wait(15), "the page did not confirm Node and shell IPC isolation"
+        if app.show_window:
+            assert Fixture.painted.wait(15), "an isolated page never rendered in the desktop window"
+        else:
+            app.check_background()
         print("The OS application opened a native tab without exposing Node or shell IPC to the page", flush=True)
 
-        desktop("create", "work")
+        desktop("create", "work", "--agent-instance-id", "instance/work")
         closed = workspaces()["work"]
         assert not closed["open"] and closed["tabs"] == [] and not closed["error"]
         assert "work" not in desktop("overview")
@@ -478,8 +450,10 @@ def installed_test(args, root, origin):
             browser = json.loads(call(name, "--json", "info").stdout)["browser"]
             assert browser["status"] == "running" and browser.get("pid") is None
         change_work = None
-        if MAC:
+        if MAC and app.show_window:
             run("swift", MAC_SERVICE, "dock", app.bundle, app.pid)
+        elif MAC:
+            app.check_background()
         elif args.native_input:
             change_work = native_input()
         print("Both profiles owned separate native tabs without a standalone Chromium process", flush=True)
@@ -515,7 +489,7 @@ def installed_test(args, root, origin):
         print("Native navigation, history and dialogs reject stale tabs, documents and dialog ids", flush=True)
         assert "Work fixture" in call("work", "snapshot").stdout
         assert "Work fixture" in mcp_snapshot(cli, env, "work")["content"][0]["text"]
-        print("CLI and stdio MCP stayed on the work profile while the app showed the personal workspace", flush=True)
+        print("CLI and stdio MCP stayed on the work profile while the personal workspace was selected", flush=True)
         help_args = [cli, "--profile", "work", "request-help", "other", "Review the work fixture"]
         with subprocess.Popen(help_args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as help_call:
             try:
@@ -525,8 +499,10 @@ def installed_test(args, root, origin):
                 assert rows["work"]["control"] == "help_requested"
                 assert work.read()["help"] == rows["work"]["help"]
                 assert rows["default"]["control"] == "agent" and not rows["default"]["help"]
+                app.check_background()
                 desktop("take", "work")
                 assert workspaces()["work"]["control"] == "human"
+                app.check_background()
                 denied = call("work", "snapshot", check=False)
                 assert denied.returncode and "human_in_control" in (denied.stdout + denied.stderr)
                 assert mcp_snapshot(cli, env, "work")["isError"]
@@ -554,28 +530,26 @@ def installed_test(args, root, origin):
         assert "Personal fixture" in call(None, "snapshot").stdout
         print("Human takeover blocked the work agent, then resumed on the changed tab", flush=True)
         app_quit()
+        # Emulate an existing installation with login data but no workspace
+        # catalog. The test profile was created in this run's temporary home.
+        catalog = personal.data / "workspaces.json"
+        if catalog.exists():
+            catalog.rename(root / "initial-catalog.json")
+        assert not workspaces()["default"]["open"] and not catalog.exists()
         app.launch()
         call(None, "act", "goto", origin + "/cookie")
         assert "Restored identity=personal" in call(None, "snapshot").stdout
         desktop("open", "work")
         call("work", "act", "goto", origin + "/cookie")
         assert "Restored identity=company" in call("work", "snapshot").stdout
-        parent = call(None, "act", "goto", origin + "/parent").stdout
-        button = re.search(r'button "Open child" \[ref=(e\d+)\]', parent)
-        assert button, parent
-        call(None, "act", "click", button[1])
-        def popup_tabs():
-            items = workspaces()["default"]["tabs"]
-            if {t["title"] for t in items} == {"Child replied", "Child"}:
-                return items
-
-        tabs = wait(popup_tabs, "popup with its original opener")
-        child = next(t for t in tabs if t["title"] == "Child")
-        call(None, "act", "tab", "close", child["id"])
-        wait(lambda: len(workspaces()["default"]["tabs"]) == 1, "child tab closed")
-        assert active_title("default") == "Child replied"
-        print("Popup stayed in the profile and could reply to its opener", flush=True)
+        check_popup(app, origin)
+        app.check_background()
         check_desktop_mcp(root, run, helper, desktop, call, wait, origin, workspace)
+        check_workspaces(app, root, origin, Fixture, native_input=args.native_input and not MAC)
+        app.check_background()
+        if args.no_trace:
+            assert not any(p.is_file() for p in app.home.glob("profiles/**/trace/**/*"))
+            print("Background input completed without trace recording", flush=True)
         desktop("create", "aaa-unavailable")
         broken = Path(env["BUDEUL_BROWSER_DESKTOP_HOME"]) / "profiles" / "aaa-unavailable"
         broken.chmod(0o755)
@@ -599,10 +573,13 @@ def installed_test(args, root, origin):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bin-dir", type=Path, required=True, help="Contents/MacOS or /usr/lib/budeul-browser")
     parser.add_argument("--desktop-entry", default=DESKTOP_ENTRY)
+    parser.add_argument("--show-window", action="store_true",
+                        help="show the macOS app and verify its Dock window (default: run in the background)")
     parser.add_argument("--native-input", action="store_true", help="exercise OS keyboard, wheel and click events on X11")
+    parser.add_argument("--no-trace", action="store_true", help="check that input works with trace recording disabled")
     parser.add_argument("--private-bus", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not MAC and not args.private_bus:

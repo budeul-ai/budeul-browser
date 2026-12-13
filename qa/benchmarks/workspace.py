@@ -16,7 +16,7 @@ import time
 QA = Path(__file__).resolve().parents[1]
 # qa/run.sh uses Python isolated mode. Share only our own installed-app harness.
 sys.path.insert(0, str(QA / "desktop"))
-from installed import DESKTOP_ENTRY, InstalledApp, wait
+from installed import DESKTOP_ENTRY, MAC, InstalledApp, wait
 
 
 # Record the page-side interval independently of CLI startup and control-socket
@@ -127,11 +127,11 @@ def frame_samples(helper, env, count):
 @contextlib.contextmanager
 def browser(args, helper, env):
     if args.chromium is None:
-        with InstalledApp(args.bin_dir, env, desktop_entry=args.desktop_entry) as app:
+        with InstalledApp(args.bin_dir, env, desktop_entry=args.desktop_entry, show_window=args.show_window) as app:
             workspace = app.workspace("default")
             # A single negative probe outside the timed section. No frame bridge.
             workspace.request("/v1/desktop/frame", expected=404)
-            yield workspace
+            yield workspace if app.show_window else None
     else:
         env["BUDEUL_BROWSER_CHROMIUM"] = str(args.chromium)
         checked_json(env, helper, "open", "default")
@@ -149,7 +149,7 @@ def measure(args):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BUDEUL_BROWSER_", "ELECTRON_"))}
         env.update(BUDEUL_BROWSER_ALLOW_LOOPBACK="1", BUDEUL_BROWSER_DESKTOP_HOME=str(root / "data"))
         site = QA / "fixtures/site"
-        if args.chromium is None:
+        if args.chromium is None and (not MAC or args.show_window):
             site = shutil.copytree(site, root / "site")
             busy = site / "nav/busy.html"
             html = busy.read_text(encoding="utf-8")
@@ -180,9 +180,11 @@ def measure(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bin-dir", type=Path, required=True, help="Contents/MacOS or /usr/lib/budeul-browser")
     parser.add_argument("--desktop-entry", default=DESKTOP_ENTRY, help="Ubuntu package's desktop entry")
+    parser.add_argument("--show-window", action="store_true",
+                        help="On macOS, show the test window and measure visible render_ms")
     parser.add_argument("--fixture", type=Path, default=QA.parent / "target/debug/budeul-browser-fixture")
     parser.add_argument("--repeat", type=int, default=7)
     parser.add_argument("--chromium", type=Path, help="Use the compatibility path with this absolute executable path")
