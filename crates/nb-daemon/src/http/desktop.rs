@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{Uri, header};
+use axum::http::{HeaderMap, Uri, header};
 use axum::response::{IntoResponse, Response};
 use nb_api::control::ControlState;
 use nb_api::{ApiError, ErrorCode, PageText, TabId};
@@ -51,13 +51,44 @@ impl Frame {
 }
 
 #[derive(Serialize)]
-struct NativeState {
+struct NativeState<'a> {
     control: ControlState,
+    generation: &'a str,
     turn: u32,
     help: Option<String>,
     mcp_port: Option<u16>,
     #[serde(flatten)]
     workspace: nb_driver::NativeDesktop,
+}
+
+/// The app sends the exact snapshot it acted on. A delayed request may have
+/// reached a new owner, or even a new daemon at the same socket path. CLI
+/// clients that do not use native snapshots omit both headers.
+pub(super) fn expected_turn(app: &AppState, headers: &HeaderMap) -> Result<Option<u32>, ApiError> {
+    const GENERATION: &str = "x-budeul-generation";
+    const TURN: &str = "x-budeul-turn";
+    if !headers.contains_key(GENERATION) && !headers.contains_key(TURN) {
+        return Ok(None);
+    }
+    let matches = |key: &'static str, expected: &str| {
+        let mut values = headers.get_all(key).iter();
+        values
+            .next()
+            .is_some_and(|v| v.as_bytes() == expected.as_bytes())
+            && values.next().is_none()
+    };
+    let turn = app.control.people().takes;
+    if app.config.native()
+        && matches(GENERATION, &app.generation)
+        && matches(TURN, &turn.to_string())
+    {
+        Ok(Some(turn))
+    } else {
+        Err(ApiError::new(
+            ErrorCode::WrongState,
+            "the workspace or control turn changed",
+        ))
+    }
 }
 
 /// The trusted native shell needs the actual target behind each driver tab.
@@ -71,14 +102,12 @@ pub(super) async fn native(State(app): State<AppState>) -> Response {
     if app.control.people() != before || app.control.state() != view.control {
         return refused(ApiError::new(ErrorCode::Busy, "browser control changed"));
     }
-    let mcp_port = match app.config.mode {
-        crate::config::Mode::Desktop(port) => port.map(std::num::NonZeroU16::get),
-        crate::config::Mode::Container(_) => None,
-    };
+    let mcp_port = app.config.mcp_port();
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(NativeState {
             control: view.control,
+            generation: &app.generation,
             turn: before.takes,
             help: view.help.map(|help| PageText(&help.message).to_string()),
             mcp_port,
@@ -90,9 +119,18 @@ pub(super) async fn native(State(app): State<AppState>) -> Response {
 
 /// A single, non-interactive tile. A handoff during capture invalidates it even
 /// if control was already returned by the time Chromium produced the image.
-pub(super) async fn preview(State(app): State<AppState>) -> Response {
-    let _viewport = app.viewport.read().await;
+pub(super) async fn preview(State(app): State<AppState>, headers: HeaderMap) -> Response {
     let before = app.control.people();
+    if let Err(error) = expected_turn(&app, &headers) {
+        return refused(error);
+    }
+    if app.control.state() != ControlState::Agent {
+        return axum::http::StatusCode::NO_CONTENT.into_response();
+    }
+    let _viewport = app.viewport.read().await;
+    if app.control.people() != before {
+        return axum::http::StatusCode::NO_CONTENT.into_response();
+    }
     let Some(target) = app.driver.desktop_preview_target() else {
         return axum::http::StatusCode::NO_CONTENT.into_response();
     };
@@ -177,7 +215,15 @@ struct Input {
     command: nb_driver::DesktopInput,
 }
 
-pub(super) async fn input(State(app): State<AppState>, body: Bytes) -> Response {
+pub(super) async fn input(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let expected = match expected_turn(&app, &headers) {
+        Ok(turn) => turn,
+        Err(error) => return refused(error),
+    };
     if app.control.state() != ControlState::Human {
         return refused(ApiError::new(
             ErrorCode::WrongState,
@@ -202,7 +248,11 @@ pub(super) async fn input(State(app): State<AppState>, body: Bytes) -> Response 
     } else {
         None
     };
-    match app.driver.desktop_input(command, document).await {
+    match app
+        .driver
+        .desktop_input_checked(command, document, expected)
+        .await
+    {
         Ok(Some(id)) => Json(json!({"ok":true, "created_tab":id})).into_response(),
         Ok(None) => Json(json!({"ok":true})).into_response(),
         Err(error) => refused(error),
@@ -456,7 +506,7 @@ mod native_tests {
             assert_eq!(
                 value(response).await,
                 json!({
-                    "control":"agent", "turn":0, "help":null, "mcp_port":mcp.then_some(17365),
+                    "control":"agent", "generation":state.generation, "turn":0, "help":null, "mcp_port":mcp.then_some(17365),
                     "tabs":[], "dialog":null
                 })
             );
@@ -505,6 +555,194 @@ mod native_tests {
         browser
     }
 
+    const TAKE: &str = "/v1/control/take";
+    const RELEASE: &str = "/v1/control/release";
+    const INPUT: &str = "/v1/desktop/input";
+    const PREVIEW: &str = "/v1/desktop/preview";
+    const QUIT: &str = "/v1/desktop/quit";
+
+    async fn shell(state: &AppState, path: &str, generation: &str, turn: u32) -> Response {
+        let body = if path == INPUT {
+            let doc = state.driver.desktop_document(TabId(1)).unwrap();
+            json!({"op":"reload", "tab":"t1", "document":doc})
+        } else {
+            json!({})
+        };
+        let request = Request::builder()
+            .method(if path == PREVIEW { "GET" } else { "POST" })
+            .uri(path)
+            .header("x-budeul-generation", generation)
+            .header("x-budeul-turn", turn)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        app(state, Listener::ControlSocket, LIMITS)
+            .oneshot(request)
+            .await
+            .unwrap()
+    }
+
+    async fn conflict(response: Response) {
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(value(response).await["error"]["code"], "wrong_state");
+    }
+
+    #[tokio::test]
+    async fn native_headers_are_a_pair_and_cannot_be_ambiguous() {
+        let scratch = Scratch::new();
+        let state = state(&scratch, true, false);
+        let generation = "x-budeul-generation";
+        let turn = "x-budeul-turn";
+        let mut headers = HeaderMap::new();
+        assert_eq!(expected_turn(&state, &headers).unwrap(), None);
+        headers.insert(turn, "0".parse().unwrap());
+        assert!(expected_turn(&state, &headers).is_err());
+        headers.insert(generation, state.generation.parse().unwrap());
+        assert_eq!(expected_turn(&state, &headers).unwrap(), Some(0));
+        headers.remove(turn);
+        assert!(expected_turn(&state, &headers).is_err());
+        for bad in ["", "00", "+0", "1", "0,0", "4294967296"] {
+            headers.insert(turn, bad.parse().unwrap());
+            assert!(expected_turn(&state, &headers).is_err());
+        }
+        headers.insert(turn, "0".parse().unwrap());
+        headers.append(turn, "0".parse().unwrap());
+        assert!(expected_turn(&state, &headers).is_err());
+        headers.insert(turn, "0".parse().unwrap());
+        headers.append(generation, state.generation.parse().unwrap());
+        assert!(expected_turn(&state, &headers).is_err());
+        let request = Request::post(TAKE)
+            .header(turn, "0")
+            .body(Body::empty())
+            .unwrap();
+        conflict(
+            app(&state, Listener::ControlSocket, LIMITS)
+                .oneshot(request)
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(state.control.state(), ControlState::Agent);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn native_actions_are_scoped_to_a_workspace_generation_and_turn() {
+        let old = Scratch::new();
+        let previous = state(&old, true, false).generation;
+        let new = Scratch::new();
+        let mut state = state(&new, true, false);
+        let (cdp, peer) = FakeBrowser::connect(&CdpOptions::default());
+        connect(&mut state, cdp);
+        let browser = attach(&state).await;
+        let generation = state.generation.as_ref();
+        assert_ne!(previous.as_ref(), generation);
+        for path in [TAKE, PREVIEW, QUIT] {
+            conflict(shell(&state, path, &previous, 0).await).await;
+        }
+        assert_eq!(
+            shell(&state, TAKE, generation, 0).await.status(),
+            StatusCode::OK
+        );
+        peer.answer("Budeul.blockInput", Answer::Result(json!({"blocked":1})));
+        assert_eq!(
+            shell(&state, RELEASE, generation, 1).await.status(),
+            StatusCode::OK
+        );
+        conflict(shell(&state, TAKE, generation, 0).await).await;
+        assert_eq!(state.control.state(), ControlState::Agent);
+        assert_eq!(
+            shell(&state, TAKE, generation, 1).await.status(),
+            StatusCode::OK
+        );
+        for path in [RELEASE, INPUT, QUIT, PREVIEW] {
+            conflict(shell(&state, path, generation, 1).await).await;
+            conflict(shell(&state, path, &previous, 2).await).await;
+        }
+        assert_eq!(state.control.state(), ControlState::Human);
+        assert_eq!(
+            peer.requests().len(),
+            1,
+            "no stale request blocked the new holder"
+        );
+        assert!(!browser.requests().iter().any(|r| r.method == "Page.reload"));
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(1),
+                state.workspace_quit.notified()
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            shell(&state, INPUT, generation, 2).await.status(),
+            StatusCode::OK
+        );
+        assert!(browser.requests().iter().any(|r| r.method == "Page.reload"));
+        assert_eq!(
+            shell(&state, QUIT, generation, 2).await.status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_uninterrupted_agent_control_allows_a_preview() {
+        let scratch = Scratch::new();
+        let state = state(&scratch, true, false);
+        let browser = attach(&state).await;
+        let capture = "Page.captureScreenshot";
+        browser.answer(capture, Answer::Result(json!({"data":"YWJj"})));
+        let show = || preview(State(state.clone()), HeaderMap::new());
+        assert_eq!(show().await.status(), StatusCode::OK);
+        state.control.pause(None).unwrap();
+        assert_eq!(show().await.status(), StatusCode::NO_CONTENT);
+        state.control.resume(None).unwrap();
+        let lock = state.viewport.write().await;
+        let queued = show();
+        tokio::pin!(queued);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(1), &mut queued)
+                .await
+                .is_err()
+        );
+        state.control.pause(None).unwrap();
+        state.control.resume(None).unwrap();
+        drop(lock);
+        assert_eq!(queued.await.status(), StatusCode::NO_CONTENT);
+        let control = state.control.clone();
+        browser.respond(capture, move |_| {
+            control.pause(None).unwrap();
+            control.resume(None).unwrap();
+            (vec![], Answer::Result(json!({"data":"YWJj"})))
+        });
+        assert_eq!(show().await.status(), StatusCode::NO_CONTENT);
+        let _help = state
+            .control
+            .ask_for_help(HelpReason::Other, "Check")
+            .unwrap();
+        assert_eq!(show().await.status(), StatusCode::NO_CONTENT);
+        state.control.take(None, None).unwrap();
+        assert_eq!(show().await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            browser
+                .requests()
+                .iter()
+                .filter(|r| r.method == capture)
+                .count(),
+            2
+        );
+    }
+
+    fn open_second_tab(browser: &FakeBrowser) {
+        browser.answer_after("Target.createTarget",vec![
+            FakeEvent::new(None, "Target.attachedToTarget", json!({
+                "sessionId":"next", "waitingForDebugger":true,
+                "targetInfo":{"targetId":"new-target","type":"page","url":"about:blank","title":""}
+            })),
+            FakeEvent::new(Some("next"),"Page.frameNavigated",json!({
+                "frame":{"id":"new-target","loaderId":"blank","url":"about:blank"}
+            })),
+        ],Answer::Result(json!({"targetId":"new-target"})));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_native_shell_follows_the_active_tab_and_protects_the_handoff() {
         let scratch = Scratch::new();
@@ -529,22 +767,20 @@ mod native_tests {
         assert_eq!(waiting["control"], "help_requested");
         assert_eq!(waiting["help"], "Check this page");
         state.control.take(Some("desktop"), None).unwrap();
-        let command = |body: Value| input(State(state.clone()), body.to_string().into());
+        let command = |body: Value| {
+            input(
+                State(state.clone()),
+                HeaderMap::new(),
+                body.to_string().into(),
+            )
+        };
         let refused =
             command(json!({"op":"text","text":"not typed","tab":"t1","document":doc})).await;
         assert_eq!(refused.status(), StatusCode::FORBIDDEN);
         let outdated = command(json!({"op":"reload","tab":"t1","document":doc+1})).await;
         assert_eq!(outdated.status(), StatusCode::CONFLICT);
 
-        browser.answer_after("Target.createTarget",vec![
-            FakeEvent::new(None, "Target.attachedToTarget", json!({
-                "sessionId":"next", "waitingForDebugger":true,
-                "targetInfo":{"targetId":"new-target","type":"page","url":"about:blank","title":""}
-            })),
-            FakeEvent::new(Some("next"),"Page.frameNavigated",json!({
-                "frame":{"id":"new-target","loaderId":"blank","url":"about:blank"}
-            })),
-        ],Answer::Result(json!({"targetId":"new-target"})));
+        open_second_tab(&browser);
         let reply = command(json!({"op":"new","tab":"t1","document":doc})).await;
         assert_eq!(value(reply).await, json!({"ok":true,"created_tab":"t2"}));
         let next = value(view().await).await;
@@ -593,7 +829,9 @@ mod native_tests {
         state.control.release(Releaser::Scope(None), None).unwrap();
         assert!(state.driver.desktop_preview_target().is_none());
         assert_eq!(
-            preview(State(state.clone())).await.status(),
+            preview(State(state.clone()), HeaderMap::new())
+                .await
+                .status(),
             StatusCode::NO_CONTENT
         );
         assert!(

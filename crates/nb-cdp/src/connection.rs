@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::AbortHandle;
 
 use crate::CdpError;
 use crate::frame::{Frame, FrameReader};
@@ -52,9 +53,26 @@ pub struct Cdp {
 struct Handle {
     shared: Arc<Shared>,
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
+    transport: [AbortHandle; 2],
     next_id: AtomicU64,
     command_timeout: Duration,
     max_message_bytes: usize,
+}
+
+impl Handle {
+    fn disconnect(&self) {
+        self.shared.close();
+        for task in &self.transport {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // Closing the outgoing queue alone cannot wake a blocked read or write.
+        self.disconnect();
+    }
 }
 
 /// What the reader task and the callers both touch.
@@ -132,20 +150,28 @@ impl Cdp {
     {
         let shared = Arc::new(Shared::default());
         let (outgoing, queue) = mpsc::unbounded_channel();
-        tokio::spawn(read_loop(
+        let reader = tokio::spawn(read_loop(
             FrameReader::new(read, options.max_message_bytes),
             Arc::clone(&shared),
         ));
-        tokio::spawn(write_loop(write, queue, Arc::clone(&shared)));
+        let writer = tokio::spawn(write_loop(write, queue, Arc::clone(&shared)));
         Self {
             inner: Arc::new(Handle {
                 shared,
                 outgoing,
+                transport: [reader.abort_handle(), writer.abort_handle()],
                 next_id: AtomicU64::new(1),
                 command_timeout: options.command_timeout,
                 max_message_bytes: options.max_message_bytes,
             }),
         }
+    }
+
+    /// Stop both halves of this connection, including any unresponsive peer,
+    /// and fail outstanding calls on all clones. Send Browser.close first if
+    /// graceful shutdown is desired. Unsent messages are discarded.
+    pub fn disconnect(&self) {
+        self.inner.disconnect();
     }
 
     /// Sends a typed command, to the browser target when `session` is `None`.
@@ -184,6 +210,9 @@ impl Cdp {
         session: Option<&SessionId>,
         command: &C,
     ) -> Result<(), CdpError> {
+        if lock(&self.inner.shared.pending).closed {
+            return Err(CdpError::Closed);
+        }
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let message =
             encode(id, C::METHOD, session, command).map_err(|source| CdpError::Encode {
@@ -514,7 +543,7 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
     use crate::fake::{Answer, FakeBrowser, FakeEvent};
@@ -524,6 +553,48 @@ mod tests {
         CdpOptions {
             command_timeout: Duration::from_millis(500),
             ..CdpOptions::default()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_peer_cannot_hold_either_half_after_shutdown() {
+        for explicit in [false, true] {
+            // The peer keeps both halves open but never sends a reply and
+            // leaves the client blocked in write_all after a single byte.
+            let (client, mut peer) = tokio::io::duplex(1);
+            let cdp = Cdp::start(client, &CdpOptions::default()).unwrap();
+            let workers = cdp.inner.transport.clone();
+            let mut subscriber = cdp.subscribe_all();
+            cdp.send(None, &GetVersion {}).unwrap();
+            assert_eq!(peer.read_u8().await.unwrap(), b'{');
+            if explicit {
+                let clone = cdp.clone();
+                let waiting = clone.call(None, &GetVersion {});
+                tokio::pin!(waiting);
+                let short = Duration::from_millis(10);
+                assert!(tokio::time::timeout(short, &mut waiting).await.is_err());
+                cdp.disconnect();
+                cdp.disconnect();
+                assert!(matches!(waiting.await, Err(CdpError::Closed)));
+                assert!(matches!(
+                    clone.send(None, &GetVersion {}),
+                    Err(CdpError::Closed)
+                ));
+                assert!(clone.subscribe(None).next().await.is_none());
+            }
+            drop(cdp);
+            tokio::time::timeout(Duration::from_secs(1), async {
+                assert!(subscriber.next().await.is_none());
+                while !workers.iter().all(AbortHandle::is_finished) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                let mut tail = Vec::new();
+                peer.read_to_end(&mut tail).await.unwrap();
+                assert!(tail.len() <= 1);
+                assert!(peer.write_all(b"late").await.is_err());
+            })
+            .await
+            .expect("the peer must not be needed to release the transport");
         }
     }
 

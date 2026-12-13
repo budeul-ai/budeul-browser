@@ -1,22 +1,19 @@
 //! Desktop profile paths, shared by the launcher and CLI. A profile's id is independent of
 //! which Chromium window currently has focus.
 use std::env;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use nb_api::workspace::{Catalog, WorkspaceId, WorkspaceSpec};
 use nix::unistd::Uid;
 
 pub const DEFAULT: &str = "default";
 const SERVER_RUN_DIR: &str = "/run/budeul-browser";
 
 fn valid(id: &str) -> bool {
-    (1..=40).contains(&id.len())
-        && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+    id.parse::<WorkspaceId>().is_ok()
 }
 
 fn data_root() -> io::Result<PathBuf> {
@@ -52,9 +49,9 @@ fn check_private(path: &Path) -> io::Result<fs::Metadata> {
     Ok(meta)
 }
 
-// The daemon creates this socket at startup, then unlinks it after the app
-// connects. Its absence is normal both before and after that handshake.
-fn check_native_socket(path: &Path) -> io::Result<()> {
+// A socket can be absent before startup, after shutdown, or after the
+// native app's single-use handshake. Never follow a replacement symlink.
+pub fn check_socket(path: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
@@ -65,10 +62,41 @@ fn check_native_socket(path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "the desktop host endpoint must be a private socket owned by the current user",
+            "expected a private socket owned by the current user",
         ));
     }
     Ok(())
+}
+
+/// Lock and log files live under already checked private directories. Check
+/// the opened file before locking or truncating it, including on a restart.
+pub fn private_file(path: &Path, create: bool) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .create(create)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != Uid::effective().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "expected a private file owned by the current user",
+        ));
+    }
+    Ok(file)
+}
+
+fn write_lock(dir: &Path) -> io::Result<File> {
+    let lock = private_file(&dir.join("catalog.lock"), true)?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -78,6 +106,20 @@ fn private_dir(path: &Path) -> io::Result<()> {
 
 pub struct Profile {
     pub data: PathBuf,
+}
+
+pub struct WorkspacePaths {
+    pub profile_data: PathBuf,
+    pub data: PathBuf,
+    pub run: PathBuf,
+}
+
+impl WorkspacePaths {
+    pub fn socket(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.run.join(name);
+        check_socket(&path)?;
+        Ok(path)
+    }
 }
 
 impl Profile {
@@ -103,23 +145,91 @@ impl Profile {
         Ok(profile)
     }
 
-    pub fn create(id: &str) -> io::Result<Self> {
+    pub fn create(id: &str, agent_instance_id: Option<String>) -> io::Result<Self> {
         let profile = Self::named(id)?;
+        let catalog = Catalog {
+            agent_instance_id,
+            ..Catalog::default()
+        };
+        catalog.validate()?;
         let base = data_root()?;
         private_dir(&base)?;
-        private_dir(&base.join("profiles"))?;
-        DirBuilder::new()
-            .mode(0o700)
-            .create(&profile.data)
-            .map_err(|e| io::Error::new(e.kind(), format!("create profile {id}: {e}")))?;
+        let all = base.join("profiles");
+        private_dir(&all)?;
+        // Serialize instance ownership checks across profiles in this home.
+        // The lock is never held while a browser starts, runs or shuts down.
+        let _guard = write_lock(&base)?;
+        if profile.data.try_exists()? || profile.data.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("profile {id} already exists"),
+            ));
+        }
+        if let Some(instance) = &catalog.agent_instance_id {
+            for other in list()? {
+                let existing = Self::existing(&other)?;
+                if Catalog::read(&existing.data)?.agent_instance_id.as_ref() == Some(instance) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "agent instance already belongs to a profile",
+                    ));
+                }
+            }
+        }
+        // Discovery must never see a profile before its owner is registered.
+        let tmp = all.join(format!(
+            ".new-{}",
+            nb_api::new_call_id("profile")
+                .map_err(io::Error::other)?
+                .as_str()
+        ));
+        DirBuilder::new().mode(0o700).create(&tmp)?;
+        catalog
+            .write(&tmp)
+            .and_then(|()| fs::rename(&tmp, &profile.data))
+            .inspect_err(|_| {
+                let _ = fs::remove_dir_all(&tmp);
+            })?;
         Ok(profile)
     }
 
     pub fn open_default() -> io::Result<Self> {
-        match Self::create(DEFAULT) {
+        match Self::existing(DEFAULT) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            other => return other,
+        }
+        match Self::create(DEFAULT, None) {
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Self::existing(DEFAULT),
             result => result,
         }
+    }
+
+    /// Append-only metadata. Creating a workspace allocates no tabs, sockets
+    /// or per-workspace storage. `Catalog::write` atomically publishes the change.
+    pub fn create_workspace(&self, spec: WorkspaceSpec) -> io::Result<Option<String>> {
+        let _guard = write_lock(&self.data)?;
+        let mut catalog = Catalog::read(&self.data)?;
+        self.paths(&spec)?;
+        catalog.workspaces.push(spec);
+        catalog.write(&self.data)?;
+        Ok(catalog.agent_instance_id)
+    }
+
+    /// Idempotently bind an opaque platform thread to a local workspace. The
+    /// first caller chooses the label. Retries return the same registration.
+    pub fn ensure_workspace(
+        &self,
+        thread_id: String,
+        name: Option<String>,
+    ) -> io::Result<(WorkspaceSpec, Option<String>)> {
+        let _guard = write_lock(&self.data)?;
+        let mut catalog = Catalog::read(&self.data)?;
+        let (spec, created) = catalog.ensure(thread_id, name)?;
+        self.paths(&spec)?;
+        if created {
+            catalog.write(&self.data)?;
+        }
+        Ok((spec, catalog.agent_instance_id))
     }
 
     fn run_parent() -> PathBuf {
@@ -150,12 +260,43 @@ impl Profile {
         Ok(path)
     }
 
-    /// Read-only discovery for the native app. Do not follow a replacement
-    /// socket or create a run directory when the profile is closed.
-    pub fn native_run_dir(&self) -> io::Result<PathBuf> {
-        let dir = self.run_dir()?;
-        check_native_socket(&dir.join("native.sock"))?;
-        Ok(dir)
+    /// Resolve a user-supplied id only if it is registered in this profile.
+    pub fn workspace(&self, id: &WorkspaceId) -> io::Result<WorkspacePaths> {
+        let catalog = Catalog::read(&self.data)?;
+        let spec = catalog.get(id).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("unknown workspace {id} in this profile"),
+            )
+        })?;
+        self.paths(spec)
+    }
+
+    /// Read-only discovery of a catalog entry, also when it has never run.
+    pub fn paths(&self, spec: &WorkspaceSpec) -> io::Result<WorkspacePaths> {
+        let parent = self.run_dir()?;
+        let data = spec.id.data_dir(&self.data);
+        let run = spec.id.run_dir(&parent);
+        if !spec.id.is_default() {
+            for path in [
+                &self.data.join("workspaces"),
+                &data,
+                &parent.join("ws"),
+                &run,
+            ] {
+                match check_private(path) {
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    result => {
+                        result?;
+                    }
+                }
+            }
+        }
+        Ok(WorkspacePaths {
+            profile_data: self.data.clone(),
+            data,
+            run,
+        })
     }
 }
 
@@ -208,20 +349,20 @@ mod tests {
         let dir = Path::new("/tmp").join(format!("nb-host-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&dir)?;
         let socket = dir.join("native.sock");
-        check_native_socket(&socket)?;
+        check_socket(&socket)?;
         assert!(!socket.exists());
         let listener = UnixListener::bind(&socket)?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
-        check_native_socket(&socket)?;
+        check_socket(&socket)?;
         let link = dir.join("link");
         symlink(&socket, &link)?;
-        assert!(check_native_socket(&link).is_err());
+        assert!(check_socket(&link).is_err());
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o660))?;
-        assert!(check_native_socket(&socket).is_err());
+        assert!(check_socket(&socket).is_err());
         drop(listener);
         fs::remove_file(&socket)?;
         fs::write(&socket, "other file")?;
-        assert!(check_native_socket(&socket).is_err());
+        assert!(check_socket(&socket).is_err());
         assert_eq!(fs::read_to_string(&socket)?, "other file");
         fs::remove_dir_all(dir)
     }

@@ -40,7 +40,10 @@ use nb_api::control::{HumanSpan, PictureSkipped, TRACE_AFTER, TRACE_BEFORE, Trac
 use nb_driver::Picture;
 use serde::Deserialize;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+use tokio::task::{AbortHandle, JoinSet};
+use tokio::time::{Instant, timeout_at};
 
+use crate::calls::workers::Workers;
 use crate::journal::fingerprint;
 
 /// The most the trace takes on the volume.
@@ -74,6 +77,7 @@ pub struct ActTrace {
 }
 
 enum Job {
+    Stop,
     Act {
         record: Box<TraceRecord>,
         before: Option<Vec<u8>>,
@@ -93,6 +97,9 @@ enum Job {
 #[derive(Clone)]
 pub struct Trace {
     jobs: mpsc::Sender<Job>,
+    writer: AbortHandle,
+    producers: Workers,
+    stopping: watch::Sender<bool>,
     /// Room for the acts whose pictures are waited for.
     waiting: Arc<Semaphore>,
     /// The acts that were handed over and are not on the disk yet, by their call: a number
@@ -110,11 +117,31 @@ impl Trace {
     /// The trace in `dir`, which exists and is the daemon's alone. Needs a Tokio runtime.
     pub fn open(dir: PathBuf) -> Self {
         let (jobs, queue) = mpsc::channel(QUEUE);
-        tokio::spawn(run(Store::new(dir), queue));
+        let writer = tokio::spawn(run(Store::new(dir), queue)).abort_handle();
         Self {
             jobs,
+            writer,
+            producers: Workers::new(),
+            stopping: watch::channel(false).0,
             waiting: Arc::new(Semaphore::new(WAITING)),
             on_their_way: Arc::default(),
+        }
+    }
+
+    /// The browser is gone. Save records without any outstanding pictures,
+    /// then flush the file queue before another workspace generation starts.
+    pub async fn drain(&self, deadline: Instant) {
+        self.stopping.send_replace(true);
+        self.producers.drain(deadline).await;
+        let flushed = timeout_at(deadline, async {
+            let _ = self.jobs.send(Job::Stop).await;
+            self.jobs.closed().await;
+        })
+        .await;
+        if flushed.is_err() {
+            tracing::warn!("the workspace trace did not finish before shutdown");
+            self.writer.abort();
+            self.jobs.closed().await;
         }
     }
 
@@ -139,6 +166,9 @@ impl Trace {
         before: impl Future<Output = Option<Vec<u8>>> + Send + 'static,
         after: impl Future<Output = Option<Vec<u8>>> + Send + 'static,
     ) {
+        if *self.stopping.borrow() {
+            return;
+        }
         let call = record.call_id.clone();
         let (written, is_written) = watch::channel(false);
         let number = {
@@ -153,9 +183,9 @@ impl Trace {
         };
         let room = Arc::clone(&self.waiting).try_acquire_owned().ok();
         let trace = self.clone();
-        tokio::spawn(async move {
+        self.producers.spawn(async move {
             let (before, after) = if room.is_some() {
-                tokio::join!(before, after)
+                tokio::join!(trace.until_stop(before), trace.until_stop(after))
             } else {
                 tracing::warn!("the trace is behind; one act is written without its pictures");
                 (None, None)
@@ -198,11 +228,20 @@ impl Trace {
         });
     }
 
+    async fn until_stop(&self, picture: impl Future<Output = Option<Vec<u8>>>) -> Option<Vec<u8>> {
+        let mut stop = self.stopping.subscribe();
+        tokio::select! {
+            biased;
+            ready = picture => ready,
+            _ = stop.wait_for(|s| *s) => None,
+        }
+    }
+
     /// Hands over the time a person had the browser. Never waits, and is never dropped: it
     /// is the only record of that time.
     pub fn human(&self, span: HumanSpan) {
         let jobs = self.jobs.clone();
-        tokio::spawn(async move {
+        self.producers.spawn(async move {
             if jobs.send(Job::Human(span)).await.is_err() {
                 tracing::warn!("the trace is not being written any more");
             }
@@ -251,49 +290,44 @@ impl Trace {
 /// and does the work with files on a thread that may block. No job waits for a browser.
 async fn run(store: Store, mut queue: mpsc::Receiver<Job>) {
     let store = Arc::new(Mutex::new(store));
+    // If shutdown expires while the blocking thread pool is busy, dropping
+    // the set cancels a queued file operation that has not started yet.
+    let mut writing = JoinSet::new();
     while let Some(job) = queue.recv().await {
         let store = Arc::clone(&store);
-        let done = match job {
+        match job {
+            Job::Stop => return,
             Job::Act {
                 record,
                 before,
                 after,
                 wrote,
-            } => {
-                tokio::task::spawn_blocking(move || {
-                    let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
-                    let call = record.call_id.clone();
-                    if let Err(error) = store.put(*record, before.as_deref(), after.as_deref()) {
-                        tracing::warn!(%error, call_id = call.as_str(), "cannot write a trace");
-                    }
-                    // Nobody looks for it when the task that waited is gone.
-                    let _ = wrote.send(());
-                })
-                .await
-            }
-            Job::Human(span) => {
-                tokio::task::spawn_blocking(move || {
-                    let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Err(error) = store.human(&span) {
-                        tracing::warn!(%error, "cannot write a person's time to the trace");
-                    }
-                })
-                .await
-            }
+            } => writing.spawn_blocking(move || {
+                let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
+                let call = record.call_id.clone();
+                if let Err(error) = store.put(*record, before.as_deref(), after.as_deref()) {
+                    tracing::warn!(%error, call_id = call.as_str(), "cannot write a trace");
+                }
+                // Nobody looks for it when the task that waited is gone.
+                let _ = wrote.send(());
+            }),
+            Job::Human(span) => writing.spawn_blocking(move || {
+                let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Err(error) = store.human(&span) {
+                    tracing::warn!(%error, "cannot write a person's time to the trace");
+                }
+            }),
             Job::Find {
                 call,
                 picture,
                 found,
-            } => {
-                tokio::task::spawn_blocking(move || {
-                    let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
-                    // Nobody waits any more when the caller hung up.
-                    let _ = found.send(store.find(&call, picture.as_deref()));
-                })
-                .await
-            }
+            } => writing.spawn_blocking(move || {
+                let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
+                // Nobody waits any more when the caller hung up.
+                let _ = found.send(store.find(&call, picture.as_deref()));
+            }),
         };
-        if let Err(error) = done {
+        if let Some(Err(error)) = writing.join_next().await {
             tracing::error!(%error, "a trace job broke");
         }
     }
@@ -833,5 +867,84 @@ mod tests {
             read.screenshots_skipped.get(TRACE_AFTER),
             Some(&PictureSkipped::NotTaken)
         );
+    }
+
+    #[tokio::test]
+    async fn closing_flushes_records_and_human_spans_without_waiting_for_the_browser() {
+        let scratch = Scratch::new();
+        let trace = Trace::open(scratch.0.clone());
+        let at = 490_000 * MS_PER_HOUR;
+        let (late, picture) = oneshot::channel();
+        trace.write_when_pictured(
+            record("closing", at),
+            (true, true),
+            std::future::ready(Some(b"ready".to_vec())),
+            async move { picture.await.ok() },
+        );
+        trace.human(HumanSpan {
+            from_ms: at,
+            to_ms: at + 9,
+            by: None,
+            held: true,
+            ended: nb_api::control::ControlReason::Release,
+        });
+        trace.drain(Instant::now() + crate::DRAIN_GRACE).await;
+        assert!(trace.jobs.is_closed());
+        assert!(late.send(b"too late".to_vec()).is_err());
+
+        let mut reopened = Store::new(scratch.0.clone());
+        let call = id("closing");
+        let line = reopened.find(&call, None).unwrap().unwrap();
+        let record: TraceRecord = serde_json::from_slice(&line).unwrap();
+        assert_eq!(record.screenshots, [TRACE_BEFORE]);
+        assert_eq!(
+            record.screenshots_skipped.get(TRACE_AFTER),
+            Some(&PictureSkipped::NotTaken)
+        );
+        let human = scratch.0.join("490000").join(HUMAN_FILE);
+        assert_eq!(fs::read_to_string(human).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn a_queued_trace_write_cannot_start_after_the_shutdown_deadline() {
+        let scratch = Scratch::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // Occupy the only file worker until the old workspace has closed.
+            let (ready, started) = oneshot::channel();
+            let (release, blocked) = std::sync::mpsc::channel();
+            let busy = tokio::task::spawn_blocking(move || {
+                ready.send(()).unwrap();
+                let _ = blocked.recv_timeout(std::time::Duration::from_secs(5));
+            });
+            started.await.unwrap();
+            let trace = Trace::open(scratch.0.clone());
+            let at = 490_000 * MS_PER_HOUR;
+            trace
+                .jobs
+                .send(Job::Human(HumanSpan {
+                    from_ms: at,
+                    to_ms: at + 9,
+                    by: None,
+                    held: true,
+                    ended: nb_api::control::ControlReason::Release,
+                }))
+                .await
+                .unwrap();
+            // On this single-thread runtime the writer has queued the file
+            // operation by the time it yields after taking the message.
+            while trace.jobs.capacity() < QUEUE {
+                tokio::task::yield_now().await;
+            }
+            trace.drain(Instant::now()).await;
+            release.send(()).unwrap();
+            busy.await.unwrap();
+        });
+        drop(runtime);
+        assert!(!scratch.0.join("490000").join(HUMAN_FILE).exists());
     }
 }

@@ -4,6 +4,7 @@ mod access;
 mod control;
 mod desktop;
 mod help;
+pub(crate) mod manager;
 mod mcp;
 #[cfg(test)]
 mod people;
@@ -48,7 +49,7 @@ pub struct Servers(JoinSet<()>);
 
 impl Listeners {
     pub async fn bind(config: &Config) -> io::Result<Self> {
-        let tcp = match config.mode.address() {
+        let tcp = match config.listen() {
             None => None,
             Some(addr) => Some(
                 TcpListener::bind(addr)
@@ -56,7 +57,7 @@ impl Listeners {
                     .map_err(|error| context(&error, &format!("cannot listen on {addr}")))?,
             ),
         };
-        let agent_mode = if config.desktop() {
+        let agent_mode = if config.desktop() || config.multi_server() {
             CONTROL_SOCKET_MODE
         } else {
             AGENT_SOCKET_MODE
@@ -137,7 +138,7 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
         Arc::clone(&state.config.tokens),
         Arc::clone(state.live.tokens()),
     );
-    if state.config.desktop() && listener == Listener::Tcp {
+    if state.config.dedicated_mcp() && listener == Listener::Tcp {
         // Construct a separate router. Nothing else, including the otherwise
         // public health probes, is registered on a desktop's optional port.
         return mcp::router(state.clone())
@@ -151,7 +152,7 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
     let served = served
         .layer(from_fn_with_state(limits, serve::limit_body))
         .layer(from_fn_with_state(access, access::authorize));
-    if state.config.desktop() {
+    if state.config.desktop() || state.config.multi_server() {
         return served;
     }
     match listener {

@@ -1,14 +1,16 @@
-//! Serialize profile launches, supervise startup, and wait for shutdown before reopening.
-use std::fs::{File, OpenOptions};
+//! A profile has a single daemon. Its launch lock is held only while creating
+//! the process. Each workspace has its own lifecycle lock and readiness wait.
+use std::fs::File;
 use std::io;
 use std::num::NonZeroU16;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use hyper::StatusCode;
+use nb_api::workspace::{OpenWorkspace, WorkspaceId};
 use nb_cli::client::Endpoint;
-use nb_cli::profiles::{self, Profile};
+use nb_cli::profiles::{self, Profile, WorkspacePaths};
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
@@ -16,7 +18,8 @@ use super::{Result, check, disconnected};
 
 const START_TIMEOUT: Duration = Duration::from_secs(40);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
-const POLL: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(50);
+const INITIAL: &str = "BUDEUL_BROWSER_DESKTOP_WORKSPACE";
 
 pub(super) async fn quit_all() -> Result<()> {
     let mut errors = Vec::new();
@@ -29,27 +32,47 @@ pub(super) async fn quit_all() -> Result<()> {
             errors.push(format!("{id}: {error}"));
         }
     }
-    if !errors.is_empty() {
-        return Err(errors.join("\n").into());
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n").into())
     }
-    Ok(())
+}
+
+fn manager(dir: &Path) -> io::Result<Endpoint> {
+    let path = dir.join("manager.sock");
+    profiles::check_socket(&path)?;
+    Ok(Endpoint::Unix(path))
+}
+
+fn compatibility() -> Option<String> {
+    std::env::var("BUDEUL_BROWSER_CHROMIUM")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
 }
 
 pub(super) async fn quit(profile: &Profile) -> Result<()> {
     let dir = profile.run_dir()?;
-    let _lock = match launch_lock(&dir, false) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        result => Some(result?),
-    };
-    if !session_in_use(profile)? {
+    if !dir.try_exists()? && !session_in_use(profile)? {
         return Ok(());
     }
-    let endpoint = Endpoint::Unix(dir.join("control.sock"));
     let deadline = Instant::now() + STOP_TIMEOUT;
+    let _lock = lock(&dir.join("launcher.lock"), deadline).await?;
     timeout_at(deadline, async {
-        // A directly started daemon may hold its lease before its socket is ready.
+        // The profile lock is held from before socket binding through shutdown.
         while session_in_use(profile)? {
-            match endpoint.post("/v1/desktop/quit", vec![]).await {
+            let answer = if compatibility().is_some() && !dir.join("manager.sock").try_exists()? {
+                let socket = dir.join("control.sock");
+                profiles::check_socket(&socket)?;
+                Endpoint::Unix(socket)
+                    .post("/v1/desktop/quit", vec![])
+                    .await
+            } else {
+                manager(&dir)?
+                    .post("/v1/profile/quit", b"{}".to_vec())
+                    .await
+            };
+            match answer {
                 Ok(answer) => {
                     check(&answer)?;
                     break;
@@ -67,19 +90,37 @@ pub(super) async fn quit(profile: &Profile) -> Result<()> {
     .map_err(|_| "profile did not shut down in 15 seconds")?
 }
 
+/// Explicit workspace close never falls back to a profile-wide quit. Wait
+/// only for this socket to disappear, even for the default workspace.
+pub(super) async fn close_workspace(profile: &Profile, id: &WorkspaceId) -> Result<()> {
+    let paths = profile.workspace(id)?;
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    let dir = profile.run_dir()?;
+    if !dir.try_exists()? {
+        return Err("workspace is not open".into());
+    }
+    let _guard = workspace_lock(&dir, id, deadline).await?;
+    let socket = paths.socket("control.sock")?;
+    timeout_at(deadline, async {
+        let endpoint = Endpoint::Unix(socket.clone());
+        let answer = endpoint.post("/v1/desktop/quit", vec![]).await?;
+        check(&answer)?;
+        while socket.try_exists()? {
+            sleep(POLL).await;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "workspace did not shut down in 15 seconds")?
+}
+
 async fn ready(endpoint: &Endpoint, deadline: Instant) -> bool {
     matches!(timeout_at(deadline, endpoint.get("/readyz")).await,
         Ok(Ok(answer)) if answer.status.is_success())
 }
 
-// The daemon holds this lease from before binding its sockets through Chromium shutdown.
-// A missing socket alone does not mean another process can safely open the profile yet.
 fn session_in_use(profile: &Profile) -> io::Result<bool> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(profile.data.join("daemon.lock"))
-    {
+    let file = match profiles::private_file(&profile.data.join("daemon.lock"), false) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         result => result?,
     };
@@ -90,16 +131,25 @@ fn session_in_use(profile: &Profile) -> io::Result<bool> {
     }
 }
 
-fn launch_lock(dir: &Path, create: bool) -> io::Result<File> {
-    let lock = OpenOptions::new()
-        .create(create)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(dir.join("launcher.lock"))?;
-    lock.lock()?;
-    Ok(lock)
+async fn lock(path: &Path, deadline: Instant) -> io::Result<File> {
+    let file = profiles::private_file(path, true)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::Error(err)) => return Err(err),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "another workspace operation is still running",
+                ));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => sleep(POLL).await,
+        }
+    }
+}
+
+async fn workspace_lock(dir: &Path, id: &WorkspaceId, deadline: Instant) -> io::Result<File> {
+    lock(&dir.join(format!("launch-{id}.lock")), deadline).await
 }
 
 // The app owns the Chromium views. Only explicit development and fixture
@@ -127,6 +177,7 @@ fn configure_mcp(command: &mut Command, mcp: Option<(NonZeroU16, &Path)>) {
     for key in [
         PORT,
         FILE,
+        "BUDEUL_BROWSER_MULTI_WORKSPACE",
         "BUDEUL_BROWSER_LISTEN",
         "BUDEUL_BROWSER_AGENT_TOKEN",
         "BUDEUL_BROWSER_AGENT_TOKEN_FILE",
@@ -140,70 +191,144 @@ fn configure_mcp(command: &mut Command, mcp: Option<(NonZeroU16, &Path)>) {
     }
 }
 
-pub(super) async fn open(profile: &Profile, mcp: Option<(NonZeroU16, &Path)>) -> Result<()> {
-    let dir = profile.prepare_run_dir()?;
-    let endpoint = Endpoint::Unix(dir.join("control.sock"));
-    let _lock = launch_lock(&dir, true)?;
-    let existing_deadline = Instant::now() + START_TIMEOUT;
-    while session_in_use(profile)? {
-        if mcp.is_some() {
-            return Err("profile already open. Close this profile before enabling MCP".into());
-        }
-        if ready(&endpoint, existing_deadline).await {
-            return check(&endpoint.post("/v1/desktop/focus", vec![]).await?);
-        }
-        if Instant::now() >= existing_deadline {
-            return Err("existing profile did not become ready".into());
-        }
-        sleep(POLL).await;
+/// Start the first workspace. All paths in the environment still identify
+/// the profile root; the daemon derives the workspace paths from its id.
+fn spawn(profile: &Profile, dir: &Path, request: &OpenWorkspace) -> Result<Child> {
+    let daemon = std::env::current_exe()?.with_file_name("budeul-browserd");
+    let log = profiles::private_file(&profile.data.join("daemon.log"), true)?;
+    log.set_len(0)?;
+    let mut child = Command::new(daemon);
+    configure_browser(&mut child, compatibility().as_deref());
+    configure_mcp(
+        &mut child,
+        request.mcp_port.zip(request.mcp_token_file.as_deref()),
+    );
+    child.env_remove(INITIAL);
+    if !request.workspace.is_default() {
+        child.env(INITIAL, request.workspace.as_str());
     }
-    let bin = std::env::current_exe()?
-        .parent()
-        .ok_or("missing executable directory")?
-        .to_owned();
-    let log_path = profile.data.join("daemon.log");
-    let log = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(&log_path)?;
-    let mut daemon = Command::new(bin.join("budeul-browserd"));
-    configure_mcp(&mut daemon, mcp);
-    let chromium = std::env::var("BUDEUL_BROWSER_CHROMIUM").ok();
-    let native = configure_browser(&mut daemon, chromium.as_deref());
-    let mut child = daemon
+    Ok(child
         .env("BUDEUL_BROWSER_DATA_DIR", &profile.data)
         .env("BUDEUL_BROWSER_RUN_DIR", dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
         .process_group(0)
-        .spawn()?;
-    let hint = if native {
-        " Start the budeul Browser app first with the same account and desktop data home."
-    } else {
-        ""
-    };
-    let end = Instant::now() + START_TIMEOUT;
+        .spawn()?)
+}
+
+fn exited(profile: &Profile, child: &mut Child) -> Result<()> {
+    if let Some(status) = child.try_wait()? {
+        let hint = if compatibility().is_none() {
+            " Start the budeul Browser app first with the same account and desktop data home."
+        } else {
+            ""
+        };
+        return Err(format!(
+            "browser daemon exited ({status}), see {}.{hint}",
+            profile.data.join("daemon.log").display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+async fn wait_ready(
+    endpoint: &Endpoint,
+    profile: &Profile,
+    mut child: Option<Child>,
+    deadline: Instant,
+) -> Result<()> {
     loop {
-        if ready(&endpoint, end).await {
+        if ready(endpoint, deadline).await {
             return Ok(());
         }
-        if let Some(status) = child.try_wait()? {
-            return Err(format!(
-                "browser daemon exited ({status}), see {}.{hint}",
-                log_path.display()
-            )
-            .into());
+        if let Some(process) = child.as_mut() {
+            exited(profile, process)?;
+        } else if !session_in_use(profile)? {
+            return Err("the profile closed before this workspace was ready".into());
         }
-        if Instant::now() >= end {
-            stop_child(&mut child, STOP_TIMEOUT).await?;
-            return Err(format!(
-                "Chromium did not become ready, see {}.{hint}",
-                log_path.display()
-            )
-            .into());
+        if Instant::now() >= deadline {
+            // A native daemon may now own other workspaces. Only the old
+            // single-browser fixture process is ours to signal on timeout.
+            if let Some(mut process) = child
+                && compatibility().is_some()
+            {
+                stop_child(&mut process, STOP_TIMEOUT).await?;
+            }
+            return Err(
+                "workspace did not become ready. Start the desktop app with the same data home."
+                    .into(),
+            );
+        }
+        sleep(POLL).await;
+    }
+}
+
+async fn reopen(
+    dir: &Path,
+    paths: &WorkspacePaths,
+    request: &OpenWorkspace,
+    deadline: Instant,
+) -> Result<bool> {
+    let response = timeout_at(
+        deadline,
+        manager(dir)?.post("/v1/workspaces/open", serde_json::to_vec(request)?),
+    )
+    .await
+    .map_err(|_| "workspace manager did not respond")?;
+    match response {
+        // The last workspace may have just closed. Until the daemon releases
+        // its lease, only the manager may open another workspace.
+        Ok(answer) if answer.status == StatusCode::SERVICE_UNAVAILABLE => Ok(false),
+        Ok(answer) => {
+            check(&answer)?;
+            Ok(true)
+        }
+        Err(err) if disconnected(&err) => {
+            if request.workspace.is_default() && compatibility().is_some() {
+                let endpoint = Endpoint::Unix(paths.socket("control.sock")?);
+                if ready(&endpoint, deadline).await {
+                    if request.mcp_port.is_some() {
+                        return Err("workspace already open. Close it before enabling MCP".into());
+                    }
+                    check(&endpoint.post("/v1/desktop/focus", vec![]).await?)?;
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub(super) async fn open(profile: &Profile, request: &OpenWorkspace) -> Result<()> {
+    let paths = profile.workspace(&request.workspace)?;
+    let control = Endpoint::Unix(paths.socket("control.sock")?);
+    let dir = profile.prepare_run_dir()?;
+    let deadline = Instant::now() + START_TIMEOUT;
+    let _workspace = workspace_lock(&dir, &request.workspace, deadline).await?;
+    loop {
+        let launch = lock(&dir.join("launcher.lock"), deadline).await?;
+        if !session_in_use(profile)? {
+            let mut child = spawn(profile, &dir, request)?;
+            while !session_in_use(profile)? {
+                exited(profile, &mut child)?;
+                if Instant::now() >= deadline {
+                    stop_child(&mut child, STOP_TIMEOUT).await?;
+                    return Err("profile daemon did not acquire its session lock".into());
+                }
+                sleep(POLL).await;
+            }
+            drop(launch);
+            return wait_ready(&control, profile, Some(child), deadline).await;
+        }
+        drop(launch);
+        if reopen(&dir, &paths, request, deadline).await? {
+            return wait_ready(&control, profile, None, deadline).await;
+        }
+        if Instant::now() >= deadline {
+            return Err("profile manager did not become ready".into());
         }
         sleep(POLL).await;
     }
@@ -269,6 +394,7 @@ mod tests {
     fn normal_open_strips_listener_settings_even_after_an_explicit_launch() {
         let mut command = Command::new("budeul-browserd");
         command.env("BUDEUL_BROWSER_LISTEN", "0.0.0.0:12345");
+        command.env("BUDEUL_BROWSER_MULTI_WORKSPACE", "1");
         command.env("BUDEUL_BROWSER_CONTROL_TOKEN", "server-control-token");
         configure_mcp(
             &mut command,

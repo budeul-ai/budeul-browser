@@ -10,7 +10,7 @@
 //! microseconds per event and without awaiting; what the model keeps is capped (see
 //! `crate::model`).
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{LazyLock, Weak};
 
 use nb_cdp::protocol::browser::GetWindowForTarget;
 
@@ -23,6 +23,8 @@ use nb_cdp::protocol::page::{
 use nb_cdp::protocol::runtime::{self, AddBinding, RunIfWaitingForDebugger};
 use nb_cdp::protocol::target::SetAutoAttach;
 use nb_cdp::{Cdp, CdpError, Events, SessionId};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
 use crate::model::{BINDING, FollowUp};
 use crate::{Inner, address};
@@ -45,8 +47,36 @@ static DESKTOP_OBSERVER: LazyLock<String> = LazyLock::new(|| {
     .concat()
 });
 
-pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generation: u64) {
-    while let Some(event) = events.next().await {
+pub(crate) async fn run(
+    driver: Weak<Inner>,
+    cdp: Cdp,
+    mut events: Events,
+    generation: u64,
+    mut retired: oneshot::Receiver<()>,
+) {
+    // Session setup can itself be blocked waiting for this peer. Dropping
+    // the set cancels those tasks along with their event subscription.
+    let mut jobs = JoinSet::new();
+    loop {
+        let event = tokio::select! {
+            biased;
+            _ = &mut retired => return,
+            _ = jobs.join_next(), if !jobs.is_empty() => continue,
+            event = events.next() => event,
+        };
+        let Some(inner) = driver.upgrade() else {
+            return;
+        };
+        let Some(event) = event else {
+            // A superseded transport must never tear down its replacement.
+            let mut state = inner.lock();
+            if state.generation == generation {
+                state.detach();
+            }
+            drop(state);
+            inner.changed.notify_waiters();
+            return;
+        };
         tracing::trace!(method = event.method(), session = event.session(), "event");
         let (follow_up, changed, releases) = {
             let mut state = inner.lock();
@@ -69,8 +99,8 @@ pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generat
         match follow_up {
             FollowUp::None => {}
             FollowUp::SetUp { session, waiting } => {
-                tokio::spawn(set_up(
-                    Arc::clone(&inner),
+                jobs.spawn(set_up(
+                    driver.clone(),
                     cdp.clone(),
                     session,
                     waiting,
@@ -79,11 +109,11 @@ pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generat
             }
             FollowUp::Resume(session) => {
                 let cdp = cdp.clone();
-                tokio::spawn(async move { resume(&cdp, &session).await });
+                jobs.spawn(async move { resume(&cdp, &session).await });
             }
             FollowUp::Blank(session) => {
                 let cdp = cdp.clone();
-                tokio::spawn(async move {
+                jobs.spawn(async move {
                     let url = address::BLANK;
                     let blank = cdp.call(Some(&session), &page::Navigate { url }).await;
                     if let Err(error) = blank {
@@ -96,13 +126,6 @@ pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generat
             inner.changed.notify_waiters();
         }
     }
-    // The pipe closed: the browser is gone. Calls in flight see their commands fail.
-    let mut state = inner.lock();
-    if state.generation == generation {
-        state.detach();
-    }
-    drop(state);
-    inner.changed.notify_waiters();
 }
 
 /// Makes a new session report what the model needs, then lets its target run.
@@ -112,20 +135,28 @@ pub(crate) async fn run(inner: Arc<Inner>, cdp: Cdp, mut events: Events, generat
 /// goes on, and the commands before it are answered only then: waiting for them first would
 /// wait forever (seen on Chromium 156 with a `target=_blank rel=noopener` link). The browser
 /// handles a session's commands in the order they were sent, so the target still runs set up.
-async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, generation: u64) {
+async fn set_up(driver: Weak<Inner>, cdp: Cdp, session: SessionId, waiting: bool, generation: u64) {
+    // No task waiting on the browser should keep the owner of its stop
+    // signal alive after the last Driver drops.
+    let Some((desktop, native)) = driver
+        .upgrade()
+        .map(|d| (d.options.desktop, d.options.native))
+    else {
+        return;
+    };
     let to = Some(&session);
     let resumed = async {
         if waiting {
             resume(&cdp, &session).await;
         }
     };
-    if inner.options.desktop && !inner.options.native {
-        record_window(&inner, &cdp, &session, generation).await;
+    if desktop && !native {
+        record_window(&driver, &cdp, &session, generation).await;
     }
     let observer = AddScriptToEvaluateOnNewDocument {
-        source: if inner.options.native {
+        source: if native {
             &NATIVE_OBSERVER
-        } else if inner.options.desktop {
+        } else if desktop {
             &DESKTOP_OBSERVER
         } else {
             OBSERVER
@@ -183,6 +214,9 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
         // A target that closed in the meantime answers with errors, and that is fine.
         tracing::debug!(%error, session = session.as_str(), "session set-up");
     }
+    let Some(inner) = driver.upgrade() else {
+        return;
+    };
     match tree {
         Ok(tree) => {
             let mut state = inner.lock();
@@ -206,9 +240,15 @@ async fn set_up(inner: Arc<Inner>, cdp: Cdp, session: SessionId, waiting: bool, 
 
 /// Window identity is available on Chromium's browser process before a new
 /// renderer is resumed. A subframe does not own a browser window.
-async fn record_window(inner: &Inner, cdp: &Cdp, session: &SessionId, generation: u64) {
+async fn record_window(driver: &Weak<Inner>, cdp: &Cdp, session: &SessionId, generation: u64) {
     let target = {
+        let Some(inner) = driver.upgrade() else {
+            return;
+        };
         let state = inner.lock();
+        if state.generation != generation {
+            return;
+        }
         state
             .tab_of_session(session.as_str())
             .and_then(|id| state.tabs.get(&id))
@@ -219,6 +259,7 @@ async fn record_window(inner: &Inner, cdp: &Cdp, session: &SessionId, generation
         && let Ok(window) = cdp
             .call(None, &GetWindowForTarget { target_id: &target })
             .await
+        && let Some(inner) = driver.upgrade()
     {
         let mut state = inner.lock();
         if state.generation == generation
@@ -241,6 +282,65 @@ async fn resume(cdp: &Cdp, session: &SessionId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn retiring_a_generation_releases_a_silent_dispatcher_and_unanswered_setup() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use nb_cdp::CdpOptions;
+        use nb_cdp::fake::{Answer, FakeBrowser};
+        use serde_json::json;
+        use tokio::time::timeout;
+
+        use crate::{AgentOnly, Counters, Driver, Options};
+
+        let driver = Driver::new(Options::default(), Arc::new(AgentOnly), Counters::default());
+        let owner = Arc::downgrade(&driver.inner);
+        let mut peers = Vec::new();
+        for index in 0..24 {
+            let (cdp, browser) = FakeBrowser::connect(&CdpOptions::default());
+            browser.answer_the_rest(Answer::Result(json!({})));
+            driver.attach(&cdp).await.unwrap();
+            if index % 2 == 1 {
+                browser.answer("Page.getFrameTree", Answer::Silent);
+                browser.emit(
+                    None,
+                    "Target.attachedToTarget",
+                    json!({
+                        "sessionId":"page","waitingForDebugger":false,
+                        "targetInfo":{"targetId":"tab","type":"page","url":"about:blank","title":""}
+                    }),
+                );
+                timeout(Duration::from_secs(1), async {
+                    while !browser
+                        .requests()
+                        .iter()
+                        .any(|r| r.method == "Page.getFrameTree")
+                    {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+            // Keep the peer alive: neither retirement nor setup cancellation
+            // may depend on a final event, EOF, or the 30-second CDP timeout.
+            peers.push((browser, cdp.subscribe_all()));
+            if index % 3 == 0 {
+                driver.detach();
+            }
+        }
+        drop(driver);
+        timeout(Duration::from_secs(1), async {
+            for (_, events) in &mut peers {
+                assert!(events.next().await.is_none());
+            }
+        })
+        .await
+        .expect("dispatcher still owns a retired CDP connection");
+        assert!(owner.upgrade().is_none());
+    }
 
     #[tokio::test]
     async fn a_visible_background_window_cannot_take_the_selected_native_tab() {

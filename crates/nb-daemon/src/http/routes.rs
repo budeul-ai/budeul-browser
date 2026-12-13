@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::State;
-use axum::http::{Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -40,11 +40,13 @@ const TRACE_PICTURES: Pictures = Pictures { quality: 50 };
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    /// Shared by this workspace's routes, renewed on every reopen.
+    pub(super) generation: Arc<str>,
     pub browser: watch::Receiver<BrowserState>,
     pub driver: Driver,
     pub calls: Calls,
-    /// Wakes the native supervisor for a clean app quit.
-    pub desktop_quit: Arc<tokio::sync::Notify>,
+    /// Wakes the supervisor for a single workspace.
+    pub workspace_quit: Arc<tokio::sync::Notify>,
     // A Chromium screenshot can restore the device metrics it saw at the start
     // of capture. Don't let it undo a newer desktop resize from another pipe.
     pub(super) viewport: Arc<tokio::sync::RwLock<()>>,
@@ -108,9 +110,13 @@ impl AppState {
         ));
         Ok(Self {
             config,
+            generation: nb_api::new_call_id("workspace")
+                .map_err(io::Error::other)?
+                .as_str()
+                .into(),
             browser,
             driver,
-            desktop_quit: Arc::default(),
+            workspace_quit: Arc::default(),
             viewport: Arc::default(),
             calls,
             started,
@@ -143,7 +149,7 @@ pub fn router(state: AppState) -> Router {
             .route("/v1/desktop/input", post(super::desktop::input))
             .route("/v1/desktop/focus", post(desktop_focus))
             .route("/v1/desktop/quit", post(desktop_quit));
-    } else {
+    } else if !state.config.multi_server() {
         router = router.merge(super::control::live_token_routes());
     }
     if state.config.dev_cdp {
@@ -162,9 +168,12 @@ async fn desktop_focus(State(app): State<AppState>) -> Response {
     }
 }
 
-async fn desktop_quit(State(app): State<AppState>) -> StatusCode {
-    app.desktop_quit.notify_one();
-    StatusCode::NO_CONTENT
+async fn desktop_quit(State(app): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(error) = super::desktop::expected_turn(&app, &headers) {
+        return super::control::refused(error);
+    }
+    app.workspace_quit.notify_one();
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// An HTTP error with the body every error of this API has.

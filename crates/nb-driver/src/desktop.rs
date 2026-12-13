@@ -179,13 +179,14 @@ impl Driver {
     /// Omit private, unready, and non-web content even when tracing is turned off.
     #[must_use]
     pub fn desktop_preview_target(&self) -> Option<(TabId, u64)> {
-        if !self.inner.options.desktop || self.inner.policy.control() == ControlState::Human {
+        if !self.inner.options.desktop || self.inner.policy.control() != ControlState::Agent {
             return None;
         }
         let state = self.inner.lock();
         let tab = state.tabs.get(&state.active?)?;
         let url = tab.url();
-        if !(url.starts_with("http://") || url.starts_with("https://"))
+        if !tab.ready
+            || !(url.starts_with("http://") || url.starts_with("https://"))
             || tab.dialog.is_some()
             || tab.person_typed
             || tab
@@ -386,6 +387,17 @@ impl Driver {
         input: DesktopInput,
         document: u64,
     ) -> Result<Option<TabId>, ApiError> {
+        self.desktop_input_checked(input, document, None).await
+    }
+
+    /// A native shell request names the human turn in its last workspace
+    /// snapshot. Revalidate it after acquiring the shared driver queue.
+    pub async fn desktop_input_checked(
+        &self,
+        input: DesktopInput,
+        document: u64,
+        expected: Option<u32>,
+    ) -> Result<Option<TabId>, ApiError> {
         let people = self.inner.policy.people();
         self.check_human(people)?;
         if self.inner.options.native && !input.native_command() {
@@ -395,6 +407,12 @@ impl Driver {
             ));
         }
         let _turn = self.inner.turn.lock().await;
+        if expected.is_some_and(|turn| self.inner.policy.people().takes != turn) {
+            return Err(ApiError::new(
+                ErrorCode::WrongState,
+                "the control turn changed",
+            ));
+        }
         let tab = input.tab();
         let (cdp, session) = self.desktop_session(tab, Some(document))?;
         self.check_human(people)?;
@@ -609,6 +627,7 @@ impl Driver {
         cdp.call(Some(&session), &BringToFront {})
             .await
             .map_err(cdp_error)?;
+        self.check_human(people)?;
         let mut state = self.inner.lock();
         if !state.tabs.contains_key(&target) {
             return Err(tab_gone(target));
@@ -782,6 +801,62 @@ mod tests {
             .desktop_input(input, document)
             .await
             .map(|_| ())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_command_cannot_run_after_another_person_takes_the_same_tab() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        struct Turns(AtomicU32);
+        impl Policy for Turns {
+            fn control(&self) -> ControlState {
+                ControlState::Human
+            }
+            fn people(&self) -> People {
+                People {
+                    takes: self.0.load(Ordering::Acquire),
+                    pauses: 0,
+                }
+            }
+            fn admit(&self, tool: ToolName) -> Result<(), ApiError> {
+                Person.admit(tool)
+            }
+            fn before_step(&self, site: &StepSite) -> Result<Option<Receipt>, Refused> {
+                Person.before_step(site)
+            }
+        }
+        let policy = Arc::new(Turns(AtomicU32::new(1)));
+        let r = Recorded::open_under(
+            "form-post",
+            Options {
+                desktop: true,
+                native: true,
+                ..Options::default()
+            },
+            policy.clone(),
+        )
+        .await;
+        let tab = TabId(1);
+        let document = r.driver.desktop_document(tab).unwrap();
+        let input = |turn| {
+            r.driver
+                .desktop_input_checked(DesktopInput::Reload { tab }, document, Some(turn))
+        };
+        let occupied = r.driver.inner.turn.lock().await;
+        let queued = input(1);
+        tokio::pin!(queued);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(5), &mut queued)
+                .await
+                .is_err()
+        );
+        policy.0.store(2, Ordering::Release);
+        drop(occupied);
+        assert_eq!(queued.await.unwrap_err().code, ErrorCode::WrongState);
+        assert_eq!(input(1).await.unwrap_err().code, ErrorCode::WrongState);
+        assert_eq!(r.sent("Page.reload"), 0);
+        input(2).await.unwrap();
+        assert_eq!(r.sent("Page.reload"), 1);
     }
 
     #[tokio::test]

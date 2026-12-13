@@ -4,7 +4,9 @@
 //! | --- | --- | --- |
 //! | `BUDEUL_BROWSER_DESKTOP` | off | Launch on the native desktop with private Unix sockets |
 //! | `BUDEUL_BROWSER_DESKTOP_NATIVE` | off | On desktop, connect to the app's Chromium tabs over native.sock instead of launching a browser process |
+//! | `BUDEUL_BROWSER_DESKTOP_WORKSPACE` | `default` | The initial workspace of a native app profile, also the sole target of its initial MCP settings |
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
+//! | `BUDEUL_BROWSER_MULTI_WORKSPACE` | off | Manage isolated workspaces on a shared server Chromium, without whole-display live access |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
 //! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
@@ -34,7 +36,7 @@
 //! refuses stops the daemon like any other.
 
 use std::fmt;
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -43,6 +45,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nb_api::info::Screen;
+use nb_api::workspace::WorkspaceId;
 use nb_guard::GuardConfig;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:7310";
@@ -59,6 +62,7 @@ const MIN_TOKEN_LEN: usize = 32;
 const MCP_PORT: &str = "BUDEUL_BROWSER_DESKTOP_MCP_PORT";
 const MCP_FILE: &str = "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE";
 const NATIVE: &str = "BUDEUL_BROWSER_DESKTOP_NATIVE";
+const WORKSPACE: &str = "BUDEUL_BROWSER_DESKTOP_WORKSPACE";
 /// Replaced by `BUDEUL_BROWSER_ALLOW_LOOPBACK`.
 const REMOVED_ALLOW_PRIVATE: &str = "BUDEUL_BROWSER_ALLOW_PRIVATE";
 const DEFAULT_TAB_LIMIT: u64 = 8;
@@ -78,6 +82,10 @@ pub struct Config {
     pub run_dir: PathBuf,
     pub data_dir: PathBuf,
     pub tokens: Arc<Tokens>,
+    workspace: WorkspaceId,
+    /// Named workspaces retain only the parent paths. They must never retain
+    /// another workspace's credentials or build paths relative to each other.
+    profile_roots: Option<ProfileRoots>,
     pub screen: Screen,
     pub language: String,
     pub time_zone: String,
@@ -96,8 +104,14 @@ pub struct Config {
     pub guard: GuardConfig,
 }
 
+#[derive(Debug)]
+struct ProfileRoots {
+    data: PathBuf,
+    run: PathBuf,
+}
+
 /// Exactly one process owns the Chromium tabs for a profile.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Engine {
     Chromium(PathBuf),
     Native,
@@ -121,13 +135,21 @@ impl Engine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Container(SocketAddr),
+    SharedServer(SocketAddr),
     Desktop(Option<NonZeroU16>),
 }
 
 impl Mode {
     fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let port = get(MCP_PORT);
+        let multi = switch(get, "BUDEUL_BROWSER_MULTI_WORKSPACE", false)?;
         if switch(get, "BUDEUL_BROWSER_DESKTOP", false)? {
+            if multi {
+                return Err(ConfigError::new(
+                    "BUDEUL_BROWSER_MULTI_WORKSPACE",
+                    "requires server mode",
+                ));
+            }
             let port = port
                 .map(|port| {
                     port.parse()
@@ -149,12 +171,19 @@ impl Mode {
             ));
         }
         let listen = get("BUDEUL_BROWSER_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
-        listen.parse().map(Self::Container).map_err(|_| {
-            ConfigError::new(
-                "BUDEUL_BROWSER_LISTEN",
-                format!("`{listen}` is not an address such as 0.0.0.0:7310"),
-            )
-        })
+        listen
+            .parse()
+            .map(if multi {
+                Self::SharedServer
+            } else {
+                Self::Container
+            })
+            .map_err(|_| {
+                ConfigError::new(
+                    "BUDEUL_BROWSER_LISTEN",
+                    format!("`{listen}` is not an address such as 0.0.0.0:7310"),
+                )
+            })
     }
 
     fn dir(
@@ -168,13 +197,15 @@ impl Mode {
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
                 .ok_or_else(|| ConfigError::new(name, "desktop mode requires an absolute path")),
-            Self::Container(_) => Ok(given.map_or_else(|| PathBuf::from(default), PathBuf::from)),
+            Self::Container(_) | Self::SharedServer(_) => {
+                Ok(given.map_or_else(|| PathBuf::from(default), PathBuf::from))
+            }
         }
     }
 
     pub fn address(self) -> Option<SocketAddr> {
         match self {
-            Self::Container(addr) => Some(addr),
+            Self::Container(addr) | Self::SharedServer(addr) => Some(addr),
             Self::Desktop(port) => port.map(|p| SocketAddr::from((Ipv4Addr::LOCALHOST, p.get()))),
         }
     }
@@ -224,6 +255,13 @@ impl ConfigError {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
+        // A malformed explicit target must not silently select the default.
+        if matches!(
+            std::env::var(WORKSPACE),
+            Err(std::env::VarError::NotUnicode(_))
+        ) {
+            return Err(ConfigError::new(WORKSPACE, "invalid workspace id"));
+        }
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
@@ -302,22 +340,24 @@ impl Config {
         let trace = switch(&get, "BUDEUL_BROWSER_TRACE", true)?;
         let guard = GuardConfig::from_vars(&get)
             .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
-        let tokens = match mode {
-            Mode::Container(_) => tokens(&get)?,
-            // Server credentials never authorize a desktop session.
-            Mode::Desktop(_) => Arc::new(Tokens {
-                agent: get(MCP_FILE)
-                    .map(|path| desktop_token(Path::new(&path)))
-                    .transpose()?,
-                control: None,
-            }),
-        };
+        let engine = Engine::read(&get, mode)?;
+        if matches!(mode, Mode::SharedServer(_)) && dev_cdp {
+            return Err(ConfigError::new(
+                "BUDEUL_BROWSER_MULTI_WORKSPACE",
+                "requires server mode without raw developer CDP access",
+            ));
+        }
         Ok(Self {
             mode,
-            engine: Engine::read(&get, mode)?,
+            workspace: workspace_id(&engine, lookup(WORKSPACE))?,
+            profile_roots: None,
+            engine,
             run_dir: dir("BUDEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
             data_dir: dir("BUDEUL_BROWSER_DATA_DIR", DEFAULT_DATA_DIR)?,
-            tokens,
+            tokens: match mode {
+                Mode::Container(_) | Mode::SharedServer(_) => tokens(&get)?,
+                Mode::Desktop(_) => desktop_tokens(get(MCP_FILE).as_deref().map(Path::new))?,
+            },
             screen,
             language,
             time_zone,
@@ -339,6 +379,107 @@ impl Config {
 
     pub fn native(&self) -> bool {
         matches!(self.engine, Engine::Native)
+    }
+
+    pub fn multi_server(&self) -> bool {
+        matches!(self.mode, Mode::SharedServer(_))
+    }
+
+    /// Multiple runtimes share one profile daemon only in these two modes.
+    pub fn managed(&self) -> bool {
+        self.native() || self.multi_server()
+    }
+
+    pub fn dedicated_mcp(&self) -> bool {
+        self.desktop() || (self.multi_server() && !self.workspace.is_default())
+    }
+
+    pub fn listen(&self) -> Option<SocketAddr> {
+        if self.dedicated_mcp() && self.tokens.agent.is_none() {
+            None
+        } else {
+            self.mode.address()
+        }
+    }
+
+    pub fn mcp_port(&self) -> Option<u16> {
+        self.listen()
+            .filter(|_| self.dedicated_mcp())
+            .map(|addr| addr.port())
+    }
+
+    pub fn initial_workspace(&self) -> &WorkspaceId {
+        &self.workspace
+    }
+
+    pub fn profile_roots(&self) -> (&Path, &Path) {
+        match &self.profile_roots {
+            Some(roots) => (&roots.data, &roots.run),
+            None => (&self.data_dir, &self.run_dir),
+        }
+    }
+
+    /// The launcher names profile roots so both profile leases are acquired
+    /// there. Only after that do we scope the first session, keeping its MCP
+    /// port and token on that session alone.
+    pub fn into_initial_workspace(mut self) -> Self {
+        if !self.workspace.is_default() && self.profile_roots.is_none() {
+            let data = self.workspace.data_dir(&self.data_dir);
+            let run = self.workspace.run_dir(&self.run_dir);
+            self.profile_roots = Some(ProfileRoots {
+                data: std::mem::replace(&mut self.data_dir, data),
+                run: std::mem::replace(&mut self.run_dir, run),
+            });
+        }
+        self
+    }
+
+    /// Copy the profile's operating policy, never its listener or credentials.
+    pub fn workspace(
+        &self,
+        id: &WorkspaceId,
+        sharing: Option<(NonZeroU16, &Path)>,
+    ) -> io::Result<Self> {
+        if !self.managed() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "workspaces require the native desktop or multi-workspace server",
+            ));
+        }
+        let (port, file) = sharing.unzip();
+        let (data, run) = self.profile_roots();
+        Ok(Self {
+            mode: match self.mode {
+                Mode::Desktop(_) => Mode::Desktop(port),
+                Mode::SharedServer(mut addr) => {
+                    if let Some(port) = port {
+                        addr.set_port(port.get());
+                    }
+                    Mode::SharedServer(addr)
+                }
+                Mode::Container(_) => unreachable!("only managed profiles create workspaces"),
+            },
+            engine: self.engine.clone(),
+            workspace: id.clone(),
+            profile_roots: None,
+            data_dir: data.to_owned(),
+            run_dir: run.to_owned(),
+            tokens: desktop_tokens(file)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+            screen: self.screen,
+            language: self.language.clone(),
+            time_zone: self.time_zone.clone(),
+            dev_cdp: self.dev_cdp,
+            allow_loopback: self.allow_loopback,
+            tab_limit: self.tab_limit,
+            step_timeout: self.step_timeout,
+            batch_timeout: self.batch_timeout,
+            help_timeout: self.help_timeout,
+            control_idle: self.control_idle,
+            trace: self.trace,
+            guard: self.guard.clone(),
+        }
+        .into_initial_workspace())
     }
 
     pub fn native_socket(&self) -> PathBuf {
@@ -418,8 +559,28 @@ fn number(
     }
 }
 
-/// Validate the opened file, without leaking its path or contents into logs.
-/// Reject symlinks and avoid blocking on named pipes even before checking the type.
+fn workspace_id(engine: &Engine, value: Option<String>) -> Result<WorkspaceId, ConfigError> {
+    match value {
+        None => Ok(WorkspaceId::default()),
+        Some(_) if !matches!(engine, Engine::Native) => {
+            Err(ConfigError::new(WORKSPACE, "requires the native desktop"))
+        }
+        Some(value) => value
+            .parse()
+            .map_err(|error| ConfigError::new(WORKSPACE, error)),
+    }
+}
+
+/// Server credentials never authorize a desktop workspace.
+fn desktop_tokens(file: Option<&Path>) -> Result<Arc<Tokens>, ConfigError> {
+    Ok(Arc::new(Tokens {
+        agent: file.map(desktop_token).transpose()?,
+        control: None,
+    }))
+}
+
+/// The profile manager handles opens for all active workspaces. Never open
+/// a device or wait for a FIFO writer, and keep paths and secrets out of errors.
 fn desktop_token(path: &Path) -> Result<Secret, ConfigError> {
     const MAX_BYTES: u64 = 4096;
     let invalid = || {
@@ -431,16 +592,25 @@ fn desktop_token(path: &Path) -> Result<Secret, ConfigError> {
     if !path.is_absolute() {
         return Err(ConfigError::new(MCP_FILE, "an absolute path is required"));
     }
+    let private = |meta: &std::fs::Metadata| {
+        meta.is_file()
+            && meta.uid() == nix::unistd::Uid::effective().as_raw()
+            && meta.mode() & 0o477 == 0o400 // owner can read, group and others have no access
+            && (1..=MAX_BYTES).contains(&meta.len())
+    };
+    let before = std::fs::symlink_metadata(path).map_err(|_| invalid())?;
+    if !private(&before) {
+        return Err(invalid());
+    }
+    // Check again on the descriptor. A file may have been replaced since
+    // the metadata read, including by a symlink, FIFO or another token.
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
         .open(path)
         .map_err(|_| invalid())?;
     let meta = file.metadata().map_err(|_| invalid())?;
-    if !meta.is_file()
-        || meta.uid() != nix::unistd::Uid::effective().as_raw()
-        || meta.mode() & 0o077 != 0
-    {
+    if !private(&meta) || (meta.dev(), meta.ino()) != (before.dev(), before.ino()) {
         return Err(invalid());
     }
     let mut raw = String::new();
@@ -552,6 +722,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_server_has_private_workspace_sockets_and_no_raw_cdp() {
+        let multi = ("BUDEUL_BROWSER_MULTI_WORKSPACE", "1");
+        let base = config(&[
+            multi,
+            ("BUDEUL_BROWSER_LISTEN", "127.0.0.1:7340"),
+            ("BUDEUL_BROWSER_AGENT_TOKEN", AGENT),
+        ])
+        .unwrap();
+        assert!(base.managed() && base.multi_server() && !base.dedicated_mcp());
+        assert_eq!(base.listen().unwrap().port(), 7340);
+        let id = "trip".parse().unwrap();
+        let child = base.workspace(&id, None).unwrap();
+        assert!(child.multi_server() && child.dedicated_mcp());
+        assert_eq!(child.initial_workspace(), &id);
+        assert!(child.listen().is_none());
+        assert!(child.tokens.agent.is_none() && child.tokens.control.is_none());
+        assert!(problem(&[multi, ("BUDEUL_BROWSER_DEV_CDP", "1")]).contains("MULTI_WORKSPACE"));
+        assert!(problem(&[multi, ("BUDEUL_BROWSER_DESKTOP", "1")]).contains("MULTI_WORKSPACE"));
+    }
+
+    #[test]
     fn desktop_sessions_need_explicit_paths_and_default_to_private_sockets() {
         for bad in ["", "relative"] {
             assert!(
@@ -599,6 +790,107 @@ mod tests {
             Path::new("/tmp/native/native.sock")
         );
         assert_eq!(settings.mode.address(), None);
+    }
+
+    #[test]
+    fn explicit_workspace_requires_a_valid_native_target() {
+        assert!(problem(&[(WORKSPACE, "default")]).starts_with(WORKSPACE));
+        let mut vars = vec![
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/native"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/profile"),
+        ];
+        let external = config(&vars).unwrap();
+        let id: WorkspaceId = "chat".parse().unwrap();
+        assert!(external.workspace(&id, None).is_err());
+        assert!(config(&[]).unwrap().workspace(&id, None).is_err());
+        vars.push((WORKSPACE, "chat"));
+        assert!(problem(&vars).starts_with(WORKSPACE));
+        vars.pop();
+        vars.push((NATIVE, "1"));
+        assert!(config(&vars).unwrap().initial_workspace().is_default());
+        for bad in [
+            "",
+            " ",
+            " chat",
+            "profile/chat",
+            "..",
+            "/tmp",
+            "Thread",
+            "대화",
+        ] {
+            vars.push((WORKSPACE, bad));
+            assert!(problem(&vars).starts_with(WORKSPACE));
+            vars.pop();
+        }
+    }
+
+    #[test]
+    fn workspace_settings_share_policy_but_not_credentials_or_state_paths() {
+        let scratch = Scratch::new();
+        let key = scratch.0.join("key");
+        fs::write(&key, AGENT).unwrap();
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        let root = config(&[
+            ("BUDEUL_BROWSER_DESKTOP", "1"),
+            ("BUDEUL_BROWSER_DATA_DIR", "/tmp/data"),
+            ("BUDEUL_BROWSER_RUN_DIR", "/tmp/run"),
+            ("BUDEUL_BROWSER_GUARD_PAYMENT", "deny"),
+            ("BUDEUL_BROWSER_TRACE", "0"),
+            ("BUDEUL_BROWSER_TAB_LIMIT", "31"),
+            (NATIVE, "1"),
+            (WORKSPACE, "alpha"),
+            (MCP_PORT, "7311"),
+            (MCP_FILE, key.to_str().unwrap()),
+        ])
+        .unwrap();
+        let startup_credentials = Arc::downgrade(&root.tokens);
+        assert_eq!(root.initial_workspace().as_str(), "alpha");
+        assert_eq!(root.data_dir, Path::new("/tmp/data"));
+        assert_eq!(root.run_dir, Path::new("/tmp/run"));
+        let template = root.workspace(&WorkspaceId::default(), None).unwrap();
+        assert!(template.initial_workspace().is_default());
+        assert_eq!(template.data_dir, root.data_dir);
+        assert_eq!(template.run_dir, root.run_dir);
+        assert_eq!(template.mode.address(), None);
+        assert!(template.tokens.agent.is_none() && template.tokens.control.is_none());
+
+        let first = root.into_initial_workspace().into_initial_workspace();
+        assert_eq!(first.mode.address().unwrap().port(), 7311);
+        assert_eq!(
+            first.tokens.agent.as_ref().unwrap().bytes(),
+            AGENT.as_bytes()
+        );
+        assert_eq!(first.data_dir, Path::new("/tmp/data/workspaces/alpha"));
+        assert_eq!(first.run_dir, Path::new("/tmp/run/ws/alpha"));
+
+        let beta = "beta".parse().unwrap();
+        let port = NonZeroU16::new(7312).unwrap();
+        let sharing = Some((port, key.as_path()));
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(template.workspace(&beta, sharing).is_err());
+        let other = "different-agent-key-0123456789abcdef0123";
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&key, other).unwrap();
+        let second = first.workspace(&beta, sharing).unwrap();
+        assert_eq!(second.initial_workspace(), &beta);
+        assert_eq!(second.data_dir, Path::new("/tmp/data/workspaces/beta"));
+        assert_eq!(second.run_dir, Path::new("/tmp/run/ws/beta"));
+        assert_eq!(second.mode.address().unwrap().port(), 7312);
+        assert_eq!(
+            second.tokens.agent.as_ref().unwrap().bytes(),
+            other.as_bytes()
+        );
+        assert!(second.tokens.control.is_none());
+        assert_eq!(first.guard, second.guard);
+        assert_eq!(second.tab_limit, 31);
+        assert!(!second.trace);
+        drop(first);
+        assert!(startup_credentials.upgrade().is_none());
+        let reopened = second.workspace(&beta, None).unwrap();
+        assert_eq!(reopened.mode.address(), None);
+        assert!(reopened.tokens.agent.is_none());
+        assert_eq!(reopened.data_dir, second.data_dir);
     }
 
     #[test]
@@ -654,9 +946,14 @@ mod tests {
             assert!(!error.contains(path.to_str().unwrap()) && !error.contains(AGENT));
         };
         reject(Path::new("relative-key"));
+        reject(Path::new("/dev/null"));
         reject(&scratch.0);
         reject(&path);
         fs::write(&path, AGENT).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+        reject(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(desktop_token(&path).unwrap().bytes(), AGENT.as_bytes());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         reject(&path);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -671,6 +968,19 @@ mod tests {
             fs::write(&path, invalid).unwrap();
             reject(&path);
         }
+    }
+
+    #[test]
+    fn workspace_mcp_rejects_a_fifo_without_waiting_for_a_writer() {
+        let scratch = Scratch::new();
+        let fifo = scratch.0.join("private-token-pipe");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            tx.send(desktop_token(&fifo).is_err()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        reader.join().unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! `budeul-browserd` supervises its own Chromium process in a container or in
 //! compatibility mode. The native desktop app owns the tabs. Each profile's
-//! daemon handles one app connection. Settings come from [`config`].
+//! daemon manages an independent driver and connection per open workspace.
 //!
 //! The stop, from SIGTERM to exit, takes at most about 9 s, inside the 10 s the design gives it
 //! and `podman stop` waits by default, whatever clients are connected or stalled: every call is
@@ -20,13 +20,15 @@ mod http;
 mod journal;
 mod marks;
 mod native;
+mod profile;
 mod rules;
+mod server_mux;
 mod trace;
+mod workspace;
 
 use std::io;
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -34,10 +36,9 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::browser::BrowserState;
 use crate::config::Config;
 use crate::display::{Display, DisplayError};
-use crate::http::{AppState, Listeners};
+use crate::workspace::WorkspaceRuntime;
 
 /// How long the listeners get, once the browser and the display are stopped, to answer the
 /// requests still open; a connection still open after that is closed.
@@ -63,11 +64,16 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // One thread is enough for one browser and a handful of callers.
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    // Keep independent browser work moving while another workspace decodes
+    // a large page. The standalone server retains its single-thread runtime.
+    let mut builder = if config.managed() {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(2);
+        builder
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+    };
+    let runtime = match builder.enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
             tracing::error!(%error, "cannot start the async runtime");
@@ -103,10 +109,9 @@ fn init_logging() {
 }
 
 async fn run(config: Config) -> Result<(), Error> {
-    let started = Instant::now();
     // Take both leases before unlinking any stale Unix socket or touching the
     // browser. Alternate run directories cannot attach to a profile twice.
-    let _leases = if config.desktop() {
+    let _leases = if config.desktop() || config.multi_server() {
         dirs::own(&config.data_dir, dirs::PRIVATE)?;
         dirs::own(&config.run_dir, dirs::PRIVATE)?;
         Some((
@@ -117,60 +122,33 @@ async fn run(config: Config) -> Result<(), Error> {
         dirs::own(&config.run_dir, dirs::RUN)?;
         None
     };
-    for dir in [
-        config.profile_dir(),
-        config.downloads_dir(),
-        config.journal_dir(),
-        config.trace_dir(),
-    ] {
-        dirs::own(&dir, dirs::PRIVATE)?;
-    }
-    let journal = config.journal_dir();
-    dirs::tighten_files(&journal).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!(
-                "cannot make the files in {} private: {error}",
-                journal.display()
-            ),
-        )
-    })?;
-    let config = Arc::new(config);
-    let (shutdown, shutting_down) = watch::channel(false);
-    let (browser, browser_state) = watch::channel(BrowserState::default());
 
-    let app = AppState::open(Arc::clone(&config), browser_state.clone(), started)?;
-    let listeners = Listeners::bind(&config).await?;
-    let desktop_sockets = if config.desktop() {
-        Some([
-            native::SocketFile::track(config.agent_socket())?,
-            native::SocketFile::track(config.control_socket())?,
-        ])
-    } else {
-        None
-    };
-    tokio::spawn(events::watch_browser(app.events.clone(), browser_state));
-    let servers = listeners.serve(&app, &shutting_down);
-    tracing::info!(desktop = config.desktop(), native = config.native(), run_dir = %config.run_dir.display(), ms = started.elapsed().as_millis(), "serving");
-
+    // The original container and explicit Chromium compatibility mode use
+    // the very same workspace execution state and shutdown contract.
     let mut display = if config.desktop() {
         None
     } else {
         Some(Display::start(&config).await?)
     };
-    let supervisor = browser::supervise(
-        Arc::clone(&config),
-        display.as_ref().map(Display::client),
-        app.driver.clone(),
-        browser,
-        shutting_down,
-    );
-    tokio::pin!(supervisor);
-
-    let (mut outcome, supervisor_done) = tokio::select! {
+    let (shutdown, stop) = watch::channel(false);
+    let client = display.as_ref().map(Display::client);
+    let workspace = async move {
+        if config.multi_server() {
+            let display = client.ok_or_else(|| io::Error::other("missing server display"))?;
+            browser::shared_profile(config, &display, stop).await
+        } else if config.native() {
+            profile::run(config, None, stop).await
+        } else {
+            WorkspaceRuntime::bind(config)
+                .await?
+                .run(workspace::Host::Dedicated(client), stop)
+                .await
+        }
+    };
+    tokio::pin!(workspace);
+    let (mut outcome, done) = tokio::select! {
         () = stop_signal() => (Ok(()), false),
-        () = app.desktop_quit.notified(), if config.desktop() => (Ok(()), false),
-        result = &mut supervisor => (result.map_err(Error::Io), true),
+        result = &mut workspace => (result.map_err(Error::Io), true),
         exit = async {
             match &mut display {
                 Some(display) => display.exited().await,
@@ -178,22 +156,14 @@ async fn run(config: Config) -> Result<(), Error> {
             }
         } => (Err(Error::DisplayExited(exit)), false),
     };
-    let stopping = Instant::now();
-    // Calls first: a call that waits for its turn or for a browser must not wait for one that
-    // will not come.
-    let cancelled = app.calls.close();
-    // The event streams end, so that their connections do not keep the listeners open.
-    app.events.close();
-    tracing::info!(cancelled, "shutting down");
-    let _ = shutdown.send(true);
-    if !supervisor_done {
-        outcome = outcome.and(supervisor.await.map_err(Error::Io));
+    let stopping = std::time::Instant::now();
+    if !done {
+        shutdown.send_replace(true);
+        outcome = outcome.and(workspace.await.map_err(Error::Io));
     }
     if let Some(display) = display {
         display.stop().await;
     }
-    servers.stop(DRAIN_GRACE).await;
-    drop(desktop_sockets);
     tracing::info!(ms = stopping.elapsed().as_millis(), "stopped");
     outcome
 }

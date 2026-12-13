@@ -132,7 +132,7 @@ where
         // Whoever waits for the call holds its `outcome`; the call is cancelled when the last
         // of them has gone, not when the request that began it has.
         Begin::Run(ticket, outcome) => {
-            tokio::spawn(run(ticket));
+            app.calls.spawn(run(ticket));
             answer(tool, id, calls::outcome(outcome).await)
         }
         Begin::Wait(outcome) => answer(tool, id, calls::outcome(outcome).await),
@@ -338,16 +338,18 @@ where
         Err(refusal) => return refusal,
     };
     let tool = A::TOOL.as_str();
-    let before = app.driver.counters();
-    if let Err(error) = app.calls.cover(before) {
-        let why = format!("nothing was read, because {}", unsaved(&app, &error));
-        return json(failed(tool, &why));
-    }
     let listed = app.calls.list(&request.call_id);
     let guard = CancelOnDrop(listed.cancel.clone());
-    let task = tokio::spawn(async move {
+    let (answer, response) = tokio::sync::oneshot::channel();
+    app.calls.clone().spawn(async move {
+        let before = app.driver.counters();
+        if let Err(error) = app.calls.cover(before) {
+            let why = format!("nothing was read, because {}", unsaved(&app, &error));
+            let _ = answer.send(failed(tool, &why));
+            return;
+        }
         let response = run(app.driver.clone(), request.arguments, listed.cancel.clone()).await;
-        match (serde_json::to_vec(&response), covered(&app, before)) {
+        let body = match (serde_json::to_vec(&response), covered(&app, before)) {
             (Ok(body), Ok(())) => body,
             (Err(error), _) => failed(tool, &error.to_string()),
             // A read changes nothing, so asking again is safe.
@@ -355,11 +357,15 @@ where
                 let why = format!("the result is withheld, because {}", unsaved(&app, &error));
                 failed(tool, &why)
             }
-        }
+        };
+        let _ = answer.send(body);
     });
-    let body = match task.await {
+    let body = match response.await {
         Ok(body) => body,
-        Err(error) => failed(tool, &error.to_string()),
+        Err(error) => match guard.0.stopped() {
+            Some(stopped) => body_of(&stopped),
+            None => failed(tool, &error.to_string()),
+        },
     };
     drop(guard);
     json(body)
@@ -434,6 +440,7 @@ mod tests {
     /// The tool routes of a daemon on a volume of its own, to which no browser ever comes.
     struct Tools {
         router: Router,
+        calls: calls::Calls,
         journal: PathBuf,
         _browser: watch::Sender<BrowserState>,
         volume: Scratch,
@@ -452,6 +459,7 @@ mod tests {
             let (browser, state) = watch::channel(BrowserState::default());
             let app = AppState::open(Arc::new(config), state, Instant::now()).unwrap();
             Self {
+                calls: app.calls.clone(),
                 router: routes().with_state(app),
                 journal,
                 _browser: browser,
@@ -684,6 +692,26 @@ mod tests {
         let began = tokio::time::Instant::now();
         let response = tools.answer("act", "c2", &steps).await;
         assert_eq!(response["error"]["code"], "cancelled");
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_disconnected_help_request_drains_and_late_reads_are_cancelled() {
+        let tools = Tools::new();
+        let args = json!({"reason":"sign_in","message":"Sign in"});
+        let help = tools.call("request_help", "help", &args);
+        settle().await;
+        assert!(!help.is_finished());
+        help.abort();
+        settle().await;
+
+        let began = tokio::time::Instant::now();
+        assert_eq!(tools.calls.close(), 1);
+        tools.calls.drain(began + crate::DRAIN_GRACE).await;
+        let replay = tools.answer("request_help", "help", &args).await;
+        assert_eq!(replay["error"]["code"], "cancelled");
+        let late = tools.answer("snapshot", "late", &json!({})).await;
+        assert_eq!(late["error"]["code"], "cancelled");
         assert_eq!(began.elapsed(), Duration::ZERO);
     }
 }

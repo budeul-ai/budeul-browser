@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Extension, Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -76,10 +76,7 @@ fn current(app: &AppState) -> StateResponse {
         holder_live_token: view.holder_live_token,
         help: view.help,
         browser: app.browser.borrow().status,
-        mcp_port: match app.config.mode {
-            crate::config::Mode::Desktop(port) => port.map(std::num::NonZeroU16::get),
-            crate::config::Mode::Container(_) => None,
-        },
+        mcp_port: app.config.mcp_port(),
         tabs: app.driver.tabs(),
         last_human: view.last_human,
     }
@@ -130,8 +127,13 @@ fn done(app: &AppState, changed: Result<(), ApiError>) -> Response {
 async fn take(
     State(app): State<AppState>,
     person: Option<Extension<LiveCaller>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let expected = match super::desktop::expected_turn(&app, &headers) {
+        Ok(turn) => turn,
+        Err(error) => return refused(error),
+    };
     let request = match asked(&body) {
         Ok(request) => request,
         Err(error) => return refused(error),
@@ -144,8 +146,10 @@ async fn take(
             };
             app.control.take(Some(&token.label), Some(link))
         }
-        None => holder(&app, request.live_token)
-            .and_then(|link| app.control.take(request.by.as_deref(), link)),
+        None => holder(&app, request.live_token).and_then(|link| {
+            app.control
+                .take_checked(request.by.as_deref(), link, expected)
+        }),
     };
     done(&app, taken)
 }
@@ -180,8 +184,13 @@ fn holder(app: &AppState, named: Option<LiveTokenId>) -> Result<Option<Link>, Ap
 async fn release(
     State(app): State<AppState>,
     person: Option<Extension<LiveCaller>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let expected = match super::desktop::expected_turn(&app, &headers) {
+        Ok(turn) => turn,
+        Err(error) => return refused(error),
+    };
     let request = match asked(&body) {
         Ok(request) => request,
         Err(error) => return refused(error),
@@ -194,7 +203,7 @@ async fn release(
     if !app.config.native() {
         return done(&app, app.control.release(who, note));
     }
-    let turn = match block_native_input(&app).await {
+    let turn = match block_native_input(&app, expected).await {
         Ok(turn) => turn,
         Err(error) => return refused(error),
     };
@@ -219,8 +228,8 @@ impl nb_cdp::Command for BlockInput {
 /// The app accepts actual OS input without passing it through the daemon.
 /// Resume the agent only after the app has shielded this turn's view, even
 /// when the hand-back was requested from the CLI.
-async fn block_native_input(app: &AppState) -> Result<u32, ApiError> {
-    let turn = app.control.human_turn()?;
+async fn block_native_input(app: &AppState, expected: Option<u32>) -> Result<u32, ApiError> {
+    let turn = app.control.human_turn(expected)?;
     let cdp = app.browser.borrow().cdp.clone().ok_or_else(|| {
         ApiError::new(
             ErrorCode::BrowserRestarted,

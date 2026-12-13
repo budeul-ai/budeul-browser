@@ -15,6 +15,8 @@ mod schema;
 pub mod shape;
 mod text;
 pub mod tools;
+#[cfg(unix)]
+pub mod workspace;
 
 pub use error::{ApiError, ErrorCode, ErrorResponse};
 pub use ids::{ApprovalId, CallId, Ref, SnapshotId, TabId, new_call_id};

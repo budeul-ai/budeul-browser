@@ -805,7 +805,13 @@ async fn only_resize_waits_for_capture_and_only_for_the_same_human_turn() {
     let state = desktop_with_mcp(&scratch, "desktop-agent-0123456789abcdef0123456789", "");
     state.control.take(Some("first"), None).unwrap();
     let capture = state.viewport.read().await;
-    let call = |body: Value| input(State(state.clone()), body.to_string().into());
+    let call = |body: Value| {
+        input(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            body.to_string().into(),
+        )
+    };
     let resize = call(json!({
         "op":"resize","tab":"t1","document":1,"width":960,"height":600
     }));

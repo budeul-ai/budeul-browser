@@ -27,6 +27,7 @@ use nb_cdp::protocol::runtime::{
 };
 use nb_cdp::protocol::target::{AttachedToTarget, DetachedFromTarget};
 use nb_cdp::{Cdp, Event, SessionId};
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::address;
@@ -410,9 +411,9 @@ pub(crate) struct Tab {
     unclaimed: bool,
     /// The session is set up: events flow and the observer script is in.
     pub ready: bool,
-    /// The top frame has committed a document since the tab was attached: its address is
-    /// where the tab went, not where it was born.
-    pub committed: bool,
+    /// A top-level load replayed at attachment, possibly before the frame tree
+    /// identifies that document. Only used until the first observed navigation.
+    initial_load: Option<Box<str>>,
     pub title: String,
     pub frames: HashMap<Arc<str>, Frame>,
     /// The id of the top frame, which is the target's id.
@@ -488,6 +489,22 @@ impl Tab {
 
     pub fn main_frame(&self) -> Option<&Frame> {
         self.frames.get(&self.main)
+    }
+
+    /// A fast popup can already be loaded when its session attaches. The
+    /// frame tree alone only guesses at load, so require the matching event
+    /// before accepting its initial web document without a navigation.
+    pub fn popup_ready(&self) -> bool {
+        let Some(frame) = self.main_frame() else {
+            return false;
+        };
+        if !self.ready || frame.pending || !frame.loaded {
+            return false;
+        }
+        self.landed.is_some()
+            || (self.moved.is_none()
+                && self.initial_load.as_deref() == Some(&*frame.loader)
+                && (frame.url.starts_with("https://") || frame.url.starts_with("http://")))
     }
 
     /// The origin `frame` acts under: its own, or for a document without one
@@ -915,6 +932,8 @@ pub(crate) enum FollowUp {
 
 pub(crate) struct State {
     pub cdp: Option<Cdp>,
+    /// Dropping the sender retires this generation even on a silent transport.
+    dispatch: Option<oneshot::Sender<()>>,
     /// A desktop CDP connection may precede its restored tabs. Once ready, a
     /// later tab close must not put callers back into the startup wait.
     pub desktop_ready: bool,
@@ -968,6 +987,7 @@ impl State {
     pub fn new(next_ref: u64, next_snapshot: u64, next_tab: u64, allow_loopback: bool) -> Self {
         Self {
             cdp: None,
+            dispatch: None,
             desktop_ready: false,
             native_human: false,
             generation: 0,
@@ -1016,14 +1036,17 @@ impl State {
     }
 
     /// Starts over with a new browser: every tab, ref and capture of the old one is gone.
-    pub fn attach(&mut self, cdp: Cdp) -> u64 {
+    pub fn attach(&mut self, cdp: Cdp) -> (u64, oneshot::Receiver<()>) {
         self.detach();
+        let (dispatch, retired) = oneshot::channel();
+        self.dispatch = Some(dispatch);
         self.cdp = Some(cdp);
-        self.generation
+        (self.generation, retired)
     }
 
     /// The browser is gone.
     pub fn detach(&mut self) {
+        self.dispatch = None;
         if let Some((_, call)) = self.call.take() {
             call.browser_gone();
         }
@@ -1294,7 +1317,7 @@ impl State {
                         posted: false,
                         unclaimed,
                         ready: false,
-                        committed: false,
+                        initial_load: None,
                         title: info.title.clone().into_owned(),
                         frames,
                         main,
@@ -1455,8 +1478,8 @@ impl State {
     /// The tree does not say whether a document has loaded, and nothing else does for sure:
     /// Chromium replays a document's lifecycle events when they are turned on, but the replay
     /// has no `load` for a document that never fires one (the first tab's, on Chromium 156).
-    /// So `loaded` means here that nothing says the document is loading. No wait rests on
-    /// that: the waits read `loaded` only after a commit, and a commit starts a new record.
+    /// So `loaded` means here that nothing says the document is loading. A
+    /// popup without a later commit also needs an actual load for this loader.
     pub fn apply_frame_tree(&mut self, session: &SessionId, tree: &FrameTree) {
         let Some(tab_id) = self.tab_of_session(session.as_str()) else {
             return;
@@ -1469,6 +1492,11 @@ impl State {
                 return;
             };
             let read = &node.frame;
+            if read.id == tab.main.as_ref()
+                && (session != &tab.session || read.parent_id.is_some() || read.id != tree.frame.id)
+            {
+                continue;
+            }
             match tab.frames.get_mut(read.id.as_str()) {
                 Some(frame) if frame.loader.is_empty() => {
                     frame.loader = read.loader_id.as_str().into();
@@ -1644,16 +1672,27 @@ impl State {
                 let Some(tab) = self.tabs.get_mut(&tab_id) else {
                     return false;
                 };
-                match tab.frames.get_mut(lifecycle.frame_id) {
-                    Some(frame) if &*frame.loader == lifecycle.loader_id => {
-                        frame.loaded = true;
-                        if lifecycle.frame_id == tab.main.as_ref() {
-                            tab.read_activity = Instant::now();
-                        }
-                        true
-                    }
-                    _ => false,
+                let Some(frame) = tab.frames.get_mut(lifecycle.frame_id) else {
+                    return false;
+                };
+                let main = lifecycle.frame_id == tab.main.as_ref();
+                let matches = &*frame.loader == lifecycle.loader_id;
+                if main
+                    && tab.session.as_str() == session
+                    && tab.landed.is_none()
+                    && !lifecycle.loader_id.is_empty()
+                    && (matches || frame.loader.is_empty())
+                {
+                    tab.initial_load = Some(lifecycle.loader_id.into());
                 }
+                if !matches {
+                    return false;
+                }
+                frame.loaded = true;
+                if main {
+                    tab.read_activity = Instant::now();
+                }
+                true
             }
             "Page.javascriptDialogOpening" => {
                 let Some(opening) = parsed::<JavascriptDialogOpening<'_>>(event) else {
@@ -2071,7 +2110,7 @@ impl State {
             }
             tab.posted = tab.posting.take().as_deref() == Some(read.loader_id);
             tab.answer = answer.map_or_else(Answered::default, |answer| answer.answered);
-            tab.committed = true;
+            tab.initial_load = None;
             tab.capture = None;
             tab.file_chooser = false;
             tab.title.clear();
