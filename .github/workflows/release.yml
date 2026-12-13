@@ -91,7 +91,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils ca-certificates curl unzip python3 \
-            desktop-file-utils dbus-x11 xvfb xauth x11-utils openbox xdotool weston
+            desktop-file-utils dbus-x11 xvfb xauth x11-utils openbox xdotool weston python3-pil
 
       - name: Package and install the Ubuntu desktop app
         if: runner.os == 'Linux'

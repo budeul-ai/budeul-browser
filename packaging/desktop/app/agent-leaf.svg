@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" preserveAspectRatio="none" fill="none">
+  <defs>
+    <linearGradient id="leaf" gradientUnits="userSpaceOnUse" x1="0" y1="194" x2="112" y2="-22">
+      <stop stop-color="#00b7af" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#00ae9c" stop-opacity=".74"/>
+      <stop offset=".66" stop-color="#00885d"/>
+      <stop offset=".86" stop-color="#14c37b" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#63ed98" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#leaf)" d="M0 185V0H277C195 0 162 21 91 11C-28-6 28 97 0 185Z" opacity=".45"/>
+  <path fill="url(#leaf)" d="M0 129V0H168C106 12 51-3 26 14C-1 32 14 89 0 129Z"/>
+  <g stroke="url(#leaf)" stroke-width="2">
+    <path d="M1 199C36 102-18-5 85 12S205 0 299 1"/>
+    <path d="M0 163C45 56-32 1 118 4S194 18 281 0"/>
+    <path d="M0 110C14 86 6 16 49 0"/>
+  </g>
+  <path d="M6 20Q10 6 31 4Q23 20 6 20Z" fill="#aaffc5"/>
+  <path d="M6 20Q13 12 26 7" stroke="#007451" stroke-width="1.5"/>
+</svg>

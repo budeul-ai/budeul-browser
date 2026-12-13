@@ -1,4 +1,10 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'">
 <title>budeul</title>
+<link rel="stylesheet" href="agent-glow.css">
+<div class="agent-glow" id="glow" aria-hidden="true" hidden>
+  <span class="trail"></span>
+  <span class="trail opposite"></span>
+  <img src="sora-thinking.webp" alt="" draggable="false">
+</div>
