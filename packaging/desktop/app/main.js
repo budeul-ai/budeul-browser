@@ -30,6 +30,7 @@ const assets = process.defaultApp ? path.dirname(__dirname) : __dirname
 let window, profiles, shield, labels, ko, mounted, layout, lastState
 let ready = false
 let locked = true
+let showingAgent = false
 let stopping = false
 let exiting = false
 let error = null
@@ -162,6 +163,13 @@ function display() {
   const next = visible ? page : null
   const changed = mounted !== next
   const blocked = !visible || !profiles.interactive
+  // Paused and help-requested tabs also block input. Only the agent owns
+  // the edge highlight, and the shield never needs any page or profile data.
+  const agent = Boolean(visible && profiles.current.state.control === 'agent')
+  if (agent !== showingAgent) {
+    showingAgent = agent
+    shield.webContents.send('agent-control', agent)
+  }
   if (changed) {
     if (root.children.includes(shield)) root.removeChildView(shield)
     if (mounted && root.children.includes(mounted.view)) root.removeChildView(mounted.view)
@@ -267,7 +275,9 @@ async function start() {
     if (mac) window.hide()
     else app.quit()
   })
-  shield = new WebContentsView({ webPreferences: pagePreferences })
+  shield = new WebContentsView({
+    webPreferences: { ...pagePreferences, preload: path.join(__dirname, 'shield-preload.js') }
+  })
   shield.setBackgroundColor('#00000000')
   shield.webContents.on('before-input-event', (e, input) => key(null, e, input))
   chromeIPC()

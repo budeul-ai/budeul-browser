@@ -202,6 +202,8 @@ def installed_test(args, root, origin):
              "application shutdown")
 
     def native_input():
+        from PIL import ImageGrab
+
         windows = run("xdotool", "search", "--onlyvisible", "--all", "--pid", app.pid,
                       "--name", "^budeul Browser — Workspaces$").stdout.splitlines()
         assert len(windows) == 1, windows
@@ -212,6 +214,16 @@ def installed_test(args, root, origin):
         geometry = run("xdotool", "getwindowgeometry", "--shell", window).stdout
         width = int(re.search(r"^WIDTH=(\d+)$", geometry, re.MULTILINE)[1])
         height = int(re.search(r"^HEIGHT=(\d+)$", geometry, re.MULTILINE)[1])
+
+        # The fixture has a neutral right margin. Sample the actual X11
+        # client area: a CDP screenshot would omit the separate input shield.
+        client = run("xwininfo", "-id", window).stdout
+        right = int(re.search(r"Absolute upper-left X:\s*(-?\d+)", client)[1]) + width
+        middle = int(re.search(r"Absolute upper-left Y:\s*(-?\d+)", client)[1]) + height // 2
+
+        def agent_edge():
+            strip = ImageGrab.grab(bbox=(right - 6, middle, right, middle + 1), xdisplay=os.environ["DISPLAY"])
+            return any(g > r + 45 and b > r + 30 for r, g, b in strip.convert("RGB").getdata())
 
         def input_to_app(command, *values):
             if app.process.poll() is not None or run("xdotool", "getactivewindow").stdout.strip() != window:
@@ -255,6 +267,11 @@ def installed_test(args, root, origin):
             focused(path.lstrip("/"))
 
         desktop("create", "idle")  # Sorts between the two open profiles.
+        wait(agent_edge, "the agent highlight on the active tab", seconds=10)
+        call(None, "control", "pause")
+        wait(lambda: not agent_edge(), "a clear edge while paused", seconds=10)
+        call(None, "control", "resume")
+        wait(agent_edge, "the agent highlight after resume", seconds=10)
         # A click inside the mounted WebContents must not reach it while the
         # agent owns it. The same page must respond once the person takes over.
         pointer(1)
@@ -262,6 +279,7 @@ def installed_test(args, root, origin):
         desktop("take", "default")
         desktop("take", "work")
         try:
+            wait(lambda: not agent_edge(), "a clear edge under direct control", seconds=10)
             for _ in range(12):
                 if Fixture.personal.wait(.4):
                     break

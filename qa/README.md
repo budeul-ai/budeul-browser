@@ -43,10 +43,10 @@ qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
 | 환경 | 설치본에서 확인하는 범위 |
 | --- | --- |
 | macOS | 실행한 앱의 작업 창이 하나인지 확인한다. 프로필별 인계는 같은 탭에서 주소를 이동해 확인한다. |
-| Ubuntu X11의 `--native-input` | 프로세스 ID로 테스트 창을 찾고 `WM_CLASS`와 포커스를 확인한다. `xdotool`로 키보드·휠·클릭을 보낸다. 에이전트 제어 중 클릭 차단과 인계 후 실제 페이지 반응도 확인한다. |
+| Ubuntu X11의 `--native-input` | 프로세스 ID로 테스트 창을 찾고 `WM_CLASS`와 포커스를 확인한다. `xdotool`로 키보드·휠·클릭을 보낸다. 에이전트 제어 중 클릭 차단과 인계 후 실제 페이지 반응도 확인한다. Pillow로 창 가장자리의 색을 읽어 에이전트 제어·일시 정지·재개·직접 제어에 맞춰 표시가 바뀌는지 검사한다. |
 | Ubuntu Wayland | 공통 검사를 수행한다. 릴리스 CI는 Weston이 받은 `xdg_toplevel.set_app_id`가 `ai.budeul.Browser`인지 확인한다. 인계 검사는 macOS와 같은 경로를 사용한다. |
 
-X11 입력 검사에는 `xdotool`, `xprop`(`x11-utils`)과 창 관리자가 필요하다. 검사 도중 다른 창으로 전환하지 않는다. 페이지가 받은 수직 휠 이벤트와 스크롤 위치 변화, 사이드바 전환에 따른 페이지 너비, 주소 편집 취소, 새 탭 직후의 주소 입력과 단일 이동을 검사한다. 탭 검색·순환과 프로필 전환 직전의 입력도 확인한다. macOS와 Wayland에서는 `--native-input`을 생략한다.
+X11 입력 검사에는 `xdotool`, `x11-utils`, `python3-pil`과 창 관리자가 필요하다. 검사 도중 다른 창으로 전환하지 않는다. 페이지가 받은 수직 휠 이벤트와 스크롤 위치 변화, 사이드바 전환에 따른 페이지 너비, 주소 편집 취소, 새 탭 직후의 주소 입력과 단일 이동을 검사한다. 탭 검색·순환과 프로필 전환 직전의 입력도 확인한다. macOS와 Wayland에서는 `--native-input`을 생략한다.
 
 [릴리스 CI](../.github/workflows/release.yml)는 macOS 앱 서명과 Ubuntu 데스크톱 항목, 런타임 파일 권한을 검사한다. 두 Linux 아키텍처 모두 Xvfb·Openbox와 Weston에서 설치본 검사를 실행한다. amd64에서는 AppArmor 설정 파일을 옮긴 뒤 패키지를 제거하고 실행 파일과 데스크톱 항목이 정리됐는지 확인한다.
 

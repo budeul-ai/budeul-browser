@@ -1,6 +1,6 @@
 'use strict'
 
-// Only this local document has a preload. The page is a separate WebContentsView.
+// Only this local document gets the shell bridge. The page is a separate WebContentsView.
 // No site text, including titles and dialog prompts, is parsed as markup.
 const host = window.budeul
 const $ = id => document.getElementById(id)
@@ -474,6 +474,11 @@ function workspaceCard(p) {
     img.alt = ''
     img.src = 'data:image/jpeg;base64,' + shot
     preview.append(img)
+    if (status.mode === 'agent') {
+      const glow = node('span', 'agent-glow')
+      glow.setAttribute('aria-hidden', 'true')
+      preview.append(glow)
+    }
   } else {
     let message = [status.symbol, status.label]
     if (p.control === 'human') message = ['private', text('Private while you’re in control')]
