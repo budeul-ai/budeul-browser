@@ -113,7 +113,7 @@ app=/usr/lib/budeul-browser/runtime/budeul-engine
 
 ### CLI 자동완성과 색상
 
-`v0.1.1` 이후의 소스에서 빌드한 CLI를 PATH에 두고 사용하는 셸의 명령 한 줄을 실행한다. 설치한 바이너리에서 `budeul-browser completion --help`로 지원 여부를 확인할 수 있다.
+`v0.1.2` 이상 CLI를 PATH에 두고 사용하는 셸에 맞는 명령을 실행한다. 설치한 바이너리에서 `budeul-browser completion --help`로 지원 여부를 확인할 수 있다.
 
 ```zsh
 # Zsh에서 compinit을 아직 실행하지 않았다면 먼저 초기화한다.
@@ -326,7 +326,7 @@ Electron으로 전환하기 전의 Chromium 데이터(`profile/`)는 그대로 �
 **서버 이미지.** Linux amd64와 arm64에서 같은 이미지 주소를 사용한다. GHCR 이미지는 비공개이므로 패키지 읽기 권한이 있는 계정으로 로그인해야 한다. 아래 명령은 저장소 checkout에서 해당 버전의 이미지를 받아 개발용 컨테이너를 실행하고 Chromium이 준비될 때까지 기다린다.
 
 ```sh
-version=0.1.1
+version=0.1.2
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"
