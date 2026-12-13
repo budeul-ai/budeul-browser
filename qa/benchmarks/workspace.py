@@ -1,43 +1,95 @@
-"""Time a packaged desktop browser using disposable loopback fixtures, without a model."""
+"""Measure the installed desktop browser's response to a local, continuously changing page."""
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
+import select
+import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
 QA = Path(__file__).resolve().parents[1]
+# qa/run.sh uses Python isolated mode. Share only our own installed-app harness.
+sys.path.insert(0, str(QA / "desktop"))
+from installed import DESKTOP_ENTRY, InstalledApp, wait
+
+
+# Record the page-side interval independently of CLI startup and control-socket
+# polling. Only the disposable copy gets this listener. The original click handler
+# updates the result synchronously. Two animation frames allow a paint in between.
+RENDER_PROBE = """
+<script>
+document.querySelector('#poke').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  const start = performance.now();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const status = document.querySelector('#status');
+    const rect = status.getBoundingClientRect();
+    if (document.visibilityState !== 'visible' || !status.checkVisibility() ||
+        status.innerText !== '버튼을 눌렀습니다' || rect.bottom <= 0 || rect.top >= innerHeight ||
+        rect.right <= 0 || rect.left >= innerWidth) return;
+    const sample = new URLSearchParams(location.search).get('sample');
+    document.title = 'Rendered ' + sample + ' ' + (performance.now() - start).toFixed(2);
+  }));
+}, {once: true});
+</script>
+"""
 
 
 def checked_json(env, *argv):
     return json.loads(subprocess.check_output(argv, env=env, text=True, timeout=65))
 
 
-def action_sample(cli, env, origin, index, explicit):
+def rendered_interval(workspace, tab, url, sample):
+    def completed():
+        state = workspace.read()
+        current = next((item for item in state["tabs"] if item["active"]), None)
+        if not current or current["id"] != tab or current["url"] != url:
+            return None
+        match = re.fullmatch(rf"Rendered {sample} (\d+\.\d+)", current["title"])
+        return match
+
+    match = wait(completed, f"rendered result on tab {tab} for sample {sample}", seconds=10)
+    return float(match[1])
+
+
+def action_sample(cli, env, origin, sample, explicit, workspace):
+    url = f"{origin}/nav/busy.html?sample={sample}"
+
     def act(until, *step):
         flags = ["--until-text", until] if explicit else []
         result = checked_json(env, cli, "--profile", "default", "--json", "act", *flags, *step)
         if not result["ok"]:
             raise RuntimeError(result["text"])
-        return result["text"].split("[view]")[-1]
+        page = result["data"]["observation"]["page"]
+        if page["url"] != url:
+            raise RuntimeError("The action observed a different page")
+        return page["tab"], result["text"].split("[view]")[-1]
 
     start = time.perf_counter()
-    first = act("눌러 보기", "goto", f"{origin}/nav/busy.html?sample={index}")
+    tab, first = act("눌러 보기", "goto", url)
     target = re.search(r'button "눌러 보기".*?\[ref=(e[0-9]+)\]', first)
     if not target or "움직이는 중" not in first or "버튼을 눌렀습니다" in first:
         raise RuntimeError("The page was not in its initial state")
     click = time.perf_counter()
-    if "버튼을 눌렀습니다" not in act("버튼을 눌렀습니다", "click", target[1]):
-        raise RuntimeError("Click result was not visible")
+    after, text = act("버튼을 눌렀습니다", "click", target[1])
+    if after != tab or "버튼을 눌렀습니다" not in text:
+        raise RuntimeError("Click result was not visible on the original tab")
     end = time.perf_counter()
-    return {"load_ms": (click - start) * 1000, "click_ms": (end - click) * 1000,
-            "total_ms": (end - start) * 1000}
+    timing = {"load_ms": (click - start) * 1000, "click_ms": (end - click) * 1000,
+              "total_ms": (end - start) * 1000}
+    if workspace is not None:
+        timing["render_ms"] = rendered_interval(workspace, tab, url, sample)
+    return timing
 
 
 def frame_samples(helper, env, count):
+    """Only the explicitly requested external Chromium compatibility path has a frame API."""
     result = {"full_frame": [], "previous_frame": []}
     with subprocess.Popen([helper, "bridge", "default"], env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as bridge:
@@ -50,6 +102,8 @@ def frame_samples(helper, env, count):
                 start = time.perf_counter()
                 bridge.stdin.write(json.dumps(request).encode() + b"\n")
                 bridge.stdin.flush()
+                if not select.select([bridge.stdout], [], [], 15)[0]:
+                    raise RuntimeError("The compatibility bridge did not return a frame")
                 raw = bridge.stdout.readline()
                 elapsed = (time.perf_counter() - start) * 1000
                 frame = json.loads(raw)
@@ -62,38 +116,65 @@ def frame_samples(helper, env, count):
                     result[group].append({"bytes": len(raw), "ms": elapsed})
         finally:
             bridge.stdin.close()
-            bridge.wait(timeout=10)
+            try:
+                bridge.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                bridge.kill()
+                raise
     return result
+
+
+@contextlib.contextmanager
+def browser(args, helper, env):
+    if args.chromium is None:
+        with InstalledApp(args.bin_dir, env, desktop_entry=args.desktop_entry) as app:
+            workspace = app.workspace("default")
+            # A single negative probe outside the timed section. No frame bridge.
+            workspace.request("/v1/desktop/frame", expected=404)
+            yield workspace
+    else:
+        env["BUDEUL_BROWSER_CHROMIUM"] = str(args.chromium)
+        checked_json(env, helper, "open", "default")
+        try:
+            yield None
+        finally:
+            checked_json(env, helper, "quit", "default")
 
 
 def measure(args):
     cli = args.bin_dir / "budeul-browser"
     helper = args.bin_dir / "budeul-browser-desktop"
     with tempfile.TemporaryDirectory(prefix="budeul-measure-") as tmp:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("BUDEUL_BROWSER_")}
-        env.update(BUDEUL_BROWSER_ALLOW_LOOPBACK="1", BUDEUL_BROWSER_DESKTOP_HOME=tmp)
-        command = [args.fixture, "--root", QA / "fixtures/site", "--port-a", "0", "--port-b", "0"]
-        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              text=True) as server:
+        root = Path(tmp)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("BUDEUL_BROWSER_", "ELECTRON_"))}
+        env.update(BUDEUL_BROWSER_ALLOW_LOOPBACK="1", BUDEUL_BROWSER_DESKTOP_HOME=str(root / "data"))
+        site = QA / "fixtures/site"
+        if args.chromium is None:
+            site = shutil.copytree(site, root / "site")
+            busy = site / "nav/busy.html"
+            html = busy.read_text(encoding="utf-8")
+            busy.write_text(html.replace("</body>", RENDER_PROBE + "</body>"), encoding="utf-8")
+        command = [args.fixture, "--root", site, "--port-a", "0", "--port-b", "0"]
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True) as server:
             try:
-                ready = server.stdout.readline()
-                match = re.search(r"ORIGIN_A (http://127.0.0.1:[0-9]+)", ready)
+                if not select.select([server.stdout], [], [], 15)[0]:
+                    raise RuntimeError("Timed out starting the fixture server")
+                match = re.search(r"ORIGIN_A (http://127.0.0.1:[0-9]+)", server.stdout.readline())
                 if not match:
                     raise RuntimeError("Fixture server did not report its local address")
                 origin = match[1]
-                checked_json(env, helper, "open", "default")
-                try:
+                with browser(args, helper, env) as workspace:
                     results = {"default": [], "until": []}
                     for index in range(args.repeat):
                         order = ("until", "default") if index % 2 == 0 else ("default", "until")
                         for mode in order:
-                            results[mode].append(action_sample(cli, env, origin, index, mode == "until"))
-                    checked_json(env, cli, "--profile", "default", "--json", "act", "goto",
-                                 origin + "/real/result-list.html")
-                    results.update(frame_samples(helper, env, args.frames))
+                            sample = f"{index}-{mode}"
+                            results[mode].append(action_sample(cli, env, origin, sample, mode == "until", workspace))
+                    if args.chromium is not None:
+                        checked_json(env, cli, "--profile", "default", "--json", "act", "goto",
+                                     origin + "/real/result-list.html")
+                        results.update(frame_samples(helper, env, args.frames or 20))
                     return results
-                finally:
-                    checked_json(env, helper, "quit", "default")
             finally:
                 server.terminate()
 
@@ -101,13 +182,21 @@ def measure(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, required=True, help="Contents/MacOS or /usr/lib/budeul-browser")
+    parser.add_argument("--desktop-entry", default=DESKTOP_ENTRY, help="Ubuntu package's desktop entry")
     parser.add_argument("--fixture", type=Path, default=QA.parent / "target/debug/budeul-browser-fixture")
     parser.add_argument("--repeat", type=int, default=7)
-    parser.add_argument("--frames", type=int, default=20)
+    parser.add_argument("--chromium", type=Path, help="Use the compatibility path with this absolute executable path")
+    parser.add_argument("--frames", type=int, help="Frame pairs for --chromium only (default 20)")
     args = parser.parse_args()
-    if min(args.repeat, args.frames) < 1:
+    if args.repeat < 1 or (args.frames is not None and args.frames < 1):
         parser.error("repeat and frames must be positive")
+    if args.frames is not None and args.chromium is None:
+        parser.error("--frames requires --chromium")
+    if args.chromium is not None and not (args.chromium.is_absolute() and args.chromium.is_file()
+                                           and os.access(args.chromium, os.X_OK)):
+        parser.error("--chromium requires an absolute path to an executable file")
     samples = measure(args)
     for label, rows in samples.items():
         medians = {key: round(statistics.median(row[key] for row in rows), 2) for key in rows[0]}
-        print(json.dumps({"mode": label, "n": len(rows), "median": medians}))
+        print(json.dumps({"engine": "chromium" if args.chromium else "electron",
+                          "mode": label, "n": len(rows), "median": medians}))

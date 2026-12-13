@@ -1,9 +1,12 @@
 //! Human input from the desktop workspace. Requests refer to a displayed tab and never
 //! address a Chromium session directly. Neither typed text nor keys go through an agent act.
 
+mod native;
 #[cfg(test)]
 mod transitions;
 mod typing;
+
+pub use native::{NativeDesktop, NativeTab};
 
 use nb_api::control::{ControlState, TabSummary};
 use nb_api::tools::DialogKind;
@@ -140,14 +143,18 @@ impl DesktopInput {
     }
 }
 
-fn desktop_start_ready(tab: &crate::model::Tab) -> bool {
+fn desktop_start_ready(tab: &crate::model::Tab, native: bool) -> bool {
     let Some(frame) = tab.main_frame() else {
         return false;
     };
     tab.ready
         && !frame.pending
         && !frame.loader.is_empty()
-        && TabSummary::is_new_tab_url(&frame.url)
+        && if native {
+            frame.url == address::BLANK
+        } else {
+            TabSummary::is_new_tab_url(&frame.url)
+        }
 }
 
 fn changed() -> ApiError {
@@ -381,6 +388,12 @@ impl Driver {
     ) -> Result<Option<TabId>, ApiError> {
         let people = self.inner.policy.people();
         self.check_human(people)?;
+        if self.inner.options.native && !input.native_command() {
+            return Err(ApiError::new(
+                ErrorCode::Forbidden,
+                "the native view receives page input directly",
+            ));
+        }
         let _turn = self.inner.turn.lock().await;
         let tab = input.tab();
         let (cdp, session) = self.desktop_session(tab, Some(document))?;
@@ -521,15 +534,16 @@ impl Driver {
                 "the workspace has reached its tab limit",
             ));
         }
+        // The native shell supplies its own new-tab UI over a blank WebContents.
+        // External Chromium has an internal new-tab document instead.
+        let native = self.inner.options.native;
+        let url = if native {
+            address::BLANK
+        } else {
+            "chrome://newtab/"
+        };
         let created = cdp
-            .call(
-                None,
-                // Only a person's New Tab command opens the native start page.
-                // An agent tab or a site's popup may need a writable about:blank.
-                &CreateTarget {
-                    url: "chrome://newtab/",
-                },
-            )
+            .call(None, &CreateTarget { url })
             .await
             .map_err(cdp_error)?;
         let target = self
@@ -540,7 +554,7 @@ impl Driver {
                 |state| match state.tab_of_target(&created.target_id) {
                     // An attached and configured target can still hold its initial
                     // blank page. Wait for the internal document, not its subresources.
-                    Some(id) if desktop_start_ready(&state.tabs[&id]) => Check::Done(id),
+                    Some(id) if desktop_start_ready(&state.tabs[&id], native) => Check::Done(id),
                     _ => Check::Later,
                 },
             )
@@ -630,20 +644,19 @@ impl DesktopInput {
                     button,
                     buttons,
                     click_count,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
                 })
             }
             Self::Scroll { x, y, dx, dy, .. } if dx.abs() <= 10_000.0 && dy.abs() <= 10_000.0 => {
                 Ok(DispatchMouseEvent {
-                    kind: MouseEventType::MouseWheel,
+                    kind: MouseEventType::MouseWheel {
+                        delta_x: dx,
+                        delta_y: dy,
+                    },
                     x,
                     y,
                     button: "none",
                     buttons: 0,
                     click_count: 0,
-                    delta_x: dx,
-                    delta_y: dy,
                 })
             }
             _ => Err(ApiError::invalid_argument("invalid desktop pointer event")),
@@ -721,7 +734,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    struct Person;
+    pub(super) struct Person;
     impl Policy for Person {
         fn control(&self) -> ControlState {
             ControlState::Human
@@ -872,6 +885,7 @@ mod tests {
             json!({"op":"key","tab":"t1","key":"Enter","modifiers":0}),
             json!({"op":"mouse","tab":"t1","kind":"down","x":1.5,"y":599,"buttons":1,"count":1}),
             json!({"op":"scroll","tab":"t1","x":10,"y":20,"dx":0,"dy":100}),
+            json!({"op":"scroll","tab":"t1","x":10,"y":20,"dx":-35,"dy":0}),
         ] {
             send(&r, valid).await.unwrap();
         }
@@ -881,7 +895,7 @@ mod tests {
             .into_iter()
             .filter(|req| req.method.starts_with("Input."))
             .collect::<Vec<_>>();
-        assert_eq!(inputs.len(), 8);
+        assert_eq!(inputs.len(), 9);
         assert!(
             inputs
                 .iter()
@@ -894,7 +908,14 @@ mod tests {
         assert_eq!(inputs[4].params["type"], "keyDown");
         assert_eq!(inputs[5].params["type"], "keyUp");
         assert_eq!(inputs[6].params["type"], "mousePressed");
+        assert!(inputs[6].params.get("deltaX").is_none());
+        assert!(inputs[6].params.get("deltaY").is_none());
+        assert_eq!(inputs[7].params["type"], "mouseWheel");
+        assert_eq!(inputs[7].params["deltaX"], 0.0);
         assert_eq!(inputs[7].params["deltaY"], 100.0);
+        assert_eq!(inputs[8].params["type"], "mouseWheel");
+        assert_eq!(inputs[8].params["deltaX"], -35.0);
+        assert_eq!(inputs[8].params["deltaY"], 0.0);
     }
 
     #[tokio::test]

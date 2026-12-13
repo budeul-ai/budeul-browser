@@ -1,5 +1,5 @@
-//! Per-profile operations for the native profile windows. The daemon owns Chromium. This
-//! short-lived launcher serializes concurrent opens, waits for readiness, then disconnects.
+//! Per-profile operations for the desktop app. The app owns the rendered tabs.
+//! This helper serializes opens and connects each profile to its own daemon.
 mod bridge;
 mod session;
 mod workspaces;
@@ -27,6 +27,8 @@ struct Target {
 #[derive(Subcommand)]
 enum Action {
     List,
+    /// Private paths for the desktop host. Never pass these to a web page.
+    Hosts,
     /// Read the current workspace of every local profile without opening a browser.
     Workspaces,
     /// Request one set of eligible page previews when the user opens the overview.
@@ -34,7 +36,8 @@ enum Action {
     /// Serve the native window's frame and input messages on a private pipe.
     Bridge(Target),
     Create(Target),
-    /// Open a profile. Only a new session can opt into loopback MCP.
+    /// Open a profile while the desktop app is running under the same account and data home.
+    /// Only a new session can opt into loopback MCP.
     Open {
         #[command(flatten)]
         target: Target,
@@ -97,6 +100,7 @@ fn check(answer: &Answer) -> Result<()> {
 async fn run(action: Action) -> Result<Value> {
     match action {
         Action::List => Ok(json!(profiles::list()?)),
+        Action::Hosts => Ok(serde_json::to_value(workspaces::hosts()?)?),
         Action::Workspaces => Ok(serde_json::to_value(workspaces::list().await?)?),
         Action::Overview => workspaces::overview().await,
         Action::Bridge(target) => {

@@ -1,0 +1,7 @@
+{
+  "name": "budeul-browser",
+  "productName": "budeul Browser",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js"
+}

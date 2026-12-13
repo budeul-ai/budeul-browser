@@ -1,54 +1,61 @@
 # budeul-browser 아키텍처
 
-이 문서는 최종 설계를 짧게 정리한다. 계약, 규칙, 결정의 근거는 [설계](design.md)에 있다. 수치에는 날짜, n, 잰 방법을 붙였다. 재지 않은 것은 수치로 적지 않았다.
-
 ## 1. 목적과 의도
 
-- Agent Navigator의 에이전트 인스턴스는 저마다 상태를 가진 브라우저 환경을 하나씩 갖는다. 그 환경의 프로필에는 로그인, 쿠키, 열린 탭이 남는다. 에이전트는 Naver, Kakao, Instagram처럼 로그인한 서비스를 사람처럼 쓰고, 결제 버튼까지 간다.
-- 서버 모드에서 사람은 같은 화면을 라이브 뷰로 본다. 로그인, 일회용 코드, CAPTCHA, 결제 확인처럼 사람만 할 일은 사람이 브라우저를 넘겨받아 하고 돌려준다.
-- 빠르기의 순서는 모델 턴, 토큰, 밀리초다. 그래서 호출 하나가 행동하고, 기다리고, 다음 관찰까지 돌려준다. 결과는 작은 평문이다.
-- 도구와 관찰의 복잡도를 판단하는 기준 모델은 Terra 6.1이다. 같은 과제를 Luna로도 성공시키는 것이 추가 목표다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
-- 브라우저는 StoneTread와 Agent Navigator 서버 없이 빌드하고 검증한다. 서버 모드에서는 Pod 밖의 MCP 클라이언트를 위한 Streamable HTTP 접점을 제공한다.
+budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서 작업한다.
 
-하지 않는 것: CAPTCHA와 봇 확인을 지나가기, 자동화 신호 감추기, 모델에게 스크린샷 주기, 자격 증명 보관, 사용자 자신의 브라우저 몰기, 파일 upload와 download 단계(아직 없음), 스크립트 모드, computer use(나중).
+- CLI·stdio MCP·HTTP MCP는 같은 프로필에서 다섯 도구와 제어권·승인 정책을 공유한다. StoneTread의 `McpToolset`은 HTTP MCP를 사용하는 클라이언트의 한 예다. 브라우저는 특정 에이전트 프레임워크 없이도 실행할 수 있다.
+- `act`는 여러 단계를 묶어 실행하고 결과 화면을 함께 돌려준다. 모델 호출 횟수와 전달하는 텍스트를 줄이는 것이 목적이다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
+- 에이전트에게는 접근성 트리를 바탕으로 한 텍스트를 제공한다. 비밀 입력은 사람에게 맡기며, 봇 확인을 우회하거나 사용자 개인 브라우저를 제어하지 않는다.
 
 ## 2. 구조
 
-**데스크톱 앱.** macOS와 Ubuntu Desktop 모두 `budeul Browser` 창 하나에서 프로필을 전환한다. 프로필마다 전용 daemon과 Chromium 프로세스가 있다. 데스크톱 시작 시 CDP 연결 후 활성 탭과 그 탭의 주 프레임이 준비될 때까지 `starting` 상태를 유지한다. 준비 신호를 기다리지 않고 먼저 연결한 CLI·MCP 도구도 같은 조건을 기다린다. 데몬의 시작 제한 시간은 30초이며 개별 도구의 브라우저 대기 한도는 15초다. 사용자가 `personal`을 보는 동안 `--profile work`로 연결한 에이전트는 회사 세션에서 계속 작업한다.
+### 데스크톱
 
-```text
-budeul Workspaces ── bridge work ── control.sock ─┐
-budeul-browser --profile work ─────── agent.sock ─┼─ budeul-browserd ── CDP pipe ── Chromium (headless)
-MCP client ── stdio MCP ───────────── agent.sock ─┘
+Electron 앱 한 창에서 프로필마다 작업 공간 하나를 관리한다. 탭별 `WebContentsView`가 웹 페이지를 직접 렌더링한다. 스크린샷은 작업 공간 미리보기, 명시적 화면 조회, 허용된 추적 기록에 사용한다. 탐색 화면을 열어 두는 동안 주기적으로 이미지를 전송하지 않는다.
+
+```mermaid
+flowchart LR
+    cli["CLI · stdio MCP"] -->|agent.sock| daemon["프로필별 Rust 데몬"]
+    mcp["HTTP MCP 클라이언트"] -->|"공유한 세션의 /mcp"| daemon
+    shell["로컬 UI"] <-->|preload| app["Electron 메인 프로세스"]
+    app <-->|control.sock| daemon
+    daemon <-->|"CDP · native.sock"| app
+    app <-->|"탭별 디버거"| page["활성 탭의 WebContentsView"]
+    user["직접 제어 중인 사람"] -->|입력| page
 ```
 
-**워크스페이스.** AppKit과 GTK는 같은 창에서 카드 형태의 프로필 전환 화면과 탭·주소창이 있는 탐색 화면을 전환한다. 프로필마다 Chromium 한 인스턴스를 headless로 실행한다. `budeul-browser-desktop workspaces`는 기존 소켓에서 목록만 읽는다. 선택한 프로필에만 `bridge ID`를 연결한다. 앱은 이 연결로 활성 탭의 JPEG를 받아 화면에 그리고 직접 조작 이벤트를 보낸다. 데몬이 control 소켓에서 허용한 동작을 검사하고 동일한 CDP pipe에 전달한다. 입력은 사람 제어 상태와 프레임이 가리키는 활성 탭 및 문서 번호를 확인한 뒤 처리한다. 붙여넣기는 사람이 단축키로 요청한 평문만 전달한다. 조합·붙여넣기 입력은 페이지의 키 이벤트 검사도 거친다. 사용자가 제어하면 웹 영역의 크기를 제한된 범위 안에서 CDP로 반영한다. 탭과 문서 번호 검사는 크기 변경에도 적용한다. 데스크톱에서 펼친 단일 선택 상자는 브라우저의 `base-select` 메뉴를 사용해 페이지와 함께 표시한다. 앱과 브라우저 사이에 네트워크 포트를 열지 않는다.
+**시작과 종료.** 앱이 `budeul-browser-desktop open default`로 기본 프로필의 데몬을 시작한다. 데몬은 프로필 잠금을 얻고 전용 실행 디렉터리에 `native.sock`을 만든다. 앱의 메인 프로세스는 `hosts`로 준비된 소켓을 찾아 연결한다. 데몬이 같은 OS 사용자임을 확인해 연결 하나를 받으면 소켓 경로를 지우고 연결만 유지한다. 데몬과 앱은 이 연결로 CDP 명령과 이벤트를 교환한다. 디버깅용 TCP 포트는 열지 않는다. 마지막 탭을 닫거나 앱 연결이 끝나면 해당 데몬이 종료된다.
 
-전환 화면을 열면 `budeul-browser-desktop overview`가 로컬 control 소켓의 `GET /v1/desktop/preview`에 스크린샷을 한 번 요청한다. 데몬은 캡처 전후에 제어권·탭·문서·엄격한 출처를 확인한다. 일반 상태 갱신에는 이미지가 없다. 프로필의 현재 탭만 대상으로 하고 한 번에 최대 네 장씩, 최대 열두 프로필의 미리보기를 가져온다. 선택 전까지 포커스와 제어권은 그대로 유지한다. Chromium 내부 새 탭 주소는 공통 `TabSummary`에서 판별한다. 데몬은 이미지 캡처를 생략하고 `start: true`를 돌려주며 macOS와 Ubuntu가 각각 시작 화면을 그린다. 다른 프로필의 도움 요청 개수는 일반 상태 갱신 결과에서 계산한다. macOS에서 새 탭의 주소 선택은 창이 키보드 입력을 받을 때까지 보류하고 프로필이 바뀌면 취소한다. 응답이 늦거나 누락돼도 카드로 접근할 수 있다.
+**앱과 페이지의 권한.** [메인 프로세스](../packaging/desktop/app/main.js)는 내장 UI의 최상위 프레임에서 보낸 IPC만 받는다. [웹 탭](../packaging/desktop/app/targets.js)은 프로필 전용 Chromium 세션을 사용한다. 탭에는 샌드박스와 컨텍스트 격리를 적용한다. Node.js 통합과 앱 전용 preload는 제공하지 않으며 웹 권한·기기 접근 요청을 거절한다. 허용된 팝업도 같은 프로필의 탭으로 연다.
 
-화면 요청과 사용자 입력은 별도 브리지에서 처리한다. `GET /v1/desktop/frame`은 화면 크기와 JPEG를 병렬로 요청한다. 데몬은 크기 변경과 작업 공간의 프레임·미리보기·화면 조회 구간을 분리하며, 캡처 중 대상 탭·문서가 바뀌면 이전 요청을 중단한다. 키·클릭은 일반 캡처를 기다리지 않는다. 이전 프레임과 같은 경우 이미지 전송과 디코딩을 생략한다. `POST /v1/desktop/input`은 허용된 탭·탐색·마우스·키보드 조작을 받는다. 대화상자가 떠 있으면 프레임 대신 탭·주소·대화상자 정보를 보내고, 사용자의 답을 해당 탭의 원래 대화상자에만 전달한다. 두 경로는 데스크톱 모드에서만 열린다. 빠른 전환(⌥S 또는 Alt+S)은 열린 프로필 목록에서 다음 프로필의 화면에만 연결한다. 원격 라이브 뷰와 토큰 발급은 서버 모드에서만 제공한다.
+**입력과 제어권.** 앱은 `control.sock`의 `GET /v1/desktop/native`로 제어 상태와 탭·문서 식별자를 읽는다. 화면과 활성 탭이 일치하고 사람이 직접 제어할 때 키보드·마우스·트랙패드 입력이 해당 웹 탭에 도달한다. 제어권 전환 중이거나 상태 확인이 끊기면 앱이 입력을 막는다. 주소 이동, 탭 조작, 대화상자 응답은 `POST /v1/desktop/input`에서 대상과 제어권을 재검사한다. 전환 화면은 `overview`로 미리보기를 한 번 요청하며 직접 제어 중이거나 민감한 화면은 제외한다.
 
-**Mac의 창 수명.** AppKit 표준 제목 표시줄과 윈도우 메뉴가 같은 창의 동작을 호출한다. 닫은 창은 Dock에서 복원할 수 있도록 유지하고 화면 브리지만 해제한다. 창을 닫아도 데몬은 계속 동작하며 앱 종료 시에는 각 프로필을 정리한다.
+**탭 제목.** 데몬은 현재 문서의 격리된 실행 환경에서 받은 제목 변경을 탭별로 센다. 관찰을 시작한 뒤 제목이나 문서가 바뀌면 이전 관찰 결과가 새 제목을 덮어쓰지 않는다. 팝업이 원래 탭으로 결과를 보낼 때도 같은 규칙을 적용한다.
 
-**데스크톱 사이드바와 입력.** 펼친 사이드바는 현재 프로필의 탭을 제목으로 필터링하고 다른 프로필의 상태를 함께 표시한다. 탭과 프로필 목록은 기존 상태 조회를 사용하고 검색어는 창 안에서만 처리한다. 탭 검색 단축키는 운영체제 창에서 처리하고 열려 있는 사이드바의 검색란만 사용한다. 기본 탐색 표시줄은 한 줄이며 사이드바를 닫으면 가로 탭을 추가한다. 조작 대상을 바꾸면 이전 화면과 지연된 응답은 버리고 이미 수락한 입력은 원래 브리지에만 전달한다. 제어권을 반환할 때 해당 프로필에 확인되지 않은 입력이 있었는지 알린다. 키 값이나 입력 내용은 이 상태에 저장하지 않는다. 주소 필드의 편집값은 현재 탭의 실제 주소와 분리한다. 사용자 새 탭 명령의 응답에는 생성한 탭의 ID인 `created_tab`이 있다. 시작 화면의 탭 ID와 일치할 때만 그 탭을 기다리며 작성한 주소를 사용한다. 이동 중 표시와 조작 오류는 프레임 수신 여부와 별도로 관리한다. 한국어와 영어 UI는 공통 번역 리소스를 사용한다. 작업 공간 목록에서 앱의 기본 탭 제목을 표시할 때만 `kind`에 `start` 또는 `untitled`를 보낸다.
+**제어권 반환.** `GET /v1/desktop/native`의 `turn`은 해당 데몬에서 사람이 제어권을 가져간 횟수다. 앱과 CLI 모두 같은 절차로 반환한다.
 
-**VM의 데스크톱에 MCP로 연결.** 운영자가 닫힌 프로필을 열 때 `--mcp-port`와 `--mcp-token-file`을 함께 지정하면 해당 데몬은 `127.0.0.1`에 그 세션을 위한 Streamable HTTP `/mcp`만 추가한다. 기본 실행은 이 기능을 끈다. 로컬 제어 소켓의 상태 응답에 공유 포트 번호만 추가한다. 작업 공간 목록은 이 값을 표시하며 파일 경로나 인증 정보를 제공하지 않는다. 포트·토큰 설정을 프로필에 저장하지 않는다. 외부 에이전트는 SSH 터널과 전용 agent 토큰을 사용한다. 데스크톱 화면·입력·제어 API는 계속 로컬 제어 소켓에만 있다.
+1. 데몬은 `native.sock`으로 `Budeul.blockInput` 명령에 현재 `turn`을 담아 보낸다.
+2. 앱은 해당 인계의 직접 입력을 차단하고 `blocked`에 그 번호를 담아 응답한다.
+3. 데몬은 3초 안에 일치하는 확인을 받으면 제어 상태와 인계 번호를 잠금 안에서 다시 검사한다. 같은 인계의 `HUMAN` 상태일 때만 에이전트에게 돌려준다. 확인에 실패하면 반환 오류를 알린다.
 
-**Pod 밖에서 MCP로 연결.** 외부 클라이언트는 agent token으로 인증해 `/mcp`에서 도구를 호출한다. 이 요청과 Pod 안의 CLI 요청은 같은 daemon과 브라우저 세션에 도달한다. HTTP 연결을 닫으면 해당 요청에 대한 대기가 끝난다. Agent N은 이 인터페이스를 쓸 수 있는 예시다. [외부 MCP 계약과 검증 기준](design.md#35-pod와-vm-외부-mcp-연결)
+[반환 요청 처리](../crates/nb-daemon/src/http/control.rs) · [상태 전환](../crates/nb-daemon/src/control.rs)
 
-```text
-Outside Pod                     | Budeul Browser Pod (Linux amd64 / arm64)
-                                |
-MCP client -- Streamable HTTP --+--> /mcp ----------------+
-              + agent token     |                         |
-                                |  CLI --> agent.sock ----+--> budeul-browserd
-                                |                                  |
-                                |                                  +-- CDP pipe --> Chromium
-                                |                                                    |
-                                |                                              profile volume
-```
+**저장소.** 데이터 루트의 `profiles/<id>/` 아래에 쿠키와 사이트 데이터(`native-profile/`), 다운로드(`downloads/`), 호출 기록(`journal/`), 추적 기록(`trace/`)을 분리해 저장한다. 이전 Chromium의 `profile/`은 별도로 남는다. 프로필마다 실행 디렉터리는 0700, 소켓은 0600이다. `--profile`은 연결 대상을 고른다. 같은 계정에서 셸을 자유롭게 실행할 수 있는 프로세스에는 다른 프로필의 파일도 보일 수 있다.
 
-**서버 모드.** 에이전트 인스턴스마다 pod 하나, 그 안에 컨테이너 하나다. daemon이 X 서버, 창 관리자, Chromium을 띄우는 부모이고, DevTools pipe의 유일한 client다. CDP 포트는 없다.
+### 외부 에이전트 연결
+
+| 환경 | 접속 주소와 범위 |
+| --- | --- |
+| 데스크톱 기본 실행 | 로컬 도구는 `agent.sock`, 앱과 제어 명령은 `control.sock`을 쓴다. TCP 리스너는 없다. |
+| 명시적으로 공유한 데스크톱 세션 | 앱이 실행 중인 계정에서 닫힌 프로필을 `open --mcp-port … --mcp-token-file …`로 열면 `127.0.0.1:<port>/mcp`만 추가한다. 앱에 표시하는 포트 번호는 공유 설정을 나타낸다. 프로필을 닫으면 공유도 끝난다. |
+| 서버 컨테이너·Pod | 데몬이 `:7310/mcp`와 일반 HTTP API, 라이브 뷰를 제공한다. Kubernetes 예시에서 허용된 네임스페이스는 `http://browser-a1.budeul-browser.svc:7310/mcp`를 사용한다. |
+
+MCP 클라이언트는 Streamable HTTP로 연결하고 Bearer 인증에 agent 토큰을 사용한다. 도구 목록과 호출은 해당 프로필의 CLI와 같은 탭에 도달한다. `/mcp`에는 승인 발급, 제어권 전환, 라이브 뷰나 추적 조회 기능이 없다. VM 외부에서는 SSH 터널을 사용한다. [StoneTread 연결 예제](../README.md#ubuntu-vm의-앱과-외부-에이전트-연결) · [외부 MCP 계약](design.md#35-pod와-vm-외부-mcp-연결)
+
+### 서버
+
+에이전트 인스턴스마다 Pod 하나에 컨테이너 하나를 둔다. 데몬이 X 서버, 창 관리자와 Chromium을 실행하고 전용 DevTools 파이프로 연결한다. CDP 포트는 열지 않는다.
 
 ```
 browser pod (one container, non-root uid 1000)
@@ -77,22 +84,22 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 | crate | 맡는 것 |
 |---|---|
 | `nb-api` | 도구와 control API의 wire 타입, 모델이 보는 도구 설명, 오류 코드와 "다음 할 일" 문장 |
-| `nb-cdp` | pipe 위 CDP 전송(NUL 구분, id와 session으로 나눔), 손으로 쓴 protocol 타입, 시험용 가짜 브라우저 |
+| `nb-cdp` | CDP 전송과 명령·이벤트 타입. 서버는 Chromium 파이프, 데스크톱은 앱에 연결된 Unix 스트림을 사용한다 |
 | `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js` |
 | `nb-guard` | 승인 범주 분류, 엄격 origin 목록, 승인 token과 묶기 |
 | `nb-live` | 라이브 뷰: RFB relay, 입력 filter, live token, vendored noVNC와 내장 viewer(`ime.js`, `paste.js`) |
-| `nb-daemon` | `budeul-browserd`: 자식 프로세스 감독, HTTP API, scope, 제어 상태 기계, call journal, trace, 이벤트 |
-| `nb-cli` | `budeul-browser`: socket이나 TCP 위의 CLI와 MCP over stdio. macOS arm64와 Linux amd64·arm64용으로 배포한다 |
+| `nb-daemon` | `budeul-browserd`의 서버 프로세스 감독 또는 데스크톱 탭 연결, HTTP API·MCP, 제어 상태와 호출 기록 |
+| `nb-cli` | CLI와 stdio MCP를 제공하는 `budeul-browser`, 프로필 및 데몬을 관리하는 `budeul-browser-desktop` |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
 
 Linux amd64와 arm64용 GHCR 이미지는 같은 버전 태그를 쓴다. 컨테이너 엔진이 호스트에 맞는 이미지를 고른다. 데스크톱 CLI는 로컬 프로필 소켓에 연결한다. 서버를 사용할 때는 TCP 주소와 토큰을 지정할 수 있다. [릴리스 설치](../README.md#릴리스-설치)
 
-저장소의 나머지: `image/`(Containerfile, Chromium 관리 정책, openbox 설정), `scripts/`(정적 검사, 빌드, 이미지, 실행, fixture, e2e, 라이브 뷰 열기, manifest 점검 script), `deploy/k8s/`(예시 manifest와 seccomp 프로필), `qa/fixtures/site/`(시험 페이지), `qa/evals/`(모델 평가), `qa/benchmarks/`(도구 성능 계측).
+데스크톱 앱은 [packaging/desktop/app/](../packaging/desktop/app/), 서버용 이미지와 Chromium 정책은 [image/](../image/)에 있다. 예시 배포 설정은 [deploy/k8s/](../deploy/k8s/), 검증과 벤치마크는 [qa/](../qa/README.md)에서 확인한다.
 
-도구 호출 하나의 길:
+컨테이너 내부에서 stdio MCP를 통해 도구를 호출하는 예다.
 
 ```
-model (Claude Code, later StoneTread)
+MCP client
   |  MCP over stdio
   v
 budeul-browser mcp ............ in the container as uid 65534
@@ -101,8 +108,8 @@ budeul-browser mcp ............ in the container as uid 65534
 budeul-browserd
   - scope: the agent scope reaches the five tools only
   - control state: refused at once if a person holds or paused the browser
-  - act only: journal start record (fdatasync), call_id replay
-  - driver, per step: resolve the ref, guard, bot-check and secret-field
+  - act and request_help: journal start record (fdatasync), call_id replay
+  - act, per step: resolve the ref, guard, bot-check and secret-field
     rules, input through CDP, barrier and wait
   - after the steps: until, capture, the outline text, notes
   - journal result, trace (before/after JPEG)
@@ -163,9 +170,9 @@ ref는 그것을 낸 문서에만 묶이고, 문서가 바뀌면 `stale_ref`로 
 
 ## 4. 사람과 안전
 
-**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받으면 기존 ref가 무효가 된다. `[control]` 줄은 해당 도움 요청의 결과에, 도움 요청이 없으면 첫 결과에 한 번만 나온다. 연속 인계도 요청별로 응답을 보관한다. 제어권을 돌려받은 시각은 따로 보관한다. 중단된 호출이 인계를 알렸어도 다음 브라우저 읽기나 조작은 반환 후 200 ms 중 남은 시간을 기다린다. 쥔 사람이 입력 없이 10분을 두거나 링크가 거두어지면 에이전트에게 돌아간다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
+**제어 상태.** AGENT(에이전트가 돈다), HELP_REQUESTED(`request_help`가 기다린다, `snapshot`만 됨), HUMAN(한 사람이 쥔다, 에이전트 도구는 모두 `human_in_control`), PAUSED(멈춤, `paused`). 사람이 쥐면 돌던 묶음은 지금 단계 뒤에 멈춘다. 돌려받으면 기존 ref가 무효가 된다. `[control]` 줄은 해당 도움 요청의 결과에, 도움 요청이 없으면 첫 결과에 한 번만 나온다. 연속 인계도 요청별로 응답을 보관한다. 제어권을 돌려받은 시각은 따로 보관한다. 중단된 호출이 인계를 알렸어도 다음 브라우저 읽기나 조작은 반환 후 200 ms 중 남은 시간을 기다린다. 서버의 라이브 뷰는 기본 10분 동안 입력이 없거나 링크를 거두면 제어권이 돌아간다. 데스크톱은 이 유휴 제한을 적용하지 않는다. 상태와 승인과 live token은 메모리에만 있다(design.md §6.1).
 
-**라이브 뷰.** Xvnc의 X display 전체를 RFB로, daemon의 WebSocket(`GET /v1/live`)을 거쳐 보낸다. 사람은 주소창, popup, 대화상자까지 본다. daemon이 vendored noVNC로 된 viewer 페이지를 `/live/`에 낸다.
+**서버 라이브 뷰.** Xvnc의 X display 전체를 RFB로, daemon의 WebSocket(`GET /v1/live`)을 거쳐 보낸다. 사람은 주소창, popup, 대화상자까지 본다. daemon이 vendored noVNC로 된 viewer 페이지를 `/live/`에 낸다.
 
 1. control scope가 live token을 만든다. `viewer`는 보기만, `controller`는 가져갈 수 있다. 기본 10분, 길어야 1시간 동안 새 연결을 연다.
 2. 사람은 `/live/#token=...`을 연다. token은 fragment라 서버로 가지 않고, 페이지가 곧 주소에서 지운다. WebSocket에서는 `Sec-WebSocket-Protocol`로 간다.
@@ -191,11 +198,11 @@ budeul-browser approve a7 --by 김철수 --out /tmp/approval   # token은 파일
 budeul-browser act --approval-file /tmp/approval click e12
 ```
 
-**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 라이브 뷰로 쓴다.
+**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다.
 
-**token과 scope.** agent token은 다섯 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
+**서버 토큰과 권한.** agent token은 다섯 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
 
-**Chromium 정책.** 관리 정책이 `file://`, `view-source:`, `chrome://`(`chrome://policy`, `chrome://sandbox` 등 넷 말고), `chrome-untrusted://`, `devtools://`를 막고, 확장 설치와 전체 화면을 막고, 알림, 위치, 카메라, 마이크를 거절하고, 비밀번호 저장과 자동 완성을 끈다. 입력을 쥔 사람이 브라우저 밖의 token 파일이나 journal에 닿지 못하게 하려는 것이다. e2e가 라이브 뷰 쪽에서 이것을 본다(사람이 주소창에 친 막힌 주소와 전체 화면). 에이전트의 `goto`는 http와 https 밖의 주소를 처음부터 거절한다(design.md §9.2).
+**컨테이너의 Chromium 정책.** 관리 정책이 `file://`, `view-source:`, `chrome://`(`chrome://policy`, `chrome://sandbox` 등 넷 말고), `chrome-untrusted://`, `devtools://`를 막고, 확장 설치와 전체 화면을 막고, 알림, 위치, 카메라, 마이크를 거절하고, 비밀번호 저장과 자동 완성을 끈다. 입력을 쥔 사람이 브라우저 밖의 token 파일이나 journal에 닿지 못하게 하려는 것이다. e2e가 라이브 뷰 쪽에서 이것을 본다(사람이 주소창에 친 막힌 주소와 전체 화면). 에이전트의 `goto`는 http와 https 밖의 주소를 처음부터 거절한다(design.md §9.2).
 
 **주소.** `goto`는 http와 https만 연다. 사설, link-local, CGNAT, unique-local 주소 등은 어떤 설정으로도 열지 않고, 문서가 commit한 뒤 그 주소와 응답한 IP로 다시 판단한다. 이름은 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청은 배포의 NetworkPolicy가 막는다(design.md §8.6).
 
@@ -205,7 +212,7 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 ## 5. 성능과 효율
 
-데스크톱 설치본의 관찰 대기와 정적인 화면 전송량은 [워크스페이스 벤치마크](../qa/README.md#워크스페이스-벤치마크)로 재현한다.
+데스크톱 설치본의 [워크스페이스 벤치마크](../qa/README.md#워크스페이스-벤치마크)는 장식이 계속 바뀌는 로컬 페이지에서 클릭 후 결과 문구가 보일 때까지의 시간을 측정한다. 아래 컨테이너 측정값은 데스크톱 렌더링 성능과 구분한다.
 
 연속된 `act`의 탭과 화면이 같으면 이전 호출의 마지막 trace 캡처가 아직 진행 중이어도 그 결과를 공유한다. 다음 호출의 대기 한도는 150 ms로 유지한다.
 
@@ -294,7 +301,19 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 ## 7. 설정
 
-daemon은 환경 변수로 설정한다. 값이 잘못됐으면 무엇이 문제인지 말하고 시작하지 않는다. 기준은 `crates/nb-daemon/src/config.rs` 머리의 표다.
+### 데스크톱과 CLI
+
+| 설정 | 적용 범위 |
+| --- | --- |
+| `BUDEUL_BROWSER_DESKTOP_HOME` | 앱과 CLI가 공유하는 절대 경로. macOS 기본값은 `~/Library/Application Support/Budeul Browser`, Linux는 `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser`다. |
+| `BUDEUL_BROWSER_PROFILE` 또는 `--profile ID` | 데스크톱 CLI·stdio MCP의 프로필. 명시하지 않으면 `default`를 사용한다. |
+| `BUDEUL_BROWSER_DESKTOP`, `BUDEUL_BROWSER_DESKTOP_NATIVE` | 앱의 런처가 두 값을 `1`로 설정한다. 검사용 외부 Chromium 실행 파일을 `BUDEUL_BROWSER_CHROMIUM`으로 명시하면 호환 경로에서 별도 프로세스와 CDP 파이프를 사용한다. |
+| `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | 런처가 공유를 요청한 세션에만 전달한다. 실행할 때 `--mcp-port`와 `--mcp-token-file`을 함께 지정한다. |
+| `BUDEUL_BROWSER_ELECTRON_CACHE` | 패키징 시 플랫폼별 SHA-256을 검증하는 Electron ZIP 캐시. 기본값은 `${CARGO_TARGET_DIR:-target}/desktop-cache`다. |
+
+### 서버 데몬
+
+기본값은 서버 모드 기준이다. 도구 한도와 승인 정책은 두 모드에서 같은 설정을 읽는다. 데스크톱에서는 런처가 프로필별 데이터·소켓 경로를 지정하고 서버 리스너와 서버 토큰을 상속하지 않는다. [설정 구현](../crates/nb-daemon/src/config.rs)
 
 | 변수 | 기본 | 뜻 |
 |---|---|---|
@@ -324,11 +343,11 @@ daemon은 환경 변수로 설정한다. 값이 잘못됐으면 무엇이 문제
 
 개발용 `scripts/run.sh`는 기존 컨테이너와 secret을 교체하기 전에 `.dev-tokens.env`의 두 토큰을 검사한다. 키 이름은 [개발 환경 안내](../README.md#빌드와-실행)에서 확인할 수 있다.
 
-CLI는 이 변수를 읽는다: `BUDEUL_BROWSER_SOCKET`, `BUDEUL_BROWSER_RUN_DIR`, `BUDEUL_BROWSER_TCP`(host에서 HTTP로), `BUDEUL_BROWSER_TOKEN_FILE`이나 `BUDEUL_BROWSER_TOKEN`. 명령과 종료 코드는 `budeul-browser --help`와 [AGENTS.md](../AGENTS.md)에 있다.
+CLI는 `BUDEUL_BROWSER_SOCKET` 또는 `BUDEUL_BROWSER_RUN_DIR`로 Unix 소켓을 지정할 수 있다. 서버에 TCP로 연결할 때는 `BUDEUL_BROWSER_TCP`와 `BUDEUL_BROWSER_TOKEN_FILE` 또는 `BUDEUL_BROWSER_TOKEN`을 사용한다. `--profile`은 `--socket`, `--run-dir`, `--tcp`와 함께 지정할 수 없다. `budeul-browser mcp`는 agent 소켓을 사용한다. 명령과 종료 코드는 `budeul-browser --help`에서 확인한다.
 
 ## 8. 문서 지도
 
-릴리스 CI는 세 플랫폼에서 Rust 워크스페이스 테스트를 실행한다. `scripts/e2e.sh`는 각 단계에 전용 컨테이너와 익명 볼륨을 만들고 실행별로 토큰을 분리한다. 개발 프로필과 이름이 겹치는 기존 컨테이너는 유지한다. [검증 환경](design.md#143-테스트)
+릴리스 CI는 세 플랫폼에서 Rust 워크스페이스 테스트와 [데스크톱 설치본 검사](../qa/README.md#데스크톱-설치본-검사)를 실행한다. `scripts/e2e.sh`는 각 단계에 전용 컨테이너와 익명 볼륨을 만들고 실행별로 토큰을 분리한다. 개발 프로필과 이름이 겹치는 기존 컨테이너는 유지한다. [검증 환경](design.md#143-테스트)
 
 | 문서 | 담은 것 |
 |---|---|

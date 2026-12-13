@@ -346,15 +346,40 @@ impl Control {
         self.shared.changed.notify_waiters();
     }
 
-    /// The person hands the browser back: from HUMAN only.
-    pub fn release(&self, who: Releaser<'_>, note: Option<&str>) -> Result<(), ApiError> {
-        let shared = &*self.shared;
-        let mut detail = shared.lock();
-        if shared.state.load(Ordering::Acquire) != HUMAN {
+    /// Capture ownership and the take count together before waiting for the app.
+    pub fn human_turn(&self) -> Result<u32, ApiError> {
+        let detail = self.shared.lock();
+        self.human_turn_locked(&detail)
+    }
+
+    fn human_turn_locked(&self, _detail: &Detail) -> Result<u32, ApiError> {
+        if self.state() != ControlState::Human {
             return Err(wrong_state(format!(
                 "nobody has the browser to hand it back (the state is {})",
                 self.state()
             )));
+        }
+        Ok(self.people().takes)
+    }
+
+    /// The person hands the browser back: from HUMAN only.
+    pub fn release(&self, who: Releaser<'_>, note: Option<&str>) -> Result<(), ApiError> {
+        self.release_checked(who, note, None)
+    }
+
+    /// An acknowledgement for a previous take cannot release a new holder.
+    /// Keep the comparison and the transition under the same lock.
+    pub fn release_checked(
+        &self,
+        who: Releaser<'_>,
+        note: Option<&str>,
+        confirmed: Option<u32>,
+    ) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        let turn = self.human_turn_locked(&detail)?;
+        if confirmed.is_some_and(|expected| turn != expected) {
+            return Err(wrong_state("a new person has taken the browser".to_owned()));
         }
         let by = match who {
             Releaser::Scope(by) => by.map(str::to_owned),

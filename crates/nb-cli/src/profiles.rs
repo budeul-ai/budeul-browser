@@ -3,7 +3,7 @@
 use std::env;
 use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use nix::unistd::Uid;
@@ -50,6 +50,25 @@ fn check_private(path: &Path) -> io::Result<fs::Metadata> {
         ));
     }
     Ok(meta)
+}
+
+// The daemon creates this socket at startup, then unlinks it after the app
+// connects. Its absence is normal both before and after that handshake.
+fn check_native_socket(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    if !meta.file_type().is_socket()
+        || meta.uid() != Uid::effective().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the desktop host endpoint must be a private socket owned by the current user",
+        ));
+    }
+    Ok(())
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -130,6 +149,14 @@ impl Profile {
         private_dir(&path)?;
         Ok(path)
     }
+
+    /// Read-only discovery for the native app. Do not follow a replacement
+    /// socket or create a run directory when the profile is closed.
+    pub fn native_run_dir(&self) -> io::Result<PathBuf> {
+        let dir = self.run_dir()?;
+        check_native_socket(&dir.join("native.sock"))?;
+        Ok(dir)
+    }
 }
 
 pub fn list() -> io::Result<Vec<String>> {
@@ -171,7 +198,34 @@ pub fn default_run_dir() -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::net::UnixListener;
+
     use super::*;
+
+    #[test]
+    fn host_discovery_does_not_follow_links_or_create_an_endpoint() -> io::Result<()> {
+        let dir = Path::new("/tmp").join(format!("nb-host-{}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&dir)?;
+        let socket = dir.join("native.sock");
+        check_native_socket(&socket)?;
+        assert!(!socket.exists());
+        let listener = UnixListener::bind(&socket)?;
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+        check_native_socket(&socket)?;
+        let link = dir.join("link");
+        symlink(&socket, &link)?;
+        assert!(check_native_socket(&link).is_err());
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o660))?;
+        assert!(check_native_socket(&socket).is_err());
+        drop(listener);
+        fs::remove_file(&socket)?;
+        fs::write(&socket, "other file")?;
+        assert!(check_native_socket(&socket).is_err());
+        assert_eq!(fs::read_to_string(&socket)?, "other file");
+        fs::remove_dir_all(dir)
+    }
+
     #[test]
     fn ids_are_single_path_components() {
         for id in ["Work", "../work", "", ".", "a/b", "-work", "a\nb", "a b"] {

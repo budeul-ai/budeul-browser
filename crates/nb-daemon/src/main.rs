@@ -1,6 +1,6 @@
-//! `budeul-browserd` owns Chromium over its private DevTools pipe. In a container it
-//! supervises the virtual display and Chromium. On the native desktop it runs one
-//! profile until the app or its last window closes. Settings come from [`config`].
+//! `budeul-browserd` supervises its own Chromium process in a container or in
+//! compatibility mode. The native desktop app owns the tabs. Each profile's
+//! daemon handles one app connection. Settings come from [`config`].
 //!
 //! The stop, from SIGTERM to exit, takes at most about 9 s, inside the 10 s the design gives it
 //! and `podman stop` waits by default, whatever clients are connected or stalled: every call is
@@ -19,6 +19,7 @@ mod gate;
 mod http;
 mod journal;
 mod marks;
+mod native;
 mod rules;
 mod trace;
 
@@ -140,9 +141,17 @@ async fn run(config: Config) -> Result<(), Error> {
 
     let app = AppState::open(Arc::clone(&config), browser_state.clone(), started)?;
     let listeners = Listeners::bind(&config).await?;
+    let desktop_sockets = if config.desktop() {
+        Some([
+            native::SocketFile::track(config.agent_socket())?,
+            native::SocketFile::track(config.control_socket())?,
+        ])
+    } else {
+        None
+    };
     tokio::spawn(events::watch_browser(app.events.clone(), browser_state));
     let servers = listeners.serve(&app, &shutting_down);
-    tracing::info!(desktop = config.desktop(), run_dir = %config.run_dir.display(), ms = started.elapsed().as_millis(), "serving");
+    tracing::info!(desktop = config.desktop(), native = config.native(), run_dir = %config.run_dir.display(), ms = started.elapsed().as_millis(), "serving");
 
     let mut display = if config.desktop() {
         None
@@ -184,11 +193,7 @@ async fn run(config: Config) -> Result<(), Error> {
         display.stop().await;
     }
     servers.stop(DRAIN_GRACE).await;
-    if config.desktop() {
-        for path in [config.agent_socket(), config.control_socket()] {
-            std::fs::remove_file(path)?;
-        }
-    }
+    drop(desktop_sockets);
     tracing::info!(ms = stopping.elapsed().as_millis(), "stopped");
     outcome
 }

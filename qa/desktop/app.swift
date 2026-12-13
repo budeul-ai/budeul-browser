@@ -25,15 +25,16 @@ case "dock":
           manager.activationPolicy == .regular,
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                    kCGNullWindowID) as? [[String: Any]] else { exit(1) }
-    let browsers = Set(CommandLine.arguments.dropFirst(4).compactMap { pid_t($0) })
-    var workspaceVisible = false
-    for window in windows {
-        guard let owner = window[kCGWindowOwnerPID as String] as? pid_t,
-              (window[kCGWindowLayer as String] as? Int) == 0 else { continue }
-        if browsers.contains(owner) { exit(1) }
-        if owner == manager.processIdentifier { workspaceVisible = true }
+    // The browser and its tab views share one top-level window. Ignore tiny
+    // auxiliary surfaces and unrelated apps, including another installation.
+    let workspaces = windows.filter { window in
+        guard (window[kCGWindowOwnerPID as String] as? pid_t) == manager.processIdentifier,
+              (window[kCGWindowLayer as String] as? Int) == 0,
+              let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
+              let width = bounds["Width"], let height = bounds["Height"] else { return false }
+        return width.intValue >= 320 && height.intValue >= 180
     }
-    guard workspaceVisible else { exit(1) }
+    guard workspaces.count == 1 else { exit(1) }
 case "quit":
     guard let pid = pid_t(CommandLine.arguments[3]),
           let app = NSRunningApplication(processIdentifier: pid),

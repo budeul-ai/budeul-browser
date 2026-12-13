@@ -1,6 +1,7 @@
 //! One live workspace per profile. The list is a read-only view of existing daemons.
 //! Keep URLs, credentials, and daemon error bodies out of the native profile picker.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use nb_api::control::{ControlState, StateResponse};
@@ -12,6 +13,32 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use super::{Result, Target};
+
+/// Trusted app process only. This is deliberately separate from the profile
+/// picker, which must never receive absolute paths or wait on a starting daemon.
+#[derive(Serialize)]
+pub(super) struct Host {
+    profile: String,
+    data: PathBuf,
+    run: PathBuf,
+}
+
+pub(super) fn hosts() -> Result<Vec<Host>> {
+    // An unavailable profile must not prevent the app from serving the rest.
+    // Use metadata only: open waits for the app's connection on native.sock.
+    Ok(profiles::list()?
+        .into_iter()
+        .filter_map(|profile| {
+            let existing = profiles::Profile::existing(&profile).ok()?;
+            let run = existing.native_run_dir().ok()?;
+            Some(Host {
+                profile,
+                data: existing.data,
+                run,
+            })
+        })
+        .collect())
+}
 
 #[derive(Serialize)]
 pub(super) struct Workspace {

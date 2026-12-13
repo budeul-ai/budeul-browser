@@ -19,8 +19,9 @@ use nb_api::control::{
     MAX_LABEL_CHARS, MAX_NOTE_CHARS, StateResponse,
 };
 use nb_api::{ApiError, ErrorCode, ErrorResponse};
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 
 use super::access::LiveCaller;
 use super::routes::AppState;
@@ -189,7 +190,55 @@ async fn release(
         Some(Extension(LiveCaller(token))) => Releaser::Token(token.id),
         None => Releaser::Scope(request.by.as_deref()),
     };
-    done(&app, app.control.release(who, request.note.as_deref()))
+    let note = request.note.as_deref();
+    if !app.config.native() {
+        return done(&app, app.control.release(who, note));
+    }
+    let turn = match block_native_input(&app).await {
+        Ok(turn) => turn,
+        Err(error) => return refused(error),
+    };
+    done(&app, app.control.release_checked(who, note, Some(turn)))
+}
+
+#[derive(Serialize)]
+struct BlockInput {
+    turn: u32,
+}
+
+#[derive(Deserialize)]
+struct Blocked {
+    blocked: u32,
+}
+
+impl nb_cdp::Command for BlockInput {
+    const METHOD: &'static str = "Budeul.blockInput";
+    type Response = Blocked;
+}
+
+/// The app accepts actual OS input without passing it through the daemon.
+/// Resume the agent only after the app has shielded this turn's view, even
+/// when the hand-back was requested from the CLI.
+async fn block_native_input(app: &AppState) -> Result<u32, ApiError> {
+    let turn = app.control.human_turn()?;
+    let cdp = app.browser.borrow().cdp.clone().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::BrowserRestarted,
+            "the desktop app is not connected. Retry the handoff",
+        )
+    })?;
+    let command = BlockInput { turn };
+    match timeout(Duration::from_secs(3), cdp.call(None, &command)).await {
+        Ok(Ok(reply)) if reply.blocked == turn => Ok(turn),
+        Err(_) => Err(ApiError::new(
+            ErrorCode::Timeout,
+            "the desktop app did not confirm the input block in time. Retry the handoff",
+        )),
+        _ => Err(ApiError::new(
+            ErrorCode::WrongState,
+            "the desktop app did not confirm the input block. Retry the handoff",
+        )),
+    }
 }
 
 async fn pause(State(app): State<AppState>, body: Bytes) -> Response {

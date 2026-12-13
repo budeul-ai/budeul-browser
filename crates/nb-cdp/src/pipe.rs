@@ -1,11 +1,13 @@
-//! Where messages travel: Chromium's pipe, or an in-memory stream in tests.
+//! Where messages travel: Chromium's pipe, a desktop app's Unix stream,
+//! or an in-memory stream in tests. All use the same NUL-terminated JSON.
 
 use std::io;
 use std::os::fd::OwnedFd;
 
 use command_fds::{CommandFdExt, FdMapping};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadHalf, WriteHalf};
-use tokio::net::unix::pipe;
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
 
 /// A byte stream in each direction between the client and a browser.
 pub trait Transport {
@@ -60,6 +62,15 @@ impl Transport for ChromiumPipe {
             pipe::Receiver::from_owned_fd(self.from_browser)?,
             pipe::Sender::from_owned_fd(self.to_browser)?,
         ))
+    }
+}
+
+impl Transport for UnixStream {
+    type Read = OwnedReadHalf;
+    type Write = OwnedWriteHalf;
+
+    fn into_halves(self) -> io::Result<(Self::Read, Self::Write)> {
+        Ok(self.into_split())
     }
 }
 

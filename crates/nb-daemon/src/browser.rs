@@ -1,12 +1,14 @@
 //! Chromium: how it is started, kept running, and closed.
 //!
-//! The daemon is the browser's only DevTools client, over the pipe Chromium gets as fds 3 and
-//! 4. If Chromium exits on its own, or the DevTools connection ends while it still runs, it is
+//! The desktop app owns its native tabs and connects once per profile over a Unix socket.
+//! For a browser the daemon launches, the transport is Chromium's private pipe on fds 3 and
+//! 4. If container Chromium exits on its own, or its connection ends while it still runs, it is
 //! started again after a pause that grows while it keeps failing. On shutdown it is asked to
 //! close with `Browser.close`, so it writes its profile out, and killed only if it does not
 //! exit in time.
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,7 +20,7 @@ use tokio::process::Child;
 use tokio::sync::watch;
 
 use crate::child;
-use crate::config::Config;
+use crate::config::{Config, Engine};
 use crate::display::{Client, describe};
 
 /// Flags for the virtual display and constrained container environment.
@@ -79,10 +81,13 @@ pub async fn supervise(
     state: watch::Sender<BrowserState>,
     shutdown: watch::Receiver<bool>,
 ) -> io::Result<()> {
+    let Engine::Chromium(executable) = &config.engine else {
+        return native_session(&config, &driver, &state, shutdown).await;
+    };
     let desktop = config.desktop();
-    let launch = move || {
-        launch(&config, display.as_ref())
-            .map_err(|error| format!("cannot start {}: {error}", config.chromium.display()))
+    let launch = || {
+        launch(&config, executable, display.as_ref())
+            .map_err(|error| format!("cannot start {}: {error}", executable.display()))
     };
     if desktop {
         let (child, cdp) = launch().map_err(io::Error::other)?;
@@ -96,6 +101,57 @@ pub async fn supervise(
         keep_running(launch, driver, state, shutdown).await;
     }
     Ok(())
+}
+
+/// One session in an application that may also own other profiles. Never
+/// launch, restart, or signal the application process. Browser.close applies
+/// only to this connection's tabs.
+async fn native_session(
+    config: &Config,
+    driver: &Driver,
+    state: &watch::Sender<BrowserState>,
+    mut shutdown: watch::Receiver<bool>,
+) -> io::Result<()> {
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    let stream = tokio::select! {
+        () = stopping(&mut shutdown) => return Ok(()),
+        result = tokio::time::timeout_at(deadline, crate::native::accept(config)) => {
+            result.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "desktop app did not connect in time"))??
+        }
+    };
+    let cdp = Cdp::start(stream, &CdpOptions::default())?;
+    let first_tab = driver.counters().next_tab;
+    let session = async {
+        let version = match tokio::time::timeout_at(deadline, ready(&cdp, driver)).await {
+            Ok(Ok(version)) => version,
+            Ok(Err(CdpError::Closed)) => return Ok(()),
+            Ok(Err(error)) => return Err(io::Error::other(error)),
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "desktop tabs were not ready in time",
+                ));
+            }
+        };
+        publish_ready(state, &cdp, None, version);
+        connection_ended(&cdp).await;
+        Ok(())
+    };
+    let outcome = tokio::select! {
+        () = stopping(&mut shutdown) => Ok(()),
+        // A person can close the last tab before its first frame arrives.
+        () = driver.all_tabs_closed(first_tab) => Ok(()),
+        result = session => result,
+    };
+    state.send_modify(|s| {
+        s.status = BrowserStatus::Stopping;
+        s.cdp = None;
+        s.ready_at = None;
+    });
+    driver.detach();
+    // An app that disconnects first has already closed this profile.
+    request_close(&cdp, tokio::time::Instant::now() + CLOSE_GRACE).await;
+    outcome
 }
 
 /// Starts a browser with `launch` and starts it again whenever it is gone, until `shutdown`.
@@ -175,14 +231,7 @@ async fn run_once(
             return Run::Exited(gone(&mut child, &why).await);
         }
     };
-    tracing::info!(pid, product = %version.product, protocol = %version.protocol_version, "browser ready");
-    state.send_modify(|state| {
-        state.status = BrowserStatus::Running;
-        state.cdp = Some(cdp.clone());
-        state.version = Some(Arc::new(version));
-        state.pid = pid;
-        state.ready_at = Some(Instant::now());
-    });
+    publish_ready(state, &cdp, pid, version);
     tokio::select! {
         status = child.wait() => exited(status),
         () = driver.all_tabs_closed(first_tab), if desktop => {
@@ -205,6 +254,22 @@ async fn run_once(
     }
 }
 
+fn publish_ready(
+    state: &watch::Sender<BrowserState>,
+    cdp: &Cdp,
+    pid: Option<u32>,
+    version: Version,
+) {
+    tracing::info!(pid, product = %version.product, protocol = %version.protocol_version, "browser ready");
+    state.send_modify(|state| {
+        state.status = BrowserStatus::Running;
+        state.cdp = Some(cdp.clone());
+        state.version = Some(Arc::new(version));
+        state.pid = pid;
+        state.ready_at = Some(Instant::now());
+    });
+}
+
 fn exited(status: io::Result<std::process::ExitStatus>) -> Run {
     if status.as_ref().is_ok_and(std::process::ExitStatus::success) {
         Run::Closed
@@ -221,9 +286,13 @@ async fn ready(cdp: &Cdp, driver: &Driver) -> Result<Version, CdpError> {
     Ok(version)
 }
 
-fn launch(config: &Config, display: Option<&Client>) -> io::Result<(Child, Cdp)> {
+fn launch(
+    config: &Config,
+    executable: &Path,
+    display: Option<&Client>,
+) -> io::Result<(Child, Cdp)> {
     let profile = config.profile_dir();
-    let mut command = child::command(&config.chromium);
+    let mut command = child::command(executable);
     command
         .args([
             "--remote-debugging-pipe",
@@ -290,16 +359,20 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|stop| *stop).await;
 }
 
-/// `Browser.close`, then up to [`CLOSE_GRACE`] for the process to exit, then SIGKILL.
-async fn close(cdp: &Cdp, child: &mut Child) {
-    let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
-    let asked = Instant::now();
+async fn request_close(cdp: &Cdp, deadline: tokio::time::Instant) {
     match tokio::time::timeout_at(deadline, cdp.call(None, &Close {})).await {
         // The browser may close the pipe before it answers.
         Ok(Ok(_) | Err(CdpError::Closed)) => {}
         Ok(Err(error)) => tracing::warn!(%error, "Browser.close failed"),
         Err(_) => tracing::warn!("Browser.close got no answer"),
     }
+}
+
+/// `Browser.close`, then up to [`CLOSE_GRACE`] for the process to exit, then SIGKILL.
+async fn close(cdp: &Cdp, child: &mut Child) {
+    let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
+    let asked = Instant::now();
+    request_close(cdp, deadline).await;
     if let Ok(status) = tokio::time::timeout_at(deadline, child.wait()).await {
         let close_ms = asked.elapsed().as_millis();
         tracing::info!(status = %describe(status), close_ms, "browser closed");

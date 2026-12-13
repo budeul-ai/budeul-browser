@@ -2314,8 +2314,6 @@ fn mouse_event(
         button,
         buttons,
         click_count,
-        delta_x: 0.0,
-        delta_y: 0.0,
     }
 }
 

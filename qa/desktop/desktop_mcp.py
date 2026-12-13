@@ -54,7 +54,7 @@ def open_shared(run, helper, token_file):
     raise RuntimeError("could not reserve an unused desktop MCP port")
 
 
-def verify_client(port, token, desktop, call, origin):
+def verify_client(port, token, desktop, call, origin, workspace):
     def exchange(body, expected=200, bearer=token, browser_origin=False, path="/mcp"):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if bearer:
@@ -84,13 +84,16 @@ def verify_client(port, token, desktop, call, origin):
     exchange(init, 401, bearer=None)
     exchange(init, 401, bearer=secrets.token_hex(32))
     exchange(init, 403, browser_origin=True)
-    for path in ("/healthz", "/v1/info", "/v1/desktop/frame", "/v1/screenshot", "/live/"):
+    for path in ("/healthz", "/v1/info", "/v1/desktop/native", "/v1/desktop/preview", "/v1/desktop/frame",
+                 "/v1/screenshot", "/live/"):
         exchange(None, 404, path=path)
-    for path in ("/v1/control/take", "/v1/tools/snapshot"):
+    for path in ("/v1/control/take", "/v1/tools/snapshot", "/v1/desktop/input"):
         exchange({}, 404, path=path)
     result = exchange(init)
     assert result["protocolVersion"] == VERSION
     exchange({"jsonrpc": "2.0", "method": "notifications/initialized"}, 202)
+    listed = exchange({"jsonrpc": "2.0", "id": "list", "method": "tools/list", "params": {}})
+    assert sorted(tool["name"] for tool in listed["tools"]) == ["act", "extract", "find", "request_help", "snapshot"]
 
     def tool(name, args, *, denied=False):
         result = exchange({"jsonrpc": "2.0", "id": name, "method": "tools/call",
@@ -98,13 +101,18 @@ def verify_client(port, token, desktop, call, origin):
         assert result["isError"] is denied, name
         return result["content"][0]["text"]
 
+    work = workspace("work")
+    assert work.read()["mcp_port"] == port and workspace("default").read()["mcp_port"] is None
     call("work", "act", "goto", origin + "/shared")
+    current = work.page(origin + "/shared")
     page = tool("snapshot", {})
-    assert "Shared workspace" in page
+    assert "Shared workspace" in page and f'[browser] tab {current["id"]} ' in page
     button = re.search(r'button "Update" \[ref=(e\d+)\]', page)
     assert button, "MCP did not receive the work profile's button"
     tool("act", {"steps": [{"do": "click", "ref": button[1]}], "until": {"text": "MCP changed"}})
     assert "MCP changed" in call("work", "snapshot").stdout
+    changed = work.page(origin + "/shared", tab=current["id"])
+    assert (current["target"], current["document"]) == (changed["target"], changed["document"])
     assert "MCP changed" not in call(None, "snapshot").stdout
     desktop("take", "work")
     try:
@@ -114,7 +122,7 @@ def verify_client(port, token, desktop, call, origin):
     assert "MCP changed" in tool("snapshot", {})
 
 
-def check_desktop_mcp(root, run, helper, desktop, call, wait, origin):
+def check_desktop_mcp(root, run, helper, desktop, call, wait, origin, workspace):
     token = secrets.token_hex(32)
     token_file = root.resolve() / "mcp-token"
     with os.fdopen(os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
@@ -134,7 +142,7 @@ def check_desktop_mcp(root, run, helper, desktop, call, wait, origin):
         duplicate = run(*args, check=False)
         assert duplicate.returncode and "already open" in duplicate.stderr
         assert token not in duplicate.stdout + duplicate.stderr
-        verify_client(port, token, desktop, call, origin)
+        verify_client(port, token, desktop, call, origin, workspace)
     finally:
         desktop("quit", "work")
 
@@ -146,6 +154,7 @@ def check_desktop_mcp(root, run, helper, desktop, call, wait, origin):
     wait(closed, "desktop MCP socket to close", seconds=10)
     desktop("open", "work")
     assert closed(), "a normal profile launch inherited the previous listener"
+    assert workspace("work").read()["mcp_port"] is None
     assert not any("mcp_port" in row for row in desktop("workspaces"))
     assert run(*args, check=False).returncode, "an open session accepted a new MCP listener"
     assert closed()
