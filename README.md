@@ -259,6 +259,12 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
 export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
+이미 `~/.local/bin`이 PATH에 있다면 이 폴더에 CLI 링크를 한 번 만들어도 된다. 앱을 같은 위치에 교체하면 링크가 새 버전을 가리킨다.
+
+```sh
+ln -s "/Applications/Budeul Browser.app/Contents/MacOS/budeul-browser" "$HOME/.local/bin/budeul-browser"
+```
+
 **Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 시스템 라이브러리, AppArmor와 X11의 최소화 시작에 쓰는 `python3-xlib`를 설치한다. 패키지에는 Chromium을 포함한 Electron 런타임과 CLI가 들어 있다.
 
 ```sh
