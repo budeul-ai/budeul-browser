@@ -59,7 +59,9 @@ write_tokens() {
   )
 }
 
-# token_secrets NAME TOKENS: (re)creates the podman secrets NAME-agent-token and
+# Use fresh names or remove the old pair first. Podman 4.9's --replace can
+# attempt to delete an empty ID on the first creation.
+# token_secrets NAME TOKENS: creates the podman secrets NAME-agent-token and
 # NAME-control-token from the env file TOKENS through a pipe (never argv), and sets token_args
 # to the podman run flags that mount them as files only the daemon's user can read. A process
 # started with podman exec as any other user finds the tokens neither in its environment nor
@@ -67,9 +69,9 @@ write_tokens() {
 token_secrets() {
   local owner="uid=$daemon_uid,gid=$daemon_uid,mode=0400"
   sed -n 's/^BUDEUL_BROWSER_AGENT_TOKEN=//p' "$2" |
-    podman secret create --replace "$1-agent-token" - >/dev/null
+    podman secret create "$1-agent-token" - >/dev/null
   sed -n 's/^BUDEUL_BROWSER_CONTROL_TOKEN=//p' "$2" |
-    podman secret create --replace "$1-control-token" - >/dev/null
+    podman secret create "$1-control-token" - >/dev/null
   token_args=(
     --secret "$1-agent-token,type=mount,target=/run/secrets/agent-token,$owner"
     --secret "$1-control-token,type=mount,target=/run/secrets/control-token,$owner"

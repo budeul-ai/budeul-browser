@@ -63,8 +63,6 @@ for side in 16 32 128 256 512; do
   sips -z "$((side * 2))" "$((side * 2))" "$tmp/icon.png" --out "$iconset/icon_${side}x${side}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/BudeulBrowser.icns"
-install -m644 "$iconset/icon_16x16.png" "$resources/status.png"
-install -m644 "$iconset/icon_16x16@2x.png" "$resources/status@2x.png"
 # Sign from the inside out. --deep is for verification, not for applying one set
 # of entitlements to every process. This package uses ad-hoc signatures.
 for program in "$contents"/MacOS/* "$frameworks"/*.app/Contents/MacOS/*; do

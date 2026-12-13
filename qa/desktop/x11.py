@@ -5,6 +5,34 @@ import re
 from installed import wait
 
 
+def check_agent_launch(app, workspace, url):
+    """An agent can work in a minimized window. The app entry restores the same tab."""
+    before = workspace.page(url)
+
+    def managed_window():
+        ids = app.run("xdotool", "search", "--all", "--pid", app.pid,
+                      "--name", "^budeul Browser — Workspaces$", check=False).stdout.splitlines()
+        if ids:
+            assert len(ids) == 1, ids
+            return ids[0]
+
+    window = wait(managed_window, "an X11 window for the agent session", seconds=10)
+
+    def iconic():
+        return "window state: Iconic" in app.run("xprop", "-id", window, "WM_STATE",
+                                                env=dict(app.env, LC_ALL="C")).stdout
+
+    wait(iconic, "the initial minimized state", seconds=10)
+    app.run(app.command[0], "--background")
+    assert iconic(), "a second agent launch restored the window"
+    app.run(*app.command)
+    wait(lambda: app.run("xdotool", "getactivewindow", check=False).stdout.strip() == window,
+         "the app icon to activate the original window", seconds=10)
+    after = workspace.page(url)
+    assert all(after[key] == before[key] for key in ("id", "target", "document"))
+    print("X11 restored the same agent tab only on explicit launch", flush=True)
+
+
 class X11Window:
     def __init__(self, app, acknowledgements):
         self.app = app

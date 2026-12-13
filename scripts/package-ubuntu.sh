@@ -48,6 +48,7 @@ mv "$runtime/electron" "$runtime/budeul-engine"
 check_arch "$runtime"/{budeul-engine,chrome_crashpad_handler,lib*.so*}
 harden_electron "$runtime/budeul-engine"
 install_electron_app "$assets" "$runtime/resources/app"
+install -m644 "$assets/debian/x11-start.py" "$runtime/resources/app/"
 mv "$runtime/LICENSE" "$doc/LICENSE.electron"
 mv "$runtime/LICENSES.chromium.html" "$doc/"
 digest=$(sha256sum <"$archive")
@@ -76,7 +77,7 @@ Architecture: $arch
 Maintainer: Budeul AI <budeul-ai@users.noreply.github.com>
 Section: web
 Priority: optional
-Depends: apparmor, ca-certificates, xdg-utils, fonts-liberation, librsvg2-common,
+Depends: apparmor, ca-certificates, xdg-utils, python3-xlib, fonts-liberation, librsvg2-common,
  libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatspi2.0-0t64, libc6,
  libcairo2, libcups2t64, libdbus-1-3, libdrm2, libexpat1, libgbm1, libgcc-s1,
  libglib2.0-0t64, libgtk-3-0t64, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0,

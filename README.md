@@ -15,7 +15,7 @@ budeul Browser는 사람과 에이전트가 같은 탭에서 작업하는 브라
 
 같은 프로필에서는 쿠키와 사이트 저장소를 공유한다. 한 작업 공간에서 로그아웃하거나 장바구니를 바꾸면 다른 대화에도 영향을 줄 수 있다. 계정이나 접근 권한을 분리하려면 **새 프로필**을 만든다.
 
-**앱은 백그라운드에서 시작한다.** Mac에서는 메뉴 막대의 budeul 아이콘에서 **브라우저 창 보기**를 선택한다. Ubuntu에서는 앱 목록의 **budeul Browser**를 선택하면 창이 열린다. 에이전트가 작업 공간이나 팝업을 열고 도움을 요청해도 다른 앱에서 입력하던 위치는 유지된다.
+**앱 아이콘을 누르면 창이 바로 열린다.** 에이전트가 작업 중이라면 열려 있는 창과 탭을 그대로 보여 준다. 창을 앞으로 가져와도 제어권은 유지된다. 에이전트가 작업 공간이나 팝업을 열고 도움을 요청해도 다른 앱에서 입력하던 위치는 유지된다.
 
 1. 브라우저는 `default` 프로필의 기본 작업 공간에서 시작한다. 사이드바 하단의 **프로필** 메뉴에서 프로필별 작업 공간 수와 도움 요청을 확인하고, 다른 프로필로 전환하거나 새로 만든다.
 2. 상단 **작업 공간** 메뉴에서 현재 프로필의 작업 공간을 선택하거나 **새 작업 공간**을 만든다. 탭 수와 제어 상태도 여기서 확인한다. **전체 작업 공간 보기**에서는 프로필별로 카드를 걸러 볼 수 있다.
@@ -53,17 +53,17 @@ Ubuntu 설치본에서 테스트 페이지를 연 화면이다. [작업 공간 �
 
 Mac에서 창을 닫은 뒤에는 Dock에서 앱을 선택해 돌아올 수 있다. Mac에서 ⌘Q를 누르거나 Ubuntu에서 창을 닫으면 앱과 연결된 모든 작업 공간이 종료된다.
 
-### 창을 띄우지 않고 에이전트 실행하기
+### 다른 앱에서 작업하면서 에이전트 실행하기
 
-로그인한 그래픽 세션에서 실행한다. 기본 실행과 `--background`는 창을 앞으로 가져오지 않는다. Mac의 `--background`는 메뉴 막대 아이콘도 생략한다. 창을 직접 보고 싶을 때만 `--show`를 사용한다. 같은 데이터 경로의 앱이 이미 실행 중이면 그 창과 탭을 재사용한다.
+로그인한 그래픽 세션에서 에이전트가 앱을 시작할 때는 `--background`를 사용한다. Mac은 기존 앱 뒤에 창을 열고 Ubuntu X11은 최소화된 상태로 시작한다. Ubuntu Wayland에서는 앞 앱의 입력을 유지하기 위해 탭을 먼저 실행하고 사용자가 직접 열 때 창을 표시한다. 아이콘을 누르거나 `--show`를 지정하면 같은 세션이 앞으로 온다. 에이전트가 다시 연결해도 사용자가 최소화하거나 닫은 창을 복원하지 않는다.
 
 ```sh
 # macOS에서 화면을 가리지 않고 시작
 app="/Applications/Budeul Browser.app"
 open -gn "$app" --args --background
 
-# 직접 보려는 경우에만 실행
-open -gn "$app" --args --show
+# 사용자가 직접 열 때는 Finder나 Dock에서 아이콘을 눌러도 된다
+open "$app"
 ```
 
 ```sh
@@ -225,7 +225,7 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c - && open "$archive"
 export PATH="/Applications/Budeul Browser.app/Contents/MacOS:$PATH"
 ```
 
-**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 필요한 시스템 라이브러리와 AppArmor를 설치한다. 패키지에는 Chromium을 포함한 Electron 런타임과 CLI가 들어 있다.
+**Ubuntu Desktop.** CPU에 맞는 DEB 하나를 설치하고 앱 메뉴에서 budeul Browser를 실행한다. apt가 시스템 라이브러리, AppArmor와 X11의 최소화 시작에 쓰는 `python3-xlib`를 설치한다. 패키지에는 Chromium을 포함한 Electron 런타임과 CLI가 들어 있다.
 
 ```sh
 archive="budeul-browser-desktop-ubuntu-$(dpkg --print-architecture).deb"

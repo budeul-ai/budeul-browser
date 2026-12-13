@@ -44,7 +44,10 @@ case "launch":
     config.activates = show
     config.hides = !show
     config.addsToRecentItems = false
-    config.arguments = [show ? "--show" : "--background"]
+    // A user's icon launch has no extra flags. The normal agent mode
+    // creates a real window, so local QA must ask for a hidden test host.
+    // Keep --background too so older packages still run unattended.
+    config.arguments = show ? [] : ["--qa-hidden", "--background"]
     config.environment = ProcessInfo.processInfo.environment.filter {
         $0.key.hasPrefix("BUDEUL_BROWSER_") || ["DOCKER_HOST", "PODMAN_HOST"].contains($0.key)
     }
