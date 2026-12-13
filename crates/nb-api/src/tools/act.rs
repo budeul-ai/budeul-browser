@@ -42,7 +42,10 @@ impl fmt::Debug for ActArgs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ActArgs")
             .field("tab", &self.tab)
-            .field("steps", &self.steps)
+            .field(
+                "steps",
+                &self.steps.iter().map(|s| s.echo(false)).collect::<Vec<_>>(),
+            )
             .field("until", &self.until)
             .field("observe", &self.observe)
             .field("max_chars", &self.max_chars)
@@ -131,6 +134,19 @@ impl fmt::Display for ElementTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
+    Pointer {
+        snapshot_id: crate::SnapshotId,
+        x: u32,
+        y: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<[u32; 2]>,
+    },
+    Upload {
+        #[serde(flatten)]
+        target: ElementTarget,
+        filename: String,
+        content_base64: String,
+    },
     Goto {
         url: String,
     },
@@ -363,6 +379,13 @@ impl Step {
             if sent { cut(text) } else { HIDDEN.to_owned() }
         };
         match self {
+            Step::Upload {
+                target, filename, ..
+            } => Step::Upload {
+                target: target.clone(),
+                filename: filename.clone(),
+                content_base64: HIDDEN.to_owned(),
+            },
             Step::Fill { target, text } => Step::Fill {
                 target: target.clone(),
                 text: written(text),
@@ -385,6 +408,31 @@ impl Step {
 
     fn check(&self) -> Result<(), ApiError> {
         match self {
+            Step::Upload {
+                filename,
+                content_base64,
+                ..
+            } => {
+                use base64::{Engine as _, engine::general_purpose::STANDARD};
+                if filename.trim().is_empty()
+                    || filename.len() > 180
+                    || filename.contains(['/', '\\'])
+                    || filename.chars().any(char::is_control)
+                    || matches!(filename.as_str(), "." | "..")
+                {
+                    return Err(ApiError::invalid_argument("upload needs a simple filename"));
+                }
+                if content_base64.len() > 699_052
+                    || !STANDARD
+                        .decode(content_base64)
+                        .is_ok_and(|b| b.len() <= 524_288)
+                {
+                    return Err(ApiError::invalid_argument(
+                        "upload needs valid Base64 up to 512 KiB decoded",
+                    ));
+                }
+                Ok(())
+            }
             Step::Goto { url } if url.trim().is_empty() => {
                 Err(ApiError::invalid_argument("goto needs a url"))
             }
@@ -414,6 +462,21 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Step::Upload {
+                target, filename, ..
+            } => write!(f, "upload {target} {}", Quoted(filename)),
+            Step::Pointer {
+                snapshot_id,
+                x,
+                y,
+                to,
+            } => {
+                write!(f, "pointer {snapshot_id} {x} {y}")?;
+                if let Some([u, v]) = to {
+                    write!(f, " {u} {v}")?;
+                }
+                Ok(())
+            }
             Step::Goto { url } => write!(f, "goto {}", PageText(url)),
             Step::Click { target } => write!(f, "click {target}"),
             Step::Fill { target, .. } => write!(f, "fill {target}"),
@@ -764,6 +827,32 @@ mod tests {
 
     fn args(value: serde_json::Value) -> Result<ActArgs, serde_json::Error> {
         serde_json::from_value(value)
+    }
+
+    #[test]
+    fn uploads_are_checked_and_redacted() {
+        for (file, data) in [
+            ("../a", "dGVzdA=="),
+            ("..\\a", "dGVzdA=="),
+            ("a", "@@@"),
+            ("", ""),
+        ] {
+            let request = args(
+                json!({"steps":[{"do":"upload","ref":"e1","filename":file,"content_base64":data}]}),
+            )
+            .unwrap();
+            assert!(request.check().is_err());
+        }
+        let request=args(json!({"steps":[{"do":"upload","ref":"e1","filename":"a.txt","content_base64":"dGVzdA=="}]})).unwrap();
+        request.check().unwrap();
+        assert!(!format!("{request:?}").contains("dGVzdA=="));
+        for sent in [false, true] {
+            assert!(
+                !serde_json::to_string(&request.steps[0].echo(sent))
+                    .unwrap()
+                    .contains("dGVzdA==")
+            );
+        }
     }
 
     #[test]

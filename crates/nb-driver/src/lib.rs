@@ -15,6 +15,7 @@ mod desktop;
 mod dispatch;
 mod element;
 mod extract;
+mod files;
 mod find;
 mod keys;
 mod layout;
@@ -345,11 +346,17 @@ impl Driver {
         cancel: &Cancel,
     ) -> ToolResponse<SnapshotData> {
         let read = self.inner.snapshot(args, cancel).await;
-        let read = read.map(|observation| {
+        let mut image = None;
+        let read = read.map(|(observation, bytes)| {
+            image = bytes;
             let text = observation.text();
             (observation.data, text)
         });
-        self.inner.read(ToolName::Snapshot, cancel, read)
+        let mut response = self.inner.read(ToolName::Snapshot, cancel, read);
+        if response.ok {
+            response.attachment = image.map(|base64| nb_api::tools::Attachment::Image { base64 });
+        }
+        response
     }
 }
 
@@ -401,6 +408,22 @@ impl Driver {
 
     /// Reads a part of a tab as text, links, table rows or form fields.
     pub async fn extract(&self, args: &ExtractArgs, cancel: &Cancel) -> ToolResponse<ExtractData> {
+        if args.what == nb_api::tools::ExtractWhat::Downloads {
+            let mut attachment = None;
+            let read = self
+                .inner
+                .downloads(args, cancel)
+                .await
+                .map(|(data, text, body)| {
+                    attachment = body;
+                    (data, text)
+                });
+            let mut result = self.inner.read(ToolName::Extract, cancel, read);
+            if result.ok {
+                result.attachment = attachment;
+            }
+            return result;
+        }
         let read = self.inner.extract(args, cancel).await;
         self.inner.read(ToolName::Extract, cancel, read)
     }

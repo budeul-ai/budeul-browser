@@ -152,16 +152,7 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         }
         Command::Skill { command } => skill::run(command, global),
         Command::Workspace(command) => workspace::manage(global, command).await,
-        Command::Snapshot(snapshot) => {
-            let mut arguments = Map::new();
-            put(&mut arguments, "tab", snapshot.tab);
-            put(&mut arguments, "ref", snapshot.scope);
-            put(&mut arguments, "mode", snapshot.mode);
-            put(&mut arguments, "max_chars", snapshot.max_chars);
-            put(&mut arguments, "snapshot_id", snapshot.continued);
-            put(&mut arguments, "offset", snapshot.offset);
-            tool(global, ToolName::Snapshot, snapshot.call.call_id, arguments).await
-        }
+        Command::Snapshot(snapshot) => snapshot_tool(global, snapshot).await,
         Command::Act(act) => {
             let mut stdin = std::io::stdin();
             let terminal = stdin.is_terminal();
@@ -190,7 +181,7 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
                 None => act.approval,
             };
             put(&mut arguments, "approval", approval);
-            tool(global, ToolName::Act, act.call.call_id, arguments).await
+            tool(global, ToolName::Act, act.call.call_id, arguments, None).await
         }
         Command::Find(find) => {
             let mut arguments = Map::new();
@@ -198,22 +189,21 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
             put(&mut arguments, "role", find.role);
             put(&mut arguments, "limit", find.limit);
             put(&mut arguments, "tab", find.tab);
-            tool(global, ToolName::Find, find.call.call_id, arguments).await
+            tool(global, ToolName::Find, find.call.call_id, arguments, None).await
         }
-        Command::Extract(extract) => {
-            let mut arguments = Map::new();
-            put(&mut arguments, "what", extract.what);
-            put(&mut arguments, "ref", extract.scope);
-            put(&mut arguments, "max_chars", extract.max_chars);
-            put(&mut arguments, "offset", extract.offset);
-            put(&mut arguments, "tab", extract.tab);
-            tool(global, ToolName::Extract, extract.call.call_id, arguments).await
-        }
+        Command::Extract(extract) => extract_tool(global, extract).await,
         Command::RequestHelp(help) => {
             let mut arguments = Map::new();
             put(&mut arguments, "reason", Some(help.reason));
             put(&mut arguments, "message", Some(help.message));
-            tool(global, ToolName::RequestHelp, help.call.call_id, arguments).await
+            tool(
+                global,
+                ToolName::RequestHelp,
+                help.call.call_id,
+                arguments,
+                None,
+            )
+            .await
         }
         Command::State => plane::state(global).await,
         Command::Control(control) => plane::control(global, control).await,
@@ -302,11 +292,56 @@ fn desktop_endpoint(global: &Global, name: &str) -> Result<Endpoint, Failure> {
         .map_err(|error| Failure::usage(error.to_string()))
 }
 
+async fn snapshot_tool(global: &Global, snapshot: args::Snapshot) -> Result<Exit, Failure> {
+    let mut arguments = Map::new();
+    if snapshot.visual {
+        arguments.insert("visual".into(), json!(true));
+    }
+    put(&mut arguments, "tab", snapshot.tab);
+    put(&mut arguments, "ref", snapshot.scope);
+    put(&mut arguments, "mode", snapshot.mode);
+    put(&mut arguments, "max_chars", snapshot.max_chars);
+    put(&mut arguments, "snapshot_id", snapshot.continued);
+    put(&mut arguments, "offset", snapshot.offset);
+    tool(
+        global,
+        ToolName::Snapshot,
+        snapshot.call.call_id,
+        arguments,
+        snapshot.save,
+    )
+    .await
+}
+
+async fn extract_tool(global: &Global, extract: args::Extract) -> Result<Exit, Failure> {
+    let mut arguments = Map::new();
+    if extract.file_id.is_some() && extract.save.is_none() && !global.json {
+        return Err(Failure::usage(
+            "use --save FILE or --json for the file contents",
+        ));
+    }
+    put(&mut arguments, "file_id", extract.file_id);
+    put(&mut arguments, "what", extract.what);
+    put(&mut arguments, "ref", extract.scope);
+    put(&mut arguments, "max_chars", extract.max_chars);
+    put(&mut arguments, "offset", extract.offset);
+    put(&mut arguments, "tab", extract.tab);
+    tool(
+        global,
+        ToolName::Extract,
+        extract.call.call_id,
+        arguments,
+        extract.save,
+    )
+    .await
+}
+
 async fn tool(
     global: &Global,
     tool: ToolName,
     call_id: Option<String>,
     arguments: Map<String, Value>,
+    save: Option<std::path::PathBuf>,
 ) -> Result<Exit, Failure> {
     let endpoint = endpoint(global, Socket::Agent)?;
     let call_id = match call_id {
@@ -326,6 +361,36 @@ async fn tool(
     }
     match outcome {
         Outcome::Tool(reply) => {
+            if let Some(path) = save
+                && reply.ok
+            {
+                use base64::{Engine as _, engine::general_purpose::STANDARD};
+                use nb_api::tools::Attachment;
+                use std::os::unix::fs::OpenOptionsExt;
+                let Some(
+                    Attachment::File {
+                        base64: encoded, ..
+                    }
+                    | Attachment::Image { base64: encoded },
+                ) = reply.attachment
+                else {
+                    return Err(Failure::unreachable("missing attachment"));
+                };
+                let bytes = STANDARD
+                    .decode(encoded)
+                    .map_err(|_| Failure::unreachable("invalid attachment"))?;
+                let mut output = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&path)
+                    .map_err(|e| {
+                        Failure::usage(format!("cannot create {}: {e}", path.display()))
+                    })?;
+                output
+                    .write_all(&bytes)
+                    .map_err(|e| Failure(Exit::ToolFailed, e.to_string()))?;
+            }
             if global.styled() {
                 print(&output::tool(&reply.text, reply.ok))?;
             } else if !global.json {

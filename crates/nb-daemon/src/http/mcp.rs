@@ -93,13 +93,10 @@ async fn handle(
     };
     let result = match mcp::request(era, method, params, LEGACY) {
         Ok(mcp::Reply::Result(result)) => result,
-        Ok(mcp::Reply::Call { tool, arguments }) => {
-            let (text, failed) = match call(app, tool, arguments).await {
-                Ok(reply) => (reply.text, !reply.ok),
-                Err(text) => (text, true),
-            };
-            mcp::tool_result(era, &text, failed)
-        }
+        Ok(mcp::Reply::Call { tool, arguments }) => match call(app, tool, arguments).await {
+            Ok(reply) => reply.content(era),
+            Err(text) => mcp::tool_result(era, &text, true),
+        },
         Err(error) => {
             let status = if era == Era::Modern && error.code == mcp::METHOD_NOT_FOUND {
                 StatusCode::NOT_FOUND

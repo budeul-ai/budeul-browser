@@ -421,10 +421,30 @@ fn split(shot: picture::Shot) -> (Option<picture::Picture>, Option<PictureSkippe
     }
 }
 
+/// Bind approval to the bytes or screen coordinates, even on the same control.
+fn bind_target(step: &Step, target: &mut TargetSite) {
+    match step {
+        Step::Upload {
+            filename,
+            content_base64,
+            ..
+        } => {
+            use sha2::{Digest, Sha256};
+            target.option = Some(format!(
+                "{filename} SHA256(base64)={:x}",
+                Sha256::digest(content_base64)
+            ));
+        }
+        Step::Pointer { .. } => target.option = Some(step.to_string()),
+        _ => {}
+    }
+}
+
 /// What kind of step the guard is asked about.
 fn action_of(step: &Step) -> Action {
     match step {
-        Step::Click { .. } => Action::Click,
+        Step::Pointer { .. } | Step::Click { .. } => Action::Click,
+        Step::Upload { .. } => Action::Upload,
         Step::Press { key } => match keys::chord(key) {
             Ok((0, key)) if key.key == "Enter" => Action::PressEnter,
             Ok((0, key)) if key.key == " " => Action::PressSpace,
@@ -726,6 +746,12 @@ impl Run<'_> {
             Step::Goto { url } => {
                 let tab = self.page()?;
                 self.goto(tab, number, step, url).await
+            }
+            Step::Pointer { .. } => self.pointer(self.page()?, number, step).await,
+            Step::Upload { target, .. } => {
+                let tab = self.page()?;
+                let target = self.action_ref(tab, target).await?;
+                self.upload(tab, number, step, target).await
             }
             Step::Click { target } => {
                 let tab = self.page()?;
@@ -1071,7 +1097,9 @@ impl Run<'_> {
             target: opened_target.or_else(|| {
                 aim.map(|aim| {
                     let frames = frames_of(&aim);
-                    aim.target_site(frame_origin(&frames), frames)
+                    let mut target = aim.target_site(frame_origin(&frames), frames);
+                    bind_target(step, &mut target);
+                    target
                 })
             }),
             facts: StepFacts {

@@ -144,16 +144,57 @@ impl Inner {
         &self,
         args: &SnapshotArgs,
         cancel: &Cancel,
-    ) -> Result<Observation, ApiError> {
+    ) -> Result<(Observation, Option<String>), ApiError> {
         let _turn = self.enter(ToolName::Snapshot, cancel).await?;
         let max = max_chars(args.max_chars);
         if let Some(id) = args.snapshot_id {
-            return self.lock().continued(id, args.offset.unwrap_or(0), max);
+            return self
+                .lock()
+                .continued(id, args.offset.unwrap_or(0), max)
+                .map(|o| (o, None));
         }
         let tab = self.ready_tab(args.tab, cancel).await?;
         let patience = Instant::now() + self.options.step_timeout;
-        self.observe(tab, args.mode, args.scope, max, cancel, patience)
-            .await
+        if !args.visual {
+            let observation = self
+                .observe(tab, args.mode, args.scope, max, cancel, patience)
+                .await?;
+            return Ok((observation, None));
+        }
+        let captured = self
+            .capture_with_trust(tab, cancel, patience, Duration::ZERO)
+            .await?;
+        let Captured::Page(page) = &captured else {
+            return Err(crate::picture::changed());
+        };
+        if page.unstable
+            || page.tree.truncated
+            || page
+                .tree
+                .nodes
+                .iter()
+                .any(|node| node.has(flag::SECRET) && node.has(flag::FILLED))
+        {
+            return Err(ApiError::new(
+                ErrorCode::DeniedByPolicy,
+                "cannot capture an incomplete page or a filled secret field",
+            ));
+        }
+        let stamp = page.stamp;
+        let mut observation = self.observe_captured(tab, args.mode, args.scope, max, captured)?;
+        if observation.check.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::BotCheck,
+                "visual snapshot unavailable during a human check",
+            ));
+        }
+        let (screen, bytes, info) = self.visual(tab, observation.data.view.snapshot_id).await?;
+        if screen.stamp != stamp {
+            return Err(crate::picture::changed());
+        }
+        self.lock().visual = Some(screen);
+        observation.body.insert_str(0, &format!("{info}\n"));
+        Ok((observation, Some(bytes)))
     }
 
     /// The tab as it is now, in `mode`, with at most `max_chars` characters of outline. A tab

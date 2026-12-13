@@ -255,6 +255,12 @@ pub struct Call {
 
 #[derive(Args)]
 pub struct Snapshot {
+    /// Request a JPEG and a screen ID for act pointer.
+    #[arg(long, conflicts_with_all=["continued","scope"])]
+    pub visual: bool,
+    /// Write the JPEG to a new file.
+    #[arg(long, requires = "visual")]
+    pub save: Option<PathBuf>,
     /// The tab, such as t2. Default: the active tab.
     #[arg(long)]
     pub tab: Option<String>,
@@ -326,8 +332,14 @@ pub struct Find {
 
 #[derive(Args)]
 pub struct Extract {
+    /// With downloads, fetch this workspace file ID.
+    #[arg(long)]
+    pub file_id: Option<String>,
+    /// Save the returned bytes without replacing a file.
+    #[arg(long, requires = "file_id")]
+    pub save: Option<PathBuf>,
     /// What to read. Default: text.
-    #[arg(value_parser = ["text", "links", "table", "form"])]
+    #[arg(value_parser = ["text", "links", "table", "form","downloads"])]
     pub what: Option<String>,
     /// The element to read. Default: the page's main content.
     #[arg(long = "ref", value_name = "REF")]

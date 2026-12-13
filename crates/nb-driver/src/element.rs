@@ -149,7 +149,7 @@ impl Aim<'_> {
 }
 
 /// What the page script read of the form an element belongs to (`formOf` in `page.js`).
-#[derive(Debug, Default, Clone, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub(crate) struct FormRead {
     name: String,
@@ -1661,28 +1661,35 @@ impl Run<'_> {
         if !reached.other {
             return Ok(None);
         }
+        self.activated_element(tab, Some(element), &reached.hit_frame, reached.hit)
+            .await
+    }
+
+    async fn activated_element(
+        &self,
+        tab: TabId,
+        original: Option<&Element>,
+        hit_frame: &str,
+        backend: BackendNodeId,
+    ) -> Result<Option<(Element, Shape)>, Stop> {
+        let moved = || original.map_or_else(|| crate::picture::changed().into(), moved_under);
         let known = {
             let state = self.inner.lock();
             let tab = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
-            tab.frames
-                .get_key_value(reached.hit_frame.as_str())
-                .map(|(id, frame)| {
-                    (
-                        Arc::clone(id),
-                        frame.session.clone(),
-                        frame.world,
-                        frame.doc,
-                    )
-                })
+            tab.frames.get_key_value(hit_frame).map(|(id, frame)| {
+                (
+                    Arc::clone(id),
+                    frame.session.clone(),
+                    frame.world,
+                    frame.doc,
+                )
+            })
         };
         let Some((frame, session, world, doc)) = known else {
-            return Err(moved_under(element));
+            return Err(moved());
         };
-        let Some((world, hit)) = self
-            .resolve(tab, &frame, &session, world, reached.hit)
-            .await?
-        else {
-            return Err(moved_under(element));
+        let Some((world, hit)) = self.resolve(tab, &frame, &session, world, backend).await? else {
+            return Err(moved());
         };
         let site = Site {
             frame: Arc::clone(&frame),
@@ -1702,7 +1709,9 @@ impl Run<'_> {
             .map_err(|halt| self.halted(tab, halt))?
             .node
             .backend_node_id;
-        if node == element.binding.node && *frame == *element.binding.frame {
+        if original
+            .is_some_and(|element| node == element.binding.node && *frame == *element.binding.frame)
+        {
             return Ok(None);
         }
         let judged = [CallArgument::Value(json!(true))];
@@ -1719,7 +1728,10 @@ impl Run<'_> {
             name: bound_name(&name).into(),
         };
         let worked = Element {
-            target: element.target,
+            target: original.map_or_else(
+                || self.inner.lock().refs.issue(binding.clone()),
+                |element| element.target,
+            ),
             binding,
             site,
             object,
@@ -1943,6 +1955,203 @@ impl Run<'_> {
             Err(Halt::Dialog | Halt::Closed | Halt::Detached) => Ok(false),
             Err(halt) => Err(self.halted(tab, halt).into()),
         }
+    }
+
+    pub(crate) async fn pointer(
+        &mut self,
+        tab: TabId,
+        number: usize,
+        step: &nb_api::tools::Step,
+    ) -> crate::act::Stepped {
+        use crate::picture::changed;
+        let nb_api::tools::Step::Pointer {
+            snapshot_id,
+            x,
+            y,
+            to,
+        } = *step
+        else {
+            unreachable!()
+        };
+        let expected = self
+            .inner
+            .lock()
+            .visual
+            .clone()
+            .filter(|s| s.id == snapshot_id)
+            .ok_or_else(changed)?;
+        if self.inner.visual(tab, snapshot_id).await?.0 != expected {
+            return Err(changed().into());
+        }
+        let session = self.top_session(tab)?;
+        let at = Point {
+            x: f64::from(x),
+            y: f64::from(y),
+        };
+        let hit = self
+            .hit(tab, &session, at, &mut Vec::new())
+            .await?
+            .ok_or_else(changed)?;
+        if self
+            .inner
+            .lock()
+            .tabs
+            .get(&tab)
+            .is_none_or(|page| *page.main != hit.frame_id)
+        {
+            return Err(
+                ApiError::new(ErrorCode::NotVisible, "use an element ref inside a frame").into(),
+            );
+        }
+        let (element, shape) = self
+            .activated_element(tab, None, &hit.frame_id, hit.backend_node_id)
+            .await?
+            .ok_or_else(changed)?;
+        Self::usable(&element, &shape)?;
+        if shape.secret || matches!(shape.tag.as_str(), "iframe" | "frame" | "object" | "embed") {
+            return Err(ApiError::new(
+                ErrorCode::DeniedByPolicy,
+                "use a non-sensitive element in the top document",
+            )
+            .into());
+        }
+        let path = self
+            .drag_path(tab, &session, &hit, (&shape, &element), [x, y], to)
+            .await?;
+        self.guard(Some(tab), number, step, Some(element.aim(&shape)))?;
+        self.inner.lock().visual = None;
+        if !self.mouse_to(tab, at).await? {
+            return Err(changed().into());
+        }
+        self.check_pointer_hit(tab, &session, at, &hit, &element, &shape)
+            .await?;
+        self.still_ours()?;
+        let begun = self.inner.begin(tab);
+        if path.is_empty() {
+            self.click_at(tab, at).await?;
+        } else {
+            self.drag(tab, at, &path).await?;
+        }
+        self.finish(
+            tab,
+            begun,
+            Some(&element.site),
+            Vec::new(),
+            crate::act::Expect::Answer,
+        )
+        .await
+    }
+
+    /// A hover can change the active element or the form it submits.
+    async fn check_pointer_hit(
+        &self,
+        tab: TabId,
+        session: &SessionId,
+        at: Point,
+        hit: &NodeForLocation,
+        element: &Element,
+        shape: &Shape,
+    ) -> Result<(), Stop> {
+        use crate::picture::changed;
+        let next = self
+            .hit(tab, session, at, &mut Vec::new())
+            .await?
+            .ok_or_else(changed)?;
+        if next.backend_node_id != hit.backend_node_id || next.frame_id != hit.frame_id {
+            return Err(changed().into());
+        }
+        let (now, live) = self
+            .activated_element(tab, None, &next.frame_id, next.backend_node_id)
+            .await?
+            .ok_or_else(changed)?;
+        if now.binding.node != element.binding.node
+            || now.binding.doc != element.binding.doc
+            || now.binding.name != element.binding.name
+            || now.binding.role != element.binding.role
+            || live.download != shape.download
+            || live.question != shape.question
+            || live.context != shape.context
+            || live.secret
+            || live.href != shape.href
+            || live.text != shape.text
+            || live.kind != shape.kind
+            || live.form != shape.form
+        {
+            return Err(changed().into());
+        }
+        Self::usable(&now, &live)?;
+        Ok(())
+    }
+
+    async fn drag_path(
+        &self,
+        tab: TabId,
+        session: &SessionId,
+        hit: &NodeForLocation,
+        element: (&Shape, &Element),
+        [x, y]: [u32; 2],
+        to: Option<[u32; 2]>,
+    ) -> Result<Vec<Point>, Stop> {
+        use crate::picture::changed;
+        let mut path = Vec::new();
+        if let Some([u, v]) = to {
+            if element.0.tag != "canvas" || element.1.binding.node != hit.backend_node_id {
+                return Err(ApiError::invalid_argument("drag requires a canvas").into());
+            }
+            let mut views = Vec::new();
+            for i in 1..=12 {
+                let pixel =
+                    |a, b| f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(i) / 12.0;
+                let point = Point {
+                    x: pixel(x, u),
+                    y: pixel(y, v),
+                };
+                let next = self
+                    .hit(tab, session, point, &mut views)
+                    .await?
+                    .ok_or_else(changed)?;
+                if next.backend_node_id != hit.backend_node_id || next.frame_id != hit.frame_id {
+                    return Err(changed().into());
+                }
+                path.push(point);
+            }
+        }
+        Ok(path)
+    }
+
+    async fn drag(&self, tab: TabId, start: Point, path: &[Point]) -> Result<(), Stop> {
+        let session = self.top_session(tab)?;
+        let mut last = start;
+        let down = mouse_event(start, MouseEventType::MousePressed, "left", 1, 1);
+        let mut sent = self
+            .page_call(tab, self.cdp.call(Some(&session), &down))
+            .await;
+        if sent.is_ok() {
+            for &point in path {
+                let motion = mouse_event(point, MouseEventType::MouseMoved, "left", 1, 0);
+                let moved = self
+                    .page_call(tab, self.cdp.call(Some(&session), &motion))
+                    .await;
+                if matches!(moved, Err(Halt::Cancelled)) {
+                    // The press already happened. A cancelled move still owes a release.
+                    let up = mouse_event(last, MouseEventType::MouseReleased, "left", 0, 1);
+                    let _ = self.cdp.send(Some(&session), &up);
+                    return Err(self.halted(tab, Halt::Cancelled).into());
+                }
+                if moved.is_err() {
+                    sent = moved;
+                    break;
+                }
+                last = point;
+            }
+        }
+        let up = mouse_event(last, MouseEventType::MouseReleased, "left", 0, 1);
+        self.released(tab, &session, sent, &up, || Unreleased::Mouse {
+            x: last.x,
+            y: last.y,
+        })
+        .await?;
+        Ok(())
     }
 
     /// Moves the mouse to a point of the tab's viewport. `false` when the page opened a

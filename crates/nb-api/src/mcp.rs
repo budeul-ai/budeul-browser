@@ -296,6 +296,31 @@ pub fn failure(id: &Value, error: &RpcError) -> String {
 pub struct ToolReply {
     pub ok: bool,
     pub text: String,
+    pub attachment: Option<crate::tools::Attachment>,
+}
+
+impl ToolReply {
+    #[must_use]
+    pub fn content(self, era: Era) -> Value {
+        use crate::tools::Attachment;
+        let mut result = tool_result(era, &self.text, !self.ok);
+        if self.ok
+            && let Some(attachment) = self.attachment
+        {
+            let block = match attachment {
+                Attachment::Image { base64 } => {
+                    json!({"type":"image","mimeType":"image/jpeg","data":base64})
+                }
+                Attachment::File { file_id, base64 } => {
+                    json!({"type":"resource","resource":{"uri":format!("budeul://downloads/{file_id}"),"mimeType":"application/octet-stream","blob":base64}})
+                }
+            };
+            if let Some(items) = result["content"].as_array_mut() {
+                items.push(block);
+            }
+        }
+        result
+    }
 }
 
 #[cfg(test)]

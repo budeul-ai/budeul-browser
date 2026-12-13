@@ -40,7 +40,9 @@ fn validate_act(arguments: &Value) -> Result<(), ApiError> {
         for (index, step) in steps.iter().enumerate() {
             Step::deserialize(step).map_err(|error| {
                 let number = index + 1;
-                if step.get("do").and_then(Value::as_str) == Some("find") {
+                if step.get("do").and_then(Value::as_str) == Some("upload") {
+                    ApiError::invalid_argument(format!("step {number}: upload requires filename and content_base64 directly beside ref or role and name, no files array or paths"))
+                } else if step.get("do").and_then(Value::as_str) == Some("find") {
                     ApiError::invalid_argument(format!(
                         r#"step {number}: find is a separate tool. Call find with {{"text":"Search"}}"#
                     ))

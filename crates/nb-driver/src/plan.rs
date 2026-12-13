@@ -187,7 +187,8 @@ impl Run<'_> {
         let unknown =
             |run: &Self, why: String| (run.site(tab, number, step, None), Judged::Unknown(why));
         let target = match step {
-            Step::Click { target }
+            Step::Upload { target, .. }
+            | Step::Click { target }
             | Step::Fill { target, .. }
             | Step::Select { target, .. }
             | Step::Hover { target }
@@ -200,6 +201,10 @@ impl Run<'_> {
             None => Err("no tab is open".to_owned()),
         };
         match (step, target) {
+            (Step::Pointer { .. }, _) => unknown(
+                self,
+                "the pointer target must be verified at execution".into(),
+            ),
             (_, Some(target)) => {
                 let tab = match page(self) {
                     Ok(tab) => tab,

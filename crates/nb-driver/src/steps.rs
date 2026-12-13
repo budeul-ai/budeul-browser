@@ -40,7 +40,9 @@ const STOP_WAIT: Duration = Duration::from_secs(1);
 pub(crate) fn puts_into_page(step: &Step) -> bool {
     matches!(
         step,
-        Step::Click { .. }
+        Step::Pointer { .. }
+            | Step::Upload { .. }
+            | Step::Click { .. }
             | Step::Fill { .. }
             | Step::Type { .. }
             | Step::Press { .. }
@@ -389,6 +391,51 @@ impl Run<'_> {
         }
         self.finish(tab, begun, None, Vec::new(), Expect::Navigation("the page"))
             .await
+    }
+
+    pub(crate) async fn upload(
+        &mut self,
+        tab: TabId,
+        number: usize,
+        step: &Step,
+        target: Ref,
+    ) -> Stepped {
+        let Step::Upload {
+            filename,
+            content_base64,
+            ..
+        } = step
+        else {
+            unreachable!()
+        };
+        let (element, shape, rebound) = self.shaped(tab, target, true, None).await?;
+        Self::usable(&element, &shape)?;
+        if shape.tag != "input" || !shape.kind.eq_ignore_ascii_case("file") {
+            return Err(
+                ApiError::new(ErrorCode::NotEditable, "upload requires a file input").into(),
+            );
+        }
+        self.guard(Some(tab), number, step, Some(element.aim(&shape)))?;
+        let begun = self.inner.begin(tab);
+        let attached: bool = self
+            .on(
+                tab,
+                &element,
+                "upload",
+                &[json!(filename), json!(content_base64)],
+            )
+            .await?;
+        if !attached {
+            return Err(ApiError::new(ErrorCode::PageChanged, "the file input changed").into());
+        }
+        self.finish(
+            tab,
+            begun,
+            Some(&element.site),
+            rebound.into_iter().collect(),
+            Expect::Anything,
+        )
+        .await
     }
 
     /// `click` and `hover`: finds a point of the element that a click reaches, and puts the

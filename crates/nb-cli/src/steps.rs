@@ -10,6 +10,11 @@ pub const FORMS: &[(&str, &str)] = &[
     ("goto", "goto URL"),
     ("click", "click REF  or  click --role ROLE --name NAME"),
     (
+        "upload",
+        "upload REF FILE  or  upload --role ROLE --name NAME FILE",
+    ),
+    ("pointer", "pointer SNAPSHOT_ID X Y [TO_X TO_Y]"),
+    (
         "fill",
         "fill REF TEXT  or  fill --role ROLE --name NAME TEXT",
     ),
@@ -108,11 +113,51 @@ fn from_json(values: Vec<Value>) -> Result<Map<String, Value>, String> {
     Ok(arguments)
 }
 
+fn upload(mut step: Value, path: &str) -> Result<Value, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = std::path::Path::new(path);
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or("upload needs a filename")?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 524_288 {
+        return Err("expected a regular file up to 512 KiB".into());
+    }
+    let mut data = Vec::new();
+    file.take(524_289)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() > 524_288 {
+        return Err("upload exceeds 512 KiB".into());
+    }
+    step["filename"] = json!(name);
+    step["content_base64"] = json!(STANDARD.encode(data));
+    Ok(step)
+}
+
+fn pointer(id: &str, x: &str, y: &str, end: &[&str]) -> Result<Value, String> {
+    let pixel = |s: &str| s.parse::<u32>().map_err(|_| usage("pointer"));
+    let mut step = json!({"do":"pointer","snapshot_id":id,"x":pixel(x)?,"y":pixel(y)?});
+    match end {
+        [] => {}
+        [u, v] => step["to"] = json!([pixel(u)?, pixel(v)?]),
+        _ => return Err(usage("pointer")),
+    }
+    Ok(step)
+}
+
 /// One step from its short form.
 fn short(words: &[String]) -> Result<Value, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if let [
-        verb @ ("click" | "fill" | "select" | "check" | "uncheck" | "hover"),
+        verb @ ("click" | "upload" | "fill" | "select" | "check" | "uncheck" | "hover"),
         "--role" | "--name",
         ..,
     ] = words.as_slice()
@@ -124,6 +169,7 @@ fn short(words: &[String]) -> Result<Value, String> {
         };
         let mut step = json!({"do": verb, "role": role, "name": name});
         match (*verb, tail) {
+            ("upload", [path]) => return upload(step, path),
             ("fill", [text]) => step["text"] = json!(text),
             ("select", [option]) => step["option"] = json!(option),
             ("check" | "uncheck", []) => {
@@ -136,6 +182,8 @@ fn short(words: &[String]) -> Result<Value, String> {
         return Ok(step);
     }
     let step = match words.as_slice() {
+        ["upload", reference, path] => return upload(json!({"do":"upload","ref":reference}), path),
+        ["pointer", id, x, y, tail @ ..] => return pointer(id, x, y, tail),
         ["goto", url] => json!({"do": "goto", "url": url}),
         [verb @ ("click" | "hover"), target] => json!({"do": verb, "ref": target}),
         ["fill", target, text] => json!({"do": "fill", "ref": target, "text": text}),
@@ -240,6 +288,20 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn pointer_requires_whole_pixel_pairs() {
+        assert_eq!(
+            one(&["pointer", "s1", "10", "20"]),
+            json!({"do":"pointer","snapshot_id":"s1","x":10,"y":20})
+        );
+        assert_eq!(
+            one(&["pointer", "s2", "1", "2", "10", "20"])["to"],
+            json!([10, 20])
+        );
+        assert!(short(&words(&["pointer", "s2", "1", "2", "3"])).is_err());
+        assert!(short(&words(&["pointer", "s2", "-1", "2"])).is_err());
     }
 
     #[test]
