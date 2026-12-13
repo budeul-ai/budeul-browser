@@ -15,7 +15,7 @@
   height: min(42%, 200px);
   background: url("agent-leaf.svg") no-repeat 0 0 / 100% 100%;
 }
-.agent-glow::before { top: 0; left: 0; }
+.agent-glow::before { top: 0; left: 0; width: min(28%, 130px); height: min(26%, 77px); }
 .agent-glow::after { bottom: 0; right: 0; transform: rotate(180deg); }
 
 /* Sora is fixed to the viewport, independent of the moving lights. The
@@ -31,6 +31,15 @@
   filter: drop-shadow(0 1px 2px #ffffffb0) drop-shadow(0 4px 6px #092b242e);
 }
 #glow > img:hover { opacity: .08; }
+#surface-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  color-scheme: light dark;
+  background: light-dark(#f8fbf9, #14201c);
+}
 .trail {
   position: absolute;
   offset-path: inset(25px round 32px);

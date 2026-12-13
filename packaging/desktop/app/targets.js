@@ -1,6 +1,6 @@
 'use strict'
-// One private, NUL-delimited CDP transport per profile. Only the page's
-// WebContents is attached. The shell and other profiles are never targets.
+// One private, NUL-delimited CDP transport per workspace. Only that
+// workspace's web tabs are targets, even when other tabs share its login.
 const { WebContentsView, session } = require('electron')
 const fs = require('node:fs')
 const net = require('node:net')
@@ -14,7 +14,26 @@ const pagePreferences = {
 }
 const isWeb = url => /^https?:\/\//i.test(url)
 const allowed = url => isWeb(url) || url === 'about:blank'
-const windows = new WeakSet()
+const configuredSessions = new WeakSet()
+const downloadOwners = new WeakMap()
+
+// Chromium normally aligns pointer moves and wheels to a compositor tick.
+// A background tab may receive no such tick for seconds. Scope the inspector's
+// unbuffered input to this one command. We never start inspection, draw an
+// overlay, request a DOM tree, or retry the input. The driver uses backend
+// node IDs, so neither domain has to remain enabled between commands.
+async function backgroundPointer(wc, send) {
+  const d = wc.debugger
+  await d.sendCommand('DOM.enable')
+  try {
+    await d.sendCommand('Overlay.enable')
+    return await send()
+  } finally {
+    // The page can close or detach as a direct consequence of the event.
+    if (!wc.isDestroyed()) await d.sendCommand('Overlay.disable').catch(() => {})
+    if (!wc.isDestroyed()) await d.sendCommand('DOM.disable').catch(() => {})
+  }
+}
 
 function privateDir(name) {
   fs.mkdirSync(name, { recursive: true, mode: 0o700 })
@@ -25,10 +44,10 @@ function privateDir(name) {
   return name
 }
 
-function pageSession(data) {
-  const context = session.fromPath(fs.realpathSync(privateDir(path.join(data, 'native-profile'))))
-  if (!windows.has(context)) {
-    windows.add(context)
+function pageSession(profileData) {
+  const context = session.fromPath(fs.realpathSync(privateDir(path.join(profileData, 'native-profile'))))
+  if (!configuredSessions.has(context)) {
+    configuredSessions.add(context)
     context.setPermissionRequestHandler((_page, _permission, respond) => respond(false))
     context.setPermissionCheckHandler(() => false)
     context.setDevicePermissionHandler(() => false)
@@ -36,29 +55,25 @@ function pageSession(data) {
       const main = details.resourceType === 'mainFrame'
       done({ cancel: main ? !allowed(details.url) : /^(file|devtools|chrome|javascript):/i.test(details.url) })
     })
+    // Downloads are session-wide. A listener per workspace could cancel or
+    // misroute another workspace's download. Never infer its owner from focus.
+    context.on('will-download', (event, item, source) => {
+      const owner = downloadOwners.get(source)
+      if (!owner || owner.closed || owner.context !== context) return event.preventDefault()
+      owner.download(event, item, source)
+    })
   }
   return context
 }
 
 class Targets {
   constructor(host, events) {
-    this.profile = host.profile
     this.events = events
     this.pages = new Map()
     this.pending = new Set()
     this.sessions = new Map()
     this.downloads = privateDir(path.join(host.data, 'downloads'))
-    this.context = pageSession(host.data)
-    this.download = (event, item, source) => {
-      const page = [...this.pages.values()].find(p => p.wc === source)
-      if (!page || this.closed) return event.preventDefault()
-      const filename = path.basename(item.getFilename()).replace(/[\x00-\x1f]/g, '_').slice(0, 150)
-      item.setSavePath(path.join(this.downloads, randomUUID() + '-' + filename))
-      this.write({ method: 'Browser.downloadWillBegin', params: {
-        frameId: page.target, guid: randomUUID(), url: item.getURL(), suggestedFilename: filename
-      } })
-    }
-    this.context.on('will-download', this.download)
+    this.context = pageSession(host.profile_data)
     const socket = this.socket = net.createConnection(path.join(host.run, 'native.sock'))
     socket.on('error', () => socket.destroy())
     socket.on('close', () => this.finish())
@@ -75,6 +90,16 @@ class Targets {
       }
       if (input.length > 32 * 1024 * 1024) socket.destroy()
     })
+  }
+
+  download(event, item, source) {
+    const page = [...this.pages.values()].find(p => p.wc === source)
+    if (!page || this.socket.destroyed) return event.preventDefault()
+    const filename = path.basename(item.getFilename()).replace(/[\x00-\x1f]/g, '_').slice(0, 150)
+    item.setSavePath(path.join(this.downloads, randomUUID() + '-' + filename))
+    this.write({ method: 'Browser.downloadWillBegin', params: {
+      frameId: page.target, guid: randomUUID(), url: item.getURL(), suggestedFilename: filename
+    } })
   }
 
   write(message) {
@@ -153,12 +178,22 @@ class Targets {
       if (!allowed(params.url)) throw new Error('Unsupported navigation')
       page.start = false
     }
-    if (method === 'Page.bringToFront') this.events.changed()
+    if (method === 'Page.bringToFront') {
+      // Tab selection is local to the driver. Never ask the window manager
+      // to activate the host window on behalf of a background agent.
+      this.events.changed()
+      return {}
+    }
     if (method === 'Page.captureScreenshot' && process.platform === 'linux' &&
         params.format === 'jpeg' && page.id === id && this.events.capture) {
       return this.events.capture(page, params)
     }
-    return page.wc.debugger.sendCommand(method, params, page.id === id ? undefined : id)
+    const send = () => page.wc.debugger.sendCommand(method, params, page.id === id ? undefined : id)
+    if (method.startsWith('Input.') && this.events.prepareFrame(page) &&
+        method === 'Input.dispatchMouseEvent' && (params.type === 'mouseMoved' || params.type === 'mouseWheel')) {
+      return backgroundPointer(page.wc, send)
+    }
+    return send()
   }
 
   atLimit() {
@@ -197,6 +232,9 @@ class Targets {
     wc.on('did-start-navigation', (_e, _url, _inPage, main) => {
       if (main && page.target) page.start = false
     })
+    wc.on('did-navigate', (_event, url) => {
+      if (isWeb(url) && !this.closed && !this.events.human()) this.events.prepareFrame(page)
+    })
     for (const name of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'page-title-updated']) {
       wc.on(name, () => this.events.changed())
     }
@@ -208,6 +246,7 @@ class Targets {
     }
     wc.on('render-process-gone', page.lost)
     wc.on('destroyed', () => {
+      downloadOwners.delete(wc)
       this.pending.delete(page)
       if (!page.target) return
       this.pages.delete(page.target)
@@ -240,6 +279,7 @@ class Targets {
     page.target = targetInfo.targetId
     this.pending.delete(page)
     this.pages.set(page.target, page)
+    downloadOwners.set(page.wc, this)
     this.sessions.set(page.id, page)
     d.on('message', (_, method, params, sub) => {
       if (this.closed || !page.announced) return
@@ -267,7 +307,6 @@ class Targets {
     if (this.closed) return
     this.closed = true
     this.events.close()
-    this.context.removeListener('will-download', this.download)
     for (const { wc } of this.pending) if (!wc.isDestroyed()) wc.close()
     this.pending.clear()
     for (const { wc } of this.pages.values()) if (!wc.isDestroyed()) wc.close()
