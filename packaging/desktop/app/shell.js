@@ -83,7 +83,6 @@ let screenEffects = []
 let nativeFade = null
 
 function clearBoard() {
-  painted.filters = null
   $('cards').replaceChildren()
   $('filters').replaceChildren()
 }
@@ -663,6 +662,10 @@ function tabCount(row) {
   return text(row.tabs.length === 1 ? '{0} tab' : '{0} tabs', row.tabs.length)
 }
 
+function workspaceCount(count) {
+  return text(count === 1 ? '{0} workspace' : '{0} workspaces', count)
+}
+
 function renderSwitches() {
   const group = groups.get(current?.profileId)
   $('account').disabled = $('workspace').disabled = !group
@@ -713,7 +716,7 @@ function workspaceChoice(row) {
 }
 
 function accountChoice(group) {
-  const count = text(group.rows.length === 1 ? '{0} workspace' : '{0} workspaces', group.rows.length)
+  const count = workspaceCount(group.rows.length)
   const caption = group.requests ? count : text(group.agent ? 'Agent' : 'Local') + ' · ' + count
   const selected = group.id === current.profileId
   const option = choice(group.id, details(group.id, caption), avatar(group), selected, () => {
@@ -888,44 +891,103 @@ function workspaceCard(p) {
   const caption = p.profileId + ' · ' + tabCount(p)
   const statusNode = node('span')
   statusBadge(statusNode, p)
-  const badge = avatar(groups.get(p.profileId))
-  footer.append(badge, workspaceDetails(p, caption), statusNode)
-  card.append(preview, footer)
+  const meta = node('span', 'card-state')
   if (p.profile === state.selected) {
     card.setAttribute('aria-current', 'true')
-    badge.append(icon('check'))
+    const selected = node('span', 'selected')
+    selected.append(icon('check'), text('Current'))
+    meta.append(selected)
   }
+  meta.append(statusNode)
+  footer.append(workspaceDetails(p, tabCount(p)), meta)
+  card.append(preview, footer)
+  card.setAttribute('aria-label', [p.profileId, displayName(p), tabCount(p), status.label].join(' · '))
   card.title = [displayName(p), caption, p.help || (t ? titleOf(t) : status.label)].join(' · ')
   card.disabled = Boolean(p.error)
   card.onclick = () => choose(p)
   return card
 }
 
-function renderFilters() {
-  const key = JSON.stringify([...groups.values()].map(g => [g.id, g.rows.length]))
-  if (key === painted.filters) return
-  painted.filters = key
-  const filters = $('filters')
-  filters.replaceChildren()
-  for (const group of [null, ...groups.values()]) {
-    const id = group?.id ?? null
-    const button = node('button')
-    const name = id ?? text('All profiles')
-    button.append(node('bdi', '', name), node('span', '', '· ' + (group?.rows.length ?? workspaces.size)))
-    button.title = name
-    button.setAttribute('aria-pressed', String(id === gallery.filter))
-    button.onclick = () => {
-      if (gallery.filter === id) return
-      gallery.filter = id
-      for (const el of filters.children) el.setAttribute('aria-pressed', String(el === button))
-      renderCards()
-      enter($('cards'), 'filter', 'translateY(-4px)')
-    }
-    filters.append(button)
+function keyedChildren(list) {
+  return new Map([...list.children].map(el => [el.dataset.key, el]))
+}
+
+function filterButton(id) {
+  const button = node('button')
+  const name = id ?? text('All profiles')
+  button.dataset.key = id ?? ''
+  button.append(node('bdi', '', name), node('span', 'badge'))
+  button.title = name
+  button.onclick = () => {
+    if (gallery.filter === id) return
+    gallery.filter = id
+    renderCards()
+    enter($('cards'), 'filter', 'translateY(-4px)')
   }
+  return button
+}
+
+function renderFilters() {
+  const count = text(groups.size === 1 ? '{0} profile' : '{0} profiles', groups.size) + ' · ' + workspaceCount(workspaces.size)
+  if ($('overview-count').textContent !== count) $('overview-count').textContent = count
+  $('gallery-profile').disabled = Boolean(profileBusy)
+  const filters = $('filters')
+  const existing = keyedChildren(filters)
+  syncRows(filters, [null, ...groups.values()].map(group => {
+    const id = group?.id ?? null
+    const button = existing.get(id ?? '') || filterButton(id)
+    button.setAttribute('aria-pressed', String(id === gallery.filter))
+    showCount(button.lastElementChild, group?.requests)
+    return button
+  }))
+}
+
+function profileSection(id) {
+  const section = node('section', 'profile-group')
+  section.dataset.key = id
+  const header = node('header')
+  const heading = node('h2')
+  heading.id = 'group-' + id
+  heading.append(node('bdi', '', id))
+  section.setAttribute('aria-labelledby', heading.id)
+  const info = node('div', 'group-info')
+  info.append(heading, node('span', 'group-count'))
+  const add = node('button', 'group-add')
+  const label = text('Add workspace to {0}', id)
+  add.append(icon('plus'), id.length > 16 ? text('Add workspace') : label)
+  hint(add, label)
+  add.onclick = () => newEntry(id)
+  header.append(node('span', 'avatar'), info, node('span', 'badge'), add)
+  section.append(header, node('div', 'group-cards'))
+  return section
 }
 
 const cardKeys = new WeakMap()
+function renderGroup(section, group) {
+  section.classList.toggle('multiple', group.rows.length > 1)
+  avatar(group, section.querySelector('.avatar'))
+  section.querySelector('.group-count').textContent = workspaceCount(group.rows.length)
+  showCount(section.querySelector('header .badge'), group.requests)
+  const add = section.querySelector('.group-add')
+  add.hidden = !group.canCreate
+  add.disabled = Boolean(profileBusy)
+  const list = section.querySelector('.group-cards')
+  const existing = keyedChildren(list)
+  const cards = group.rows.map(p => {
+    const t = active(p)
+    const key = JSON.stringify([sessionKey(p), displayName(p), p.open, p.error, p.help, p.control, p.tabs.length,
+      t?.id, t?.title, t?.start, p.profile === state.selected, p.public_search,
+      gallery.loading && gallery.eligible.has(p.profile), gallery.images.has(p.profile)])
+    const prior = existing.get(p.profile)
+    if (prior && cardKeys.get(prior) === key) return prior
+    const card = workspaceCard(p)
+    cardKeys.set(card, key)
+    return card
+  })
+  syncRows(list, cards)
+  return section
+}
+
 function renderCards() {
   if (!groups.has(gallery.filter)) gallery.filter = null
   for (const [key, expected] of gallery.eligible) {
@@ -935,40 +997,39 @@ function renderCards() {
       gallery.images.delete(key)
     }
   }
+  const focused = overview.contains(document.activeElement) && document.activeElement
   renderFilters()
-  const group = groups.get(gallery.filter)
-  $('gallery-new').disabled = Boolean(profileBusy) || !(group || current)
-  const rows = group ? group.rows : [...groups.values()].flatMap(g => g.rows)
+  const visible = gallery.filter ? [groups.get(gallery.filter)] : [...groups.values()]
   const list = $('cards')
-  const focused = list.contains(document.activeElement) && document.activeElement.dataset.key
-  const existing = new Map([...list.children].map(el => [el.dataset.key, el]))
-  const cards = rows.map(p => {
-    const t = active(p)
-    const key = JSON.stringify([sessionKey(p), displayName(p), p.open, p.error, p.help, p.control, p.tabs.length,
-      t?.id, t?.title, t?.start, p.profile === state.selected, groups.get(p.profileId).color,
-      gallery.loading && gallery.eligible.has(p.profile), gallery.images.has(p.profile)])
-    const prior = existing.get(p.profile)
-    if (prior && cardKeys.get(prior) === key) return prior
-    const card = workspaceCard(p)
-    cardKeys.set(card, key)
-    return card
-  })
-  syncRows(list, cards)
-  if (focused && !list.contains(document.activeElement)) cards.find(el => el.dataset.key === focused)?.focus({ preventScroll: true })
+  const existing = keyedChildren(list)
+  syncRows(list, visible.map(group => renderGroup(existing.get(group.id) || profileSection(group.id), group)))
+  if (focused && focused !== document.activeElement) {
+    const replacement = focused.isConnected ? focused : focused.matches('.card') &&
+      [...list.querySelectorAll('.card')].find(el => el.dataset.key === focused.dataset.key)
+    const target = replacement && !replacement.disabled && !replacement.hidden ? replacement : $('filters').querySelector('[aria-pressed=true]')
+    target?.focus({ preventScroll: true })
+  }
 }
 
-function newEntry(workspace) {
+// null explicitly requests a new profile. Never infer a parent from a filter.
+function newEntry(profileId) {
   if (create.open || profileBusy) return
+  const workspace = profileId !== null
+  const group = groups.get(profileId)
+  if (workspace && !group?.canCreate) return
   closePicker()
-  // Pin creation to its original parent, even if the filter or selection changes.
-  const group = groups.get(gallery?.filter) || groups.get(current?.profileId)
-  if (workspace && !group) return
-  creatingIn = workspace ? group.id : null
+  creatingIn = profileId
   $('create-title').textContent = text(workspace ? 'New Workspace' : 'New Profile')
-  $('create-label').textContent = workspace ? text('Workspace name in profile {0}', group.id) : text('Profile ID')
+  $('create-parent').hidden = !workspace
+  if (workspace) {
+    avatar(group, $('create-avatar'))
+    $('create-profile').textContent = profileId
+  }
+  $('create-label').textContent = text(workspace ? 'Workspace name' : 'Profile ID')
+  $('create-scope').textContent = workspace ? text('Shares sign-ins with {0}. Tabs and control stay separate.', profileId) :
+    text('This profile will have its own tabs and sign-ins.')
   $('profile-id').placeholder = text(workspace ? 'Workspace name' : 'Profile ID, e.g. work')
   $('profile-id').value = ''
-  $('confirm').textContent = text(workspace ? 'Create' : 'Create and Open')
   validateEntry()
   create.showModal()
   layout()
@@ -981,9 +1042,9 @@ function validateEntry() {
   let valid, duplicate, label
   if (creatingIn !== null) {
     const name = value.trim()
-    valid = group && name && [...name].length <= 80 && !/\p{Cc}/u.test(name)
-    label = !group ? 'Workspace unavailable' : valid && group.names.has(name.normalize()) ? 'Identical names are distinguished by workspace ID.' :
-      value && !valid ? 'Invalid workspace name' : 'Workspaces share sign-ins within this profile.'
+    valid = group?.canCreate && name && [...name].length <= 80 && !/\p{Cc}/u.test(name)
+    label = !group?.canCreate ? 'Workspace unavailable' : valid && group.names.has(name.normalize()) ? 'Identical names are distinguished by workspace ID.' :
+      value && !valid ? 'Invalid workspace name' : ''
   } else {
     valid = /^[a-z0-9][a-z0-9_-]{0,39}$/.test(value)
     duplicate = valid && groups.has(value)
@@ -991,6 +1052,7 @@ function validateEntry() {
       'Use 1–40 lowercase letters, digits, hyphens or underscores.\nStart with a letter or digit.'
   }
   $('rules').textContent = text(label)
+  $('rules').hidden = !label
   $('rules').classList.toggle('invalid', Boolean(value && (!valid || duplicate)))
   $('confirm').disabled = !valid || duplicate
 }
@@ -1002,12 +1064,8 @@ function confirmEntry() {
   const group = groups.get(creatingIn)
   create.close()
   leaveGallery(false, null)
-  if (group) {
-    const base = current?.profileId === group.id ? current : group.rows[0]
-    profileAction('createWorkspace', base.profile, name)
-  } else if (creatingIn === null) {
-    profileAction('create', name)
-  }
+  if (group) profileAction('createWorkspace', group.id, name)
+  else if (creatingIn === null) profileAction('create', name)
 }
 
 function showMenu() {
@@ -1212,7 +1270,8 @@ function update(next) {
 $('workspace').onclick = () => openPicker('workspace')
 $('account').onclick = () => openPicker('account')
 $('all-workspaces').onclick = $('show-all').onclick = showGallery
-$('gallery-new').onclick = $('add-workspace').onclick = () => newEntry(true)
+$('gallery-profile').onclick = $('add-profile').onclick = () => newEntry(null)
+$('add-workspace').onclick = () => newEntry(current?.profileId)
 $('leave-overview').onclick = () => leaveGallery()
 $('toggle').onclick = $('start-sidebar').onclick = toggleSidebar
 $('clear-search').onclick = clearSearch
@@ -1227,13 +1286,12 @@ $('reopen').onclick = () => {
   if (current && !current.open && !current.error) profileAction('open')
 }
 $('switch-profile').onclick = nextProfile
-$('add-profile').onclick = () => newEntry(false)
 $('copy').onclick = copyCommand
 $('more').onclick = showMenu
 $('menu-overview').onclick = () => { menu.close(); showGallery() }
-$('menu-workspace').onclick = () => { menu.close(); newEntry(true) }
+$('menu-workspace').onclick = () => { menu.close(); newEntry(current?.profileId) }
 $('menu-profiles').onclick = () => { menu.close(); openPicker('account') }
-$('menu-new').onclick = () => { menu.close(); newEntry(false) }
+$('menu-new').onclick = () => { menu.close(); newEntry(null) }
 $('menu-copy').onclick = () => { menu.close(); copyCommand() }
 $('menu-quit').onclick = () => { menu.close(); profileAction('quit') }
 menu.onclose = () => {

@@ -322,7 +322,9 @@ class Profiles {
       await helper('create', profile)
       await this.refreshCatalog()
     } else if (op === 'createWorkspace') {
-      const parent = this.records.get(profile)?.host.profile
+      // Creation targets the explicit group ID, independent of the current
+      // selection and of which workspace happens to be first in the group.
+      const parent = [...this.records.values()].find(r => r.host.profile === profile)?.host.profile
       if (!parent) throw new Error('Workspace unavailable')
       const label = typeof name === 'string' ? name.trim() : ''
       if (!label || [...label].length > 80 || /\p{Cc}/u.test(label)) throw new Error('Invalid workspace name')

@@ -141,12 +141,14 @@
       <header>
         <div class="brand"><img src="icon.svg" alt="">budeul</div>
         <h1 data-text="All Workspaces"></h1>
+        <span id="overview-count" role="status"></span>
         <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
       </header>
       <div class="board-tools">
         <div id="filters" role="group" data-label="Filter by profile"></div>
-        <button class="primary" id="gallery-new" data-icon="plus" data-text="New Workspace"></button>
+        <button class="primary" id="gallery-profile" data-icon="plus" data-text="New Profile"></button>
       </div>
+      <p class="board-hint" data-text="Workspaces in the same profile share sign-ins."></p>
       <div id="cards"></div>
     </div>
   </main>
@@ -161,8 +163,12 @@
   </dialog>
   <dialog id="create" class="sheet" aria-labelledby="create-title">
     <h1 id="create-title"></h1>
+    <div id="create-parent" hidden>
+      <span data-text="Profile"></span><span id="create-avatar"></span><bdi id="create-profile"></bdi>
+    </div>
     <label for="profile-id" id="create-label"></label>
-    <input id="profile-id" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rules" autofocus>
+    <input id="profile-id" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="create-scope rules" autofocus>
+    <p id="create-scope"></p>
     <p id="rules" aria-live="polite"></p>
     <div class="actions">
       <button id="abort" data-text="Cancel"></button><button id="confirm" class="primary" data-text="Create and Open" disabled></button>
