@@ -1,0 +1,116 @@
+'use strict'
+
+// Exercise the real selection/IPC code without launching Electron. The
+// simulated launcher can fail, replace an attachment or finish out of order.
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const app = path.join(__dirname, '../../packaging/desktop/app')
+const source = fs.readFileSync(path.join(app, 'profiles.js'), 'utf8')
+
+function setup() {
+  const calls = []
+  const changes = []
+  const module = {}
+  vm.runInNewContext(source, {
+    __dirname: app, module, process: { defaultApp: true },
+    require(name) {
+      if (name === 'electron' || name === './targets') return {}
+      if (name === 'node:child_process') return {
+        execFile(_path, args, _options, done) {
+          calls.push([...args])
+          done(null, { stdout: '{}' })
+        }
+      }
+      return name.startsWith('.') ? require(path.join(app, name)) : require(name)
+    }
+  })
+  const profiles = new module.exports.Profiles({ update() { changes.push(profiles.selected) } })
+  function register(key, { visitor = false, open = true } = {}) {
+    const [profile, workspace = 'default'] = key.split('/')
+    const record = {
+      host: { profile, workspace, public_search: visitor },
+      state: { profile: key, open, turn: 1, tabs: [], control: open ? 'agent' : null },
+      browser: open ? { socket: { destroyed: false } } : null,
+      generation: open ? 'generation-' + key : null,
+      daemonGeneration: open ? 'daemon' : null
+    }
+    profiles.records.set(key, record)
+    return record
+  }
+  register('default')
+  profiles.sync = async () => {}
+  profiles.open = async host => register(host.workspace === 'default' ? host.profile : host.profile + '/' + host.workspace)
+  const select = profile => profiles.perform({ op: 'select', profile, generation: 'generation-' + profile })
+  return { profiles, register, calls, changes, select }
+}
+
+test('a failed open never publishes the closed entry as selected', async () => {
+  const { profiles, register, changes } = setup()
+  register('work', { open: false })
+  profiles.open = async () => { throw new Error('Launch failed') }
+  await assert.rejects(profiles.perform({ op: 'open', profile: 'work' }), /Launch failed/)
+  assert.equal(profiles.selected, 'default')
+  assert.deepEqual(changes, [])
+})
+
+test('the last selection wins even when an older launch succeeds later', async () => {
+  const { profiles, register, changes, select } = setup()
+  register('work', { open: false })
+  register('study/live')
+  let finish
+  profiles.open = () => new Promise(resolve => { finish = resolve })
+  const slow = profiles.perform({ op: 'open', profile: 'work' })
+  assert.equal(profiles.selected, 'default')
+  await select('study/live')
+  finish(register('work'))
+  await slow
+  assert.deepEqual(changes, ['study/live'])
+  assert.equal(profiles.selected, 'study/live')
+})
+
+test('stale, disconnected and replaced attachments cannot steal the selection', async () => {
+  const { profiles, register, select, changes } = setup()
+  const first = register('work')
+  await assert.rejects(profiles.perform({ op: 'select', profile: 'work', generation: 'stale' }), /unavailable/)
+  profiles.sync = async () => { first.state.error = 'Connection interrupted' }
+  await assert.rejects(select('work'), /unavailable/)
+  register('work')
+  profiles.sync = async () => { register('work') }
+  await assert.rejects(select('work'), /unavailable/)
+  assert.deepEqual(changes, [])
+})
+
+test('create uses the named parent even without a default record and commits the fresh attachment', async () => {
+  const { profiles, register, calls, changes } = setup()
+  register('work/first')
+  profiles.refreshCatalog = async () => { register('work/' + calls[0][2], { open: false }) }
+  await profiles.perform({ op: 'createWorkspace', profile: 'work', name: '회의 준비' })
+  const [[op, parent, id, name]] = calls
+  assert.deepEqual([op, parent, name], ['create-workspace', 'work', '--name=회의 준비'])
+  assert.match(id, /^ws-/)
+  assert.deepEqual(changes, ['work/' + id])
+  await assert.rejects(profiles.perform({ op: 'createWorkspace', profile: 'missing', name: 'x' }), /unavailable/)
+  assert.equal(calls.length, 1)
+})
+
+test('visitor metadata survives IPC and only a running named workspace can be selected', async () => {
+  const { profiles, register, select, calls, changes } = setup()
+  register('public', { visitor: true, open: false })
+  const live = register('public/search', { visitor: true })
+  assert.equal(profiles.rows().find(r => r.profile === 'public/search').public_search, true)
+  await assert.rejects(profiles.perform({ op: 'createWorkspace', profile: 'public', name: 'extra' }), /unavailable/)
+  await assert.rejects(profiles.perform({ op: 'open', profile: 'public' }), /unavailable/)
+  await select('public/search')
+  await assert.rejects(profiles.perform({
+    op: 'take', profile: 'public/search', generation: live.generation, turn: 1
+  }), /unavailable/)
+  await select('default')
+  register('public/search', { visitor: true, open: false })
+  await assert.rejects(profiles.perform({ op: 'open', profile: 'public/search' }), /unavailable/)
+  await assert.rejects(select('public/search'), /unavailable/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(changes, ['public/search', 'default'])
+})

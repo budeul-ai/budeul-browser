@@ -265,6 +265,7 @@ class Profiles {
       const record = this.records.get(keyOf(host))
       if (!record?.browser) throw new Error('Cannot connect to the browser')
       await this.sync(record)
+      return record
     } finally { clearInterval(check) }
   }
 
@@ -318,7 +319,7 @@ class Profiles {
     if (page && !page.wc.isDestroyed() && /^https?:\/\//i.test(tab.url)) return tab
   }
 
-  async select(op, profile, name) {
+  async select(op, profile, name, generation) {
     const selection = ++this.selection
     if (op === 'create') {
       if (!validId(profile)) throw new Error('Invalid profile')
@@ -337,29 +338,36 @@ class Profiles {
       await this.refreshCatalog()
       profile = keyOf({ profile: parent, workspace })
     }
-    const record = this.records.get(profile)
+    if (this.stopping || selection !== this.selection) return
+    let record = this.records.get(profile)
     if (!record) throw new Error('Workspace unavailable')
     const allowed = capabilities(record.host, record.state)
-    if (op === 'select' ? !allowed.canSelect : !allowed.canReopen) throw new Error('Workspace unavailable')
-    // A background workspace's cached control state is never a grant of input.
-    if (record.browser) {
+    if (op === 'select') {
+      if (!allowed.canSelect || !record.browser || generation !== record.generation) throw new Error('Workspace unavailable')
+    } else if (!allowed.canReopen) throw new Error('Workspace unavailable')
+
+    // Opening attaches a new record. Keep the previous selection until that
+    // exact attachment is ready, even if another choice arrives meanwhile.
+    if (!record.browser) record = await this.open(record.host)
+    else {
+      // A background workspace's cached control state is never a grant of input.
       await record.reading
       await this.sync(record)
     }
     if (this.stopping || selection !== this.selection) return
-    if (record !== this.records.get(profile) || (op === 'select' && !record.browser)) {
+    if (record !== this.records.get(profile) || !record?.browser || record.browser.socket.destroyed ||
+        !capabilities(record.host, record.state).canSelect) {
       throw new Error('Workspace unavailable')
     }
     this.selected = profile
     this.events.update()
-    if (!record.browser) await this.open(record.host)
   }
 
   async perform({ op, profile, generation, turn, name, tab, document, target, url, id, accept, text }) {
     if (this.stopping || typeof profile !== 'string') throw new Error('Invalid profile')
     if (op === 'overview') return this.overview()
     if (['create', 'createWorkspace', 'select', 'open'].includes(op)) {
-      return this.select(op, profile, name)
+      return this.select(op, profile, name, generation)
     }
     const record = this.current
     if (!record || profile !== this.selected) throw new Error('Workspace unavailable')

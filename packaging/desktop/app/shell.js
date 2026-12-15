@@ -313,7 +313,8 @@ function profileAction(op, profile = state.selected, name) {
   const operation = { op, profile }
   profileBusy = operation
   render()
-  const action = ['take', 'release', 'quit'].includes(op) ? request(op) : host.perform({ op, profile, name })
+  const action = ['take', 'release', 'quit'].includes(op) ? request(op) :
+    host.perform({ op, profile, name, generation: op === 'select' ? workspaces.get(profile)?.generation : undefined })
   action.catch(reason => {
     if (profileBusy === operation) nativeFade = null
     if (profileBusy === operation && (source === sessionKey(current) || (profile === state.selected && !current?.open))) report(reason)
@@ -761,7 +762,16 @@ function renderPicker() {
   $('add-workspace').hidden = !inProfile || !group.canCreate
   $('add-profile').hidden = inProfile
   choices.replaceChildren(...entries.map(inProfile ? workspaceChoice : accountChoice))
-  if (focused) [...choices.children].find(el => el.dataset.key === focused)?.focus({ preventScroll: true })
+  if (focused) {
+    const target = [...choices.children].find(el => el.dataset.key === focused && !el.disabled)
+    focusChoice(target)
+  }
+}
+
+function focusChoice(target) {
+  const selected = target || picker.querySelector('[aria-current]:enabled') || picker.querySelector('button:enabled:not([hidden])')
+  selected?.focus({ preventScroll: true })
+  selected?.scrollIntoView({ block: 'nearest' })
 }
 
 function closePicker(restore = false) {
@@ -782,24 +792,28 @@ function openPicker(mode) {
   $(mode).setAttribute('aria-expanded', 'true')
   picker.hidden = false
   renderPicker()
-  const selected = picker.querySelector('[aria-current]:enabled') || picker.querySelector('button:enabled:not([hidden])')
-  selected?.focus({ preventScroll: true })
-  selected?.scrollIntoView({ block: 'nearest' })
+  focusChoice()
   layout()
   const upward = mode === 'account' && !collapsed
   enter(picker, 'picker', upward ? 'translateY(5px) scale(.985)' : 'translateY(-5px) scale(.985)', 170)
 }
 
-function moveInMenu(event) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+function moveFocus(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+  const cards = event.currentTarget === $('cards')
+  if (cards && !event.target.matches('.card')) return
+  const horizontal = cards || event.currentTarget === $('filters')
+  const next = horizontal ? 'ArrowRight' : 'ArrowDown'
+  const previous = horizontal ? 'ArrowLeft' : 'ArrowUp'
+  if (![next, previous, 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  const buttons = [...event.currentTarget.querySelectorAll('button:enabled:not([hidden])')]
-  const step = event.key === 'ArrowDown' ? 1 : -1
+  const buttons = [...event.currentTarget.querySelectorAll(cards ? '.card:enabled' : 'button:enabled:not([hidden])')]
+  const step = event.key === next ? 1 : -1
   const index = (buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length
   buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : index]?.focus()
 }
 
-picker.onkeydown = menu.onkeydown = moveInMenu
+picker.onkeydown = menu.onkeydown = $('filters').onkeydown = $('cards').onkeydown = moveFocus
 document.addEventListener('pointerdown', event => {
   if (!event.target.closest('#workspace, #account, #picker')) closePicker()
 })
