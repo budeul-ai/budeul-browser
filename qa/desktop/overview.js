@@ -42,6 +42,9 @@
     find('#all-workspaces').click()
     check(find('#overview-count').textContent === '프로필 3개 · 작업 공간 3개', 'internal defaults counted')
     check(count('.card') === 3 && count('.group-add:not([hidden])') === 1, 'visitor groups')
+    find('#filters [data-key="shop"]').click()
+    check(count('.group-add:not([hidden])') === 0, 'workspace action in visitor filter')
+    check(find('#board-hint').textContent === fixtureLabels['Public search uses a separate guest session.'], 'guest scope')
     const stopped = find('.card[data-key="shop/thread-1"]')
     check(stopped.disabled, 'closed visitor card')
     stopped.click()
@@ -65,7 +68,11 @@
     check(count('.profile-group') === 1 && count('.card') === 3, 'filtered group')
     check(count('.card .workspace-id') === 2 && count('.card[aria-current]') === 0, 'duplicate or current marker')
     check(count('.card.help_requested') === 1 && !find('.profile-group .badge').hidden, 'help')
-    find('.group-add').click()
+    // The native X11 test creates from the filtered list. Check the same
+    // action from All profiles while a different profile is selected.
+    find('#filters [data-key=""]').click()
+    check(count('.card') === 5 && find('.card[aria-current]').dataset.key === 'default', 'filter changed selection')
+    find('.profile-group[data-key="work"] .group-add').click()
     show(rows, 'study')
     check(find('#create-profile').textContent === 'work' && find('#create-scope').textContent.includes('work'), 'parent label')
     const input = find('#profile-id')
