@@ -114,3 +114,22 @@ test('visitor metadata survives IPC and only a running named workspace can be se
   assert.deepEqual(calls, [])
   assert.deepEqual(changes, ['public/search', 'default'])
 })
+
+test('overview considers only the browsed profile even when another profile has many live tabs', async () => {
+  const { profiles, register, changes } = setup()
+  for (let i = 0; i < 15; i++) profiles.live.add(register('other/item-' + i))
+  profiles.live.add(register('work'))
+  profiles.live.add(register('work/alpha'))
+  profiles.live.add(register('search', { visitor: true }))
+  profiles.live.add(register('search/alpha', { visitor: true }))
+  const seen = []
+  profiles.previewTab = record => { seen.push(record.state.profile) }
+  await profiles.perform({ op: 'overview', profile: 'work' })
+  assert.deepEqual(seen, ['work', 'work/alpha'])
+  seen.length = 0
+  await profiles.perform({ op: 'overview', profile: 'search' })
+  assert.deepEqual(seen, ['search/alpha'])
+  await assert.rejects(profiles.perform({ op: 'overview', profile: 'work/alpha' }), /Invalid profile/)
+  assert.equal(profiles.selected, 'default')
+  assert.deepEqual(changes, [])
+})

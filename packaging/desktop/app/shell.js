@@ -83,8 +83,8 @@ let screenEffects = []
 let nativeFade = null
 
 function clearBoard() {
+  stopMotion($('cards'))
   $('cards').replaceChildren()
-  $('filters').replaceChildren()
 }
 
 function cancelFades() {
@@ -221,8 +221,9 @@ function localize() {
   hint($('forward'), text('Forward'), keys('⌘]', 'Alt+→'))
   $('start-sidebar').querySelector('kbd').textContent = keys('⌘⇧S', 'Ctrl+Shift+S')
   $('switch-profile').querySelector('kbd').textContent = keys('⌥S', 'Alt+S')
-  $('all-workspaces').querySelector('kbd').textContent = keys('⌘1', 'Ctrl+1')
-  hint($('show-all'), text('View all workspaces'), keys('⌘1', 'Ctrl+1'))
+  $('all-profiles').querySelector('kbd').textContent = keys('⌘1', 'Ctrl+1')
+  hint($('show-all'), text('All profiles'), keys('⌘1', 'Ctrl+1'))
+  hint($('back-profiles'), text('All profiles'), 'Esc')
 }
 
 const statuses = {
@@ -718,7 +719,7 @@ function choice(key, info, glyph, selected, activate) {
 function workspaceChoice(row) {
   const caption = row.public_search && !row.open && !row.error ? text('Open this workspace from the launcher with --tools.') :
     tabCount(row) + ' · ' + statusOf(row).label.replaceAll(' ', '\u00a0')
-  const option = choice(row.profile, workspaceDetails(row, caption), icon('grid'), row === current, () => choose(row))
+  const option = choice(row.profile, workspaceDetails(row, caption), icon('grid'), row === current && access.canSelect, () => choose(row))
   option.disabled = !workspaceAction(row)
   if (row.control === 'help_requested') {
     const badge = node('span', 'badge')
@@ -732,7 +733,7 @@ function accountChoice(group) {
   const count = workspaceCount(group.rows.length)
   const kind = group.publicSearch ? 'Public search only' : group.agent ? 'Agent' : 'Local'
   const caption = group.requests && !group.publicSearch ? count : text(kind) + ' · ' + count
-  const selected = group.id === current.profileId
+  const selected = group.id === current.profileId && access.canSelect
   const option = choice(group.id, details(group.id, caption), avatar(group), selected, () => {
     if (selected) closePicker(true)
     else choose(destination(groups.get(group.id)))
@@ -750,7 +751,7 @@ function renderPicker() {
   if (!group) return closePicker()
   const inProfile = picker.dataset.mode === 'workspace'
   const entries = inProfile ? group.rows : [...groups.values()]
-  const key = JSON.stringify([picker.dataset.mode, state.selected, entries.map(item => inProfile ?
+  const key = JSON.stringify([picker.dataset.mode, state.selected, access.canSelect, entries.map(item => inProfile ?
     [item.profile, item.generation, item.name, item.tabs.length, statusOf(item).mode, item.public_search] :
     [item.id, item.agent, item.requests, item.rows.length, destination(item)?.profile, item.publicSearch])])
   if (painted.picker === key) return
@@ -758,7 +759,6 @@ function renderPicker() {
   const choices = $('choices')
   const focused = choices.contains(document.activeElement) && document.activeElement.dataset.key
   $('picker-heading').textContent = inProfile ? text('{0} profile · Workspaces', group.id) : text('Switch profile')
-  $('all-workspaces').hidden = !inProfile
   $('add-workspace').hidden = !inProfile || !group.canCreate
   $('add-profile').hidden = inProfile
   choices.replaceChildren(...entries.map(inProfile ? workspaceChoice : accountChoice))
@@ -800,20 +800,18 @@ function openPicker(mode) {
 
 function moveFocus(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
-  const cards = event.currentTarget === $('cards')
-  if (cards && !event.target.matches('.card')) return
-  const horizontal = cards || event.currentTarget === $('filters')
+  const horizontal = event.currentTarget === $('cards')
   const next = horizontal ? 'ArrowRight' : 'ArrowDown'
   const previous = horizontal ? 'ArrowLeft' : 'ArrowUp'
   if (![next, previous, 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  const buttons = [...event.currentTarget.querySelectorAll(cards ? '.card:enabled' : 'button:enabled:not([hidden])')]
+  const buttons = [...event.currentTarget.querySelectorAll('button:enabled:not([hidden])')]
   const step = event.key === next ? 1 : -1
   const index = (buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length
   buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : index]?.focus()
 }
 
-picker.onkeydown = menu.onkeydown = $('filters').onkeydown = $('cards').onkeydown = moveFocus
+picker.onkeydown = menu.onkeydown = $('cards').onkeydown = moveFocus
 document.addEventListener('pointerdown', event => {
   if (!event.target.closest('#workspace, #account, #picker')) closePicker()
 })
@@ -837,50 +835,95 @@ function showGallery() {
   search.value = ''
   nativeFade = null
   clearBoard()
-  const visit = { eligible: new Map(), images: new Map(), loading: true, filter: null }
+  gallery = { detail: null, scrollTop: 0 }
   // Making the browser inert releases the field editor. Remember the
   // control, never a copy of the user's reply, for this exact dialog only.
   if (dialogKey && human()) {
     const target = $('site').contains(document.activeElement) ? document.activeElement : initialDialogControl()
-    visit.dialog = { key: dialogKey, target }
+    gallery.dialog = { key: dialogKey, target }
   }
-  for (const row of workspaces.values()) {
+  changeScreen()
+  layout()
+  renderCards()
+  $('cards').scrollTop = 0
+  focusBoard(current?.profileId)
+}
+
+function focusBoard(key) {
+  if (create.open) return
+  const cards = [...$('cards').querySelectorAll('button:enabled')]
+  const target = cards.find(button => button.dataset.key === key) || cards[0] ||
+    (gallery.detail ? $('back-profiles') : $('gallery-profile'))
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest' })
+}
+
+// Browsing a profile never selects a workspace. A new visit to the same
+// profile must also invalidate the previous visit's pending screenshots.
+function browseProfile(id) {
+  const group = groups.get(id)
+  if (!gallery || gallery.detail || !group) return
+  const visit = { id, eligible: new Map(), images: new Map(), loading: true }
+  for (const row of group.rows) {
     const key = previewKey(row)
     if (key) visit.eligible.set(row.profile, key)
   }
-  gallery = visit
-  changeScreen()
-  overview.scrollTop = 0
-  layout()
+  gallery.scrollTop = $('cards').scrollTop
+  gallery.detail = visit
+  clearBoard()
   renderCards()
-  $('leave-overview').focus({ preventScroll: true })
+  $('cards').scrollTop = 0
+  focusBoard(destination(group)?.profile)
+  enter($('cards'), 'workspaces', 'translateX(6px)')
   if (!visit.eligible.size) return
-  request('overview').then(images => {
-    if (gallery !== visit) return
-    for (const p of workspaces.values()) {
-      if (!visit.eligible.has(p.profile) || !Object.hasOwn(images, p.profile)) continue
-      const image = images[p.profile]
-      const t = active(p)
-      if (image?.generation === p.generation && t && !t.start && image.id === t.id &&
+  host.perform({ op: 'overview', profile: id }).then(images => {
+    if (gallery?.detail !== visit) return
+    for (const [key, expected] of visit.eligible) {
+      const row = workspaces.get(key)
+      if (!row || previewKey(row) !== expected || !Object.hasOwn(images, key)) continue
+      const image = images[key]
+      const t = active(row)
+      if (image?.generation === row.generation && image.id === t.id &&
           image.title === t.title && typeof image.jpeg === 'string') {
-        visit.images.set(p.profile, image.jpeg)
+        visit.images.set(key, image.jpeg)
       }
     }
   }).catch(() => {
     // A missing preview must never prevent choosing the workspace.
   }).finally(() => {
-    if (gallery !== visit) return
+    if (gallery?.detail !== visit) return
     visit.loading = false
     renderCards()
   })
 }
 
+function discardDetail() {
+  gallery.detail?.eligible.clear()
+  gallery.detail?.images.clear()
+  gallery.detail = null
+  for (const image of $('cards').querySelectorAll('.preview img')) image.parentElement.replaceChildren()
+}
+
+function backToProfiles() {
+  const id = gallery?.detail?.id
+  if (!id) return
+  discardDetail()
+  clearBoard()
+  renderCards()
+  $('cards').scrollTop = gallery.scrollTop
+  focusBoard(groups.has(id) ? id : current?.profileId)
+  enter($('cards'), 'profiles', 'translateX(-6px)')
+}
+
+function backFromGallery() {
+  if (gallery.detail) backToProfiles()
+  else leaveGallery()
+}
+
 function leaveGallery(focus = true, destination = current) {
   if (!gallery) return
   const dialog = gallery.dialog
-  gallery.eligible.clear()
-  gallery.images.clear()
-  for (const image of $('cards').querySelectorAll('.preview img')) image.parentElement.replaceChildren()
+  discardDetail()
   gallery = null
   preparePageFade(destination)
   changeScreen()
@@ -891,13 +934,13 @@ function leaveGallery(focus = true, destination = current) {
   }
 }
 
-function workspaceCard(p) {
+function workspaceCard(p, visit) {
   const status = statusOf(p)
   const t = active(p)
   const card = node('button', 'card ' + status.mode)
   card.dataset.key = p.profile
   const preview = node('span', 'preview')
-  const shot = gallery.images.get(p.profile)
+  const shot = visit.images.get(p.profile)
   if (shot) {
     const img = node('img')
     img.alt = ''
@@ -909,10 +952,10 @@ function workspaceCard(p) {
     let message = [status.symbol, status.label]
     if (p.control === 'human') message = ['private', text('Private while in use')]
     else if (p.control === 'help_requested') message = ['help', text('Check requested')]
-    else if (p.public_search && !p.open && !p.error) message = ['offline', text('Open this workspace from the launcher with --tools.')]
+    else if (p.public_search && !p.open && !p.error) message = ['offline', text('Reopen from the launcher')]
     else if (t?.start) message = ['new', text('New tab')]
     else if (p.open && !p.error && p.control === 'agent') {
-      message = ['globe', text(gallery.loading && gallery.eligible.has(p.profile) ? 'Loading preview…' : 'No preview')]
+      message = ['globe', text(visit.loading && visit.eligible.has(p.profile) ? 'Loading preview…' : 'No preview')]
     }
     preview.append(icon(message[0]), node('span', '', message[1]))
   }
@@ -921,7 +964,7 @@ function workspaceCard(p) {
   const statusNode = node('span')
   statusBadge(statusNode, p)
   const meta = node('span', 'card-state')
-  if (p.profile === state.selected) {
+  if (p === current && access.canSelect) {
     card.setAttribute('aria-current', 'true')
     const selected = node('span', 'selected')
     selected.append(icon('check'), text('Current'))
@@ -937,117 +980,105 @@ function workspaceCard(p) {
   return card
 }
 
-function keyedChildren(list) {
-  return new Map([...list.children].map(el => [el.dataset.key, el]))
-}
-
-function filterButton(id) {
-  const button = node('button')
-  const name = id ?? text('All profiles')
-  button.dataset.key = id ?? ''
-  button.append(node('bdi', '', name), node('span', 'badge'))
-  button.title = name
-  button.onclick = () => {
-    if (gallery.filter === id) return
-    gallery.filter = id
-    renderCards()
-    enter($('cards'), 'filter', 'translateY(-4px)')
+function profileCard(group, inUse, closed) {
+  const id = group.id
+  const card = node('button', 'profile-card')
+  card.dataset.key = id
+  const top = node('span', 'profile-top')
+  top.append(avatar(group))
+  if (inUse) {
+    card.setAttribute('aria-current', 'true')
+    const marker = node('span', 'in-use')
+    marker.append(icon('check'), text('In use'))
+    top.append(marker)
   }
-  return button
+  top.append(icon('forward'))
+  const kind = group.publicSearch ? 'Public search only' : group.agent ? 'Agent profile' : 'Regular profile'
+  const summary = node('span', 'profile-summary')
+  summary.append(node('span', '', workspaceCount(group.rows.length)))
+  if (group.requests) {
+    const count = text(group.requests === 1 ? '{0} help request' : '{0} help requests', group.requests)
+    summary.append(node('span', 'badge', count))
+  } else if (closed) summary.append(node('span', 'closed-note', text('All closed')))
+  card.append(top, details(id, text(kind)), summary)
+  card.onclick = () => browseProfile(id)
+  return card
 }
 
-function renderFilters(visible) {
-  const count = text(groups.size === 1 ? '{0} profile' : '{0} profiles', groups.size) + ' · ' + workspaceCount(workspaces.size)
-  if ($('overview-count').textContent !== count) $('overview-count').textContent = count
-  const notes = []
-  if (visible.some(g => !g.publicSearch)) notes.push(text('Workspaces in the same profile share sign-ins.'))
-  if (visible.some(g => g.publicSearch)) notes.push(text('Public search uses a separate guest session.'))
-  const scope = notes.join(' ')
-  if ($('board-hint').textContent !== scope) $('board-hint').textContent = scope
-  $('gallery-profile').disabled = Boolean(profileBusy)
-  const filters = $('filters')
-  const existing = keyedChildren(filters)
-  syncRows(filters, [null, ...groups.values()].map(group => {
-    const id = group?.id ?? null
-    const button = existing.get(id ?? '') || filterButton(id)
-    button.setAttribute('aria-pressed', String(id === gallery.filter))
-    showCount(button.lastElementChild, group?.requests)
-    return button
-  }))
+function setLabel(el, value) {
+  if (el.textContent !== value) el.textContent = value
 }
 
-function profileSection(id) {
-  const section = node('section', 'profile-group')
-  section.dataset.key = id
-  const header = node('header')
-  const heading = node('h2')
-  heading.id = 'group-' + id
-  heading.append(node('bdi', '', id))
-  section.setAttribute('aria-labelledby', heading.id)
-  const info = node('div', 'group-info')
-  info.append(heading, node('span', 'group-count'))
-  const add = node('button', 'group-add')
-  const label = text('Add workspace to {0}', id)
-  add.append(icon('plus'), id.length > 16 ? text('Add workspace') : label)
-  hint(add, label)
-  add.onclick = () => newEntry(id)
-  const visitor = node('span', 'visitor', text('Public search only') + ' · ' + text('Guest session'))
-  header.append(node('span', 'avatar'), info, node('span', 'badge'), visitor, add)
-  section.append(header, node('div', 'group-cards'))
-  return section
+function renderBoardHeader(group) {
+  $('overview-brand').hidden = Boolean(group)
+  $('back-profiles').hidden = !group
+  $('gallery-profile').hidden = Boolean(group)
+  $('gallery-workspace').hidden = !group?.canCreate
+  $('gallery-profile').disabled = $('gallery-workspace').disabled = Boolean(profileBusy)
+  $('leave-overview').querySelector('kbd').hidden = Boolean(group)
+  setLabel($('overview-title'), group ? text('Workspaces in {0}', group.id) : text('All profiles'))
+  const count = group ? workspaceCount(group.rows.length) :
+    text(groups.size === 1 ? '{0} profile' : '{0} profiles', groups.size) + ' · ' + workspaceCount(workspaces.size)
+  setLabel($('overview-count'), count)
+  const scope = group?.publicSearch ? text('Public search only') + ' · ' + text('Guest session') :
+    text('Workspaces in the same profile share sign-ins.')
+  setLabel($('board-hint'), group ? scope : '')
+  $('empty-list').hidden = group ? group.rows.length > 0 : groups.size > 0
+  if (!$('empty-list').hidden) setLabel($('empty-list'), text(group ? 'No workspaces yet' : 'No profiles yet'))
+
+  $('overview-current').hidden = !current
+  if (current) {
+    setLabel($('current-label'), text(access.canSelect ? 'Current workspace' : 'Last selection'))
+    const location = current.profileId + '  ›  ' + displayName(current)
+    setLabel($('current-location'), location)
+    $('current-location').title = location
+    statusBadge($('current-status'), current)
+  }
 }
 
 const cardKeys = new WeakMap()
-function renderGroup(section, group) {
-  section.classList.toggle('multiple', group.rows.length > 1)
-  avatar(group, section.querySelector('.avatar'))
-  section.querySelector('.group-count').textContent = workspaceCount(group.rows.length)
-  showCount(section.querySelector('header .badge'), group.requests)
-  section.querySelector('.visitor').hidden = !group.publicSearch
-  const add = section.querySelector('.group-add')
-  add.hidden = !group.canCreate
-  add.disabled = Boolean(profileBusy)
-  const list = section.querySelector('.group-cards')
-  const existing = keyedChildren(list)
-  const cards = group.rows.map(p => {
-    const t = active(p)
-    const key = JSON.stringify([sessionKey(p), displayName(p), p.open, p.error, p.help, p.control, p.tabs.length,
-      t?.id, t?.title, t?.start, p.profile === state.selected, p.public_search,
-      gallery.loading && gallery.eligible.has(p.profile), gallery.images.has(p.profile)])
-    const prior = existing.get(p.profile)
-    if (prior && cardKeys.get(prior) === key) return prior
-    const card = workspaceCard(p)
-    cardKeys.set(card, key)
-    return card
-  })
-  syncRows(list, cards)
-  return section
-}
-
 function renderCards() {
-  if (!groups.has(gallery.filter)) gallery.filter = null
-  for (const [key, expected] of gallery.eligible) {
-    const row = workspaces.get(key)
-    if (!row || previewKey(row) !== expected) {
-      gallery.eligible.delete(key)
-      gallery.images.delete(key)
-    }
-  }
-  const focused = overview.contains(document.activeElement) && document.activeElement
-  const visible = gallery.filter ? [groups.get(gallery.filter)] : [...groups.values()]
-  renderFilters(visible)
+  const visit = gallery.detail
+  const group = groups.get(visit?.id)
+  if (visit && !group) return backToProfiles()
   const list = $('cards')
-  const existing = keyedChildren(list)
-  syncRows(list, visible.map(group => renderGroup(existing.get(group.id) || profileSection(group.id), group)))
-  if (focused && focused !== document.activeElement) {
-    const replacement = focused.isConnected ? focused : focused.matches('.card') &&
-      [...list.querySelectorAll('.card')].find(el => el.dataset.key === focused.dataset.key)
-    const target = replacement && !replacement.disabled && !replacement.hidden ? replacement : $('filters').querySelector('[aria-pressed=true]')
-    target?.focus({ preventScroll: true })
+  const focused = list.contains(document.activeElement) && document.activeElement
+  renderBoardHeader(group)
+  const existing = new Map([...list.children].map(el => [el.dataset.key, el]))
+  function reuse(key, fields, make) {
+    const version = JSON.stringify(fields)
+    const prior = existing.get(key)
+    if (prior && cardKeys.get(prior) === version) return prior
+    const card = make()
+    cardKeys.set(card, version)
+    return card
   }
+  if (!visit) {
+    syncRows(list, [...groups.values()].map(g => {
+      const inUse = current?.profileId === g.id && access.canSelect
+      const closed = g.rows.length > 0 && g.rows.every(row => !row.open && !row.error)
+      return reuse(g.id, [g.color, g.agent, g.publicSearch, g.rows.length, g.requests, inUse, closed],
+        () => profileCard(g, inUse, closed))
+    }))
+  } else {
+    for (const [key, expected] of visit.eligible) {
+      const row = workspaces.get(key)
+      if (!row || previewKey(row) !== expected) {
+        visit.eligible.delete(key)
+        visit.images.delete(key)
+      }
+    }
+    syncRows(list, group.rows.map(p => {
+      const t = active(p)
+      return reuse(p.profile, [sessionKey(p), displayName(p), p.open, p.error, p.help, p.control, p.tabs.length,
+        t?.id, t?.title, t?.start, p === current, p.public_search,
+        visit.loading && visit.eligible.has(p.profile), visit.images.has(p.profile)], () => workspaceCard(p, visit))
+    }))
+  }
+  if (focused && focused !== document.activeElement) focusBoard(focused.dataset.key)
 }
 
-// null explicitly requests a new profile. Never infer a parent from a filter.
+// A missing profile ID must never default to the active workspace's parent.
 function newEntry(profileId) {
   if (create.open || profileBusy) return
   const workspace = profileId !== null
@@ -1311,8 +1342,10 @@ function update(next) {
 
 $('workspace').onclick = () => openPicker('workspace')
 $('account').onclick = () => openPicker('account')
-$('all-workspaces').onclick = $('show-all').onclick = showGallery
+$('all-profiles').onclick = $('show-all').onclick = showGallery
 $('gallery-profile').onclick = $('add-profile').onclick = () => newEntry(null)
+$('gallery-workspace').onclick = () => newEntry(gallery?.detail?.id)
+$('back-profiles').onclick = backToProfiles
 $('add-workspace').onclick = () => newEntry(current?.profileId)
 $('leave-overview').onclick = () => leaveGallery()
 $('toggle').onclick = $('start-sidebar').onclick = toggleSidebar
@@ -1355,6 +1388,7 @@ $('abort').onclick = () => create.close()
 create.onclose = () => {
   if (create.open) return
   stopMotion(create)
+  if (gallery && !overview.contains(document.activeElement)) focusBoard(gallery.detail ? current?.profile : current?.profileId)
   layout(true)
 }
 $('dismiss').onclick = () => {
@@ -1369,8 +1403,9 @@ $('response').onkeydown = e => {
 }
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing || menu.open || create.open) return
+  if (event.repeat) return
   if (!picker.hidden) closePicker(true)
-  else if (gallery) leaveGallery()
+  else if (gallery) backFromGallery()
   else if (current?.dialog && current.dialog.kind !== 'alert' && $('site').contains(event.target)) answer(false)
 })
 $('tabs').addEventListener('wheel', event => {
@@ -1385,7 +1420,7 @@ host.onShortcut(action => {
     if (menu.open) return menu.close()
     if (create.open) return create.close()
     if (!picker.hidden) return closePicker(true)
-    if (gallery) return leaveGallery()
+    if (gallery) return backFromGallery()
     if (document.activeElement === address) {
       resetDraft()
       return render(true)
@@ -1400,7 +1435,7 @@ host.onShortcut(action => {
   }
   if (menu.open || create.open) return
   closePicker()
-  if (action === 'overview') return gallery ? leaveGallery() : showGallery()
+  if (action === 'overview') return gallery ? backFromGallery() : showGallery()
   if (action === 'nextProfile') return nextProfile()
   if (gallery || profileBusy) return
   switch (action) {

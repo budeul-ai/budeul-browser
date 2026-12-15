@@ -422,7 +422,7 @@ def installed_test(args, root, origin):
         title = wait(overview_result, "the packaged overview renderer", seconds=15)
         assert title == "Overview QA passed", title
         Fixture.overview = {}
-        print("Overview grouped workspaces, kept focus and limited visitor actions", flush=True)
+        print("Two-level overview kept focus, scoped previews and limited visitor actions", flush=True)
         Fixture.sandboxed.clear()
         Fixture.painted.clear()
         call(None, "act", "goto", origin + "/personal")

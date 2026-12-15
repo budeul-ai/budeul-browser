@@ -115,20 +115,16 @@ def check_switchers(app, acknowledgements, origin):
              f"{name}'s own native download", seconds=15)
         assert len(list(directory.glob("*.txt"))) == 1
 
-    def overview_work():
-        # From Back, focus the first filter. Filtering must leave focus on
-        # the button. Tab then visits New Profile and the group's Add button.
+    def browse_profile(profile):
         window.key("ctrl+1")
-        window.key("Tab")
-        for _ in range(1 + profiles.index("work")):
+        window.key("Home")
+        for _ in range(profiles.index(profile)):
             window.key("Right")
         window.key("Return")
-        for _ in range(len(profiles) - profiles.index("work") + 1):
-            window.key("Tab")
 
     def pick_card(index, page):
-        overview_work()
-        window.key("Tab")
+        browse_profile("work")
+        window.key("Home")
         for _ in range(index):
             window.key("Right")
         window.key("Return")
@@ -151,15 +147,23 @@ def check_switchers(app, acknowledgements, origin):
         window.focused("thread/peer")
         window.key("alt+s")
         window.focused("thread/beta")
-        window.key("ctrl+1")
+        # Browsing even a single closed workspace must not launch it.
+        # Escape first returns to the profile card, then to the live tab.
+        browse_profile("idle")
+        window.key("Escape")
+        window.key("Return")
+        window.key("Escape")
         window.key("Escape")
         window.focused("thread/beta")
+        assert not app.workspaces()["idle"]["open"]
         pick_card(1, "alpha")
         window.key("alt+s")
         window.focused("thread/peer")
-        # The selected workspace belongs to default. The filtered group
-        # must create in work without changing any existing session.
-        overview_work()
+        # The live workspace belongs to default. Browse work and move
+        # from its first card to New Workspace without switching first.
+        browse_profile("work")
+        window.key("Home")
+        window.key("shift+Tab")
         window.key("Return")
         window.type_text("overview-check")
         window.key("Return")
@@ -171,7 +175,7 @@ def check_switchers(app, acknowledgements, origin):
                 if found[0]["open"]:
                     return found[0]["workspace"]
 
-        added = wait(created, "new workspace in the filtered profile", seconds=15)
+        added = wait(created, "new workspace in the browsed profile", seconds=15)
         pick_card(2, "beta")
         desktop("quit", "work", "--workspace", added)
         after = app.workspaces()
@@ -182,4 +186,4 @@ def check_switchers(app, acknowledgements, origin):
     finally:
         for row in targets.values():
             desktop("release", row["profile"], "--workspace", row["workspace"])
-    print("X11 selected cards and created in the filtered profile, preserving tabs, control and MCP targets", flush=True)
+    print("X11 browsed profiles, backed out and created in work, preserving tabs, control and MCP targets", flush=True)

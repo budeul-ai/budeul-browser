@@ -280,12 +280,13 @@ class Profiles {
       performance.now() - record.timestamp < inputDeadline
   }
 
-  async overview() {
+  async overview(profileId) {
+    if (!validId(profileId)) throw new Error('Invalid profile')
     // A previous incarnation can have the same tab id and document number.
     // Capture only active agent-owned pages, with the same limits as the CLI.
     const eligible = []
     for (const record of this.live) {
-      if (!capabilities(record.host, record.state).visible) continue
+      if (record.host.profile !== profileId || !capabilities(record.host, record.state).visible) continue
       const tab = this.previewTab(record)
       if (tab) eligible.push({ record, tab, generation: record.generation, turn: record.state.turn })
       if (eligible.length === 12) break
@@ -365,7 +366,7 @@ class Profiles {
 
   async perform({ op, profile, generation, turn, name, tab, document, target, url, id, accept, text }) {
     if (this.stopping || typeof profile !== 'string') throw new Error('Invalid profile')
-    if (op === 'overview') return this.overview()
+    if (op === 'overview') return this.overview(profile)
     if (['create', 'createWorkspace', 'select', 'open'].includes(op)) {
       return this.select(op, profile, name, generation)
     }

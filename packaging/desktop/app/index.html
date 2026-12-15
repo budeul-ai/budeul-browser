@@ -98,7 +98,7 @@
       <div class="heading" id="picker-heading"></div>
       <div id="choices"></div>
       <hr>
-      <button id="all-workspaces" role="menuitem" data-icon="panel" data-text="View all workspaces"><kbd></kbd></button>
+      <button id="all-profiles" role="menuitem" data-icon="panel" data-text="All profiles"><kbd></kbd></button>
       <button id="add-workspace" role="menuitem" class="accent" data-icon="plus" data-text="New Workspace"></button>
       <button id="add-profile" role="menuitem" class="accent" data-icon="plus" data-text="New Profile"></button>
     </div>
@@ -119,7 +119,7 @@
           <button id="start-action" class="primary"></button>
           <span id="visitor-note" data-text="Public search only" hidden></span>
           <div class="links">
-            <button id="show-all" data-icon="grid" data-text="Workspaces"></button>
+            <button id="show-all" data-icon="grid" data-text="All profiles"></button>
             <button id="copy" data-icon="copy" data-text="Copy MCP Command"></button>
           </div>
           <div class="shortcuts">
@@ -138,24 +138,32 @@
       </div>
     </section>
   </main>
-  <main id="overview" data-label="Workspaces" aria-hidden="true" inert hidden>
+  <main id="overview" aria-labelledby="overview-title" aria-hidden="true" inert hidden>
     <div class="board">
       <header>
-        <div class="brand"><img src="icon.svg" alt="">budeul</div>
-        <h1 data-text="All Workspaces"></h1>
-        <span id="overview-count" role="status"></span>
-        <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
-      </header>
-      <div class="board-tools">
-        <div id="filters" role="group" data-label="Filter by profile"></div>
+        <div class="board-heading">
+          <div class="board-title">
+            <div class="brand" id="overview-brand"><img src="icon.svg" alt="">budeul</div>
+            <button id="back-profiles" data-icon="back" data-text="All profiles" hidden></button>
+            <h1 id="overview-title"></h1>
+          </div>
+          <div class="board-info"><span id="overview-count" role="status"></span><span id="board-hint"></span></div>
+        </div>
         <button class="primary" id="gallery-profile" data-icon="plus" data-text="New Profile"></button>
-      </div>
-      <p id="board-hint"></p>
-      <div id="cards"></div>
+        <button class="primary" id="gallery-workspace" data-icon="plus" data-text="New Workspace" hidden></button>
+      </header>
+      <div id="cards" role="group" aria-labelledby="overview-title"></div>
+      <p id="empty-list" hidden></p>
+      <footer class="board-footer">
+        <div id="overview-current" role="status">
+          <span id="current-label"></span><bdi id="current-location"></bdi><span id="current-status"></span>
+        </div>
+        <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
+      </footer>
     </div>
   </main>
   <dialog id="menu" data-label="Workspace menu">
-    <button id="menu-overview" data-icon="grid" data-text="View all workspaces"></button>
+    <button id="menu-overview" data-icon="grid" data-text="All profiles"></button>
     <button id="menu-workspace" data-icon="plus" data-text="New Workspace"></button>
     <button id="menu-profiles" data-icon="human" data-text="Switch profile"></button>
     <button id="menu-new" data-icon="plus" data-text="New Profile…"></button>
