@@ -13,6 +13,7 @@ const browser = $('browser')
 const overview = $('overview')
 const lastWorkspace = new Map()
 let groups = new Map()
+let workspaces = new Map()
 let creatingIn = null
 let state = { selected: '', profiles: [] }
 let current, tab, profileBusy, draft, submission, dialogKey, replying
@@ -608,32 +609,6 @@ function workspaceName(row) {
   return row.name || row.workspace
 }
 
-function groupWorkspaces() {
-  groups = new Map()
-  for (const row of state.profiles) {
-    const id = row.profileId
-    if (!groups.has(id)) {
-      const color = ['', 'violet', 'amber', 'blue'][groups.size % 4]
-      groups.set(id, { id, color, rows: [], requests: 0, agent: Boolean(row.agent_instance_id), names: new Set(), duplicates: new Set() })
-    }
-    const group = groups.get(id)
-    group.rows.push(row)
-    if (row.control === 'help_requested') group.requests++
-    const name = workspaceName(row).normalize()
-    if (group.names.has(name)) group.duplicates.add(name)
-    group.names.add(name)
-  }
-  for (const group of groups.values()) {
-    group.rows.sort((a, b) => {
-      if (a.workspace === b.workspace) return 0
-      if (a.workspace === 'default') return -1
-      if (b.workspace === 'default') return 1
-      return a.workspace < b.workspace ? -1 : 1
-    })
-  }
-  if (current?.open && !current.error) lastWorkspace.set(current.profileId, current.profile)
-}
-
 function displayName(row) {
   const name = workspaceName(row)
   return groups.get(row.profileId).duplicates.has(name.normalize()) ? name + ' · ' + row.workspace : name
@@ -651,8 +626,7 @@ function workspaceDetails(row, caption) {
 }
 
 function destination(group, openOnly = false) {
-  const rows = group.rows.filter(row => !row.error && (!openOnly || row.open))
-  return rows.find(row => row.profile === lastWorkspace.get(group.id)) || rows.find(row => row.open) || rows[0]
+  return workspaceModel.destination(group, lastWorkspace.get(group.id), openOnly)
 }
 
 function nextProfile() {
@@ -839,7 +813,7 @@ function showGallery() {
     const target = $('site').contains(document.activeElement) ? document.activeElement : initialDialogControl()
     visit.dialog = { key: dialogKey, target }
   }
-  for (const row of state.profiles) {
+  for (const row of workspaces.values()) {
     const key = previewKey(row)
     if (key) visit.eligible.set(row.profile, key)
   }
@@ -852,7 +826,7 @@ function showGallery() {
   if (!visit.eligible.size) return
   request('overview').then(images => {
     if (gallery !== visit) return
-    for (const p of state.profiles) {
+    for (const p of workspaces.values()) {
       if (!visit.eligible.has(p.profile) || !Object.hasOwn(images, p.profile)) continue
       const image = images[p.profile]
       const t = active(p)
@@ -937,7 +911,7 @@ function renderFilters() {
     const id = group?.id ?? null
     const button = node('button')
     const name = id ?? text('All profiles')
-    button.append(node('bdi', '', name), node('span', '', '· ' + (group?.rows.length ?? state.profiles.length)))
+    button.append(node('bdi', '', name), node('span', '', '· ' + (group?.rows.length ?? workspaces.size)))
     button.title = name
     button.setAttribute('aria-pressed', String(id === gallery.filter))
     button.onclick = () => {
@@ -955,7 +929,7 @@ const cardKeys = new WeakMap()
 function renderCards() {
   if (!groups.has(gallery.filter)) gallery.filter = null
   for (const [key, expected] of gallery.eligible) {
-    const row = state.profiles.find(p => p.profile === key)
+    const row = workspaces.get(key)
     if (!row || previewKey(row) !== expected) {
       gallery.eligible.delete(key)
       gallery.images.delete(key)
@@ -1201,9 +1175,12 @@ function update(next) {
   const before = current
   const last = tab
   state = next
-  current = state.profiles.find(p => p.profile === state.selected)
+  const catalog = workspaceModel.build(state.profiles, workspaceName)
+  groups = catalog.groups
+  workspaces = catalog.workspaces
+  current = workspaces.get(state.selected)
   tab = active(current)
-  groupWorkspaces()
+  if (current?.open && !current.error) lastWorkspace.set(current.profileId, current.profile)
   if (!painted.initialized) {
     painted.initialized = true
     localize()
