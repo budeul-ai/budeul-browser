@@ -275,7 +275,7 @@ class Profiles {
 
   get interactive() {
     const record = this.current
-    return !this.stopping && record?.state.control === 'human' && !record.host.public_search && !record.changing &&
+    return !this.stopping && record?.state.control === 'human' && capabilities(record.host, record.state).canControl && !record.changing &&
       record.state.turn > record.blockedThrough && !!record.browser && !record.browser.socket.destroyed &&
       performance.now() - record.timestamp < inputDeadline
   }
@@ -285,6 +285,7 @@ class Profiles {
     // Capture only active agent-owned pages, with the same limits as the CLI.
     const eligible = []
     for (const record of this.live) {
+      if (!capabilities(record.host, record.state).visible) continue
       const tab = this.previewTab(record)
       if (tab) eligible.push({ record, tab, generation: record.generation, turn: record.state.turn })
       if (eligible.length === 12) break
@@ -310,7 +311,6 @@ class Profiles {
   }
 
   previewTab(record) {
-    if (!capabilities(record.host, record.state).visible) return
     const { tabs, control, dialog, turn } = record.state
     if (this.stopping || !record.browser || record.browser.socket.destroyed || record.changing || control !== 'agent' || dialog ||
         !record.daemonGeneration || record.blockedThrough > turn) return
@@ -382,8 +382,8 @@ class Profiles {
         !record.daemonGeneration || generation !== record.generation || turn !== record.state.turn) {
       throw new Error('Workspace unavailable')
     }
-    if (op === 'take' && !capabilities(record.host, record.state).canTakeControl) throw new Error('Workspace unavailable')
     if (['take', 'release', 'quit'].includes(op)) {
+      if (op !== 'quit' && !capabilities(record.host, record.state).canControl) throw new Error('Workspace unavailable')
       record.revision++
       record.changing = true
       this.events.update()

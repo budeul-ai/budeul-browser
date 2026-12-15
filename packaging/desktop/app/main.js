@@ -283,7 +283,7 @@ function display() {
 function update() {
   if (!profiles || !ready || stopping || window.isDestroyed()) return
   display()
-  const state = { platform: process.platform, ko, labels, selected: profiles.selected, profiles: profiles.rows(), error }
+  const state = { platform: process.platform, ko, labels, selected: profiles.selected, workspaceRows: profiles.rows(), error }
   const serialized = JSON.stringify(state)
   if (serialized !== lastState) {
     lastState = serialized

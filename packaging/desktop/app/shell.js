@@ -15,8 +15,8 @@ const lastWorkspace = new Map()
 let groups = new Map()
 let workspaces = new Map()
 let creatingIn = null
-let state = { selected: '', profiles: [] }
-let current, tab, profileBusy, draft, submission, dialogKey, replying
+let state = { selected: '', workspaceRows: [] }
+let current, access, tab, profileBusy, draft, submission, dialogKey, replying
 let error, dismissed, copied, copyTimer
 let gallery, collapsed = false
 const painted = {}
@@ -32,7 +32,7 @@ const active = profile => profile?.tabs.find(t => t.active)
 const handoff = () => profileBusy?.profile === state.selected && ['take', 'release'].includes(profileBusy.op)
 const canDisplay = () => current?.open && current.generation && !current.error && (!profileBusy || handoff())
 const canUse = () => canDisplay() && !profileBusy
-const human = () => canUse() && !current.public_search && current.control === 'human'
+const human = () => canUse() && access.canControl && current.control === 'human'
 const interactive = () => human() && tab && !current.dialog && !draft
 const titleOf = t => t.start ? text('New tab') :
   (!t.title || t.kind === 'untitled' || t.title === t.url) ? text('Untitled tab') : t.title
@@ -313,8 +313,8 @@ function profileAction(op, profile = state.selected, name) {
   const operation = { op, profile }
   profileBusy = operation
   render()
-  const action = ['take', 'release', 'quit'].includes(op) ? request(op) :
-    host.perform({ op, profile, name, generation: op === 'select' ? workspaces.get(profile)?.generation : undefined })
+  const command = op === 'select' ? { op, profile, generation: workspaces.get(profile)?.generation } : { op, profile, name }
+  const action = ['take', 'release', 'quit'].includes(op) ? request(op) : host.perform(command)
   action.catch(reason => {
     if (profileBusy === operation) nativeFade = null
     if (profileBusy === operation && (source === sessionKey(current) || (profile === state.selected && !current?.open))) report(reason)
@@ -348,10 +348,9 @@ function choose(target) {
 }
 
 function returnOrTake() {
-  if (!current || profileBusy || current.error) return
-  const allowed = workspaceModel.capabilities(current)
-  if (allowed.canReopen) profileAction('open')
-  else if (allowed.canTakeControl) profileAction(human() ? 'release' : 'take')
+  if (profileBusy) return
+  if (access?.canReopen) profileAction('open')
+  else if (access?.canControl) profileAction(human() ? 'release' : 'take')
 }
 
 function pageAction(op, extra) {
@@ -681,6 +680,7 @@ function workspaceCount(count) {
 function renderSwitches() {
   const group = groups.get(current?.profileId)
   $('account').disabled = $('workspace').disabled = !group
+  $('menu-workspace').hidden = !group?.canCreate
   $('add-workspace').disabled = $('add-profile').disabled = Boolean(profileBusy)
   $('switch-profile').hidden = ![...groups.values()].some(g => g !== group && destination(g, true))
   $('name').textContent = workspaceName(current)
@@ -956,9 +956,14 @@ function filterButton(id) {
   return button
 }
 
-function renderFilters() {
+function renderFilters(visible) {
   const count = text(groups.size === 1 ? '{0} profile' : '{0} profiles', groups.size) + ' · ' + workspaceCount(workspaces.size)
   if ($('overview-count').textContent !== count) $('overview-count').textContent = count
+  const notes = []
+  if (visible.some(g => !g.publicSearch)) notes.push(text('Workspaces in the same profile share sign-ins.'))
+  if (visible.some(g => g.publicSearch)) notes.push(text('Public search uses a separate guest session.'))
+  const scope = notes.join(' ')
+  if ($('board-hint').textContent !== scope) $('board-hint').textContent = scope
   $('gallery-profile').disabled = Boolean(profileBusy)
   const filters = $('filters')
   const existing = keyedChildren(filters)
@@ -1029,8 +1034,8 @@ function renderCards() {
     }
   }
   const focused = overview.contains(document.activeElement) && document.activeElement
-  renderFilters()
   const visible = gallery.filter ? [groups.get(gallery.filter)] : [...groups.values()]
+  renderFilters(visible)
   const list = $('cards')
   const existing = keyedChildren(list)
   syncRows(list, visible.map(group => renderGroup(existing.get(group.id) || profileSection(group.id), group)))
@@ -1058,7 +1063,7 @@ function newEntry(profileId) {
   }
   $('create-label').textContent = text(workspace ? 'Workspace name' : 'Profile ID')
   $('create-scope').textContent = workspace ? text('Shares sign-ins with {0}. Tabs and control stay separate.', profileId) :
-    text('This profile will have its own tabs and sign-ins.')
+    text('This profile keeps sign-ins and site data separate.')
   $('profile-id').placeholder = text(workspace ? 'Workspace name' : 'Profile ID, e.g. work')
   $('profile-id').value = ''
   validateEntry()
@@ -1194,7 +1199,7 @@ function renderStart() {
   start.hidden = !(canDisplay() && tab?.start && !current.dialog)
   const closed = current && !current.open && !current.error && !profileBusy
   $('closed').hidden = !closed
-  $('reopen').hidden = !closed || !workspaceModel.capabilities(current).canReopen
+  $('reopen').hidden = !closed || !access.canReopen
   $('launcher-note').hidden = !closed || !current.public_search
   $('closed-name').textContent = closed ? current.profileId + ' · ' + displayName(current) : ''
   $('loading').hidden = closed || Boolean(tab && canDisplay() && (!draft || tab.start)) || Boolean(current?.dialog)
@@ -1204,7 +1209,7 @@ function renderStart() {
   if (start.hidden) return
   $('start-name').textContent = current.profileId + ' · ' + displayName(current)
   const button = $('start-action')
-  button.hidden = !workspaceModel.capabilities(current).canTakeControl
+  button.hidden = !access.canControl
   $('visitor-note').hidden = !current.public_search
   button.disabled = !canUse()
   const owner = current.control === 'human'
@@ -1239,14 +1244,13 @@ function render(focus = false) {
     hint($('mcp'), text('MCP is available on 127.0.0.1:{0}', port))
   }
   statusBadge($('status'), current)
-  $('control').disabled = Boolean(profileBusy || !current || current.error || current.public_search)
+  $('control').disabled = Boolean(profileBusy || !(access?.canControl || access?.canReopen))
   $('control').textContent = text(!current?.open ? 'Open Workspace' : current.control === 'human' ? 'Return to Agent' : 'Take Control')
   if (current?.public_search) $('control').textContent = text('Public search only')
   $('menu-quit').disabled = !canUse()
   $('menu-copy').disabled = Boolean(!current || current.error)
   $('more').disabled = Boolean(profileBusy)
   $('menu-workspace').disabled = $('menu-profiles').disabled = !current
-  $('menu-workspace').hidden = !groups.get(current?.profileId)?.canCreate
   $('help').hidden = !current?.help
   const helpText = current?.help || ''
   if (painted.help !== helpText) {
@@ -1270,10 +1274,11 @@ function update(next) {
   const before = current
   const last = tab
   state = next
-  const catalog = workspaceModel.build(state.profiles, workspaceName)
+  const catalog = workspaceModel.build(state.workspaceRows, workspaceName)
   groups = catalog.groups
   workspaces = catalog.workspaces
   current = workspaces.get(state.selected)
+  access = current && workspaceModel.capabilities(current)
   tab = active(current)
   if (current?.open && !current.error) lastWorkspace.set(current.profileId, current.profile)
   if (!painted.initialized) {
@@ -1320,7 +1325,7 @@ $('new-tab').onclick = newTab
 $('start-action').onclick = () => human() ? focusAddress() : returnOrTake()
 $('control').onclick = returnOrTake
 $('reopen').onclick = () => {
-  if (current && workspaceModel.capabilities(current).canReopen) profileAction('open')
+  if (access?.canReopen) profileAction('open')
 }
 $('switch-profile').onclick = nextProfile
 $('copy').onclick = copyCommand

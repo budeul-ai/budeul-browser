@@ -11,7 +11,7 @@ const workspaceModel = (() => {
       visible, canSelect,
       canCreate: !visitor,
       canReopen: !visitor && !state.open && !state.error,
-      canTakeControl: !visitor && canSelect
+      canControl: !visitor && canSelect
     }
   }
 

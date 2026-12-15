@@ -61,7 +61,7 @@ test('public defaults never contribute to totals, help, name collisions or desti
   assert.equal(map.duplicates.size, 0)
   assert.equal(map.canCreate, false)
   assert.equal(destination(map, 'map'), named)
-  assert.equal(capabilities(named).canTakeControl, false)
+  assert.equal(capabilities(named).canControl, false)
 })
 
 test('empty and stopped visitor profiles remain listed but cannot be opened', () => {

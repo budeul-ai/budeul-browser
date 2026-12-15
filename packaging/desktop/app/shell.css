@@ -250,7 +250,7 @@ input::placeholder { color: var(--muted); opacity: .88; }
 #leave-overview { margin-left: auto; border: 1px solid var(--line); background: var(--base); min-height: 36px; }
 #leave-overview:hover { border-color: var(--accent); }
 .board-tools { justify-content: space-between; margin: 22px 0 10px; }
-.board-hint { color: var(--muted); margin: 0 0 16px 2px; }
+#board-hint { color: var(--muted); margin: 0 0 16px 2px; word-break: keep-all; overflow-wrap: anywhere; }
 #filters { flex-wrap: wrap; gap: 4px; max-height: min(24vh, 113px); overflow: auto;
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #filters button { max-width: min(260px,37vw); min-height: 35px; font-weight: 550; gap: 5px; }
