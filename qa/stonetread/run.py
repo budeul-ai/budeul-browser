@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run two StoneTread conversations against one installed desktop profile, using only loopback."""
+"""Run two StoneTread conversations in shared or separate profiles, using only loopback."""
 import argparse
 from http.server import ThreadingHTTPServer
 import json
@@ -58,11 +58,12 @@ incremental = false
     return target / "debug" / "budeul-stonetread-qa"
 
 
-def ensure(app, thread, name):
-    result = app.run(app.binaries / "budeul-browser", "--profile", PROFILE, "--json", "workspace", "ensure",
+def ensure(app, profile, thread, name):
+    result = app.run(app.binaries / "budeul-browser", "--profile", profile, "--json", "workspace", "ensure",
                      "--thread-id", thread, "--name", name)
     row = json.loads(result.stdout)
-    assert (row["agent_instance_id"], row["thread_id"]) == (AGENT, thread)
+    assert (row["profile"], row["thread_id"]) == (profile, thread)
+    assert row.get("agent_instance_id") == (AGENT if profile == PROFILE else None)
     return row
 
 
@@ -70,28 +71,35 @@ def identity(tab):
     return tab["id"], tab["target"], tab["document"]
 
 
-def exercise(app, root, origin, client):
+def exercise(app, root, origin, client, separate_profiles):
     agent = root / "agent"
     agent.mkdir(mode=0o700)
     tokens, ports, targets, before = {}, {}, {}, {}
     app.desktop("create", PROFILE, "--agent-instance-id", AGENT)
+    if separate_profiles:
+        # The host explicitly provides a second tool connection. It never
+        # registers the same agent instance as the owner of both profiles.
+        app.desktop("create", "study")
     for name, thread in THREADS.items():
-        workspace = ensure(app, thread, f"대화 {name}")["workspace"]
+        profile = "study" if separate_profiles and name == "beta" else PROFILE
+        workspace = ensure(app, profile, thread, f"대화 {name}")["workspace"]
         tokens[name], credential = private_token(agent, f"{name}.token")
-        ports[name], _ = open_shared(app.run, app.binaries / "budeul-browser-desktop", credential, workspace)
-        target = targets[name] = Target(app, PROFILE, workspace)
+        ports[name], _ = open_shared(app.run, app.binaries / "budeul-browser-desktop", credential, workspace,
+                                     profile=profile)
+        target = targets[name] = Target(app, profile, workspace)
         row = app.workspaces()[target.live.name]
-        assert (row["agent_instance_id"], row["thread_id"], row["mcp_port"]) == (AGENT, thread, ports[name])
+        assert (row["profile"], row["thread_id"], row["mcp_port"]) == (profile, thread, ports[name])
         before[name] = identity(target.goto(f"{origin}/thread/{name}"))
 
     alpha, beta = targets["alpha"], targets["beta"]
-    pid = alpha.live.daemon_pid()
-    assert pid == beta.live.daemon_pid() and before["alpha"][1] != before["beta"][1]
-    assert "shared_thread=alpha" in beta.call("snapshot").stdout
+    pids = {name: target.live.daemon_pid() for name, target in targets.items()}
+    assert (pids["alpha"] != pids["beta"]) == separate_profiles
+    assert before["alpha"][1] != before["beta"][1]
+    assert ("shared_thread=alpha" in beta.call("snapshot").stdout) == (not separate_profiles)
     alpha_tool = connect_mcp(ports["alpha"], tokens["alpha"], origin, other_token=tokens["beta"])
     beta_tool = connect_mcp(ports["beta"], tokens["beta"], origin, other_token=tokens["alpha"])
-    print("One daemon, one shared test cookie and distinct targets. Both cross-workspace tokens returned HTTP 401.",
-          flush=True)
+    print("Two daemons with isolated cookies." if separate_profiles else "One daemon with a shared cookie.",
+          "Both cross-workspace tokens returned HTTP 401.", flush=True)
 
     # The consumer only needs the two listener ports and its token files.
     # Keep the app's environment and any system proxies out of this process.
@@ -121,9 +129,9 @@ def exercise(app, root, origin, client):
             assert alpha.live.read()["control"] == "human"
             # Release unblocks alpha's run. The runtime starts its next run
             # in thread-b only after both original runs have finished.
-            existing = ensure(app, THREADS["beta"], "Another name")
+            existing = ensure(app, beta.profile, THREADS["beta"], "Another name")
             assert (existing["workspace"], existing["name"]) == (beta.workspace, "대화 beta")
-            print(f"Repeated workspace ensure reused {PROFILE}/{beta.workspace} for thread-b.", flush=True)
+            print(f"Repeated workspace ensure reused {beta.live.name} for thread-b.", flush=True)
             alpha.desktop("release")
             if runs.wait(timeout=40):
                 raise RuntimeError("StoneTread failed after handback")
@@ -133,13 +141,13 @@ def exercise(app, root, origin, client):
 
     for name, target in targets.items():
         tab = target.live.page(f"{origin}/thread/{name}")
-        assert target.live.daemon_pid() == pid and identity(tab) == before[name]
+        assert target.live.daemon_pid() == pids[name] and identity(tab) == before[name]
         state = target.live.read()
         assert state["control"] == "agent" and not state["help"]
         assert f"Advanced {name}" in target.call("extract", "text").stdout
     alpha.desktop("quit")
     wait(lambda: listener_closed(ports["alpha"]), "alpha listener to close", seconds=10)
-    assert beta.live.daemon_pid() == pid and "Advanced beta" in beta_tool("snapshot", {})
+    assert beta.live.daemon_pid() == pids["beta"] and "Advanced beta" in beta_tool("snapshot", {})
     print("Both threads changed their own documents. Closing alpha left beta's MCP on the same daemon.")
     return ports["beta"]
 
@@ -149,6 +157,8 @@ def main():
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--desktop-entry", default=DESKTOP_ENTRY)
     parser.add_argument("--stonetread", type=Path, default=REPO.parent / "stonetread")
+    parser.add_argument("--separate-profiles", action="store_true",
+                        help="give the second conversation a connection to a separate login profile")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="budeul-threads-") as tmp, ThreadingHTTPServer((HOST, 0), Fixture) as server:
         root = Path(tmp)
@@ -159,7 +169,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with InstalledApp(args.bin_dir, env, args.desktop_entry) as app:
-                beta_port = exercise(app, root, f"http://{HOST}:{server.server_port}", client)
+                beta_port = exercise(app, root, f"http://{HOST}:{server.server_port}", client, args.separate_profiles)
             wait(lambda: listener_closed(beta_port), "beta listener to close after app quit", seconds=10)
         finally:
             Fixture.rendezvous.barrier.abort()

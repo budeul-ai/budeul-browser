@@ -78,10 +78,10 @@ def free_port():
         return reservation.getsockname()[1]
 
 
-def open_shared(run, helper, token_file, workspace=None):
+def open_shared(run, helper, token_file, workspace=None, *, profile="work"):
     for _ in range(4):
         port = free_port()
-        args = [helper, "open", "work", "--mcp-port", str(port), "--mcp-token-file", token_file]
+        args = [helper, "open", profile, "--mcp-port", str(port), "--mcp-token-file", token_file]
         if workspace is not None:
             args.extend(["--workspace", workspace])
         opened = run(*args, check=False)
