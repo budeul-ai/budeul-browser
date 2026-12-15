@@ -49,7 +49,7 @@ qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
 - **두 단계 탐색.** [화면 검사](desktop/overview.js)는 설치본의 HTML·CSS·JS와 한국어 번역을 격리된 로컬 탭에서 읽는다. 프로필 목록에는 프로필 카드만 표시하고, 작업 공간 목록에서는 해당 프로필의 미리보기만 요청해야 한다. 같은 프로필을 다시 열었을 때 이전 응답을 폐기하는지, 동명 카드·도움 요청·포커스·생성 대상을 구분하는지도 검사한다. 공개 검색 전용 프로필에서는 내부 기본 항목과 지원하지 않는 동작을 숨긴다. 이 탭은 실제 앱의 IPC에 접근하지 않는다.
 - **프로필 간 동시 실행.** [데스크톱 병렬 검사](desktop/workspace_isolation.py)에서 `work/alpha`와 `default/alpha`에 별도 HTTP MCP 연결로 클릭을 보낸다. 두 클릭이 도착해야 응답한다. `work/alpha`를 사람이 제어하는 동안 `default/alpha`의 다음 동작이 성공해야 하고 `work` 데몬을 종료한 뒤에도 같은 연결이 유지돼야 한다.
 - **이동과 인계.** 방문 기록 이동, 사이트 확인창과 프롬프트의 취소·한글 응답을 검사한다. 이전 탭·문서·대화상자를 대상으로 한 요청과 제어 API를 통한 마우스·키보드 입력은 거절돼야 한다. 사람이 제어하는 동안 해당 작업 공간의 에이전트 호출이 거절되고 반환 뒤에는 CLI와 stdio MCP가 그 탭에서 바뀐 내용을 읽어야 한다.
-- **외부 MCP.** [루프백 연결 검사](desktop/desktop_mcp.py)에서 포트 충돌, 인증, 웹 Origin 및 제어 API 거절, 대상 프로필과 CLI의 탭 공유, 사람 제어 중 호출 거절과 종료 후 포트 정리를 검증한다. 별도 호스트에서 연결하는 방법은 [Ubuntu VM 연결 절차](../README.md#ubuntu-vm의-앱과-외부-에이전트-연결)를 따른다.
+- **외부 MCP.** [루프백 연결 검사](desktop/desktop_mcp.py)에서 포트 충돌, 인증, 웹 Origin 및 제어 API 거절, 대상 프로필과 CLI의 탭 공유, 사람 제어 중 호출 거절과 종료 후 포트 정리를 검증한다. 별도 호스트에서 연결하는 방법은 [Ubuntu VM 연결 절차](../docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm)를 따른다.
 
 ### 화면 환경별 검사
 

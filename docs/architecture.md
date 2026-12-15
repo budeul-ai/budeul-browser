@@ -41,7 +41,7 @@ flowchart LR
 
 **식별자.** 프로필과 작업 공간 ID는 `[a-z0-9][a-z0-9_-]{0,39}`를 따른다. 작업 공간 ID와 지정한 `thread_id`는 각각 프로필 안에서 유일해야 한다. 표시 이름은 중복할 수 있다. 이름은 1~80자, 선택 항목인 인스턴스·대화 ID는 1~256자이며 앞뒤 공백과 제어 문자를 허용하지 않는다. 표시 이름이나 외부 ID를 파일 경로로 사용하지 않는다. [목록 검증](../crates/nb-api/src/workspace.rs)
 
-**선택.** CLI는 `--profile work --workspace seoul`처럼 두 ID로 연결한다. 설정을 생략하면 각각 `default`를 쓴다. 존재하지 않거나 닫힌 작업 공간의 도구 호출은 실패한다. 앱에서 선택한 작업 공간으로 재시도하지 않는다. 앱의 사이드바 하단에서는 프로필을, 상단에서는 그 안의 작업 공간을 바로 선택한다. 프로필마다 이전 선택을 기억하며 화면 전환은 제어권과 MCP 연결 대상에 영향을 주지 않는다. [CLI 예제](../README.md#cli에서-대화별-작업-공간-사용하기)
+**선택.** CLI는 `--profile work --workspace seoul`처럼 두 ID로 연결한다. 설정을 생략하면 각각 `default`를 쓴다. 존재하지 않거나 닫힌 작업 공간의 도구 호출은 실패한다. 앱에서 선택한 작업 공간으로 재시도하지 않는다. 앱의 사이드바 하단에서는 프로필을, 상단에서는 그 안의 작업 공간을 바로 선택한다. 프로필마다 이전 선택을 기억하며 화면 전환은 제어권과 MCP 연결 대상에 영향을 주지 않는다. [CLI 예제](agent-guide.md#one-workspace-per-conversation)
 
 **데스크톱 목록.** `hosts`는 작업 공간마다 한 행을 반환한다. [목록 모델](../packaging/desktop/app/workspace-model.js)은 프로필 ID로 행을 묶고 등록 작업 공간 수와 도움 요청 수를 계산한다. 일반 프로필의 닫힌 작업 공간도 포함한다. 런처가 `public_search`를 보낸 경우에는 내부 기본 행만 제외하고, 이름이 있는 작업 공간이 없어도 프로필을 유지한다. 첫 화면은 이 집계로 프로필 카드만 그린다. 프로필에 들어가면 그 안의 작업 공간 카드만 그린다.
 
@@ -129,7 +129,7 @@ Ubuntu 앱 목록은 `--show`를 전달한다. X11에서 에이전트가 처음 
 
 이미 열린 작업 공간을 다시 열면 기존 세션을 유지한다. 이때 MCP 공유 옵션을 추가하면 거절한다. 서로 다른 작업 공간에는 각각 전용 포트와 토큰을 지정한다. 데스크톱의 stdio MCP와 HTTP MCP는 연결할 때 대상을 고정한다. 모델의 다섯 도구로 대상을 바꾸거나 다른 작업 공간의 목록을 볼 수 없다.
 
-HTTP MCP 클라이언트는 Streamable HTTP로 연결하고 Bearer 인증에 agent 토큰을 사용한다. 도구 호출은 같은 대상의 CLI와 같은 탭에 도달한다. `/mcp`에는 승인 발급, 제어권 전환, 라이브 뷰나 추적 조회 기능이 없다. VM 외부에서는 SSH 터널을 사용한다. [StoneTread 연결 예제](../README.md#ubuntu-vm의-앱과-외부-에이전트-연결) · [외부 MCP 계약](design.md#35-pod와-vm-외부-mcp-연결)
+HTTP MCP 클라이언트는 Streamable HTTP로 연결하고 Bearer 인증에 agent 토큰을 사용한다. 도구 호출은 같은 대상의 CLI와 같은 탭에 도달한다. `/mcp`에는 승인 발급, 제어권 전환, 라이브 뷰나 추적 조회 기능이 없다. VM 외부에서는 SSH 터널을 사용한다. [StoneTread 연결 예제](agent-guide.md#share-a-workspace-from-an-ubuntu-vm) · [외부 MCP 계약](design.md#35-pod와-vm-외부-mcp-연결)
 
 ### 서버의 다중 작업 공간
 
@@ -182,7 +182,7 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 | `nb-cli` | CLI와 stdio MCP를 제공하는 `budeul-browser`, 프로필·작업 공간·데몬을 관리하는 `budeul-browser-desktop` |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
 
-Linux amd64와 arm64용 GHCR 이미지는 같은 버전 태그를 쓴다. 컨테이너 엔진이 호스트에 맞는 이미지를 고른다. 데스크톱 CLI는 선택한 작업 공간의 로컬 소켓에 연결한다. 서버를 사용할 때는 TCP 주소와 토큰을 지정할 수 있다. [릴리스 설치](../README.md#릴리스-설치)
+Linux amd64와 arm64용 GHCR 이미지는 같은 버전 태그를 쓴다. 컨테이너 엔진이 호스트에 맞는 이미지를 고른다. 데스크톱 CLI는 선택한 작업 공간의 로컬 소켓에 연결한다. 서버를 사용할 때는 TCP 주소와 토큰을 지정할 수 있다. [릴리스 설치](server.md#use-a-release-image)
 
 데스크톱 앱은 [packaging/desktop/app/](../packaging/desktop/app/), 서버용 이미지와 Chromium 정책은 [image/](../image/)에 있다. 예시 배포 설정은 [deploy/k8s/](../deploy/k8s/), 검증과 벤치마크는 [qa/](../qa/README.md)에서 확인한다.
 
@@ -459,7 +459,7 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 없앤 `BUDEUL_BROWSER_ALLOW_PRIVATE`가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다. 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
 
-개발용 `scripts/run.sh`는 기존 컨테이너와 secret을 교체하기 전에 `.dev-tokens.env`의 두 토큰을 검사한다. 키 이름은 [개발 환경 안내](../README.md#빌드와-실행)에서 확인할 수 있다.
+개발용 `scripts/run.sh`는 기존 컨테이너와 secret을 교체하기 전에 `.dev-tokens.env`의 두 토큰을 검사한다. 키 이름은 [개발 환경 안내](server.md#development-tokens)에서 확인할 수 있다.
 
 CLI는 `BUDEUL_BROWSER_SOCKET` 또는 `BUDEUL_BROWSER_RUN_DIR`로 Unix 소켓을 지정할 수 있다. 서버에 TCP로 연결할 때는 `BUDEUL_BROWSER_TCP`와 `BUDEUL_BROWSER_TOKEN_FILE` 또는 `BUDEUL_BROWSER_TOKEN`을 사용한다. 데스크톱의 `--profile`, `--workspace`는 `--socket`, `--run-dir`, `--tcp`와 함께 지정할 수 없다. `budeul-browser mcp`는 agent 소켓을 사용한다. 명령과 종료 코드는 `budeul-browser --help`에서 확인한다.
 
