@@ -115,6 +115,25 @@ def check_switchers(app, acknowledgements, origin):
              f"{name}'s own native download", seconds=15)
         assert len(list(directory.glob("*.txt"))) == 1
 
+    def overview_work():
+        # From Back, focus the first filter. Filtering must leave focus on
+        # the button. Tab then visits New Profile and the group's Add button.
+        window.key("ctrl+1")
+        window.key("Tab")
+        for _ in range(1 + profiles.index("work")):
+            window.key("Right")
+        window.key("Return")
+        for _ in range(len(profiles) - profiles.index("work") + 1):
+            window.key("Tab")
+
+    def pick_card(index, page):
+        overview_work()
+        window.key("Tab")
+        for _ in range(index):
+            window.key("Right")
+        window.key("Return")
+        window.focused("thread/" + page)
+
     for row in targets.values():
         desktop("take", row["profile"], "--workspace", row["workspace"])
     try:
@@ -135,11 +154,32 @@ def check_switchers(app, acknowledgements, origin):
         window.key("ctrl+1")
         window.key("Escape")
         window.focused("thread/beta")
+        pick_card(1, "alpha")
+        window.key("alt+s")
+        window.focused("thread/peer")
+        # The selected workspace belongs to default. The filtered group
+        # must create in work without changing any existing session.
+        overview_work()
+        window.key("Return")
+        window.type_text("overview-check")
+        window.key("Return")
+
+        def created():
+            found = [row for row in app.workspaces().values() if row["name"] == "overview-check"]
+            if found:
+                assert len(found) == 1 and found[0]["profile"] == "work", found
+                if found[0]["open"]:
+                    return found[0]["workspace"]
+
+        added = wait(created, "new workspace in the filtered profile", seconds=15)
+        pick_card(2, "beta")
+        desktop("quit", "work", "--workspace", added)
         after = app.workspaces()
         assert not after["idle"]["open"]
         for key, row in targets.items():
             assert after[key]["control"] == "human" and after[key]["tabs"] == row["tabs"], key
+            assert after[key].get("mcp_port") == row.get("mcp_port"), key
     finally:
         for row in targets.values():
             desktop("release", row["profile"], "--workspace", row["workspace"])
-    print("X11 switched workspaces and profiles, preserving tabs and the last selection", flush=True)
+    print("X11 selected cards and created in the filtered profile, preserving tabs, control and MCP targets", flush=True)

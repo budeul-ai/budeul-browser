@@ -7,7 +7,10 @@
 Rust를 설치하고 브라우저 저장소와 같은 상위 폴더에 `stonetread` 저장소를 둔다. 다른 위치에 있으면 `--stonetread /path/to/stonetread`를 추가한다. 그래픽 세션에서 실행한다.
 
 ```sh
-# macOS
+# macOS에서 임시 앱으로 검사하고 등록을 해제한 뒤 삭제
+qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip --stonetread ../stonetread
+
+# macOS 설치본
 python3 -B qa/stonetread/run.py --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
 
 # Ubuntu

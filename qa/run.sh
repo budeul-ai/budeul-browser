@@ -11,6 +11,7 @@ qa/run.sh list                                      List registered tasks and va
 qa/run.sh e2e [--no-build] [NAME ...]               Run the Chromium container tests
 qa/run.sh desktop --bin-dir DIR [--native-input]    Test the installed app (OS input on X11 only)
 qa/run.sh desktop --macos-archive ZIP [options]     Test the macOS package and remove its isolated copy
+qa/run.sh desktop --macos-archive ZIP --stonetread DIR  Test the same package with a StoneTread checkout
 qa/run.sh bench workspace --bin-dir DIR [options]   Measure desktop actions and rendering
 qa/run.sh bench default-wait [options]              Measure default action readiness on local pages
 qa/run.sh bench fx-widget [options]                 Measure visible FX widget to first response
@@ -66,7 +67,11 @@ case "$command" in
       test -x "$bundle/Contents/MacOS/BudeulBrowser"
       test -s "$bundle/Contents/Resources/app/main.js"
       test ! -e "$bundle/Contents/Resources/default_app.asar"
-      python3 "$here/desktop/smoke.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      if [[ ${1:-} == --stonetread ]]; then
+        python3 "$here/stonetread/run.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      else
+        python3 "$here/desktop/smoke.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      fi
       trap - EXIT
       cleanup_qa_bundle
       exit

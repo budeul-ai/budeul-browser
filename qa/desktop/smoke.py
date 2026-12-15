@@ -22,7 +22,26 @@ from installed import DESKTOP_ENTRY, MAC, MAC_SERVICE, InstalledApp, wait
 from workspace_isolation import PAGES, Rendezvous, check_popup, check_workspaces, thread_page
 
 
+def overview_files(assets):
+    """Run the packaged renderer in a fixture tab. No preload, native IPC or live profile data."""
+    page = (assets / "index.html").read_bytes()
+    bridge = b'<script defer src="overview.js"></script>'
+    shell = b'<script defer src="shell.js"></script>'
+    assert page.count(shell) == 1
+    script = b"const fixtureLabels = " + (assets / "ko.json").read_bytes() + b";\n"
+    script += Path(__file__).with_name("overview.js").read_bytes()
+    files = {
+        "index.html": ("text/html", page.replace(shell, bridge + shell)),
+        "overview.js": ("text/javascript", script),
+    }
+    for filename, mime in (("shell.js", "text/javascript"), ("workspace-model.js", "text/javascript"),
+                           ("shell.css", "text/css"), ("agent-glow.css", "text/css"), ("icon.svg", "image/svg+xml")):
+        files[filename] = (mime, (assets / filename).read_bytes())
+    return {"overview/" + name: value for name, value in files.items()}
+
+
 class Fixture(BaseHTTPRequestHandler):
+    overview = {}
     personal = threading.Event()
     observed = threading.Event()
     wheel = threading.Event()
@@ -45,6 +64,13 @@ class Fixture(BaseHTTPRequestHandler):
         path = self.path.strip("/")
         cookie = self.headers.get("Cookie", "")
         self.send_response(200)
+        if path in self.overview:
+            mime, data = self.overview[path]
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("file/alpha", "file/beta"):
             name = path[5:]
             self.send_header("Content-Type", "text/plain")
@@ -189,6 +215,10 @@ def installed_test(args, root, origin):
 
     def active_title(profile):
         return next((tab["title"] for tab in workspaces()[profile]["tabs"] if tab["active"]), None)
+
+    def overview_result():
+        title = active_title("default") or ""
+        return title if title.startswith("Overview QA") else None
 
     def call(profile, *params, check=True):
         options = ["--profile", profile] if profile else []
@@ -386,6 +416,13 @@ def installed_test(args, root, origin):
         personal.request("/v1/desktop/native", agent=True, expected=403)
         personal.request("/v1/desktop/frame", expected=404)
         assert personal.read()["mcp_port"] is None
+        assets = binaries.parent / "Resources/app" if MAC else binaries / "runtime/resources/app"
+        Fixture.overview = overview_files(assets)
+        call(None, "act", "goto", origin + "/overview/index.html")
+        title = wait(overview_result, "the packaged overview renderer", seconds=15)
+        assert title == "Overview QA passed", title
+        Fixture.overview = {}
+        print("Overview grouped workspaces, kept focus and limited visitor actions", flush=True)
         Fixture.sandboxed.clear()
         Fixture.painted.clear()
         call(None, "act", "goto", origin + "/personal")
