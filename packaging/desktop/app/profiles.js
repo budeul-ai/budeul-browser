@@ -9,6 +9,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
 const { Targets } = require('./targets')
+const { capabilities } = require('./workspace-model')
 
 const binaryDir = process.defaultApp ? path.resolve(__dirname, '../../../target/debug')
   : process.platform === 'darwin' ? path.join(process.resourcesPath, '../MacOS')
@@ -166,7 +167,8 @@ class Profiles {
         prepareFrame: this.events.prepareFrame,
         lost: last => {
           record.notice = last
-            ? (record.state.mcp_port ? 'Workspace stopped. Reopen with MCP options to share again.'
+            ? (host.public_search ? 'Open this workspace from the launcher with --tools.'
+              : record.state.mcp_port ? 'Workspace stopped. Reopen with MCP options to share again.'
               : 'Workspace stopped. Reopen this workspace to continue.')
             : 'A tab stopped responding and was closed.'
           this.events.update()
@@ -240,8 +242,8 @@ class Profiles {
           canGoForward: !!wc?.navigationHistory.canGoForward()
         }
       })
-      const { profile: profileId, workspace, name, thread_id, agent_instance_id } = record.host
-      return { ...row, profileId, workspace, name, thread_id, agent_instance_id,
+      const { profile: profileId, workspace, name, thread_id, agent_instance_id, public_search } = record.host
+      return { ...row, profileId, workspace, name, thread_id, agent_instance_id, public_search,
         generation: record.generation, tabs, notice: record.notice }
     }).sort((a, b) => a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0)
   }
@@ -272,7 +274,7 @@ class Profiles {
 
   get interactive() {
     const record = this.current
-    return !this.stopping && record?.state.control === 'human' && !record.changing &&
+    return !this.stopping && record?.state.control === 'human' && !record.host.public_search && !record.changing &&
       record.state.turn > record.blockedThrough && !!record.browser && !record.browser.socket.destroyed &&
       performance.now() - record.timestamp < inputDeadline
   }
@@ -307,6 +309,7 @@ class Profiles {
   }
 
   previewTab(record) {
+    if (!capabilities(record.host, record.state).visible) return
     const { tabs, control, dialog, turn } = record.state
     if (this.stopping || !record.browser || record.browser.socket.destroyed || record.changing || control !== 'agent' || dialog ||
         !record.daemonGeneration || record.blockedThrough > turn) return
@@ -324,8 +327,9 @@ class Profiles {
     } else if (op === 'createWorkspace') {
       // Creation targets the explicit group ID, independent of the current
       // selection and of which workspace happens to be first in the group.
-      const parent = [...this.records.values()].find(r => r.host.profile === profile)?.host.profile
-      if (!parent) throw new Error('Workspace unavailable')
+      const owner = [...this.records.values()].find(r => r.host.profile === profile)
+      if (!owner || !capabilities(owner.host, owner.state).canCreate) throw new Error('Workspace unavailable')
+      const parent = owner.host.profile
       const label = typeof name === 'string' ? name.trim() : ''
       if (!label || [...label].length > 80 || /\p{Cc}/u.test(label)) throw new Error('Invalid workspace name')
       const workspace = 'ws-' + randomUUID()
@@ -335,6 +339,8 @@ class Profiles {
     }
     const record = this.records.get(profile)
     if (!record) throw new Error('Workspace unavailable')
+    const allowed = capabilities(record.host, record.state)
+    if (op === 'select' ? !allowed.canSelect : !allowed.canReopen) throw new Error('Workspace unavailable')
     // A background workspace's cached control state is never a grant of input.
     if (record.browser) {
       await record.reading
@@ -368,6 +374,7 @@ class Profiles {
         !record.daemonGeneration || generation !== record.generation || turn !== record.state.turn) {
       throw new Error('Workspace unavailable')
     }
+    if (op === 'take' && !capabilities(record.host, record.state).canTakeControl) throw new Error('Workspace unavailable')
     if (['take', 'release', 'quit'].includes(op)) {
       record.revision++
       record.changing = true

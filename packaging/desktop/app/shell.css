@@ -267,6 +267,9 @@ input::placeholder { color: var(--muted); opacity: .88; }
 .group-info h2 { font-size: 15px; line-height: 1.35; margin: 0; }
 .group-info bdi { white-space: normal; overflow-wrap: anywhere; }
 .group-count { font-size: 12px; }
+.visitor, #visitor-note, #launcher-note { color: var(--muted); text-align: center; }
+.visitor { font-size: 12px; font-weight: 550; }
+.card.closed:disabled .preview { padding-inline: 16px; word-break: keep-all; }
 .group-add { color: var(--accent); background: var(--bar); margin-left: auto; font-size: 12px; font-weight: 600; gap: 5px; }
 .group-add .glyph { width: 15px; height: 15px; }
 .group-add:hover:enabled { background: var(--selected); }
