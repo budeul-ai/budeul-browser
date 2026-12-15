@@ -115,6 +115,21 @@ def check_switchers(app, acknowledgements, origin):
              f"{name}'s own native download", seconds=15)
         assert len(list(directory.glob("*.txt"))) == 1
 
+    def browse_profile(profile):
+        window.key("ctrl+1")
+        window.key("Home")
+        for _ in range(profiles.index(profile)):
+            window.key("Right")
+        window.key("Return")
+
+    def pick_card(index, page):
+        browse_profile("work")
+        window.key("Home")
+        for _ in range(index):
+            window.key("Right")
+        window.key("Return")
+        window.focused("thread/" + page)
+
     for row in targets.values():
         desktop("take", row["profile"], "--workspace", row["workspace"])
     try:
@@ -132,14 +147,43 @@ def check_switchers(app, acknowledgements, origin):
         window.focused("thread/peer")
         window.key("alt+s")
         window.focused("thread/beta")
-        window.key("ctrl+1")
+        # Browsing even a single closed workspace must not launch it.
+        # Escape first returns to the profile card, then to the live tab.
+        browse_profile("idle")
+        window.key("Escape")
+        window.key("Return")
+        window.key("Escape")
         window.key("Escape")
         window.focused("thread/beta")
+        assert not app.workspaces()["idle"]["open"]
+        pick_card(1, "alpha")
+        window.key("alt+s")
+        window.focused("thread/peer")
+        # The live workspace belongs to default. Browse work and move
+        # from its first card to New Workspace without switching first.
+        browse_profile("work")
+        window.key("Home")
+        window.key("shift+Tab")
+        window.key("Return")
+        window.type_text("overview-check")
+        window.key("Return")
+
+        def created():
+            found = [row for row in app.workspaces().values() if row["name"] == "overview-check"]
+            if found:
+                assert len(found) == 1 and found[0]["profile"] == "work", found
+                if found[0]["open"]:
+                    return found[0]["workspace"]
+
+        added = wait(created, "new workspace in the browsed profile", seconds=15)
+        pick_card(2, "beta")
+        desktop("quit", "work", "--workspace", added)
         after = app.workspaces()
         assert not after["idle"]["open"]
         for key, row in targets.items():
             assert after[key]["control"] == "human" and after[key]["tabs"] == row["tabs"], key
+            assert after[key].get("mcp_port") == row.get("mcp_port"), key
     finally:
         for row in targets.values():
             desktop("release", row["profile"], "--workspace", row["workspace"])
-    print("X11 switched workspaces and profiles, preserving tabs and the last selection", flush=True)
+    print("X11 browsed profiles, backed out and created in work, preserving tabs, control and MCP targets", flush=True)

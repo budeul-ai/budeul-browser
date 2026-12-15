@@ -7,6 +7,7 @@
   <title>budeul Browser — Workspaces</title>
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="agent-glow.css">
+  <script defer src="workspace-model.js"></script>
   <script defer src="shell.js"></script>
 </head>
 <body>
@@ -97,7 +98,7 @@
       <div class="heading" id="picker-heading"></div>
       <div id="choices"></div>
       <hr>
-      <button id="all-workspaces" role="menuitem" data-icon="panel" data-text="View all workspaces"><kbd></kbd></button>
+      <button id="all-profiles" role="menuitem" data-icon="panel" data-text="All profiles"><kbd></kbd></button>
       <button id="add-workspace" role="menuitem" class="accent" data-icon="plus" data-text="New Workspace"></button>
       <button id="add-profile" role="menuitem" class="accent" data-icon="plus" data-text="New Profile"></button>
     </div>
@@ -109,14 +110,16 @@
           <span data-icon="offline"></span>
           <strong data-text="Workspace closed"></strong>
           <bdi id="closed-name"></bdi>
+          <span id="launcher-note" data-text="Open this workspace from the launcher with --tools." hidden></span>
           <button id="reopen" class="primary" data-text="Open Workspace"></button>
         </section>
         <section id="start" class="art" hidden>
           <div class="brand"><img src="icon.svg" alt="">budeul</div>
           <div class="identity"><span data-icon="human"></span><bdi id="start-name"></bdi></div>
           <button id="start-action" class="primary"></button>
+          <span id="visitor-note" data-text="Public search only" hidden></span>
           <div class="links">
-            <button id="show-all" data-icon="grid" data-text="Workspaces"></button>
+            <button id="show-all" data-icon="grid" data-text="All profiles"></button>
             <button id="copy" data-icon="copy" data-text="Copy MCP Command"></button>
           </div>
           <div class="shortcuts">
@@ -135,22 +138,32 @@
       </div>
     </section>
   </main>
-  <main id="overview" data-label="Workspaces" aria-hidden="true" inert hidden>
+  <main id="overview" aria-labelledby="overview-title" aria-hidden="true" inert hidden>
     <div class="board">
       <header>
-        <div class="brand"><img src="icon.svg" alt="">budeul</div>
-        <h1 data-text="All Workspaces"></h1>
-        <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
+        <div class="board-heading">
+          <div class="board-title">
+            <div class="brand" id="overview-brand"><img src="icon.svg" alt="">budeul</div>
+            <button id="back-profiles" data-icon="back" data-text="All profiles" hidden></button>
+            <h1 id="overview-title"></h1>
+          </div>
+          <div class="board-info"><span id="overview-count" role="status"></span><span id="board-hint"></span></div>
+        </div>
+        <button class="primary" id="gallery-profile" data-icon="plus" data-text="New Profile"></button>
+        <button class="primary" id="gallery-workspace" data-icon="plus" data-text="New Workspace" hidden></button>
       </header>
-      <div class="board-tools">
-        <div id="filters" role="group" data-label="Filter by profile"></div>
-        <button class="primary" id="gallery-new" data-icon="plus" data-text="New Workspace"></button>
-      </div>
-      <div id="cards"></div>
+      <div id="cards" role="group" aria-labelledby="overview-title"></div>
+      <p id="empty-list" hidden></p>
+      <footer class="board-footer">
+        <div id="overview-current" role="status">
+          <span id="current-label"></span><bdi id="current-location"></bdi><span id="current-status"></span>
+        </div>
+        <button id="leave-overview"><span data-text="Back to browser"></span><kbd>Esc</kbd></button>
+      </footer>
     </div>
   </main>
   <dialog id="menu" data-label="Workspace menu">
-    <button id="menu-overview" data-icon="grid" data-text="View all workspaces"></button>
+    <button id="menu-overview" data-icon="grid" data-text="All profiles"></button>
     <button id="menu-workspace" data-icon="plus" data-text="New Workspace"></button>
     <button id="menu-profiles" data-icon="human" data-text="Switch profile"></button>
     <button id="menu-new" data-icon="plus" data-text="New Profile…"></button>
@@ -160,8 +173,12 @@
   </dialog>
   <dialog id="create" class="sheet" aria-labelledby="create-title">
     <h1 id="create-title"></h1>
+    <div id="create-parent" hidden>
+      <span data-text="Profile"></span><span id="create-avatar"></span><bdi id="create-profile"></bdi>
+    </div>
     <label for="profile-id" id="create-label"></label>
-    <input id="profile-id" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rules" autofocus>
+    <input id="profile-id" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="create-scope rules" autofocus>
+    <p id="create-scope"></p>
     <p id="rules" aria-live="polite"></p>
     <div class="actions">
       <button id="abort" data-text="Cancel"></button><button id="confirm" class="primary" data-text="Create and Open" disabled></button>

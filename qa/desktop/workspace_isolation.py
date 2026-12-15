@@ -1,4 +1,4 @@
-"""Installed desktop: two independent conversations share one profile daemon."""
+"""Exercise independent conversations in one profile and across profile daemons."""
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 import json
@@ -15,14 +15,15 @@ from installed import wait
 class Rendezvous:
     """Neither HTTP response can finish until both distinct pages have clicked."""
 
-    def __init__(self):
+    def __init__(self, names=("alpha", "beta")):
+        self.names = names
         self.arrived = set()
         self.lock = threading.Lock()
         self.barrier = threading.Barrier(2, timeout=8)
 
     def join(self, name):
         with self.lock:
-            if name not in ("alpha", "beta") or name in self.arrived:
+            if name not in self.names or name in self.arrived:
                 return "duplicate"
             self.arrived.add(name)
         try:
@@ -160,7 +161,40 @@ def create_conversations(app):
     for name in ("alpha", "beta"):
         assert not by_id[name]["open"] and not by_id[name]["tabs"]
         assert not (primary.data / "workspaces" / name).exists()
-    manage("open", "alpha", profile="default")
+
+
+def join_profiles(fixture, origin, alpha, peer):
+    """One client with two authorized HTTP MCP targets, both named alpha."""
+    previous = fixture.rendezvous
+    gate = fixture.rendezvous = Rendezvous(("alpha", "peer"))
+
+    def click(target, name, action, expected):
+        snapshot = target.http("snapshot", {})
+        ref = button(snapshot, action)
+        result = target.http("act", {"steps": [{"do": "click", "ref": ref}], "until": {"text": expected}})
+        assert expected in result, (name, result)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(click, target, name, "Join", "Joined " + name)
+                    for target, name in ((alpha, "alpha"), (peer, "peer"))]
+            for job in jobs:
+                job.result()
+        assert gate.arrived == {"alpha", "peer"} and not gate.barrier.broken
+        alpha.desktop("take")
+        try:
+            assert "human_in_control" in alpha.http("snapshot", {}, denied=True)
+            click(peer, "peer", "Advance", "Advanced peer")
+            assert alpha.live.read()["control"] == "human" and peer.live.read()["control"] == "agent"
+        finally:
+            alpha.desktop("release")
+    finally:
+        fixture.rendezvous = previous
+    assert "Joined alpha" in alpha.http("snapshot", {})
+    assert "Advanced peer" in peer.http("snapshot", {})
+    alpha.goto(origin + "/thread/alpha")
+    peer.goto(origin + "/thread/peer")
+    print("Two profiles joined through separate MCP connections; default/alpha advanced during work/alpha takeover", flush=True)
 
 
 def join_conversations(alpha, beta, rendezvous):
@@ -303,6 +337,7 @@ def check_closing(app, origin, alpha, beta, peer, pid):
     app.desktop("quit", "work")
     wait(lambda: not manager.exists(), "workspace manager shutdown", seconds=10)
     assert not alpha.desktop("state")["open"] and "Thread peer" in peer.call("snapshot").stdout
+    assert "Thread peer" in peer.http("snapshot", {})
 
     # A named workspace can also be the daemon's first and only workspace.
     app.run(cli, "--profile", "work", "workspace", "open", "beta")
@@ -321,6 +356,10 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     cli = app.binaries / "budeul-browser"
     helper = app.binaries / "budeul-browser-desktop"
     create_conversations(app)
+    duplicate_owner = app.run(helper, "create", "other", "--agent-instance-id", "instance/work", check=False)
+    assert duplicate_owner.returncode and "already belongs to a profile" in duplicate_owner.stderr
+    peer_token, peer_file = private_token(root, "peer-token")
+    peer_port, _ = open_shared(app.run, helper, peer_file, workspace="alpha", profile="default")
     a_token, a_file = private_token(root, "alpha-token")
     b_token, b_file = private_token(root, "beta-token")
     a_port, args = open_shared(app.run, helper, a_file, workspace="alpha")
@@ -329,6 +368,7 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     assert duplicate.returncode and "wrong_state" in duplicate.stderr
     assert not app.desktop("state", "work", "--workspace", "beta")["open"]
     b_port, _ = open_shared(app.run, helper, b_file, workspace="beta")
+    check_listener(app.run, peer_port)
     check_listener(app.run, a_port)
     check_listener(app.run, b_port)
     assert app.run(*args, check=False).returncode, "a second open must not change MCP access"
@@ -342,10 +382,12 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     assert peer.live.daemon_pid() == app.workspace("default").daemon_pid() != pid
     assert len({w.run for w in (alpha.live, beta.live, default, peer.live)}) == 4
     assert alpha.live.read()["mcp_port"] == a_port and beta.live.read()["mcp_port"] == b_port
-    assert default.read()["mcp_port"] is None and peer.live.read()["mcp_port"] is None
+    assert default.read()["mcp_port"] is None and app.workspace("default").read()["mcp_port"] is None
+    assert peer.live.read()["mcp_port"] == peer_port and len({peer_port, a_port, b_port}) == 3
     alpha.port, beta.port = a_port, b_port
     alpha.http = connect_mcp(a_port, a_token, origin, other_token=b_token)
     beta.http = connect_mcp(b_port, b_token, origin, other_token=a_token)
+    peer.http = connect_mcp(peer_port, peer_token, origin, other_token=a_token)
 
     app.run(cli, "act", "goto", origin + "/thread/home")
     app.run(cli, "--profile", "work", "act", "goto", origin + "/thread/work")
@@ -362,6 +404,7 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     assert "Thread work" in app.run(cli, "--profile", "work", "snapshot").stdout
     assert "Thread home" in app.run(cli, "snapshot").stdout
 
+    join_profiles(fixture, origin, alpha, peer)
     join_conversations(alpha, beta, fixture.rendezvous)
     # The two profiles have the same workspace and conversation IDs. Match
     # composite preview keys to page titles, even if their tab IDs coincide.

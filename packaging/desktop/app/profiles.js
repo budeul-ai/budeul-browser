@@ -9,6 +9,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
 const { Targets } = require('./targets')
+const { capabilities } = require('./workspace-model')
 
 const binaryDir = process.defaultApp ? path.resolve(__dirname, '../../../target/debug')
   : process.platform === 'darwin' ? path.join(process.resourcesPath, '../MacOS')
@@ -166,7 +167,8 @@ class Profiles {
         prepareFrame: this.events.prepareFrame,
         lost: last => {
           record.notice = last
-            ? (record.state.mcp_port ? 'Workspace stopped. Reopen with MCP options to share again.'
+            ? (host.public_search ? 'Open this workspace from the launcher with --tools.'
+              : record.state.mcp_port ? 'Workspace stopped. Reopen with MCP options to share again.'
               : 'Workspace stopped. Reopen this workspace to continue.')
             : 'A tab stopped responding and was closed.'
           this.events.update()
@@ -240,8 +242,8 @@ class Profiles {
           canGoForward: !!wc?.navigationHistory.canGoForward()
         }
       })
-      const { profile: profileId, workspace, name, thread_id, agent_instance_id } = record.host
-      return { ...row, profileId, workspace, name, thread_id, agent_instance_id,
+      const { profile: profileId, workspace, name, thread_id, agent_instance_id, public_search } = record.host
+      return { ...row, profileId, workspace, name, thread_id, agent_instance_id, public_search,
         generation: record.generation, tabs, notice: record.notice }
     }).sort((a, b) => a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0)
   }
@@ -263,6 +265,7 @@ class Profiles {
       const record = this.records.get(keyOf(host))
       if (!record?.browser) throw new Error('Cannot connect to the browser')
       await this.sync(record)
+      return record
     } finally { clearInterval(check) }
   }
 
@@ -272,16 +275,18 @@ class Profiles {
 
   get interactive() {
     const record = this.current
-    return !this.stopping && record?.state.control === 'human' && !record.changing &&
+    return !this.stopping && record?.state.control === 'human' && capabilities(record.host, record.state).canControl && !record.changing &&
       record.state.turn > record.blockedThrough && !!record.browser && !record.browser.socket.destroyed &&
       performance.now() - record.timestamp < inputDeadline
   }
 
-  async overview() {
+  async overview(profileId) {
+    if (!validId(profileId)) throw new Error('Invalid profile')
     // A previous incarnation can have the same tab id and document number.
     // Capture only active agent-owned pages, with the same limits as the CLI.
     const eligible = []
     for (const record of this.live) {
+      if (record.host.profile !== profileId || !capabilities(record.host, record.state).visible) continue
       const tab = this.previewTab(record)
       if (tab) eligible.push({ record, tab, generation: record.generation, turn: record.state.turn })
       if (eligible.length === 12) break
@@ -315,15 +320,18 @@ class Profiles {
     if (page && !page.wc.isDestroyed() && /^https?:\/\//i.test(tab.url)) return tab
   }
 
-  async select(op, profile, name) {
+  async select(op, profile, name, generation) {
     const selection = ++this.selection
     if (op === 'create') {
       if (!validId(profile)) throw new Error('Invalid profile')
       await helper('create', profile)
       await this.refreshCatalog()
     } else if (op === 'createWorkspace') {
-      const parent = this.records.get(profile)?.host.profile
-      if (!parent) throw new Error('Workspace unavailable')
+      // Creation targets the explicit group ID, independent of the current
+      // selection and of which workspace happens to be first in the group.
+      const owner = [...this.records.values()].find(r => r.host.profile === profile)
+      if (!owner || !capabilities(owner.host, owner.state).canCreate) throw new Error('Workspace unavailable')
+      const parent = owner.host.profile
       const label = typeof name === 'string' ? name.trim() : ''
       if (!label || [...label].length > 80 || /\p{Cc}/u.test(label)) throw new Error('Invalid workspace name')
       const workspace = 'ws-' + randomUUID()
@@ -331,27 +339,36 @@ class Profiles {
       await this.refreshCatalog()
       profile = keyOf({ profile: parent, workspace })
     }
-    const record = this.records.get(profile)
+    if (this.stopping || selection !== this.selection) return
+    let record = this.records.get(profile)
     if (!record) throw new Error('Workspace unavailable')
-    // A background workspace's cached control state is never a grant of input.
-    if (record.browser) {
+    const allowed = capabilities(record.host, record.state)
+    if (op === 'select') {
+      if (!allowed.canSelect || !record.browser || generation !== record.generation) throw new Error('Workspace unavailable')
+    } else if (!allowed.canReopen) throw new Error('Workspace unavailable')
+
+    // Opening attaches a new record. Keep the previous selection until that
+    // exact attachment is ready, even if another choice arrives meanwhile.
+    if (!record.browser) record = await this.open(record.host)
+    else {
+      // A background workspace's cached control state is never a grant of input.
       await record.reading
       await this.sync(record)
     }
     if (this.stopping || selection !== this.selection) return
-    if (record !== this.records.get(profile) || (op === 'select' && !record.browser)) {
+    if (record !== this.records.get(profile) || !record?.browser || record.browser.socket.destroyed ||
+        !capabilities(record.host, record.state).canSelect) {
       throw new Error('Workspace unavailable')
     }
     this.selected = profile
     this.events.update()
-    if (!record.browser) await this.open(record.host)
   }
 
   async perform({ op, profile, generation, turn, name, tab, document, target, url, id, accept, text }) {
     if (this.stopping || typeof profile !== 'string') throw new Error('Invalid profile')
-    if (op === 'overview') return this.overview()
+    if (op === 'overview') return this.overview(profile)
     if (['create', 'createWorkspace', 'select', 'open'].includes(op)) {
-      return this.select(op, profile, name)
+      return this.select(op, profile, name, generation)
     }
     const record = this.current
     if (!record || profile !== this.selected) throw new Error('Workspace unavailable')
@@ -367,6 +384,7 @@ class Profiles {
       throw new Error('Workspace unavailable')
     }
     if (['take', 'release', 'quit'].includes(op)) {
+      if (op !== 'quit' && !capabilities(record.host, record.state).canControl) throw new Error('Workspace unavailable')
       record.revision++
       record.changing = true
       this.events.update()

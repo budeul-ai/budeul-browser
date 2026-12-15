@@ -120,7 +120,7 @@ function menus() {
     ['Open Location…', 'CmdOrCtrl+L', 'location'], ['New Tab', 'CmdOrCtrl+T', 'new'],
     ['Close Tab', 'CmdOrCtrl+W', 'close'], ['Reload', 'CmdOrCtrl+R', 'reload'],
     ['Back', mac ? 'Command+[' : 'Alt+Left', 'back'], ['Forward', mac ? 'Command+]' : 'Alt+Right', 'forward'],
-    ['Show Workspaces', 'CmdOrCtrl+1', 'overview'], ['Next Open Profile', 'Alt+S', 'nextProfile'],
+    ['All profiles', 'CmdOrCtrl+1', 'overview'], ['Next Open Profile', 'Alt+S', 'nextProfile'],
     ['Toggle Sidebar', 'CmdOrCtrl+Shift+S', 'sidebar'], ['Search tabs', 'CmdOrCtrl+Shift+A', 'search']
   ]
   const items = [
@@ -283,7 +283,7 @@ function display() {
 function update() {
   if (!profiles || !ready || stopping || window.isDestroyed()) return
   display()
-  const state = { platform: process.platform, ko, labels, selected: profiles.selected, profiles: profiles.rows(), error }
+  const state = { platform: process.platform, ko, labels, selected: profiles.selected, workspaceRows: profiles.rows(), error }
   const serialized = JSON.stringify(state)
   if (serialized !== lastState) {
     lastState = serialized
