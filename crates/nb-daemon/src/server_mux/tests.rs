@@ -50,7 +50,7 @@ impl Peer {
     async fn limited(limit: usize) -> Self {
         let root = Scratch::new();
         let (pipe, browser) = tokio::io::duplex(32768);
-        let mux = ServerMux::start_limited(pipe, root.0.join("incoming"), limit).unwrap();
+        let mux = ServerMux::start_limited(pipe, root.0.join("incoming"), limit, false).unwrap();
         let mut peer = Self {
             io: BufReader::new(browser),
             mux,

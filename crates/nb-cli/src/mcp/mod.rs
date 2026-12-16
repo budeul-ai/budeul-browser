@@ -1,9 +1,9 @@
-//! `budeul-browser mcp`: the five tools over MCP on stdio, newline-delimited JSON-RPC 2.0.
+//! `budeul-browser mcp`: workspace tools over MCP on stdio, newline-delimited JSON-RPC 2.0.
 //!
 //! Each `tools/call` becomes one `POST /v1/tools/{tool}` on the agent socket and runs on its own
 //! task, so calls may overlap. The result is the daemon's `text` as one text item, with `isError`
-//! when `ok` is false or the daemon refused the call; `data` is never shown, since it keeps the
-//! page's strings as they are and only `text` and `error` are made safe to read. `request_help`
+//! when `ok` is false or the daemon refused the call. Public site tools also return verified
+//! fields in `structuredContent`. Raw page `data` stays out of MCP responses. `request_help`
 //! has no time limit here (the daemon's help timeout ends it); the other tools have
 //! [`crate::client::CALL_LIMIT`]. `notifications/cancelled` drops the call,
 //! which closes its connection; the daemon cancels a call whose connection closes (design §8.2),
@@ -36,6 +36,9 @@ const CALLER: &str = "mcp";
 
 /// Where tool calls go: the daemon, or a fake in tests.
 pub trait Daemon: Send + Sync + 'static {
+    fn catalog(&self) -> impl Future<Output = Result<Option<Vec<ToolName>>, String>> + Send {
+        std::future::ready(Ok(None))
+    }
     fn call(
         &self,
         tool: ToolName,
@@ -45,6 +48,16 @@ pub trait Daemon: Send + Sync + 'static {
 }
 
 impl Daemon for Endpoint {
+    async fn catalog(&self) -> Result<Option<Vec<ToolName>>, String> {
+        let reply = self
+            .get("/v1/tools/_catalog")
+            .await
+            .map_err(|e| e.to_string())?;
+        if reply.status != hyper::StatusCode::OK {
+            return Err("workspace tool list unavailable".into());
+        }
+        serde_json::from_slice(&reply.body).map_err(|e| e.to_string())
+    }
     fn call(
         &self,
         tool: ToolName,
@@ -90,7 +103,7 @@ where
             Ok(_) => {
                 let message = line.trim_ascii();
                 if !message.is_empty() {
-                    session.receive(message);
+                    session.receive(message).await;
                 }
             }
         }
@@ -130,7 +143,7 @@ impl<D: Daemon> Session<D> {
         let _ = self.out.send(line);
     }
 
-    fn receive(&self, message: &[u8]) {
+    async fn receive(&self, message: &[u8]) {
         let message: Value = match serde_json::from_slice(message) {
             Ok(message) => message,
             Err(error) => {
@@ -145,7 +158,7 @@ impl<D: Daemon> Session<D> {
                 id: Some(id),
                 method,
                 params,
-            }) => self.request(id, method, params),
+            }) => self.request(id, method, params).await,
             Ok(protocol::Incoming::Method {
                 id: None,
                 method,
@@ -167,23 +180,49 @@ impl<D: Daemon> Session<D> {
         }
     }
 
-    fn request(&self, id: &Value, method: &str, params: Option<&Value>) {
+    async fn request(&self, id: &Value, method: &str, params: Option<&Value>) {
         let era = match Era::of(params, protocol::LEGACY_VERSIONS) {
             Ok(era) => era,
             // Legacy peers can still negotiate an older revision by initialize.
             Err(_) if method == "initialize" => Era::Legacy,
             Err(err) => return self.send(protocol::failure(id, &err)),
         };
+        if method == "tools/list" {
+            match self.daemon.catalog().await {
+                Ok(Some(names)) => {
+                    return self.send(protocol::success(id, &protocol::site_list(era, &names)));
+                }
+                Ok(None) => (),
+                Err(e) => return self.send(protocol::failure(id, &RpcError::new(-32603, e))),
+            }
+        }
         match protocol::request(era, method, params, protocol::LEGACY_VERSIONS) {
-            Ok(protocol::Reply::Result(result)) => self.send(protocol::success(id, &result)),
+            Ok(protocol::Reply::Result(mut result)) => {
+                if matches!(method, "initialize" | "server/discover")
+                    && let Ok(Some(names)) = self.daemon.catalog().await
+                {
+                    result = protocol::site_handshake(result, &names);
+                }
+                self.send(protocol::success(id, &result));
+            }
             Ok(protocol::Reply::Call { tool, arguments }) => {
-                self.tool_call(id, era, tool, arguments);
+                match protocol::site_call_id(tool, params) {
+                    Ok(stable) => self.tool_call(id, era, tool, arguments, stable),
+                    Err(e) => self.send(protocol::failure(id, &e)),
+                }
             }
             Err(error) => self.send(protocol::failure(id, &error)),
         }
     }
 
-    fn tool_call(&self, id: &Value, era: Era, tool: ToolName, arguments: Value) {
+    fn tool_call(
+        &self,
+        id: &Value,
+        era: Era,
+        tool: ToolName,
+        arguments: Value,
+        stable: Option<CallId>,
+    ) {
         let key = id.to_string();
         // Held while spawning, so the task cannot remove its entry before it is inserted.
         let mut running = self.lock();
@@ -203,7 +242,7 @@ impl<D: Daemon> Session<D> {
         let calls = Arc::clone(&self.calls);
         let task_key = key.clone();
         let task = tokio::spawn(async move {
-            let response = match new_call_id(CALLER) {
+            let response = match stable.map_or_else(|| new_call_id(CALLER), Ok) {
                 Ok(call_id) => run(&*daemon, tool, call_id, arguments).await,
                 Err(error) => Err(error),
             };

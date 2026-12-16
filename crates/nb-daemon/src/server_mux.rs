@@ -56,16 +56,27 @@ fn closed() -> io::Error {
 impl ServerMux {
     /// Start a profile's sole CDP router. Only explicitly created targets,
     /// their popups and their child sessions are exposed to a workspace.
-    pub fn start<T: Transport>(pipe: T, staging: PathBuf) -> io::Result<Self> {
-        Self::start_limited(pipe, staging, CdpOptions::default().max_message_bytes)
+    pub fn start<T: Transport>(pipe: T, staging: PathBuf, visitor: bool) -> io::Result<Self> {
+        Self::start_limited(
+            pipe,
+            staging,
+            CdpOptions::default().max_message_bytes,
+            visitor,
+        )
     }
 
-    fn start_limited<T: Transport>(pipe: T, staging: PathBuf, limit: usize) -> io::Result<Self> {
+    fn start_limited<T: Transport>(
+        pipe: T,
+        staging: PathBuf,
+        limit: usize,
+        visitor: bool,
+    ) -> io::Result<Self> {
         crate::dirs::own(&staging, crate::dirs::PRIVATE)?;
         let (inbox, rx) = mpsc::channel(512);
         let (keep, mut dropped) = watch::channel(());
         let browser = Link::start(pipe, BROWSER, &inbox, limit)?;
-        let hub = Hub::new(inbox.clone(), browser, staging);
+        let mut hub = Hub::new(inbox.clone(), browser, staging);
+        hub.visitor = visitor;
         tokio::spawn(async move {
             tokio::select! {
                 result = hub.run(rx) => if let Err(error) = result {
@@ -111,6 +122,7 @@ impl ServerMux {
 }
 
 struct Workspace {
+    context: Option<String>,
     id: WorkspaceId,
     link: Link,
     downloads: PathBuf,
@@ -125,6 +137,8 @@ struct Call {
 }
 
 enum Pending {
+    Context(Call),
+    DenyDownloads(Call),
     Anchor,
     Attach,
     DownloadSetup,
@@ -133,6 +147,7 @@ enum Pending {
 }
 
 struct Hub {
+    visitor: bool,
     inbox: mpsc::Sender<Message>,
     browser: Link,
     clients: HashMap<Client, Workspace>,
@@ -151,6 +166,7 @@ impl Hub {
             inbox,
             browser,
             clients: HashMap::new(),
+            visitor: false,
             next_client: 1,
             next_id: 1,
             pending: HashMap::new(),
@@ -248,6 +264,7 @@ impl Hub {
         self.clients.insert(
             owner,
             Workspace {
+                context: None,
                 id,
                 link,
                 downloads,
@@ -259,8 +276,15 @@ impl Hub {
     }
 
     fn disconnect(&mut self, owner: Client) -> io::Result<()> {
-        if self.clients.remove(&owner).is_none() {
+        let Some(workspace) = self.clients.remove(&owner) else {
             return Ok(());
+        };
+        if let Some(id) = workspace.context {
+            self.internal(
+                "Target.disposeBrowserContext",
+                &json!({"browserContextId":id}),
+                None,
+            )?;
         }
         for target in self.map.remove_owner(owner) {
             self.close_target(&target)?;
@@ -283,7 +307,11 @@ impl Hub {
             match item {
                 Pending::Reply(..) => {} // the virtual client has its own deadline
                 Pending::Create(request) => self.refuse(request.call)?,
-                Pending::Anchor | Pending::Attach | Pending::DownloadSetup => {
+                Pending::Anchor
+                | Pending::Attach
+                | Pending::DownloadSetup
+                | Pending::Context(_)
+                | Pending::DenyDownloads(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "shared Chromium setup timed out",
@@ -414,7 +442,16 @@ impl Hub {
         if self.ready
             && let Some(id) = self.clients.get(&owner).and_then(|ws| ws.attach)
         {
-            self.create(Call { owner, id }, true)?;
+            let call = Call { owner, id };
+            if self.visitor && !self.clients[&owner].id.is_default() {
+                self.internal(
+                    "Target.createBrowserContext",
+                    &json!({"disposeOnDetach":true}),
+                    Some(Pending::Context(call)),
+                )?;
+            } else {
+                self.create(call, true)?;
+            }
         }
         Ok(())
     }
@@ -474,6 +511,34 @@ impl Hub {
             Pending::Create(request) => self.created(request, &parse(message.result)?),
             _ if message.error.is_some() => {
                 Err(io::Error::other("Chromium refused shared session setup"))
+            }
+            Pending::Context(call) => {
+                let context = parse(message.result)?["browserContextId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| io::Error::other("missing public browser context"))?
+                    .to_owned();
+                if let Some(client) = self.clients.get_mut(&call.owner) {
+                    client.context = Some(context.clone());
+                    self.internal(
+                        "Browser.setDownloadBehavior",
+                        &json!({"behavior":"deny","browserContextId":context}),
+                        Some(Pending::DenyDownloads(call)),
+                    )
+                } else {
+                    self.internal(
+                        "Target.disposeBrowserContext",
+                        &json!({"browserContextId":context}),
+                        None,
+                    )
+                }
+            }
+            Pending::DenyDownloads(call) => {
+                if self.clients.contains_key(&call.owner) {
+                    self.create(call, true)
+                } else {
+                    Ok(())
+                }
             }
             Pending::Anchor => {
                 let result = parse(message.result)?;

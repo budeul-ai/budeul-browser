@@ -60,7 +60,9 @@ A process with unrestricted shell access as the desktop owner can also reach man
 
 ## Browser tools
 
-MCP, the CLI, and the server’s `POST /v1/tools/<name>` API share five tools. The host manages workspace creation and permissions separately.
+For public Naver Map and Naver Shopping queries, the host can open a separate visitor profile with [site plugins](../plugins/README.md). Use its search tool first. Pass the returned `item_id` to the matching detail tool in the same workspace. Stop if the site requires sign-in or the product and seller cannot be verified.
+
+On regular profiles, MCP, the CLI, and the server’s `POST /v1/tools/<name>` API share five tools. The host manages workspace creation and permissions separately.
 
 | MCP tool | Use | CLI example |
 | --- | --- | --- |

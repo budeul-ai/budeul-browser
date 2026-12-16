@@ -11,7 +11,7 @@ RUN apt-get update \
       chromium chromium-l10n \
       tigervnc-standalone-server openbox dbus-x11 \
       fonts-noto-cjk fonts-nanum fonts-noto-color-emoji fonts-liberation \
-      locales tzdata tini ca-certificates \
+      locales tzdata tini ca-certificates curl \
  && sed -i 's/^# *\(ko_KR.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
  && locale-gen \
  && ln -sf /usr/share/zoneinfo/Asia/Seoul /etc/localtime \

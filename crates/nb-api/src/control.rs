@@ -40,6 +40,12 @@ impl fmt::Display for ControlState {
 /// the daemon's memory: a daemon that restarted says `agent`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_tools: Option<crate::site::SiteTools>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_tools: Option<Vec<crate::ToolName>>,
     pub control: ControlState,
     pub since_ms: u64,
     /// The person who holds input or paused the agent.

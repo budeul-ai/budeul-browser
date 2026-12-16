@@ -16,7 +16,7 @@ fn valid(id: &str) -> bool {
     id.parse::<WorkspaceId>().is_ok()
 }
 
-fn data_root() -> io::Result<PathBuf> {
+pub fn data_root() -> io::Result<PathBuf> {
     let home = || env::var_os("HOME").map(PathBuf::from);
     let base = env::var_os("BUDEUL_BROWSER_DESKTOP_HOME")
         .map(PathBuf::from)
@@ -146,8 +146,20 @@ impl Profile {
     }
 
     pub fn create(id: &str, agent_instance_id: Option<String>) -> io::Result<Self> {
+        Self::create_kind(id, agent_instance_id, false)
+    }
+
+    pub fn create_kind(
+        id: &str,
+        agent_instance_id: Option<String>,
+        public_search: bool,
+    ) -> io::Result<Self> {
+        if public_search && id == DEFAULT {
+            return Err(io::Error::other("default cannot be a public profile"));
+        }
         let profile = Self::named(id)?;
         let catalog = Catalog {
+            public_search,
             agent_instance_id,
             ..Catalog::default()
         };

@@ -17,6 +17,10 @@ nb-cli = { path = "crates/nb-cli" }
 nb-driver = { path = "crates/nb-driver" }
 nb-guard = { path = "crates/nb-guard" }
 nb-live = { path = "crates/nb-live" }
+nb-plugin = { path = "crates/nb-plugin" }
+
+sha2 = "0.10.9"
+url = "2.5.8"
 
 # Plain HTTP/1.1 on TCP and Unix sockets; no TLS, so no C code.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }

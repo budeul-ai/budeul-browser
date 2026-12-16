@@ -92,7 +92,11 @@ pub(crate) async fn shared_profile(
     };
     dirs::prepare_workspace(&config)?;
     let (mut child, pipe) = spawn_chromium(&config, executable, Some(display))?;
-    let mux = ServerMux::start(pipe, config.data_dir.join("download-staging"))?;
+    let mux = ServerMux::start(
+        pipe,
+        config.data_dir.join("download-staging"),
+        config.policy.public_search,
+    )?;
     let browser = SharedBrowser {
         mux: mux.clone(),
         pid: child.id(),

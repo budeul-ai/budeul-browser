@@ -17,6 +17,8 @@ use super::{Result, Target, state_at};
 
 #[derive(Serialize)]
 pub(super) struct Entry {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    public_search: bool,
     profile: String,
     workspace: WorkspaceId,
     name: String,
@@ -33,6 +35,7 @@ impl Entry {
         agent_instance_id: Option<String>,
     ) -> Self {
         Self {
+            public_search: false,
             profile,
             workspace: spec.id,
             name: spec.name,
@@ -60,7 +63,8 @@ fn entries(only: Option<String>) -> Result<Vec<(Entry, Option<WorkspacePaths>)>>
         };
         for spec in catalog.workspaces {
             let paths = profile.paths(&spec).ok();
-            let entry = Entry::new(id.clone(), spec, catalog.agent_instance_id.clone());
+            let mut entry = Entry::new(id.clone(), spec, catalog.agent_instance_id.clone());
+            entry.public_search = catalog.public_search;
             rows.push((entry, paths));
         }
     }
@@ -103,6 +107,12 @@ pub(super) struct Workspace {
     control: Option<ControlState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<nb_api::site::SiteTools>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available_tools: Option<Vec<nb_api::ToolName>>,
     help: Option<String>,
     tabs: Vec<Tab>,
     error: Option<&'static str>,
@@ -125,6 +135,9 @@ impl Workspace {
             open: state.is_some(),
             control: None,
             mcp_port: None,
+            generation: None,
+            tools: None,
+            available_tools: None,
             help: None,
             tabs: Vec::new(),
             error,
@@ -132,6 +145,9 @@ impl Workspace {
         if let Some(state) = state {
             workspace.control = Some(state.control);
             workspace.mcp_port = state.mcp_port;
+            workspace.generation = state.generation;
+            workspace.tools = state.site_tools;
+            workspace.available_tools = state.available_tools;
             workspace.help = state.help.map(|h| PageText(&h.message).to_string());
             workspace.tabs = state
                 .tabs

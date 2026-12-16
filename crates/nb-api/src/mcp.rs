@@ -27,7 +27,7 @@ const META: &str = "_meta";
 pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
-/// The tool list never changes while this binary runs.
+/// Only ordinary workspaces use the static catalog. Site catalogs have zero TTL.
 const LIST_TTL_MS: u64 = 3_600_000;
 
 /// A JSON-RPC error to send back.
@@ -215,6 +215,73 @@ fn tools_list(era: Era) -> Value {
     era.cacheable(json!({ "tools": tools }))
 }
 
+/// Operator guidance for a public workspace. Tool names come exclusively from
+/// the daemon's allowed set, never from a site response or a plugin string.
+#[must_use]
+pub fn site_handshake(mut result: Value, names: &[ToolName]) -> Value {
+    if result.get("cacheScope").is_some() {
+        result["cacheScope"] = json!("private");
+        result["ttlMs"] = json!(0);
+    }
+    if ToolName::SITE.iter().all(|t| names.contains(t)) {
+        result["instructions"] =
+            json!(include_str!("../../../skills/budeul-browser/mcp-public.md").trim());
+    } else if !names.is_empty() {
+        let tools = names
+            .iter()
+            .filter(|n| n.site().is_some())
+            .map(|n| n.as_str())
+            .collect::<Vec<_>>();
+        if !tools.is_empty() {
+            result["instructions"] = json!(format!(
+                "Budeul Browser에서 사용할 수 있는 사이트 도구는 {}입니다. 검색 도구는 연결된 브라우저의 시작 주소를 직접 엽니다. 검색어를 query로 전달하세요. 로그인이나 사람 확인이 필요하면 중단하세요.",
+                tools.join(", ")
+            ));
+        }
+    }
+    result
+}
+
+/// Restricted lists must never be cached across workspace or identity changes.
+#[must_use]
+pub fn site_list(era: Era, names: &[ToolName]) -> Value {
+    let tools = names
+        .iter()
+        .copied()
+        .filter_map(crate::site::spec)
+        .collect::<Vec<_>>();
+    let mut result = era.result(json!({"tools":tools}));
+    if era == Era::Modern {
+        result["ttlMs"] = json!(0);
+        result["cacheScope"] = json!("private");
+    }
+    result
+}
+
+/// On retry callers provide the original logical id, independent of JSON-RPC ids.
+const CALL_ID: &str = "ai.budeul.browser/callId";
+
+pub fn site_call_id(
+    tool: ToolName,
+    params: Option<&Value>,
+) -> Result<Option<crate::CallId>, RpcError> {
+    if tool.site().is_none() {
+        return Ok(None);
+    }
+    let Some(meta) = params.and_then(|v| v.get(META)) else {
+        return Ok(None);
+    };
+    let invalid = || RpcError::new(INVALID_PARAMS, "invalid tools/call metadata or callId");
+    meta.as_object()
+        .ok_or_else(invalid)?
+        .get(CALL_ID)
+        .map(|value| {
+            let id = value.as_str().ok_or_else(invalid)?;
+            crate::CallId::try_from(id.to_owned()).map_err(|_| invalid())
+        })
+        .transpose()
+}
+
 /// The tool and arguments of `tools/call`.
 fn tool_call(params: Option<&Value>) -> Result<(ToolName, Value), RpcError> {
     let name = params
@@ -223,6 +290,7 @@ fn tool_call(params: Option<&Value>) -> Result<(ToolName, Value), RpcError> {
         .ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs the tool's name"))?;
     let tool = ToolName::ALL
         .into_iter()
+        .chain(ToolName::SITE)
         .find(|tool| tool.as_str() == name)
         .ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
     let arguments = match params.and_then(|params| params.get("arguments")) {
@@ -297,6 +365,8 @@ pub struct ToolReply {
     pub ok: bool,
     pub text: String,
     pub attachment: Option<crate::tools::Attachment>,
+    #[serde(default, rename = "structuredContent")]
+    pub structured: Option<Value>,
 }
 
 impl ToolReply {
@@ -304,6 +374,9 @@ impl ToolReply {
     pub fn content(self, era: Era) -> Value {
         use crate::tools::Attachment;
         let mut result = tool_result(era, &self.text, !self.ok);
+        if let Some(data) = self.structured {
+            result["structuredContent"] = data;
+        }
         if self.ok
             && let Some(attachment) = self.attachment
         {
@@ -326,6 +399,40 @@ impl ToolReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_retries_keep_the_logical_id_without_changing_ordinary_tools() {
+        let args = json!({"_meta": {"ai.budeul.browser/callId":"call-1"}});
+        let id = site_call_id(ToolName::NavermapSearch, Some(&args))
+            .expect("valid metadata")
+            .expect("site call id");
+        assert_eq!(id.as_str(), "call-1");
+        assert_eq!(site_call_id(ToolName::Act, Some(&args)), Ok(None));
+        assert_eq!(site_call_id(ToolName::NavermapSearch, None), Ok(None));
+        let bad = json!({"_meta": {"ai.budeul.browser/callId":false}});
+        assert!(site_call_id(ToolName::NavershoppingDetail, Some(&bad)).is_err());
+    }
+
+    #[test]
+    fn handshake_describes_only_authorized_site_tools() {
+        let short = site_handshake(discover(), &[ToolName::NavermapSearch]);
+        assert_eq!(short["cacheScope"], "private");
+        assert_eq!(short["ttlMs"], 0);
+        let note = short["instructions"].as_str().expect("scoped note");
+        assert!(note.contains("navermap_search"));
+        assert!(!note.contains("detail") && !note.contains("navershopping"));
+        let full = site_handshake(initialize(None, LEGACY_VERSIONS), &ToolName::SITE);
+        assert!(
+            full["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("navershopping_detail")
+        );
+        assert!(full.get("cacheScope").is_none());
+        let empty = site_handshake(discover(), &[]);
+        assert!(empty.get("instructions").is_none());
+        assert_eq!(empty["cacheScope"], "private");
+    }
 
     #[test]
     fn only_valid_json_rpc_methods_reach_dispatch() {

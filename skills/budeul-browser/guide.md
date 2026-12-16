@@ -50,6 +50,19 @@ budeul-browser extract downloads --file-id "$id" --save out.csv
 
 Only attach an authorized regular file (up to 512 KiB) to a visible file input. Selection can share it immediately. After a download, list files until the new ID appears, then save to a new path (up to 8 MiB). Stop at approval requests. Never run downloaded files.
 
+## Public site actions
+
+Use these only on a connection explicitly assigned for public search. Do not install packages or expand your grant. Use the returned item_id from this workspace, never a guessed site identifier.
+
+```sh
+budeul-browser --json navermap search '정자역 회식' --limit 3
+budeul-browser --json navermap detail "$item_id"
+budeul-browser --json navershopping search '무선 마우스' --limit 3
+budeul-browser --json navershopping detail "$item_id"
+```
+
+Only report verified fields. A partial list is limited to observed rows. Unknown prices, availability and seats stay unknown. Stop on sign-in, blocks, changed layout or an unverified match. Never retry a submitted action automatically. A fresh search issues new candidate IDs.
+
 ## Human handoff
 
 ```sh

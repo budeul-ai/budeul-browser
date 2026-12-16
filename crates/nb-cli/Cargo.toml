@@ -29,6 +29,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 nb-api.workspace = true
+nb-plugin.workspace = true
 nix = { workspace = true, features = ["fs", "user"] }
 serde.workspace = true
 serde_json.workspace = true

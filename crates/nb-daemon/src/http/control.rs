@@ -70,6 +70,13 @@ pub fn refused(error: ApiError) -> Response {
 fn current(app: &AppState) -> StateResponse {
     let view = app.control.view();
     StateResponse {
+        generation: app
+            .config
+            .policy
+            .public_search
+            .then(|| app.generation.to_string()),
+        site_tools: app.config.policy.site_tools.clone(),
+        available_tools: app.config.available(),
         control: view.control,
         since_ms: view.since_ms,
         holder: view.holder,
@@ -130,6 +137,12 @@ async fn take(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if app.config.policy.public_search {
+        return refused(ApiError::new(
+            ErrorCode::Forbidden,
+            "public profiles do not allow direct input",
+        ));
+    }
     let expected = match super::desktop::expected_turn(&app, &headers) {
         Ok(turn) => turn,
         Err(error) => return refused(error),

@@ -631,7 +631,17 @@ async fn a_token_that_cannot_be_a_header_exits_2_without_calling() {
 #[tokio::test]
 async fn mcp_serves_the_tools_through_the_agent_socket() {
     let text = "[browser] tab t1 of 1 · about:blank · \"\"\n";
-    let fake = Fake::start(StatusCode::OK, &tool_reply(true, text)).await;
+    let catalog = Route {
+        status: StatusCode::OK,
+        content_type: "application/json",
+        body: b"null".to_vec(),
+    };
+    let fake = Fake::with_routes(
+        StatusCode::OK,
+        &tool_reply(true, text),
+        HashMap::from([("/v1/tools/_catalog".into(), catalog)]),
+    )
+    .await;
     let mut command = fake.command(&["--color", "always", "mcp"]);
     command.stdin(Stdio::piped());
     let mut child = command.spawn().unwrap();
@@ -676,7 +686,21 @@ async fn mcp_serves_the_tools_through_the_agent_socket() {
         json!([{"type": "text", "text": text}])
     );
     assert_eq!(lines[2]["result"]["isError"], false);
-    let seen = fake.only();
+    let calls = fake.seen();
+    // Discovery and the actual list must each see current permissions.
+    assert!(lines[0]["result"].get("instructions").is_none());
+    assert_eq!(calls.len(), 3);
+    for lookup in &calls[..2] {
+        assert_eq!(
+            (
+                lookup.listener,
+                lookup.method.as_str(),
+                lookup.path.as_str()
+            ),
+            ("agent", "GET", "/v1/tools/_catalog")
+        );
+    }
+    let seen = &calls[2];
     assert_eq!(
         (seen.listener, seen.path.as_str(), &seen.body["caller"]),
         ("agent", "/v1/tools/snapshot", &json!("mcp"))

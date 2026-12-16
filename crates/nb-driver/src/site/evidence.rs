@@ -1,0 +1,555 @@
+//! Evidence is owned by the committed document. Frame titles are only locators.
+use super::{Failure, Result, Row};
+use crate::{
+    Inner,
+    capture::Capture,
+    tree::{Node, Tree, flag},
+};
+use nb_api::{TabId, site::Site};
+use nb_plugin::Package;
+use percent_encoding::percent_decode_str;
+use serde_json::Value;
+use url::Url;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Document {
+    pub id: String,
+    pub number: u64,
+    pub loader: String,
+    pub url: Url,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Proof {
+    pub top: Document,
+    pub list: Document,
+    pub rows: Vec<String>,
+    pub ads: usize,
+}
+pub(super) struct Page {
+    pub capture: Box<Capture>,
+    pub top: Document,
+    frames: Vec<Option<Document>>,
+}
+pub(super) struct Listing {
+    pub proof: Proof,
+    pub rows: Vec<Row>,
+    pub empty: bool,
+}
+
+fn web(raw: &str) -> Result<Url> {
+    if raw.starts_with("https://nid.naver.com/") {
+        return Err(Failure("needs_user"));
+    }
+    let u = Url::parse(raw).map_err(|_| Failure("unverified_query"))?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err(Failure("origin_denied"));
+    }
+    Ok(u)
+}
+
+pub(super) fn query(u: &Url, key: &str, value: &str) -> bool {
+    let mut fields = u.query_pairs().filter(|(k, _)| k == key);
+    fields.next().is_some_and(|(_, v)| v == value) && fields.next().is_none()
+}
+
+fn one_index(matches: impl Iterator<Item = usize>) -> Result<usize> {
+    let mut matches = matches;
+    let hit = matches.next().ok_or(Failure("layout_changed"))?;
+    if matches.next().is_some() {
+        return Err(Failure("ambiguous"));
+    }
+    Ok(hit)
+}
+fn child(tree: &Tree, i: usize) -> std::ops::Range<usize> {
+    i + 1..tree.nodes[i].end as usize
+}
+
+impl Page {
+    pub fn new(inner: &Inner, tab: TabId, capture: Box<Capture>) -> Result<Self> {
+        let tree = &capture.tree;
+        if tree.check().is_some() {
+            return Err(Failure("blocked"));
+        }
+        if tree.asks_for_a_secret()
+            || tree.nodes.iter().any(|n| {
+                n.has(flag::SECRET) && n.has(flag::FILLED)
+                    || matches!(
+                        n.said(),
+                        "로그인이 필요합니다" | "로그인이 필요합니다." | "로그인 후 이용해 주세요."
+                    )
+            })
+        {
+            return Err(Failure("needs_user"));
+        }
+        if tree
+            .nodes
+            .iter()
+            .any(|n| n.said() == "로그아웃" && matches!(n.role.as_ref(), "link" | "button"))
+        {
+            return Err(Failure("unexpected_session"));
+        }
+        if capture.unstable || tree.truncated {
+            return Err(Failure("unverified_query"));
+        }
+        let state = inner.lock();
+        let live = state.tabs.get(&tab).ok_or(Failure("stale_result"))?;
+        if live.dialog.is_some()
+            || live.stamp.doc != capture.stamp.doc
+            || live.stamp.input != capture.stamp.input
+        {
+            return Err(Failure("unverified_query"));
+        }
+        let top = live.main_frame().ok_or(Failure("unverified_query"))?;
+        let top_url = web(&top.url)?;
+        if top.pending || top.refused || top.loader.is_empty() {
+            return Err(Failure("unverified_query"));
+        }
+        let frames = tree
+            .frames
+            .iter()
+            .map(|tf| {
+                let f = live.frames.get(&tf.id)?;
+                if f.pending
+                    || f.refused
+                    || f.doc != tf.doc
+                    || f.loader.is_empty()
+                    || (tf.id != live.main && f.parent.as_ref() != Some(&live.main))
+                {
+                    return None;
+                }
+                Some(Document {
+                    id: tf.id.to_string(),
+                    number: tf.doc,
+                    loader: f.loader.to_string(),
+                    url: web(&f.url).ok()?,
+                })
+            })
+            .collect::<Vec<_>>();
+        let doc = frames
+            .first()
+            .and_then(Clone::clone)
+            .filter(|d| d.id == live.main.as_ref() && d.url == top_url)
+            .ok_or(Failure("unverified_query"))?;
+        drop(state);
+        Ok(Self {
+            capture,
+            top: doc,
+            frames,
+        })
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.capture.tree.nodes
+    }
+
+    /// A map button wrapped in an anchor can only point at its own listing
+    /// (a fragment is allowed). A product link must stay on its verified path.
+    pub fn check_link(&self, p: &Package, i: usize, href: &str) -> Result<()> {
+        let node = &self.nodes()[i];
+        let mut url = web(href)?;
+        if p.id == Site::Navershopping {
+            let expected = node
+                .href
+                .as_deref()
+                .and_then(|s| Url::parse(s).ok())
+                .and_then(|u| product_key(p, &u))
+                .ok_or(Failure("origin_denied"))?;
+            if product_key(p, &url) != Some(expected) {
+                return Err(Failure("origin_denied"));
+            }
+        } else {
+            let mut source = self.frames[usize::from(node.frame)]
+                .as_ref()
+                .ok_or(Failure("stale_result"))?
+                .url
+                .clone();
+            source.set_fragment(None);
+            url.set_fragment(None);
+            if source != url {
+                return Err(Failure("origin_denied"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn field(&self, p: &Package) -> Result<usize> {
+        let start = web(&p.start)?;
+        if self.top.url.as_str() == "about:blank" {
+            return Err(Failure("unverified_query"));
+        }
+        if self.top.url.origin() != start.origin() {
+            return Err(Failure("origin_denied"));
+        }
+        if self.top.url.path() != start.path()
+            && !p
+                .landing_paths
+                .iter()
+                .any(|path| path == self.top.url.path())
+        {
+            return Err(Failure("layout_changed"));
+        }
+        one_index(self.nodes().iter().enumerate().filter_map(|(i, n)| {
+            (n.frame == 0
+                && n.role == p.search.input_role
+                && p.search.input_names.iter().any(|k| k == n.name.as_ref())
+                && n.has(flag::REFABLE)
+                && !n.has(flag::SECRET | flag::DISABLED | flag::READONLY | flag::UNDRAWN))
+            .then_some(i)
+        }))
+    }
+
+    fn panel(&self, name: &str, hosts: &[String]) -> Result<(u16, &Document)> {
+        let tree = &self.capture.tree;
+        let owner = one_index(self.nodes().iter().enumerate().filter_map(|(i, n)| {
+            (n.frame == 0 && n.role == "iframe" && n.name.as_ref() == name).then_some(i)
+        }))?;
+        let index = child(tree, owner)
+            .find_map(|i| {
+                let f = tree.nodes[i].frame;
+                (f != 0).then_some(f)
+            })
+            .ok_or(Failure("unverified_query"))?;
+        let doc = self
+            .frames
+            .get(usize::from(index))
+            .and_then(Option::as_ref)
+            .ok_or(Failure("unverified_query"))?;
+        if doc.url.as_str() == "about:blank" {
+            return Err(Failure("unverified_query"));
+        }
+        if !hosts.contains(&doc.url.origin().ascii_serialization()) {
+            return Err(Failure("origin_denied"));
+        }
+        Ok((index, doc))
+    }
+
+    fn shopping_list(&self, p: &Package, q: &str) -> Result<usize> {
+        let search = &p.search;
+        let nodes = self.nodes();
+        let heading = format!(
+            "{q}{}",
+            search.heading_suffix.as_deref().unwrap_or_default()
+        );
+        let title = one_index(nodes.iter().enumerate().filter_map(|(i, n)| {
+            (n.frame == 0 && n.role == "heading" && n.level == 2 && n.name.as_ref() == heading)
+                .then_some(i)
+        }))
+        .map_err(|_| Failure("unverified_query"))?;
+        let mut inputs = nodes.iter().filter(|n| {
+            n.frame == 0
+                && n.role == search.input_role
+                && search.input_names.iter().any(|v| v == n.name.as_ref())
+        });
+        if inputs.next().and_then(|n| n.value.as_deref()) != Some(q) || inputs.next().is_some() {
+            return Err(Failure("unverified_query"));
+        }
+        let label = one_index(
+            nodes
+                .iter()
+                .enumerate()
+                .skip(title + 1)
+                .filter_map(|(i, n)| {
+                    (n.frame == 0
+                        && n.role == "heading"
+                        && n.level == 3
+                        && Some(n.name.as_ref()) == search.list_heading.as_deref())
+                    .then_some(i)
+                }),
+        )?;
+        let end = nodes
+            .iter()
+            .enumerate()
+            .skip(label + 1)
+            .find_map(|(i, n)| (n.frame == 0 && n.role == "heading" && n.level <= 3).then_some(i))
+            .unwrap_or(nodes.len());
+        one_index((label + 1..end).filter(|&i| {
+            nodes[i].frame == 0
+                && (nodes[i].role == "list" || nodes[i].has(flag::ONLY_IN_LIST))
+                && !ancestor(nodes, i, "listitem")
+                && !ancestor(nodes, i, "list")
+        }))
+    }
+
+    fn list_document(&self, p: &Package, q: &str) -> Result<(u16, &Document)> {
+        let s = &p.search;
+        let map = p.id == Site::Navermap;
+        let (frame, doc) = if map {
+            if self.top.url.origin() != web(&p.start)?.origin() {
+                return Err(Failure("origin_denied"));
+            }
+            let (frame, doc) = self.panel(
+                s.frame_title.as_deref().unwrap_or_default(),
+                std::slice::from_ref(&s.origin),
+            )?;
+            let mut path = self.top.url.path().split('/');
+            if path.nth(1) != Some("p")
+                || path.next() != Some("search")
+                || !path.next().is_some_and(|part| {
+                    percent_decode_str(part).decode_utf8().is_ok_and(|v| v == q)
+                })
+            {
+                return Err(Failure("unverified_query"));
+            }
+            (frame, doc)
+        } else {
+            (0, &self.top)
+        };
+        if doc.url.origin().ascii_serialization() != s.origin {
+            return Err(Failure("origin_denied"));
+        }
+        if !s.paths.iter().any(|path| path == doc.url.path()) {
+            return Err(Failure("layout_changed"));
+        }
+        if !query(&doc.url, &s.query_key, q) {
+            return Err(Failure("unverified_query"));
+        }
+        Ok((frame, doc))
+    }
+
+    pub fn listing(&self, p: &Package, q: &str) -> Result<Listing> {
+        let (frame, doc) = self.list_document(p, q)?;
+        let s = &p.search;
+        let map = p.id == Site::Navermap;
+        let nodes = self.nodes();
+        let empty = nodes.iter().any(|n| {
+            n.frame == frame
+                && !n.has(flag::UNDRAWN | flag::SECRET)
+                && s.empty_labels.iter().any(|e| e == n.said())
+        });
+        let parent = if map {
+            None
+        } else {
+            Some(self.shopping_list(p, q)?)
+        };
+        let mut rows = Vec::new();
+        let mut keys = Vec::new();
+        let mut ads = 0;
+        let mut seen = 0;
+        let mut owner = None;
+        for (i, node) in nodes.iter().enumerate() {
+            if node.frame != frame
+                || (node.role != "listitem" && !node.has(flag::ONLY_IN_ROW))
+                || node.has(flag::UNDRAWN)
+                || parent.is_some_and(|pos| {
+                    node.parent as usize != pos && !(i == pos && node.has(flag::ONLY_IN_LIST))
+                })
+                || ancestor(nodes, i, "listitem")
+            {
+                continue;
+            }
+            if seen >= 100 {
+                break;
+            }
+            let range = if node.has(flag::ONLY_IN_ROW) {
+                i..node.end as usize
+            } else {
+                child(&self.capture.tree, i)
+            };
+            if range.clone().any(|j| nodes[j].frame != frame) {
+                continue;
+            }
+            if node.has(flag::AD)
+                || range
+                    .clone()
+                    .any(|j| s.ad_labels.iter().any(|a| a == nodes[j].said()))
+            {
+                ads += 1;
+                keys.push(format!("ad:{}", node.backend));
+                continue;
+            }
+            seen += 1;
+            let row = if map {
+                super::fields::place(nodes, range)
+            } else {
+                super::fields::product(p, nodes, range)
+            };
+            if let Some(row) = row {
+                if owner.replace(node.parent).is_some_and(|n| n != node.parent) {
+                    return Err(Failure("ambiguous"));
+                }
+                keys.push(row.identity.clone());
+                rows.push(row);
+            } else {
+                keys.push(format!("unresolved:{}", node.backend));
+            }
+        }
+        if empty && !keys.is_empty() {
+            return Err(Failure("unverified_query"));
+        }
+        if !empty && rows.is_empty() && (ads == 0 || seen > 0) {
+            return Err(Failure("layout_changed"));
+        }
+        Ok(Listing {
+            proof: Proof {
+                top: self.top.clone(),
+                list: doc.clone(),
+                rows: keys,
+                ads,
+            },
+            rows,
+            empty,
+        })
+    }
+
+    pub fn detail(&self, p: &Package, q: &str, row: &Row) -> Result<Value> {
+        let map = p.id == Site::Navermap;
+        let (frame, url) = if map {
+            let mut path = self.top.url.path().split('/');
+            if self.top.url.origin() != web(&p.start)?.origin() {
+                return Err(Failure("origin_denied"));
+            }
+            if path.nth(1) != Some("p")
+                || path.next() != Some("search")
+                || !path
+                    .next()
+                    .is_some_and(|s| percent_decode_str(s).decode_utf8().is_ok_and(|v| v == q))
+                || path.next() != Some("place")
+            {
+                return Err(Failure("detail_mismatch"));
+            }
+            let id = path.next().ok_or(Failure("detail_mismatch"))?;
+            let (frame, doc) = self.panel(
+                p.detail.frame_title.as_deref().unwrap_or_default(),
+                &p.detail.origins,
+            )?;
+            if !p
+                .detail
+                .paths
+                .iter()
+                .any(|path| template_id(path, &doc.url) == Some(id))
+            {
+                return Err(Failure("detail_mismatch"));
+            }
+            (frame, &doc.url)
+        } else {
+            (0, &self.top.url)
+        };
+        if !p
+            .detail
+            .origins
+            .contains(&url.origin().ascii_serialization())
+        {
+            return Err(Failure("origin_denied"));
+        }
+        let fields = self
+            .nodes()
+            .iter()
+            .filter(|n| n.frame == frame && !n.has(flag::UNDRAWN | flag::SECRET))
+            .collect::<Vec<_>>();
+        if map {
+            super::fields::place_detail(p, &fields, row)
+        } else {
+            let key = product_key(p, url).ok_or(Failure("detail_mismatch"))?;
+            let route = if row.identity == key {
+                None
+            } else {
+                Some(brand_route(p, row, &key).ok_or(Failure("detail_mismatch"))?)
+            };
+            super::fields::product_detail(p, &fields, row, route)
+        }
+    }
+}
+
+fn brand_route<'a>(p: &'a Package, row: &Row, key: &str) -> Option<&'a nb_plugin::BrandRoute> {
+    let id = row
+        .identity
+        .strip_prefix("https://smartstore.naver.com/main/products/")?;
+    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    p.detail.brand_routes.iter().find(|route| {
+        route.listing_seller == row.secondary
+            && key == format!("https://brand.naver.com/{}/products/{id}", route.store)
+    })
+}
+
+fn ancestor(nodes: &[Node], index: usize, role: &str) -> bool {
+    let mut current = index;
+    while let Some(parent) = nodes
+        .get(current)
+        .map(|n| n.parent as usize)
+        .filter(|&p| p < current)
+    {
+        if nodes[parent].role == role && nodes[parent].frame == nodes[index].frame {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+fn template_id<'a>(pattern: &str, url: &'a Url) -> Option<&'a str> {
+    let mut path = url.path().split('/');
+    let mut id = None;
+    for part in pattern.split('/') {
+        let actual = path.next()?;
+        match part {
+            "{id}" if !actual.is_empty() && actual.bytes().all(|c| c.is_ascii_digit()) => {
+                id = Some(actual);
+            }
+            "{store}"
+                if !actual.is_empty()
+                    && actual
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)) => {}
+            _ if actual == part => (),
+            _ => return None,
+        }
+    }
+    if path.next().is_some() {
+        return None;
+    }
+    id
+}
+
+pub(super) fn product_key(p: &Package, u: &Url) -> Option<String> {
+    (u.username().is_empty()
+        && u.password().is_none()
+        && p.detail.origins.contains(&u.origin().ascii_serialization())
+        && p.detail.paths.iter().any(|t| template_id(t, u).is_some()))
+    .then(|| format!("{}{}", u.origin().ascii_serialization(), u.path()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_decoded_query_only() {
+        for (suffix, want) in [
+            ("query=A%2BB", true),
+            ("query=A+B", false),
+            ("query=A%252BB", false),
+            ("query=A%2BB&query=A%2BB", false),
+            ("qu%65ry=A%2BB&query=", false),
+        ] {
+            let u = Url::parse(&format!("https://example.org/?{suffix}")).expect("fixture");
+            assert_eq!(query(&u, "query", "A+B"), want);
+        }
+    }
+
+    #[test]
+    fn unregistered_seller_and_different_product_do_not_match() {
+        let p = Package::parse(
+            include_bytes!("../../../../plugins/navershopping.json"),
+            false,
+        )
+        .expect("rules");
+        let mut row = Row {
+            target: 0,
+            identity: "https://smartstore.naver.com/main/products/123".into(),
+            label: "sample".into(),
+            secondary: p.detail.brand_routes[0].listing_seller.clone(),
+            price: None,
+            shipping: None,
+        };
+        let key = format!(
+            "https://brand.naver.com/{}/products/123",
+            p.detail.brand_routes[0].store
+        );
+        assert!(brand_route(&p, &row, &key).is_some());
+        assert!(brand_route(&p, &row, &key.replace("123", "1234")).is_none());
+        assert!(brand_route(&p, &row, &key.replace("brand.", "another.")).is_none());
+        row.secondary = "similar name".into();
+        assert!(brand_route(&p, &row, &key).is_none());
+    }
+}

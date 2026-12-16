@@ -1,0 +1,25 @@
+{
+  "id": "navermap",
+  "version": "1.0.3",
+  "engine_api": 1,
+  "start": "https://map.naver.com/p",
+  "landing_paths": ["/", "/p/"],
+  "search": {
+    "binding": "frame_query_new_document",
+    "input_role": "combobox",
+    "input_names": ["네이버지도 검색", "장소, 버스, 지하철, 주소 검색"],
+    "origin": "https://pcmap.place.naver.com",
+    "paths": ["/restaurant/list", "/place/list"],
+    "frame_title": "Naver Place Search",
+    "query_key": "query",
+    "ad_labels": ["광고", "스폰서"],
+    "empty_labels": []
+  },
+  "detail": {
+    "binding": "place_path_frame_match",
+    "origins": ["https://pcmap.place.naver.com"],
+    "paths": ["/place/{id}/home", "/restaurant/{id}/home"],
+    "frame_title": "Naver Place Entry",
+    "fields": {"address": ["주소"], "hours": ["영업시간"], "group_seating": ["단체 이용 가능", "단체석"]}
+  }
+}

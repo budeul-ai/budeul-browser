@@ -44,8 +44,10 @@ function privateDir(name) {
   return name
 }
 
-function pageSession(profileData) {
-  const context = session.fromPath(fs.realpathSync(privateDir(path.join(profileData, 'native-profile'))))
+function pageSession(profileData, visitor) {
+  const context = visitor
+    ? session.fromPartition('visitor-' + randomUUID(), { cache: false })
+    : session.fromPath(fs.realpathSync(privateDir(path.join(profileData, 'native-profile'))))
   if (!configuredSessions.has(context)) {
     configuredSessions.add(context)
     context.setPermissionRequestHandler((_page, _permission, respond) => respond(false))
@@ -58,6 +60,7 @@ function pageSession(profileData) {
     // Downloads are session-wide. A listener per workspace could cancel or
     // misroute another workspace's download. Never infer its owner from focus.
     context.on('will-download', (event, item, source) => {
+      if (visitor) return event.preventDefault()
       const owner = downloadOwners.get(source)
       if (!owner || owner.closed || owner.context !== context) return event.preventDefault()
       owner.download(event, item, source)
@@ -73,7 +76,7 @@ class Targets {
     this.pending = new Set()
     this.sessions = new Map()
     this.downloads = privateDir(path.join(host.data, 'downloads'))
-    this.context = pageSession(host.profile_data)
+    this.context = pageSession(host.profile_data, host.public_search === true)
     const socket = this.socket = net.createConnection(path.join(host.run, 'native.sock'))
     socket.on('error', () => socket.destroy())
     socket.on('close', () => this.finish())

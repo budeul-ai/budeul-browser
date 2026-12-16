@@ -41,7 +41,8 @@ const TRACE_PICTURES: Pictures = Pictures { quality: 50 };
 pub struct AppState {
     pub config: Arc<Config>,
     /// Shared by this workspace's routes, renewed on every reopen.
-    pub(super) generation: Arc<str>,
+    pub(crate) generation: Arc<str>,
+    pub(super) sites: Arc<super::site::Runtime>,
     pub browser: watch::Receiver<BrowserState>,
     pub driver: Driver,
     pub calls: Calls,
@@ -117,6 +118,7 @@ impl AppState {
             browser,
             driver,
             workspace_quit: Arc::default(),
+            sites: Arc::default(),
             viewport: Arc::default(),
             calls,
             started,

@@ -11,6 +11,7 @@ mod people;
 mod review;
 mod routes;
 mod serve;
+mod site;
 #[cfg(test)]
 mod tests;
 mod tools;
