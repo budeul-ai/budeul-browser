@@ -2,7 +2,7 @@
 //! and only read its value on keyup. Never send the text past a change of document.
 
 use nb_api::{ApiError, ErrorCode, TabId};
-use nb_cdp::protocol::input::{DispatchKeyEvent, ImeSetComposition, InsertText, KeyEventType};
+use nb_cdp::protocol::input::InsertText;
 use nb_cdp::{Cdp, SessionId};
 use tokio::time::Instant;
 
@@ -19,18 +19,6 @@ struct ProcessKey<'a> {
     document: u64,
     people: People,
     held: bool,
-}
-
-fn event(kind: KeyEventType) -> DispatchKeyEvent<'static> {
-    static PROCESS: keys::Key = keys::COMPOSING;
-    DispatchKeyEvent {
-        kind,
-        modifiers: 0,
-        key: &PROCESS.key,
-        code: &PROCESS.code,
-        windows_virtual_key_code: PROCESS.vk,
-        text: None,
-    }
 }
 
 impl ProcessKey<'_> {
@@ -69,10 +57,9 @@ impl Drop for ProcessKey<'_> {
         if !self.held {
             return;
         }
+        let (_, up) = keys::COMPOSING.events(0);
         if self.driver.desktop_dialog(self.tab).is_none() {
-            let _ = self
-                .cdp
-                .send(Some(self.session), &event(KeyEventType::KeyUp));
+            let _ = self.cdp.send(Some(self.session), &up);
             return;
         }
         // Chromium discards input while a dialog is open. Only the release, never
@@ -96,7 +83,7 @@ impl Drop for ProcessKey<'_> {
                         return Check::Later;
                     }
                     if let Some(cdp) = &state.cdp {
-                        let _ = cdp.send(Some(&page.session), &event(KeyEventType::KeyUp));
+                        let _ = cdp.send(Some(&page.session), &up);
                     }
                     Check::Done(())
                 })
@@ -135,24 +122,13 @@ impl Driver {
             held: true,
         };
         let to = Some(session);
-        cdp.call(to, &event(KeyEventType::RawKeyDown))
-            .await
-            .map_err(cdp_error)?;
+        let (down, up) = keys::COMPOSING.events(0);
+        cdp.call(to, &down).await.map_err(cdp_error)?;
         if !key.can_continue().await? {
             return Ok(());
         }
-        if keys::composed(text) {
-            let end = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
-            cdp.call(
-                to,
-                &ImeSetComposition {
-                    text,
-                    selection_start: end,
-                    selection_end: end,
-                },
-            )
-            .await
-            .map_err(cdp_error)?;
+        if let Some(compose) = keys::composition(text) {
+            cdp.call(to, &compose).await.map_err(cdp_error)?;
             if !key.can_continue().await? {
                 return Ok(());
             }
@@ -161,9 +137,7 @@ impl Driver {
             .await
             .map_err(cdp_error)?;
         key.held = false;
-        cdp.call(to, &event(KeyEventType::KeyUp))
-            .await
-            .map_err(cdp_error)?;
+        cdp.call(to, &up).await.map_err(cdp_error)?;
         Ok(())
     }
 }

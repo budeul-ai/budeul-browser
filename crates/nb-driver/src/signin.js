@@ -161,35 +161,30 @@
       return takes ? { x, y } : { problem: 'covered' };
     };
 
-    const look = (rule) => {
-      const told = { doc, origin: location.origin, path: location.pathname, ready: document.readyState, leaked };
-      const screen = (name, problem) => ({ ...told, screen: name, problem: problem || null });
-      if (found(rule.person_check).length) return screen('person_check');
+    // Which page of the rule this is. One that shows two of a field, or not all of them, is
+    // none: nothing is typed on a guess.
+    const page = (rule) => {
+      if (found(rule.person_check).length) return 'person_check';
       if (at(rule.code) && shows(rule.code)) {
-        const all = found(rule.code.field).filter(field);
-        if (all.length === 1) return screen('code');
-        if (all.length) return screen('other', 'ambiguous');
+        const fields = found(rule.code.field).filter(field).length;
+        if (fields) return fields === 1 ? 'code' : 'other';
       }
-      if (at(rule.approve) && shows(rule.approve)) return screen('approve');
-      if (at(rule.login)) {
-        const name = found(rule.login.username).filter(field);
-        const word = found(rule.login.password).filter(field);
-        const send = found(rule.login.submit);
-        if (!name.length && !word.length) return screen('other');
-        if (name.length > 1 || word.length > 1 || send.length > 1) return screen('other', 'ambiguous');
-        if (!name.length || !word.length || !send.length) return screen('other', 'incomplete');
-        if (word[0].type !== 'password') return screen('other', 'not_password');
-        const form = word[0].form;
-        const method = form?.getAttribute('method')?.trim().toLowerCase();
-        if (method === 'get') return screen('other', 'get_form');
-        return screen('login');
-      }
-      return screen('other');
+      if (at(rule.approve) && shows(rule.approve)) return 'approve';
+      if (!at(rule.login)) return 'other';
+      const password = only(rule.login.password);
+      const complete = only(rule.login.username) && password?.type === 'password'
+        && found(rule.login.submit).length === 1;
+      // Such a form says itself that it puts the password in the address.
+      const open = password?.form?.getAttribute('method')?.trim().toLowerCase() === 'get';
+      return complete && !open ? 'login' : 'other';
     };
+    const look = (rule) => ({
+      doc, origin: location.origin, path: location.pathname, ready: document.readyState, leaked, page: page(rule),
+    });
 
     const part = (rule, which) => {
-      const [page, key] = which.split('.');
-      return at(rule[page]) ? rule[page][key] : null;
+      const [place, key] = which.split('.');
+      return at(rule[place]) ? rule[place][key] : null;
     };
     const gone = { problem: 'gone' };
 
@@ -241,14 +236,14 @@
       },
       // The last look before the one click: everything is still what it was, and here is
       // the button.
-      arm: (token, rule, page) => {
+      arm: (token, rule, shown) => {
         if (token !== doc) return gone;
-        if (look(rule).screen !== page) return { problem: 'moved' };
+        if (page(rule) !== shown) return { problem: 'moved' };
         for (const which of typed.keys()) {
           const el = parts.get(which);
-          if (which.startsWith(`${page}.`) && (only(part(rule, which)) !== el || !el.value)) return { problem: 'moved' };
+          if (which.startsWith(`${shown}.`) && (only(part(rule, which)) !== el || !el.value)) return { problem: 'moved' };
         }
-        const all = found(rule[page].submit);
+        const all = found(rule[shown].submit);
         if (all.length !== 1) return { problem: 'unclear' };
         if (!usable(all[0])) return { problem: 'disabled' };
         return point(all[0]);

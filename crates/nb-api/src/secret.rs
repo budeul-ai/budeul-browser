@@ -1,4 +1,4 @@
-//! A value a person typed for a site and nobody else: a name, a password, a code.
+//! What a person typed for a site and nobody else: a name, a password, a code.
 
 use zeroize::Zeroizing;
 
@@ -31,6 +31,13 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret(…)")
     }
+}
+
+/// What a person gives a site that asks who they are.
+#[derive(Debug)]
+pub enum Credentials {
+    Login { username: Secret, password: Secret },
+    Code(Secret),
 }
 
 #[cfg(test)]

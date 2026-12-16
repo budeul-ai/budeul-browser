@@ -15,31 +15,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nb_api::tools::DialogKind;
-use nb_api::{Secret, TabId};
-use nb_cdp::protocol::input::{
-    DispatchKeyEvent, DispatchMouseEvent, ImeSetComposition, InsertText, KeyEventType,
-    MouseEventType,
-};
-use nb_cdp::protocol::page::{
-    BringToFront, CreateIsolatedWorld, HandleJavaScriptDialog, Navigate, StopLoading,
-};
-use nb_cdp::protocol::runtime::{CallArgument, CallFunctionOn};
+use nb_api::{Credentials, Secret, TabId};
+use nb_cdp::protocol::Command;
+use nb_cdp::protocol::input::{InsertText, MouseEventType};
+use nb_cdp::protocol::page::{BringToFront, HandleJavaScriptDialog, Navigate, StopLoading};
 use nb_cdp::protocol::target::{CloseTarget, CreateTarget};
 use nb_cdp::{Cdp, CdpError, SessionId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-pub use rules::{Digits, Limits, MAX_RULES_BYTES, Rules, RulesError, Site};
+pub use rules::{Digits, Limits, Rules, RulesError};
 
+use self::rules::Site;
+use crate::element::{Point, mouse_event};
 use crate::keys::{self, Key, Piece};
 use crate::model::State;
+use crate::script::Script;
 use crate::wait::{Check, Waited};
 use crate::{Cancel, Driver, Inner, address};
 
-const SCRIPT: &str = include_str!("../signin.js");
-/// The page's scripts, and the driver's own for the agent, live in other worlds.
-const WORLD: &str = "budeul-browser-signin";
+const SCRIPT: Script = Script {
+    world: "budeul-browser-signin",
+    source: include_str!("../signin.js"),
+};
 
 /// How long a call of the agent that is still running may take to end.
 const TURN: Duration = Duration::from_secs(5);
@@ -54,6 +53,8 @@ const UNCHANGED: Duration = Duration::from_secs(2);
 /// Two looks this far apart that see the same make it what the tab shows.
 const SAME: Duration = Duration::from_millis(700);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// The same once the tab has waited for the person's phone for a while.
+const LOOK_AT_WAITING: Duration = Duration::from_secs(1);
 /// The steps of [`Signin::clean`].
 const CLEAR: Duration = Duration::from_secs(2);
 const BLANK: Duration = Duration::from_secs(5);
@@ -112,12 +113,6 @@ pub enum Entered {
     Sent(Seen),
 }
 
-/// What a person gave for a screen.
-pub enum Entry {
-    Login { username: Secret, password: Secret },
-    Code(Secret),
-}
-
 /// How far [`Signin::clean`] had to go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cleaned {
@@ -135,11 +130,30 @@ pub enum Cleaned {
 pub struct Signin {
     inner: Arc<Inner>,
     site: Site,
-    rule: Value,
     tab: TabId,
     /// The document that holds or held what was typed, until it was confirmed empty.
     typed_into: Option<String>,
-    cleared: bool,
+}
+
+/// Which page of the rule a document is, as `signin.js` names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Page {
+    Login,
+    Code,
+    Approve,
+    PersonCheck,
+    Other,
+}
+
+impl Page {
+    /// The page that asks for what `given` is.
+    fn asking(given: &Credentials) -> Self {
+        match given {
+            Credentials::Login { .. } => Self::Login,
+            Credentials::Code(_) => Self::Code,
+        }
+    }
 }
 
 /// What [`Signin::look`] read.
@@ -151,8 +165,27 @@ struct Look {
     ready: String,
     /// A form would have sent the fields in the address, and was stopped.
     leaked: bool,
-    screen: String,
-    problem: Option<String>,
+    page: Page,
+}
+
+/// How long a step may take, and what ends it sooner.
+#[derive(Clone, Copy)]
+struct Within<'a> {
+    deadline: Instant,
+    cancel: &'a Cancel,
+}
+
+impl<'a> Within<'a> {
+    fn new(time: Duration, cancel: &'a Cancel) -> Self {
+        Self {
+            deadline: Instant::now() + time,
+            cancel,
+        }
+    }
+
+    fn over(&self) -> bool {
+        Instant::now() >= self.deadline
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -164,6 +197,15 @@ struct Told {
     filled: bool,
     #[serde(default)]
     left: u32,
+}
+
+impl Told {
+    fn point(&self) -> Result<Point, NotSent> {
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => Ok(Point { x, y }),
+            _ => Err(NotSent::Changed),
+        }
+    }
 }
 
 /// Why a command of the page has no answer.
@@ -195,7 +237,7 @@ impl Driver {
         cancel: &Cancel,
     ) -> Result<(Signin, Screen), Unsupported> {
         let inner = &self.inner;
-        let deadline = Instant::now() + APPEAR;
+        let within = Within::new(APPEAR, cancel);
         let Ok(tab) = inner.ready_tab(None, cancel).await else {
             return Err(Unsupported::Unreachable);
         };
@@ -205,25 +247,22 @@ impl Driver {
                 Some(tab) => Check::Done(Some(tab.url().to_owned())),
                 None => Check::Done(None),
             };
-            match inner.wait(Some(deadline), cancel, here).await {
+            match inner.wait(Some(within.deadline), cancel, here).await {
                 Ok(Waited::Done(Some(url))) => url,
                 _ => return Err(Unsupported::Unreachable),
             }
         };
         let site = rules.at(&url).ok_or(Unsupported::NotRegistered)?.clone();
-        let rule = serde_json::to_value(&site).map_err(|_| Unsupported::Unrecognized)?;
         let signin = Signin {
             inner: Arc::clone(inner),
             site,
-            rule,
             tab,
             typed_into: None,
-            cleared: true,
         };
         let mut last = Unsupported::Unreachable;
         loop {
-            match signin.look(deadline, cancel).await {
-                Ok(look) if look.screen == "person_check" => return Err(Unsupported::PersonCheck),
+            match signin.look(within).await {
+                Ok(look) if look.page == Page::PersonCheck => return Err(Unsupported::PersonCheck),
                 Ok(look) => match signin.screen(&look) {
                     Some(screen) => return Ok((signin, screen)),
                     None => last = Unsupported::Unrecognized,
@@ -231,7 +270,7 @@ impl Driver {
                 Err(Halt::Lost) => {}
                 Err(_) => return Err(last),
             }
-            if Instant::now() + LOOK_EVERY >= deadline || cancel.is_cancelled() {
+            if Instant::now() + LOOK_EVERY >= within.deadline || cancel.is_cancelled() {
                 return Err(last);
             }
             tokio::time::sleep(LOOK_EVERY).await;
@@ -252,42 +291,33 @@ impl Signin {
         &self.site.login.origin
     }
 
-    /// Types `entry` into the page that shows its screen, submits it once, and says what the
+    /// Types what was `given` into the page that asks for it, submits it once, and says what the
     /// tab shows when the site has answered.
-    pub async fn enter(&mut self, entry: &Entry, cancel: &Cancel) -> Entered {
+    pub async fn enter(&mut self, given: &Credentials, cancel: &Cancel) -> Entered {
         let inner = Arc::clone(&self.inner);
         let Ok(_turn) = tokio::time::timeout(TURN, inner.turn.lock()).await else {
             return Entered::NotSent(NotSent::Busy);
         };
-        let begun = match self.type_and_send(entry, cancel).await {
+        let begun = match self.type_and_send(given, cancel).await {
             Ok(begun) => begun,
             Err(why) => {
                 tracing::info!(?why, site = self.site.name, "nothing was submitted");
                 return Entered::NotSent(why);
             }
         };
-        let from = match entry {
-            Entry::Login { .. } => "login",
-            Entry::Code(_) => "code",
-        };
-        let seen = self.answer(from, begun, cancel).await;
+        let seen = self.answer(Page::asking(given), begun, cancel).await;
         tracing::info!(?seen, site = self.site.name, "submitted once");
         Entered::Sent(seen)
     }
 
     /// Waits for as long as the tab shows the page that waits for a phone.
     pub async fn approved(&mut self, cancel: &Cancel) -> Seen {
-        loop {
-            match self.answer("approve", Instant::now(), cancel).await {
-                Seen::Screen(Screen::Approve) => {}
-                seen => return seen,
-            }
-        }
+        self.answer(Page::Approve, Instant::now(), cancel).await
     }
 
     /// What the tab shows now that a person is done with it, at one look.
     pub async fn now(&self) -> Seen {
-        match self.look(Instant::now() + CLEAR, &Cancel::new()).await {
+        match self.look(Within::new(CLEAR, &Cancel::new())).await {
             Ok(look) => self.seen(&look),
             Err(Halt::Closed) => Seen::Gone,
             Err(_) => Seen::Unknown,
@@ -296,9 +326,8 @@ impl Signin {
 
     /// Empties the password or code field before the person tries again.
     pub async fn clear_secret(&mut self) {
-        let deadline = Instant::now() + CLEAR;
         let parts = json!(["login.password", "code.field"]);
-        if let Err(halt) = self.clear(&parts, deadline).await {
+        if let Err(halt) = self.clear(&parts).await {
             tracing::debug!(?halt, "the field was not emptied for another try");
         }
     }
@@ -308,95 +337,80 @@ impl Signin {
     pub async fn clean(&mut self) -> Cleaned {
         let cleaned = self.clean_in_steps().await;
         if cleaned != Cleaned::Failed {
-            self.cleared = true;
             self.typed_into = None;
         }
         tracing::info!(?cleaned, site = self.site.name, "cleared what was typed");
         cleaned
     }
 
-    async fn clean_in_steps(&mut self) -> Cleaned {
-        if self.cleared {
-            return Cleaned::Cleared;
-        }
-        match self.clear(&Value::Null, Instant::now() + CLEAR).await {
+    async fn clean_in_steps(&self) -> Cleaned {
+        match self.clear(&Value::Null).await {
             Ok(true) | Err(Halt::Closed) => return Cleaned::Cleared,
             Ok(false) | Err(_) => {}
         }
-        if self.blank(Instant::now() + BLANK).await {
+        let never = Cancel::new();
+        if self.blank(Within::new(BLANK, &never)).await {
             return Cleaned::Blanked;
         }
-        if self.replace(Instant::now() + REPLACE).await {
+        if self.replace(Within::new(REPLACE, &never)).await {
             return Cleaned::Replaced;
         }
         Cleaned::Failed
     }
 
     fn screen(&self, look: &Look) -> Option<Screen> {
-        match look.screen.as_str() {
-            "login" => Some(Screen::Login),
-            "code" => self
-                .site
-                .code
-                .as_ref()
-                .map(|code| Screen::Code(code.digits)),
-            "approve" => Some(Screen::Approve),
-            _ => None,
+        match look.page {
+            Page::Login => Some(Screen::Login),
+            Page::Code => {
+                let code = self.site.code.as_ref();
+                code.map(|code| Screen::Code(code.digits))
+            }
+            Page::Approve => Some(Screen::Approve),
+            Page::PersonCheck | Page::Other => None,
         }
     }
 
-    async fn type_and_send(&mut self, entry: &Entry, cancel: &Cancel) -> Result<Instant, NotSent> {
-        let deadline = Instant::now() + TYPE;
-        self.to_front(deadline, cancel).await?;
-        let look = self.look(deadline, cancel).await?;
-        let (page, fields): (&str, Vec<(&str, &Secret, bool)>) = match entry {
-            Entry::Login { username, password } => (
-                "login",
-                vec![
-                    ("login.username", username, false),
-                    ("login.password", password, true),
-                ],
-            ),
-            Entry::Code(code) => ("code", vec![("code.field", code, false)]),
-        };
-        if look.screen != page {
+    /// Returns when it was submitted.
+    async fn type_and_send(
+        &mut self,
+        given: &Credentials,
+        cancel: &Cancel,
+    ) -> Result<Instant, NotSent> {
+        let within = Within::new(TYPE, cancel);
+        self.to_front(within).await?;
+        let page = Page::asking(given);
+        let look = self.look(within).await?;
+        if look.page != page {
             return Err(NotSent::Changed);
         }
-        let sends_itself = page == "code"
-            && self
-                .site
-                .code
-                .as_ref()
-                .is_some_and(|code| code.submit.is_empty());
-        for (which, value, exactly) in fields {
-            let begun = Instant::now();
-            self.fill(&look.doc, which, value, deadline, cancel).await?;
-            if sends_itself {
-                return Ok(begun);
+        match given {
+            Credentials::Login { username, password } => {
+                self.fill(&look.doc, "login.username", username, within)
+                    .await?;
+                self.holds(&look.doc, "login.username", false, within)
+                    .await?;
+                self.fill(&look.doc, "login.password", password, within)
+                    .await?;
+                self.holds(&look.doc, "login.password", true, within)
+                    .await?;
             }
-            let holds = json!([look.doc, which, exactly]);
-            self.agreed("holds", &holds, deadline, cancel).await?;
+            Credentials::Code(code) => {
+                let begun = Instant::now();
+                self.fill(&look.doc, "code.field", code, within).await?;
+                let rule = self.site.code.as_ref();
+                if rule.is_some_and(|rule| rule.submit.is_empty()) {
+                    // The last digit sent it.
+                    return Ok(begun);
+                }
+                self.holds(&look.doc, "code.field", false, within).await?;
+            }
         }
-        let arm = json!([look.doc, self.rule, page]);
-        // A button that comes alive with the last key gets a moment for it.
-        let point = loop {
-            let told: Told = self.ask("arm", &arm, deadline, cancel).await?;
-            match told.problem.as_deref() {
-                None => break told,
-                Some("disabled" | "covered") if Instant::now() < deadline => {
-                    tokio::time::sleep(LOOK_EVERY).await;
-                }
-                Some(problem) => {
-                    tracing::info!(problem, "the page is not ready to be submitted");
-                    return Err(NotSent::Changed);
-                }
-            }
-        };
+        let button = self.button(&look.doc, page, within).await?;
         if cancel.is_cancelled() {
             return Err(NotSent::Cancelled);
         }
         let begun = Instant::now();
-        self.click(&point, deadline, cancel).await?;
+        self.click(button, within).await?;
         Ok(begun)
     }
 
@@ -405,82 +419,119 @@ impl Signin {
         doc: &str,
         which: &str,
         value: &Secret,
-        deadline: Instant,
-        cancel: &Cancel,
+        within: Within<'_>,
     ) -> Result<(), NotSent> {
-        let aim = json!([doc, self.rule, which]);
-        let point = self.agreed("aim", &aim, deadline, cancel).await?;
-        self.click(&point, deadline, cancel).await?;
-        let focus = self
-            .agreed("focus", &json!([doc, which]), deadline, cancel)
-            .await?;
+        let aim = json!([doc, self.site, which]);
+        let field = self.agreed("aim", aim, within).await?.point()?;
+        self.click(field, within).await?;
+        let focus = self.agreed("focus", json!([doc, which]), within).await?;
         // From here the page may hold it, whatever comes of the rest.
         self.typed_into = Some(doc.to_owned());
-        self.cleared = false;
         let note = json!([doc, which, value.expose()]);
-        self.agreed("note", &note, deadline, cancel).await?;
+        self.agreed("note", note, within).await?;
         if focus.filled {
-            self.key(0, &keys::DELETE, deadline, cancel).await?;
+            self.key(0, &keys::DELETE, within).await?;
         }
         for piece in keys::pieces(value.expose()) {
-            if cancel.is_cancelled() {
+            if within.cancel.is_cancelled() {
                 return Err(NotSent::Cancelled);
             }
             match piece {
-                Piece::Key(modifiers, key) => self.key(modifiers, &key, deadline, cancel).await?,
-                Piece::Text(text) => self.insert(text, deadline, cancel).await?,
+                Piece::Key(modifiers, key) => self.key(modifiers, &key, within).await?,
+                Piece::Text(text) => self.insert(text, within).await?,
             }
         }
         Ok(())
     }
 
-    /// Looks until the tab shows the same for a moment, at most for [`ANSWER`].
-    async fn answer(&mut self, from: &str, begun: Instant, cancel: &Cancel) -> Seen {
-        let deadline = begun.max(Instant::now()) + ANSWER;
+    /// The field has what was typed: exactly, or but for the gaps and case a site changes.
+    async fn holds(
+        &self,
+        doc: &str,
+        which: &str,
+        exactly: bool,
+        within: Within<'_>,
+    ) -> Result<(), NotSent> {
+        let holds = json!([doc, which, exactly]);
+        self.agreed("holds", holds, within).await.map(drop)
+    }
+
+    /// Where the button of `page` is. One that comes alive with the last key gets a moment.
+    async fn button(&self, doc: &str, page: Page, within: Within<'_>) -> Result<Point, NotSent> {
+        loop {
+            let arm = json!([doc, self.site, page]);
+            let told: Told = self.ask("arm", arm, within).await?;
+            match told.problem.as_deref() {
+                None => return told.point(),
+                Some("disabled" | "covered") if !within.over() => {
+                    tokio::time::sleep(LOOK_EVERY).await;
+                }
+                Some(problem) => {
+                    tracing::info!(problem, "the page is not ready to be submitted");
+                    return Err(NotSent::Changed);
+                }
+            }
+        }
+    }
+
+    /// Looks until the tab shows the same for a moment, at most for [`ANSWER`]. The page that
+    /// waits for a phone stays until it is left.
+    async fn answer(&self, from: Page, begun: Instant, cancel: &Cancel) -> Seen {
+        let mut deadline = Instant::now() + ANSWER;
         let mut steady: Option<(Look, Instant)> = None;
         loop {
             if cancel.is_cancelled() {
                 return Seen::Cancelled;
             }
             let over = Instant::now() >= deadline;
-            let look = match self
-                .look(deadline.max(Instant::now() + LOOK_EVERY), cancel)
-                .await
-            {
-                Ok(look) => Some(look),
+            let within = Within {
+                deadline: deadline.max(Instant::now() + LOOK_EVERY),
+                cancel,
+            };
+            match self.look(within).await {
+                Ok(look) => {
+                    if steady.as_ref().is_none_or(|(before, _)| *before != look) {
+                        steady = Some((look, Instant::now()));
+                    }
+                }
                 Err(Halt::Closed) => return Seen::Gone,
                 Err(Halt::Cancelled) => return Seen::Cancelled,
-                Err(Halt::Lost | Halt::Timeout) => None,
-            };
-            if let Some(look) = look {
-                let same = steady.as_ref().is_some_and(|(before, _)| *before == look);
-                if !same {
-                    steady = Some((look, Instant::now()));
-                }
-            } else {
-                steady = None;
+                Err(Halt::Lost | Halt::Timeout) => steady = None,
             }
-            if let Some((look, since)) = &steady {
-                let unchanged = look.screen == from && self.typed_into.as_ref() == Some(&look.doc);
-                // A page that says nothing is waited for while a request of its own runs.
-                let thinking = unchanged && !look.leaked && self.waits_since(begun);
-                let rested = since.elapsed() >= SAME
-                    && (!unchanged || begun.elapsed() >= UNCHANGED)
-                    && (look.ready == "complete" || since.elapsed() >= 3 * SAME);
-                // The page that waits for a phone stays until it is left.
-                let waits = from == "approve" && look.screen == from;
-                if over || (rested && !thinking && !waits) {
-                    return self.seen(look);
+            let mut pause = LOOK_EVERY;
+            match &steady {
+                Some((look, since)) if from == Page::Approve && look.page == from => {
+                    deadline = Instant::now() + ANSWER;
+                    if since.elapsed() >= 3 * SAME {
+                        pause = LOOK_AT_WAITING;
+                    }
                 }
-            } else if over {
-                return Seen::Unknown;
+                Some((look, since)) => {
+                    if over || self.answered(look, since.elapsed(), from, begun) {
+                        return self.seen(look);
+                    }
+                }
+                None if over => return Seen::Unknown,
+                None => {}
             }
-            tokio::time::sleep(LOOK_EVERY).await;
+            tokio::time::sleep(pause).await;
         }
     }
 
+    /// Whether what the tab has shown for `rested` is the site's answer to what was sent from
+    /// the page `from`.
+    fn answered(&self, look: &Look, rested: Duration, from: Page, begun: Instant) -> bool {
+        let unchanged = look.page == from && self.typed_into.as_ref() == Some(&look.doc);
+        // A page that says nothing is waited for while a request of its own runs.
+        let thinking = unchanged && !look.leaked && self.waits_since(begun);
+        rested >= SAME
+            && !thinking
+            && (!unchanged || begun.elapsed() >= UNCHANGED)
+            && (look.ready == "complete" || rested >= 3 * SAME)
+    }
+
     fn seen(&self, look: &Look) -> Seen {
-        if look.screen == "person_check" {
+        if look.page == Page::PersonCheck {
             return Seen::PersonCheck;
         }
         if let Some(screen) = self.screen(look) {
@@ -503,20 +554,18 @@ impl Signin {
         tab.is_some_and(|tab| tab.waits_since(begun))
     }
 
-    async fn look(&self, deadline: Instant, cancel: &Cancel) -> Result<Look, Halt> {
-        self.ask("look", &json!([self.rule]), deadline, cancel)
-            .await
+    async fn look(&self, within: Within<'_>) -> Result<Look, Halt> {
+        self.ask("look", json!([self.site]), within).await
     }
 
     /// Asks the page script for something that must hold: a problem is a changed page.
     async fn agreed(
         &self,
         name: &str,
-        arguments: &Value,
-        deadline: Instant,
-        cancel: &Cancel,
+        arguments: Value,
+        within: Within<'_>,
     ) -> Result<Told, NotSent> {
-        let told: Told = self.ask(name, arguments, deadline, cancel).await?;
+        let told: Told = self.ask(name, arguments, within).await?;
         match told.problem.as_deref() {
             None => Ok(told),
             Some(problem) => {
@@ -532,9 +581,8 @@ impl Signin {
     async fn ask<T: for<'de> Deserialize<'de>>(
         &self,
         name: &str,
-        arguments: &Value,
-        deadline: Instant,
-        cancel: &Cancel,
+        arguments: Value,
+        within: Within<'_>,
     ) -> Result<T, Halt> {
         let there = |state: &mut State| match state.tabs.get(&self.tab) {
             Some(tab) if tab.dialog.is_some() => Check::Done(Some(true)),
@@ -542,6 +590,7 @@ impl Signin {
             Some(_) => Check::Done(Some(false)),
             None => Check::Done(None),
         };
+        let Within { deadline, cancel } = within;
         loop {
             match self.inner.wait(Some(deadline), cancel, there).await {
                 Ok(Waited::Done(Some(true))) => self.dismiss_dialog().await?,
@@ -552,28 +601,8 @@ impl Signin {
             }
         }
         let (cdp, session, frame) = self.where_to()?;
-        let arguments = [
-            CallArgument::Value(json!(name)),
-            CallArgument::Value(arguments.clone()),
-        ];
-        let call = async {
-            let world = CreateIsolatedWorld {
-                frame_id: &frame,
-                world_name: WORLD,
-            };
-            let world = cdp.call(Some(&session), &world).await?;
-            let call = CallFunctionOn {
-                function_declaration: SCRIPT,
-                object_id: None,
-                execution_context_id: Some(world.execution_context_id),
-                arguments: &arguments,
-                return_by_value: true,
-                await_promise: false,
-                object_group: None,
-            };
-            cdp.call(Some(&session), &call).await
-        };
-        let answer = self.race(deadline, cancel, call).await?;
+        let call = SCRIPT.call(&cdp, &session, &frame, name, arguments);
+        let answer = self.race(within, call).await?;
         if let Some(wrong) = answer.exception_details {
             // The text of a script error can quote nothing but the script.
             tracing::warn!(name, text = wrong.text, "the sign-in script failed");
@@ -593,14 +622,24 @@ impl Signin {
         Ok((cdp, tab.session.clone(), Arc::clone(&tab.main)))
     }
 
+    /// Sends one command to the tab and waits for its answer.
+    async fn command<C: Command>(
+        &self,
+        command: &C,
+        within: Within<'_>,
+    ) -> Result<C::Response, Halt> {
+        let (cdp, session, _) = self.where_to()?;
+        self.race(within, cdp.call(Some(&session), command)).await
+    }
+
     /// A command of the page, which answers nothing while a dialog is open: an alert that
     /// says the password was wrong is closed, and the command goes on.
     async fn race<T>(
         &self,
-        deadline: Instant,
-        cancel: &Cancel,
+        within: Within<'_>,
         call: impl Future<Output = Result<T, CdpError>>,
     ) -> Result<T, Halt> {
+        let Within { deadline, cancel } = within;
         tokio::pin!(call);
         loop {
             let stuck = self.inner.wait(Some(deadline), cancel, |state| {
@@ -666,118 +705,60 @@ impl Signin {
         }
     }
 
-    async fn to_front(&self, deadline: Instant, cancel: &Cancel) -> Result<(), Halt> {
-        let (cdp, session, _) = self.where_to()?;
-        let call = cdp.call(Some(&session), &BringToFront {});
-        self.race(deadline, cancel, call).await?;
+    async fn to_front(&self, within: Within<'_>) -> Result<(), Halt> {
+        self.command(&BringToFront {}, within).await?;
         self.inner.lock().front = Some(self.tab);
         Ok(())
     }
 
-    async fn click(&self, at: &Told, deadline: Instant, cancel: &Cancel) -> Result<(), NotSent> {
-        let (Some(x), Some(y)) = (at.x, at.y) else {
-            return Err(NotSent::Changed);
-        };
-        let (cdp, session, _) = self.where_to()?;
-        let event = |kind, button, buttons, click_count| DispatchMouseEvent {
-            kind,
-            x,
-            y,
-            button,
-            buttons,
-            click_count,
-        };
-        let moved = event(MouseEventType::MouseMoved, "none", 0, 0);
-        let down = event(MouseEventType::MousePressed, "left", 1, 1);
-        let up = event(MouseEventType::MouseReleased, "left", 0, 1);
-        self.race(deadline, cancel, cdp.call(Some(&session), &moved))
-            .await?;
-        self.race(deadline, cancel, cdp.call(Some(&session), &down))
-            .await?;
+    async fn click(&self, at: Point, within: Within<'_>) -> Result<(), Halt> {
+        let moved = mouse_event(at, MouseEventType::MouseMoved, "none", 0, 0);
+        let down = mouse_event(at, MouseEventType::MousePressed, "left", 1, 1);
+        let up = mouse_event(at, MouseEventType::MouseReleased, "left", 0, 1);
+        self.command(&moved, within).await?;
+        self.command(&down, within).await?;
         // The release follows the press whatever happens now, and the page may go away on
         // it: a submitted form is no error.
-        let released = self
-            .race(deadline, &Cancel::new(), cdp.call(Some(&session), &up))
-            .await;
-        match released {
-            Ok(_) | Err(Halt::Lost | Halt::Timeout | Halt::Closed | Halt::Cancelled) => Ok(()),
-        }
+        let _ = self.release(&up, within).await;
+        Ok(())
     }
 
-    async fn key(
-        &self,
-        modifiers: u8,
-        key: &Key,
-        deadline: Instant,
-        cancel: &Cancel,
-    ) -> Result<(), Halt> {
-        let (cdp, session, _) = self.where_to()?;
-        let event = |kind, text| DispatchKeyEvent {
-            kind,
-            modifiers,
-            key: &key.key,
-            code: &key.code,
-            windows_virtual_key_code: key.vk,
-            text,
-        };
-        let down = match key.text.as_deref() {
-            Some(text) => event(KeyEventType::KeyDown, Some(text)),
-            None => event(KeyEventType::RawKeyDown, None),
-        };
-        let up = event(KeyEventType::KeyUp, None);
-        self.race(deadline, cancel, cdp.call(Some(&session), &down))
-            .await?;
-        self.race(deadline, &Cancel::new(), cdp.call(Some(&session), &up))
-            .await
-            .map(|_| ())
+    async fn key(&self, modifiers: u8, key: &Key, within: Within<'_>) -> Result<(), Halt> {
+        let (down, up) = key.events(modifiers);
+        self.command(&down, within).await?;
+        self.release(&up, within).await
     }
 
     /// Text no US keyboard has keys for, the way an input method commits it.
-    async fn insert(&self, text: &str, deadline: Instant, cancel: &Cancel) -> Result<(), Halt> {
-        let (cdp, session, _) = self.where_to()?;
-        let key = &keys::COMPOSING;
-        let event = |kind| DispatchKeyEvent {
-            kind,
-            modifiers: 0,
-            key: &key.key,
-            code: &key.code,
-            windows_virtual_key_code: key.vk,
-            text: None,
-        };
-        let (down, up) = (event(KeyEventType::RawKeyDown), event(KeyEventType::KeyUp));
-        self.race(deadline, cancel, cdp.call(Some(&session), &down))
-            .await?;
-        if keys::composed(text) {
-            let end = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
-            let compose = ImeSetComposition {
-                text,
-                selection_start: end,
-                selection_end: end,
-            };
-            self.race(deadline, cancel, cdp.call(Some(&session), &compose))
-                .await?;
+    async fn insert(&self, text: &str, within: Within<'_>) -> Result<(), Halt> {
+        let (down, up) = keys::COMPOSING.events(0);
+        self.command(&down, within).await?;
+        if let Some(compose) = keys::composition(text) {
+            self.command(&compose, within).await?;
         }
-        self.race(
-            deadline,
-            cancel,
-            cdp.call(Some(&session), &InsertText { text }),
-        )
-        .await?;
-        self.race(deadline, &Cancel::new(), cdp.call(Some(&session), &up))
-            .await
-            .map(|_| ())
+        self.command(&InsertText { text }, within).await?;
+        self.release(&up, within).await
+    }
+
+    /// Lets go of what is pressed, also when the person has stopped it.
+    async fn release<C: Command>(&self, up: &C, within: Within<'_>) -> Result<(), Halt> {
+        let within = Within {
+            cancel: &Cancel::new(),
+            ..within
+        };
+        self.command(up, within).await.map(drop)
     }
 
     /// Empties the fields of `parts` (all of them for `null`). Whether the page leaves them
     /// empty. A document that is gone holds nothing.
-    async fn clear(&self, parts: &Value, deadline: Instant) -> Result<bool, Halt> {
+    async fn clear(&self, parts: &Value) -> Result<bool, Halt> {
         let Some(doc) = &self.typed_into else {
             return Ok(true);
         };
         let never = Cancel::new();
-        let arguments = json!([doc, parts]);
-        while Instant::now() < deadline {
-            let told: Told = match self.ask("clear", &arguments, deadline, &never).await {
+        let within = Within::new(CLEAR, &never);
+        while !within.over() {
+            let told: Told = match self.ask("clear", json!([doc, parts]), within).await {
                 // The next look finds the document that took its place.
                 Err(Halt::Lost) => {
                     tokio::time::sleep(LOOK_EVERY).await;
@@ -790,7 +771,7 @@ impl Signin {
             }
             // A page that keeps its fields in script may write them again.
             tokio::time::sleep(LOOK_EVERY / 2).await;
-            let told: Told = match self.ask("left", &arguments, deadline, &never).await {
+            let told: Told = match self.ask("left", json!([doc, parts]), within).await {
                 Err(Halt::Lost) => continue,
                 told => told?,
             };
@@ -802,7 +783,7 @@ impl Signin {
     }
 
     /// Sends the tab to the empty page. Whether it is there.
-    async fn blank(&self, deadline: Instant) -> bool {
+    async fn blank(&self, within: Within<'_>) -> bool {
         let Ok((cdp, session, _)) = self.where_to() else {
             return true;
         };
@@ -813,7 +794,7 @@ impl Signin {
                 url: address::BLANK,
             },
         );
-        if self.race(deadline, &Cancel::new(), go).await.is_err() {
+        if self.race(within, go).await.is_err() {
             return false;
         }
         let there = |state: &mut State| match state.tabs.get(&self.tab) {
@@ -823,12 +804,14 @@ impl Signin {
             Some(_) => Check::Later,
             None => Check::Done(()),
         };
-        let waited = self.inner.wait(Some(deadline), &Cancel::new(), there).await;
+        let Within { deadline, cancel } = within;
+        let waited = self.inner.wait(Some(deadline), cancel, there).await;
         matches!(waited, Ok(Waited::Done(())))
     }
 
     /// Opens an empty tab and closes this one. Whether this one is gone.
-    async fn replace(&self, deadline: Instant) -> bool {
+    async fn replace(&self, within: Within<'_>) -> bool {
+        let Within { deadline, cancel } = within;
         let inner = &self.inner;
         let (cdp, target) = {
             let mut state = inner.lock();
@@ -842,7 +825,6 @@ impl Signin {
             state.opening();
             (cdp, target)
         };
-        let never = Cancel::new();
         // First the new one: the last tab of a workspace takes the workspace with it.
         let created = tokio::time::timeout_at(
             deadline,
@@ -869,7 +851,7 @@ impl Signin {
             _ => Check::Later,
         };
         if !matches!(
-            inner.wait(Some(deadline), &never, ready).await,
+            inner.wait(Some(deadline), cancel, ready).await,
             Ok(Waited::Done(()))
         ) {
             return false;
@@ -887,7 +869,7 @@ impl Signin {
             }
         };
         matches!(
-            inner.wait(Some(deadline), &never, gone).await,
+            inner.wait(Some(deadline), cancel, gone).await,
             Ok(Waited::Done(()))
         )
     }

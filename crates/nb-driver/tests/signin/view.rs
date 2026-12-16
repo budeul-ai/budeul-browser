@@ -1,5 +1,7 @@
 //! The tab through its picture: what a person sees of it and does there.
 
+use std::sync::Arc;
+
 use nb_api::view::{Act, Scene};
 use nb_driver::view::View;
 use tokio::sync::watch;
@@ -20,11 +22,9 @@ struct Person {
 
 impl Person {
     async fn at(bench: &Bench) -> Self {
-        let view = bench.driver.view().unwrap();
-        let mut person = Self {
-            scenes: view.scenes(),
-            view,
-        };
+        let (scene, scenes) = watch::channel(Scene::default());
+        let view = bench.chrome.driver.view(scene).unwrap();
+        let mut person = Self { view, scenes };
         person
             .sees("a picture", |scene| scene.picture.is_some())
             .await;
@@ -47,8 +47,10 @@ impl Person {
 
     async fn clicks(&self, (x, y): (f64, f64)) {
         self.does(json!({"do": "move", "x": x, "y": y})).await;
-        self.does(json!({"do": "press", "x": x, "y": y})).await;
-        self.does(json!({"do": "release", "x": x, "y": y})).await;
+        self.does(json!({"do": "press", "x": x, "y": y, "clicks": 1}))
+            .await;
+        self.does(json!({"do": "release", "x": x, "y": y, "clicks": 1}))
+            .await;
     }
 
     async fn types(&self, text: &str) {
@@ -200,7 +202,7 @@ async fn the_pictures_go_on_where_the_tab_goes() {
     }
     // Nothing is sent to a point beside the picture.
     person
-        .does(json!({"do": "press", "x": -1.0, "y": 5000.0}))
+        .does(json!({"do": "press", "x": -1.0, "y": 5000.0, "clicks": 1}))
         .await;
     person.types("x").await;
     until(&bench, "document.getElementById('id').value === 'moonx'").await;
@@ -211,4 +213,31 @@ async fn the_pictures_go_on_where_the_tab_goes() {
     let last = number(&scenes.borrow());
     bench.goto("/signin/plain/home").await;
     assert_eq!(number(&scenes.borrow()), last, "nobody looks");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a browser: qa/secure-input/driver.sh"]
+async fn a_page_that_never_rests_sends_some_pictures_and_always_its_last() {
+    let bench = bench("plain").await;
+    let mut person = Person::at(&bench).await;
+    sleep(Duration::from_millis(500)).await;
+    let jpeg = |scene: &Scene| Arc::clone(&scene.picture.as_ref().unwrap().jpeg);
+    let resting = jpeg(&person.scenes.borrow_and_update());
+    // Another colour over the page with every frame the browser draws, then the page again.
+    let moves = "(() => { const cover = document.createElement('div'); \
+                 cover.style.cssText = 'position:fixed;inset:0;z-index:9'; \
+                 document.body.append(cover); const until = performance.now() + 2000; \
+                 const step = (now) => { if (now > until) return cover.remove(); \
+                 cover.style.background = `hsl(${now % 360} 90% 40%)`; \
+                 requestAnimationFrame(step); }; requestAnimationFrame(step); })()";
+    bench.evaluate(moves).await;
+    let (begun, mut pictures) = (Instant::now(), 0);
+    while begun.elapsed() < Duration::from_secs(3) {
+        if let Ok(Ok(())) = timeout(Duration::from_millis(100), person.scenes.changed()).await {
+            person.scenes.borrow_and_update();
+            pictures += 1;
+        }
+    }
+    assert!((10..=52).contains(&pictures), "{pictures} in two seconds");
+    assert!(jpeg(&person.scenes.borrow()) == resting, "the last picture");
 }

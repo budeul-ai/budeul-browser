@@ -10,8 +10,6 @@ use crate::{Secret, TabId};
 
 /// The most characters one [`Act::Text`] carries.
 pub const MAX_TEXT_CHARS: usize = 1_000;
-/// The most entries of a list that are shown.
-pub const MAX_ITEMS: usize = 300;
 
 /// What there is to see. `number` grows with every change.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -52,7 +50,7 @@ pub struct Picture {
     pub width: f64,
     pub height: f64,
     #[serde(skip)]
-    pub jpeg: Arc<[u8]>,
+    pub jpeg: Arc<Vec<u8>>,
 }
 
 /// Without the picture itself, which may show anything.
@@ -71,7 +69,6 @@ pub enum Act {
         x: f64,
         y: f64,
         /// 2 for the second press of a double click.
-        #[serde(default = "once")]
         clicks: u8,
     },
     Move {
@@ -81,7 +78,6 @@ pub enum Act {
     Release {
         x: f64,
         y: f64,
-        #[serde(default = "once")]
         clicks: u8,
     },
     Wheel {
@@ -99,9 +95,9 @@ pub enum Act {
         #[serde(default)]
         shift: bool,
     },
-    /// The entry of [`Scene::items`], or none of them.
+    /// The entry of [`Scene::items`].
     Choose {
-        item: Option<u16>,
+        item: u16,
     },
     /// The answer to [`Scene::dialog`].
     Answer {
@@ -115,12 +111,24 @@ pub enum Act {
     },
 }
 
-const fn once() -> u8 {
-    1
+impl Act {
+    /// Whether it only looks around, which leaves the page as it was.
+    #[must_use]
+    pub fn looks(&self) -> bool {
+        match self {
+            Self::Move { .. } | Self::Wheel { .. } | Self::Tab { .. } => true,
+            Self::Press { .. }
+            | Self::Release { .. }
+            | Self::Text { .. }
+            | Self::Key { .. }
+            | Self::Choose { .. }
+            | Self::Answer { .. } => false,
+        }
+    }
 }
 
 /// The keys a person may send beside text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 pub enum ViewKey {
     Enter,
     Tab,
@@ -166,14 +174,14 @@ mod tests {
     #[test]
     fn reads_what_the_page_sends_and_says_nothing_of_the_text() {
         let acts: Vec<Act> = serde_json::from_str(
-            r#"[{"do":"press","x":1.5,"y":2},{"do":"text","text":"나무아래"},
-                {"do":"key","key":"Tab","shift":true},{"do":"choose","item":null},
+            r#"[{"do":"press","x":1.5,"y":2,"clicks":1},{"do":"text","text":"나무아래"},
+                {"do":"key","key":"Tab","shift":true},{"do":"choose","item":0},
                 {"do":"answer","accept":true},{"do":"tab","tab":"t2"}]"#,
         )
         .unwrap();
         let shown = format!("{acts:?}");
         assert!(
-            shown.contains("clicks: 1") && !shown.contains("나무아래"),
+            shown.contains("Text") && !shown.contains("나무아래"),
             "{shown}"
         );
         for wrong in [
@@ -194,7 +202,7 @@ mod tests {
                 number: 2,
                 width: 1280.0,
                 height: 713.0,
-                jpeg: Arc::from([1_u8, 2, 3].as_slice()),
+                jpeg: Arc::new(vec![1, 2, 3]),
             }),
             ..Scene::default()
         };

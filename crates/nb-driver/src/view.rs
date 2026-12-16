@@ -9,44 +9,46 @@
 //! browser, and no call of the agent is held back by it.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use nb_api::view::{Act, MAX_ITEMS, MAX_TEXT_CHARS, Picture, Scene, SceneItem, SceneTab, ViewKey};
+use nb_api::view::{Act, MAX_TEXT_CHARS, Picture, Scene, SceneItem, SceneTab};
 use nb_api::{ApiError, TabId};
-use nb_cdp::protocol::input::{
-    DispatchKeyEvent, DispatchMouseEvent, ImeSetComposition, InsertText, KeyEventType,
-    MouseEventType,
-};
+use nb_cdp::protocol::Command;
+use nb_cdp::protocol::input::{InsertText, MouseEventType};
 use nb_cdp::protocol::page::{
-    BringToFront, CreateIsolatedWorld, HandleJavaScriptDialog, ScreencastFrame, ScreencastFrameAck,
-    StartScreencast, StopScreencast,
+    BringToFront, HandleJavaScriptDialog, ScreencastFrame, ScreencastFrameAck, StartScreencast,
+    StopScreencast,
 };
-use nb_cdp::protocol::runtime::{CallArgument, CallFunctionOn};
 use nb_cdp::protocol::target::GetTargetInfo;
-use nb_cdp::{Cdp, Event, SessionId};
+use nb_cdp::{Cdp, CdpError, Event, SessionId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use crate::element::{Point, mouse_event};
 use crate::keys::{self, Key, Piece};
 use crate::model::State;
+use crate::script::Script;
 use crate::{Driver, Inner, address, cdp_error};
 
-const SCRIPT: &str = include_str!("view.js");
-const WORLD: &str = "budeul-view";
+const SCRIPT: Script = Script {
+    world: "budeul-view",
+    source: include_str!("view.js"),
+};
 const QUALITY: u8 = 60;
 /// A picture is acknowledged this long after it came, and no new one comes until then: a page
-/// that never rests sends at most some 25 pictures a second.
+/// that never rests sends less than 25 pictures a second. The last one always comes.
 const PACE: Duration = Duration::from_millis(40);
 /// How long the page may take to say whether a drop-down list is under the pointer.
 const LIST_WAIT: Duration = Duration::from_millis(500);
 const MAX_TITLE_CHARS: usize = 60;
+/// The farthest one turn of a wheel goes.
+const FAR: f64 = 2000.0;
 /// How often the browser is asked for the titles while there is more than one tab: it does not
 /// tell when they change.
 const TITLES: Duration = Duration::from_secs(1);
@@ -72,12 +74,9 @@ struct At {
     tab: Option<TabId>,
     /// The session whose pictures come.
     cast: Option<(Cdp, SessionId)>,
-    /// How many pictures there were, of any tab.
-    pictures: u64,
     items: Option<Vec<SceneItem>>,
     titles: BTreeMap<TabId, String>,
-    /// The press opened a list instead, so its release means nothing.
-    swallow: bool,
+    /// The button is down in the page.
     held: bool,
 }
 
@@ -106,9 +105,9 @@ impl Drop for View {
 }
 
 impl Driver {
-    /// Shows the active tab, and from then on the tab a page opens last or the person chooses.
-    /// The tab shown is the active one for the agent too.
-    pub fn view(&self) -> Result<View, ApiError> {
+    /// Shows the active tab in `scene`, and from then on the tab a page opens last or the person
+    /// chooses. The tab shown is the active one for the agent too.
+    pub fn view(&self, scene: watch::Sender<Scene>) -> Result<View, ApiError> {
         let inner = Arc::clone(&self.inner);
         let (cdp, tab, newest) = {
             let state = inner.lock();
@@ -116,11 +115,11 @@ impl Driver {
             let cdp = state
                 .cdp
                 .clone()
-                .ok_or_else(|| cdp_error(nb_cdp::CdpError::Closed))?;
+                .ok_or_else(|| cdp_error(CdpError::Closed))?;
             (cdp, tab, state.next_tab)
         };
         let desk = Arc::new(Desk {
-            scene: watch::Sender::new(Scene::default()),
+            scene,
             at: Mutex::new(At {
                 tab: Some(tab),
                 ..At::default()
@@ -185,8 +184,12 @@ fn shown(state: &State, at: &mut At, newest: &mut u64) -> Option<Shown> {
 async fn name_tabs(inner: &Inner, desk: &Desk, cdp: &Cdp) {
     let tabs: Vec<_> = {
         let state = inner.lock();
-        let tabs = state.tabs.values().filter(|_| state.tabs.len() > 1);
-        tabs.map(|tab| (tab.id, tab.target.clone())).collect()
+        if state.tabs.len() > 1 {
+            let tabs = state.tabs.values();
+            tabs.map(|tab| (tab.id, tab.target.clone())).collect()
+        } else {
+            Vec::new()
+        }
     };
     let mut titles = BTreeMap::new();
     for (tab, target) in tabs {
@@ -204,10 +207,58 @@ async fn name_tabs(inner: &Inner, desk: &Desk, cdp: &Cdp) {
     }
 }
 
+/// Has the pictures come from the tab `now`, when they come from another one.
+fn switch_cast(
+    desk: &Desk,
+    at: &mut At,
+    state: &mut State,
+    cdp: &Cdp,
+    now: &Shown,
+) -> Result<(), CdpError> {
+    let cast = at.cast.as_ref();
+    if cast.is_some_and(|(_, session)| *session == now.session) {
+        return Ok(());
+    }
+    if let Some((_, before)) = at.cast.take() {
+        let _ = cdp.send(Some(&before), &StopScreencast {});
+    }
+    // What is done on the picture of the tab before is not meant for this one: without a
+    // picture there is no place to press; see `within`.
+    desk.tell(|scene| scene.picture.take().is_some());
+    at.items = None;
+    at.held = false;
+    state.active = Some(now.tab);
+    state.front = Some(now.tab);
+    // A tab that another one of its window covers is not drawn.
+    let _ = cdp.send(Some(&now.session), &BringToFront {});
+    let start = StartScreencast {
+        format: "jpeg",
+        quality: QUALITY,
+        max_frames_in_flight: 1,
+        send_last_frame: true,
+    };
+    cdp.send(Some(&now.session), &start)?;
+    at.cast = Some((cdp.clone(), now.session.clone()));
+    Ok(())
+}
+
+/// A picture that came and what its acknowledgement says.
+struct Frame {
+    session: SessionId,
+    number: i64,
+}
+
+impl Frame {
+    fn acknowledge(self, cdp: &Cdp) {
+        let session_id = self.number;
+        let _ = cdp.send(Some(&self.session), &ScreencastFrameAck { session_id });
+    }
+}
+
 /// Keeps the scene what the tab is, until the browser is gone.
 async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
     let mut events = cdp.subscribe_all();
-    let mut due: Option<(Instant, SessionId, i64)> = None;
+    let mut due: Option<(Instant, Frame)> = None;
     let names = async {
         loop {
             name_tabs(&inner, &desk, &cdp).await;
@@ -224,34 +275,11 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
             let mut at = desk.at();
             let now = shown(&state, &mut at, &mut newest);
             if let Some(now) = &now
-                && at
-                    .cast
-                    .as_ref()
-                    .is_none_or(|(_, session)| *session != now.session)
+                && switch_cast(&desk, &mut at, &mut state, &cdp, now).is_err()
             {
-                if let Some((_, before)) = at.cast.take() {
-                    let _ = cdp.send(Some(&before), &StopScreencast {});
-                }
-                // What is done on the picture of the tab before is not meant for this one:
-                // without a picture there is no place to press; see `within`.
-                desk.tell(|scene| scene.picture.take().is_some());
-                at.items = None;
-                at.held = false;
-                state.active = Some(now.tab);
-                state.front = Some(now.tab);
-                // A tab that another one of its window covers is not drawn.
-                let _ = cdp.send(Some(&now.session), &BringToFront {});
-                let start = StartScreencast {
-                    format: "jpeg",
-                    quality: QUALITY,
-                };
-                if cdp.send(Some(&now.session), &start).is_err() {
-                    return;
-                }
-                at.cast = Some((cdp.clone(), now.session.clone()));
+                return;
             }
-            let items = at.items.clone();
-            now.map(|now| (now, items))
+            now.map(|now| (now, at.items.clone()))
         };
         if let Some((now, items)) = now {
             desk.tell(|scene| {
@@ -266,9 +294,9 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
                 !same
             });
         }
-        let acknowledge = async {
+        let rested = async {
             match &due {
-                Some((at, ..)) => tokio::time::sleep_until(*at).await,
+                Some((at, _)) => tokio::time::sleep_until(*at).await,
                 None => std::future::pending().await,
             }
         };
@@ -276,19 +304,18 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
             () = changed => {}
             () = desk.stirred.notified() => {}
             () = &mut names => {}
-            () = acknowledge => {
-                if let Some((_, session, frame)) = due.take() {
-                    let _ = cdp.send(Some(&session), &ScreencastFrameAck { session_id: frame });
+            () = rested => {
+                if let Some((_, frame)) = due.take() {
+                    frame.acknowledge(&cdp);
                 }
             }
             event = events.next() => match event {
                 Some(event) => {
-                    if let Some((session, frame)) = drawn(&desk, &event) {
-                        // The one before was not waited for: two are on their way at most.
-                        if let Some((_, session, frame)) = due.take() {
-                            let _ = cdp.send(Some(&session), &ScreencastFrameAck { session_id: frame });
+                    if let Some(frame) = drawn(&desk, &event) {
+                        // Only a browser that does not know our limit sends one before that.
+                        if let Some((_, before)) = due.replace((Instant::now() + PACE, frame)) {
+                            before.acknowledge(&cdp);
                         }
-                        due = Some((Instant::now() + PACE, session, frame));
                     }
                 }
                 None => return,
@@ -297,36 +324,32 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
     }
 }
 
-/// Takes the picture in, when `event` is one of the tab that is shown: what to acknowledge.
-fn drawn(desk: &Desk, event: &Event) -> Option<(SessionId, i64)> {
-    let frame = event.parse::<ScreencastFrame>()?.ok()?;
-    let (session, number) = {
-        let mut at = desk.at();
+/// Takes the picture in, when `event` is one of the tab that is shown.
+fn drawn(desk: &Desk, event: &Event) -> Option<Frame> {
+    let frame = event.parse::<ScreencastFrame<'_>>()?.ok()?;
+    let session = {
+        let at = desk.at();
         let (_, session) = at.cast.as_ref()?;
-        let session = (event.session() == Some(session.as_str())).then(|| session.clone())?;
-        at.pictures += 1;
-        (session, at.pictures)
+        (event.session() == Some(session.as_str())).then(|| session.clone())?
     };
-    let jpeg = STANDARD.decode(&frame.data).ok()?;
+    let jpeg = STANDARD.decode(frame.data.as_bytes()).ok()?;
     desk.tell(|scene| {
         scene.picture = Some(Picture {
-            number,
+            // As the scene's own number will be, so no two pictures share one.
+            number: scene.number + 1,
             width: frame.metadata.device_width,
             height: frame.metadata.device_height,
-            jpeg: jpeg.into(),
+            jpeg: Arc::new(jpeg),
         });
         true
     });
-    Some((session, frame.session_id))
+    Some(Frame {
+        session,
+        number: frame.session_id,
+    })
 }
 
 impl View {
-    /// What there is to see, now and from now on.
-    #[must_use]
-    pub fn scenes(&self) -> watch::Receiver<Scene> {
-        self.desk.scene.subscribe()
-    }
-
     /// Does one thing in the tab that is shown. What cannot be done there is left out: the
     /// person sees what became of it. Input is sent in order and its answer not waited for,
     /// since the browser gives none while a dialog that it opened is open.
@@ -364,72 +387,55 @@ impl View {
             Act::Choose { item } => {
                 let open = self.desk.at().items.take().is_some();
                 self.desk.stirred.notify_one();
-                if let Some(item) = item.filter(|_| open) {
-                    let _: Option<bool> = self.ask(&hand, "choose", &json!([item])).await;
+                if open {
+                    let _: Option<bool> = self.ask(&hand, "choose", json!([item])).await;
                 }
             }
-            Act::Press { x, y, clicks } => self.press(&hand, (x, y), clicks).await,
+            Act::Press { x, y, clicks } => {
+                if let Some(at) = self.within(x, y) {
+                    self.press(&hand, at, clicks).await;
+                }
+            }
             Act::Move { x, y } => {
                 if let Some(at) = self.within(x, y) {
                     hand.mouse(MouseEventType::MouseMoved, at, self.desk.at().held, 0);
                 }
             }
             Act::Release { x, y, clicks } => {
-                let held = {
-                    let mut at = self.desk.at();
-                    !std::mem::take(&mut at.swallow) && std::mem::take(&mut at.held)
-                };
+                // A press that opened or closed a list is not down in the page.
+                let held = std::mem::take(&mut self.desk.at().held);
                 if let Some(at) = self.within(x, y).filter(|_| held) {
                     hand.mouse(MouseEventType::MouseReleased, at, true, clicks.clamp(1, 3));
                 }
             }
             Act::Wheel { x, y, dx, dy } => {
                 if let Some(at) = self.within(x, y) {
-                    let far = |by: f64| {
-                        if by.is_finite() {
-                            by.clamp(-2000.0, 2000.0)
-                        } else {
-                            0.0
-                        }
+                    let kind = MouseEventType::MouseWheel {
+                        delta_x: dx.clamp(-FAR, FAR),
+                        delta_y: dy.clamp(-FAR, FAR),
                     };
-                    let (delta_x, delta_y) = (far(dx), far(dy));
-                    hand.mouse(
-                        MouseEventType::MouseWheel { delta_x, delta_y },
-                        at,
-                        false,
-                        0,
-                    );
+                    hand.mouse(kind, at, false, 0);
                 }
             }
             Act::Text { text } => hand.write(cut(text.expose(), MAX_TEXT_CHARS)),
             Act::Key { key, shift } => {
-                if let Some(key) = known(key) {
+                if let Ok((_, key)) = keys::chord(key.name()) {
                     hand.key(if shift { keys::SHIFT } else { 0 }, &key);
                 }
             }
         }
     }
 
-    async fn press(&self, hand: &Hand<'_>, (x, y): (f64, f64), clicks: u8) {
-        let Some(at) = self.within(x, y) else { return };
-        {
-            let mut desk = self.desk.at();
-            // A press beside an open list closes it, as it does in a browser.
-            if desk.items.take().is_some() {
-                desk.swallow = true;
-                drop(desk);
-                self.desk.stirred.notify_one();
-                return;
-            }
-            desk.swallow = false;
+    async fn press(&self, hand: &Hand<'_>, at: Point, clicks: u8) {
+        // A press beside an open list closes it, as it does in a browser.
+        if self.desk.at().items.take().is_some() {
+            self.desk.stirred.notify_one();
+            return;
         }
         let items: Option<Option<Vec<SceneItem>>> =
-            self.ask(hand, "open", &json!([at.0, at.1])).await;
-        if let Some(Some(mut items)) = items {
-            items.truncate(MAX_ITEMS);
-            let mut desk = self.desk.at();
-            (desk.items, desk.swallow) = (Some(items), true);
-            drop(desk);
+            self.ask(hand, "open", json!([at.x, at.y])).await;
+        if let Some(items) = items.flatten() {
+            self.desk.at().items = Some(items);
             self.desk.stirred.notify_one();
             return;
         }
@@ -439,11 +445,11 @@ impl View {
     }
 
     /// A point of the picture, or none when it is beside it.
-    fn within(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    fn within(&self, x: f64, y: f64) -> Option<Point> {
         let scene = self.desk.scene.borrow();
         let picture = scene.picture.as_ref()?;
         let fits = (0.0..=picture.width).contains(&x) && (0.0..=picture.height).contains(&y);
-        fits.then_some((x, y))
+        fits.then_some(Point { x, y })
     }
 
     /// Asks the page script in the top document. `None` when it does not answer in time.
@@ -451,49 +457,17 @@ impl View {
         &self,
         hand: &Hand<'_>,
         name: &str,
-        arguments: &Value,
+        arguments: Value,
     ) -> Option<T> {
         let frame = {
             let state = self.inner.lock();
             let tab = state.tab_of_session(hand.session.as_str())?;
             Arc::clone(&state.tabs.get(&tab)?.main)
         };
-        let mut values = vec![CallArgument::Value(json!(name))];
-        values.extend(
-            arguments
-                .as_array()?
-                .iter()
-                .cloned()
-                .map(CallArgument::Value),
-        );
-        let call = async {
-            let world = CreateIsolatedWorld {
-                frame_id: &frame,
-                world_name: WORLD,
-            };
-            let world = hand.cdp.call(Some(hand.session), &world).await.ok()?;
-            let call = CallFunctionOn {
-                function_declaration: SCRIPT,
-                object_id: None,
-                execution_context_id: Some(world.execution_context_id),
-                arguments: &values,
-                return_by_value: true,
-                await_promise: false,
-                object_group: None,
-            };
-            let answer = hand.cdp.call(Some(hand.session), &call).await.ok()?;
-            serde_json::from_str(answer.result.value?.get()).ok()
-        };
-        in_time(call).await
+        let call = SCRIPT.call(hand.cdp, hand.session, &frame, name, arguments);
+        let answer = tokio::time::timeout(LIST_WAIT, call).await.ok()?.ok()?;
+        serde_json::from_str(answer.result.value?.get()).ok()
     }
-}
-
-async fn in_time<T>(call: impl Future<Output = Option<T>>) -> Option<T> {
-    tokio::time::timeout(LIST_WAIT, call).await.ok().flatten()
-}
-
-fn known(key: ViewKey) -> Option<Key> {
-    keys::chord(key.name()).ok().map(|(_, key)| key)
 }
 
 /// `text` up to so many characters.
@@ -510,36 +484,20 @@ struct Hand<'a> {
 }
 
 impl Hand<'_> {
-    fn mouse(&self, kind: MouseEventType, (x, y): (f64, f64), left: bool, click_count: u8) {
+    fn send(&self, command: &impl Command) {
+        let _ = self.cdp.send(Some(self.session), command);
+    }
+
+    fn mouse(&self, kind: MouseEventType, at: Point, left: bool, click_count: u8) {
         let held = left && !matches!(kind, MouseEventType::MouseReleased);
-        let event = DispatchMouseEvent {
-            kind,
-            x,
-            y,
-            button: if left { "left" } else { "none" },
-            buttons: u8::from(held),
-            click_count,
-        };
-        let _ = self.cdp.send(Some(self.session), &event);
+        let button = if left { "left" } else { "none" };
+        self.send(&mouse_event(at, kind, button, u8::from(held), click_count));
     }
 
     fn key(&self, modifiers: u8, key: &Key) {
-        let event = |kind, text| DispatchKeyEvent {
-            kind,
-            modifiers,
-            key: &key.key,
-            code: &key.code,
-            windows_virtual_key_code: key.vk,
-            text,
-        };
-        let down = match key.text.as_deref() {
-            Some(text) => event(KeyEventType::KeyDown, Some(text)),
-            None => event(KeyEventType::RawKeyDown, None),
-        };
-        let _ = self.cdp.send(Some(self.session), &down);
-        let _ = self
-            .cdp
-            .send(Some(self.session), &event(KeyEventType::KeyUp, None));
+        let (down, up) = key.events(modifiers);
+        self.send(&down);
+        self.send(&up);
     }
 
     /// Text as typing it sends it: keys for what a US keyboard has, and the rest the way an
@@ -549,31 +507,13 @@ impl Hand<'_> {
             match piece {
                 Piece::Key(modifiers, key) => self.key(modifiers, &key),
                 Piece::Text(text) => {
-                    let composing = &keys::COMPOSING;
-                    let event = |kind| DispatchKeyEvent {
-                        kind,
-                        modifiers: 0,
-                        key: &composing.key,
-                        code: &composing.code,
-                        windows_virtual_key_code: composing.vk,
-                        text: None,
-                    };
-                    let _ = self
-                        .cdp
-                        .send(Some(self.session), &event(KeyEventType::RawKeyDown));
-                    if keys::composed(text) {
-                        let end = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
-                        let compose = ImeSetComposition {
-                            text,
-                            selection_start: end,
-                            selection_end: end,
-                        };
-                        let _ = self.cdp.send(Some(self.session), &compose);
+                    let (down, up) = keys::COMPOSING.events(0);
+                    self.send(&down);
+                    if let Some(compose) = keys::composition(text) {
+                        self.send(&compose);
                     }
-                    let _ = self.cdp.send(Some(self.session), &InsertText { text });
-                    let _ = self
-                        .cdp
-                        .send(Some(self.session), &event(KeyEventType::KeyUp));
+                    self.send(&InsertText { text });
+                    self.send(&up);
                 }
             }
         }

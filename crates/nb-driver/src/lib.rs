@@ -26,6 +26,7 @@ mod policy;
 mod refs;
 mod render;
 mod roles;
+mod script;
 mod settle;
 pub mod signin;
 pub mod site;

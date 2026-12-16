@@ -169,11 +169,17 @@ protocol!(command CaptureScreenshot = "Page.captureScreenshot" => Screenshot);
 /// Sends a [`ScreencastFrame`] whenever the tab is drawn anew, as long as the last ones are
 /// acknowledged. A tab that is not the visible one of its window is not drawn.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StartScreencast {
     /// `jpeg` or `png`.
     pub format: &'static str,
     /// 0 to 100, for `jpeg`.
     pub quality: u8,
+    /// How many frames may wait for their acknowledgement; 3 in a browser that does not know
+    /// this yet (Chromium before 154).
+    pub max_frames_in_flight: u8,
+    /// An acknowledgement brings the last frame that was held back, not only the next one.
+    pub send_last_frame: bool,
 }
 protocol!(command StartScreencast = "Page.startScreencast" => Empty);
 
@@ -191,13 +197,14 @@ protocol!(command ScreencastFrameAck = "Page.screencastFrameAck" => Empty);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScreencastFrame {
+pub struct ScreencastFrame<'a> {
     /// The picture in base64.
-    pub data: String,
+    #[serde(borrow)]
+    pub data: Cow<'a, str>,
     pub metadata: ScreencastMetadata,
     pub session_id: i64,
 }
-protocol!(event ScreencastFrame = "Page.screencastFrame");
+protocol!(event ScreencastFrame<'a> = "Page.screencastFrame");
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

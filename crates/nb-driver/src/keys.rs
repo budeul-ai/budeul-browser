@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use nb_api::ApiError;
+use nb_cdp::protocol::input::{DispatchKeyEvent, ImeSetComposition, KeyEventType};
 
 pub(crate) const ALT: u8 = 1;
 pub(crate) const CONTROL: u8 = 2;
@@ -43,7 +44,26 @@ pub(crate) const DELETE: Key = named("Delete", "Delete", 46);
 /// What a keyboard reports for any key while an input method has the keys, and what a
 /// phone's keyboard reports for nearly every key: `Process` with key code 229 and no `code`.
 /// Text that is not typed key by key goes in between the press and the release of this one.
-pub(crate) const COMPOSING: Key = named("Process", "", 229);
+pub(crate) static COMPOSING: Key = named("Process", "", 229);
+
+impl Key {
+    /// Its press and its release, with the modifiers held.
+    pub(crate) fn events(&self, modifiers: u8) -> (DispatchKeyEvent<'_>, DispatchKeyEvent<'_>) {
+        let event = |kind, text| DispatchKeyEvent {
+            kind,
+            modifiers,
+            key: &self.key,
+            code: &self.code,
+            windows_virtual_key_code: self.vk,
+            text,
+        };
+        let down = match self.text.as_deref() {
+            Some(text) => event(KeyEventType::KeyDown, Some(text)),
+            None => event(KeyEventType::RawKeyDown, None),
+        };
+        (down, event(KeyEventType::KeyUp, None))
+    }
+}
 
 const ENTER: Key = Key {
     key: Cow::Borrowed("Enter"),
@@ -277,9 +297,20 @@ pub(crate) fn pieces(text: &str) -> Vec<Piece<'_>> {
     pieces
 }
 
+/// What comes before the commit of a text that people compose, so that the page gets the
+/// composition events too. `None` for any other text.
+pub(crate) fn composition(text: &str) -> Option<ImeSetComposition<'_>> {
+    let end = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
+    composed(text).then_some(ImeSetComposition {
+        text,
+        selection_start: end,
+        selection_end: end,
+    })
+}
+
 /// Whether the text has characters people enter through an input method that composes them:
 /// Hangul, kana, Han. Pages for those languages often act on the composition events.
-pub(crate) fn composed(text: &str) -> bool {
+fn composed(text: &str) -> bool {
     text.chars().any(|c| {
         matches!(
             u32::from(c),

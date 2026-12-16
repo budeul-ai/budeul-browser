@@ -24,6 +24,6 @@ pub mod workspace;
 pub use error::{ApiError, ErrorCode, ErrorResponse};
 pub use ids::{ApprovalId, CallId, Ref, SnapshotId, TabId, new_call_id};
 pub use schema::{ToolSpec, tool_specs};
-pub use secret::Secret;
+pub use secret::{Credentials, Secret};
 pub use text::{Elapsed, NotShown, PageChar, PageText, Quoted, Utc, page_char, write_page_char};
 pub use tools::{ToolName, ToolRequest, ToolResponse};

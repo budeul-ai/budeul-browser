@@ -1,7 +1,7 @@
 // The drop-down lists of a page, for the person who uses the tab through its picture (design
 // §8.9). The browser draws an open list in a window of its own, which the picture does not
 // have: the list is read here and shown beside the picture instead. Runs in a world of its own.
-function (name, ...args) {
+function (name, args) {
   const made = (globalThis.__budeulView ||= { list: null });
   const read = {
     // The entries of the list at this point, which gets the focus; null when there is none.

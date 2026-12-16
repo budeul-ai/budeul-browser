@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::address;
 
 /// The largest rules file that is read.
-pub const MAX_RULES_BYTES: usize = 256 * 1024;
+const MAX_RULES_BYTES: usize = 256 * 1024;
 const MAX_SITES: usize = 200;
 const MAX_CANDIDATES: usize = 8;
 const MAX_TEXT: usize = 200;
@@ -20,7 +20,7 @@ const MAX_TEXT: usize = 200;
 /// The registered sites, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
-    pub(crate) sites: Vec<Site>,
+    sites: Vec<Site>,
 }
 
 #[derive(Deserialize)]
@@ -252,8 +252,10 @@ fn check_address(
             "{at}: {origin} is no origin such as https://example.com"
         )));
     }
-    let loopback = origin.starts_with("http://127.0.0.1") || origin.starts_with("http://localhost");
-    if !(origin.starts_with("https://") || (loopback && limits.loopback)) {
+    let (scheme, host) = origin.split_once("://").unwrap_or_default();
+    let host = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let loopback = scheme == "http" && matches!(host, "127.0.0.1" | "localhost");
+    if !(scheme == "https" || (loopback && limits.loopback)) {
         return Err(wrong(format!("{at}: {origin} is not https")));
     }
     if address::check(origin, limits.loopback).is_err() {
@@ -261,8 +263,6 @@ fn check_address(
             "{at}: {origin} is an address this browser does not open"
         )));
     }
-    let host = origin.split_once("://").map_or("", |(_, host)| host);
-    let host = host.rsplit_once(':').map_or(host, |(name, _)| name);
     if (limits.strict)(host) {
         return Err(wrong(format!("{at}: {origin} is on the strict list")));
     }
@@ -450,12 +450,11 @@ mod tests {
 
     #[test]
     fn loopback_is_for_a_browser_that_may_open_it() {
-        let mut site = naver();
-        site["login"]["origin"] = json!("http://127.0.0.1:18080");
-        let text = json!({"version": 1, "sites": [site]}).to_string();
-        let with = |loopback| {
+        let with = |origin: &str, loopback| {
+            let mut site = naver();
+            site["login"]["origin"] = json!(origin);
             Rules::parse(
-                &text,
+                &json!({"version": 1, "sites": [site]}).to_string(),
                 &Limits {
                     loopback,
                     strict: &|_| false,
@@ -463,7 +462,8 @@ mod tests {
             )
             .is_ok()
         };
-        assert!(with(true));
-        assert!(!with(false));
+        assert!(with("http://127.0.0.1:18080", true));
+        assert!(!with("http://127.0.0.1:18080", false));
+        assert!(!with("http://localhost.example", true), "another machine");
     }
 }
