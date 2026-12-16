@@ -672,7 +672,7 @@ pub enum DaemonEvent {
         restarts: u32,
         at_ms: u64,
     },
-    /// A sign-in request began, changed or ended in some workspace of the profile. Only a hint to
+    /// A request for a person began, changed or ended in some workspace of the profile. Only a hint to
     /// read `GET /v1/input/requests` again: events can be lost.
     InputChanged {
         request_id: String,
@@ -702,7 +702,7 @@ impl DaemonEvent {
     }
 }
 
-/// One live sign-in request, as `GET /v1/input/requests` lists it (design §8.9).
+/// One live request for a person, as `GET /v1/input/requests` lists it (design §8.9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputRequest {
     pub request_id: String,
@@ -713,10 +713,12 @@ pub struct InputRequest {
     pub reason: HelpReason,
     /// The agent's words, for the app to quote.
     pub message: String,
-    /// The origin of the sign-in page.
+    /// The origin of the page it is about; empty for an empty page.
     pub site: String,
-    /// The name the operator gave the site.
+    /// The name the operator gave the site, or its host.
     pub name: String,
+    /// The person gets the tab itself, and no fields to fill in.
+    pub view: bool,
     pub stage: InputStage,
     /// When the request ends if nothing happens.
     pub expires_at_ms: u64,

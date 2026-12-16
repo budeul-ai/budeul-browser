@@ -1,9 +1,9 @@
-//! Sign-ins a person does from the conversation (design §8.9): which requests live, for every
-//! workspace of the profile, and what became of those that ended.
+//! What a person does in the browser from the conversation (design §8.9): which requests live,
+//! for every workspace of the profile, and what became of those that ended.
 //!
 //! A request outlives the call that began it. The call is answered `pending` and the request
-//! goes on in a task of its own ([`clerk`]), which waits for the person, has the driver type
-//! what they send, and gives the browser back once the tab is clear. The app that shows the
+//! goes on in a task of its own ([`clerk`]), which waits for the person, shows them the fields
+//! of a registered sign-in or the tab itself, and gives the browser back once the tab is clear. The app that shows the
 //! requests reads them and gets tickets here; the agent asks how its own stands.
 //!
 //! Everything is in this process's memory. The ids carry a name of this start of the daemon, so
@@ -21,11 +21,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use nb_api::control::{DaemonEvent, InputRequest, InputTicketResponse};
-use nb_api::tools::{HelpData, HelpReason, InputStage, InputUnsupported};
+use nb_api::tools::{HelpData, HelpReason, InputStage};
 use nb_api::workspace::{Catalog, WorkspaceId};
 use nb_api::{ApiError, ErrorCode, ToolName};
-use nb_driver::Cancel;
-use nb_driver::signin::{Limits, MAX_RULES_BYTES, Rules, Unsupported};
+use nb_driver::signin::{Limits, MAX_RULES_BYTES, Rules, Screen, Signin};
+use nb_driver::{Cancel, Driver};
 use nb_guard::GuardConfig;
 use nb_input::{Door, Input};
 use tokio::sync::{mpsc, watch};
@@ -79,6 +79,8 @@ struct Live {
     message: String,
     site: String,
     name: String,
+    /// It began without fields to fill in.
+    view: bool,
     stands: watch::Sender<Stands>,
     /// The person the app named first.
     user: Mutex<Option<String>>,
@@ -154,7 +156,7 @@ impl Inputs {
         *lock(&self.shared.tell) = Some(events);
     }
 
-    /// The agent of `app`'s workspace asks for a sign-in. A request that lives is the answer;
+    /// The agent of `app`'s workspace asks for a person. A request that lives is the answer;
     /// there is one per workspace.
     pub async fn ask(
         &self,
@@ -175,37 +177,45 @@ impl Inputs {
             return Ok(live.pending());
         }
         app.control.admit(ToolName::RequestHelp)?;
-        let shared = &*self.shared;
-        let rules = match read_rules(&shared.rules, shared.loopback, &shared.guard) {
-            Ok(rules) => rules,
-            Err(problem) => {
-                tracing::error!(problem, "the sign-in rules cannot be used");
-                let why = InputUnsupported::Rules;
-                return Ok(HelpData::Unsupported { why });
-            }
+        let signin = match reason {
+            HelpReason::SignIn | HelpReason::TwoFactor => self.registered(app, cancel).await,
+            _ => None,
         };
-        let (signin, screen) = match app.driver.signin(&rules, cancel).await {
-            Ok(found) => found,
-            Err(why) => {
-                if let Some(stopped) = cancel.stopped() {
-                    return Err(stopped);
-                }
-                let why = match why {
-                    Unsupported::NotRegistered => InputUnsupported::NotRegistered,
-                    Unsupported::Unrecognized => InputUnsupported::Unrecognized,
-                    Unsupported::PersonCheck => InputUnsupported::PersonCheck,
-                    Unsupported::Unreachable => InputUnsupported::Unreachable,
-                };
-                return Ok(HelpData::Unsupported { why });
+        if let Some(stopped) = cancel.stopped() {
+            return Err(stopped);
+        }
+        let (about, signin, screen) = match signin {
+            Some((rules, signin, screen)) => {
+                let about = (signin.origin().to_owned(), signin.name().to_owned());
+                (about, Some((rules, signin)), Some(screen))
             }
+            None => (active_site(&app.driver)?, None, None),
         };
-        let (site, name) = (signin.origin().to_owned(), signin.name().to_owned());
         let hands = clerk::Browser {
             driver: app.driver.clone(),
-            rules,
             signin,
+            view: None,
         };
-        self.begin(app, reason, message, (site, name), hands, screen)
+        self.begin(app, reason, message, about, hands, screen)
+    }
+
+    /// The registered sign-in that the active tab shows. Without one the person gets the tab
+    /// itself, whatever the reason.
+    async fn registered(&self, app: &AppState, cancel: &Cancel) -> Option<(Rules, Signin, Screen)> {
+        let shared = &*self.shared;
+        match read_rules(&shared.rules, shared.loopback, &shared.guard) {
+            Ok(rules) => match app.driver.signin(&rules, cancel).await {
+                Ok((signin, screen)) => Some((rules, signin, screen)),
+                Err(why) => {
+                    tracing::info!(?why, "no registered sign-in is open");
+                    None
+                }
+            },
+            Err(problem) => {
+                tracing::error!(problem, "the sign-in rules cannot be used");
+                None
+            }
+        }
     }
 
     /// Makes the request and its clerk. The state is `HELP_REQUESTED` from here on.
@@ -216,7 +226,7 @@ impl Inputs {
         message: &str,
         (site, name): (String, String),
         hands: impl clerk::Hands,
-        screen: nb_driver::signin::Screen,
+        screen: Option<Screen>,
     ) -> Result<HelpData, ApiError> {
         let shared = &*self.shared;
         let asked = app.control.ask_for_help(reason, message)?;
@@ -230,6 +240,7 @@ impl Inputs {
             message: message.to_owned(),
             site,
             name,
+            view: screen.is_none(),
             stands: watch::Sender::new(Stands {
                 stage: InputStage::Waiting,
                 expires_at_ms: wall_ms().saturating_add(millis(limit)),
@@ -241,7 +252,7 @@ impl Inputs {
             task: Mutex::default(),
         });
         tracing::info!(
-            request = live.id, workspace = %live.workspace, site = live.site, "a sign-in is asked for"
+            request = live.id, workspace = %live.workspace, site = live.site, view = live.view, "a person is asked for"
         );
         let pending = live.pending();
         lock(&shared.desks)
@@ -267,7 +278,7 @@ impl Inputs {
             return Err(ApiError::new(
                 ErrorCode::BrowserRestarted,
                 "the browser service restarted after this request; look at the page and start a \
-                 new request if the sign-in is still needed",
+                 new request if the person is still needed",
             ));
         }
         let live = match self.found(workspace, id) {
@@ -313,6 +324,7 @@ impl Inputs {
                     message: live.message.clone(),
                     site: live.site.clone(),
                     name: live.name.clone(),
+                    view: live.view,
                     stage: stands.stage,
                     expires_at_ms: stands.expires_at_ms,
                 }
@@ -339,7 +351,7 @@ impl Inputs {
         if person.get_or_insert_with(|| user.to_owned()) != user {
             return Err(ApiError::new(
                 ErrorCode::Forbidden,
-                "another person has this sign-in",
+                "another person has this request",
             ));
         }
         drop(person);
@@ -393,7 +405,7 @@ impl Inputs {
             .ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::NotFound,
-                    "no sign-in request of this id is open; it has ended or never was",
+                    "no request of this id is open; it has ended or never was",
                 )
             })
     }
@@ -441,10 +453,27 @@ impl Inputs {
     }
 }
 
+/// The origin of the active tab, and its host for a name.
+fn active_site(driver: &Driver) -> Result<(String, String), ApiError> {
+    let tabs = driver.tabs();
+    let tab = tabs.iter().find(|tab| tab.active).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            "no tab is open; open the page that the person is needed on first",
+        )
+    })?;
+    let site = nb_driver::origin(&tab.url);
+    let name = site
+        .split_once("://")
+        .map_or("", |(_, host)| host)
+        .to_owned();
+    Ok((site, name))
+}
+
 fn unknown(id: &str) -> ApiError {
     ApiError::new(
         ErrorCode::NotFound,
-        format!("this workspace has no sign-in request {id}, or forgot it since"),
+        format!("this workspace has no request {id}, or forgot it since"),
     )
 }
 
@@ -452,7 +481,7 @@ fn unknown(id: &str) -> ApiError {
 fn closed() -> ApiError {
     ApiError::new(
         ErrorCode::BrowserRestarted,
-        "the browser closed this workspace during the sign-in; its tabs are gone",
+        "the browser closed this workspace during the request; its tabs are gone",
     )
 }
 

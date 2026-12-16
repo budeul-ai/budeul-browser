@@ -10,7 +10,7 @@
 //! client hung up stands for [`RETRY_GRACE`] more, so that the retry finds it; a request that
 //! is refused because the agent may not ask now leaves nothing in the journal.
 //!
-//! Where the daemon has an input area (§8.9), a request for a sign-in or a code is answered at
+//! Where the daemon has an input area (§8.9), a request is answered at
 //! once and goes on without the call ([`crate::input`]); asking how it stands is a read.
 
 use std::time::Duration;
@@ -18,7 +18,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::body::Bytes;
 use axum::response::{IntoResponse, Response};
-use nb_api::tools::{HelpData, HelpReason, RequestHelpArgs, ToolResponse};
+use nb_api::tools::{HelpData, RequestHelpArgs, ToolResponse};
 use nb_api::{ApiError, CallId, ErrorCode, ToolName};
 use nb_driver::Cancel;
 
@@ -49,7 +49,7 @@ pub(super) async fn request_help(app: AppState, body: Bytes) -> Response {
             }
             None => Err(ApiError::new(
                 ErrorCode::NotFound,
-                "this browser has no sign-in requests; call request_help with reason and message",
+                "this browser has no requests to wait for; call request_help with reason and message",
             )),
         };
         return Json(told(stands)).into_response();
@@ -96,7 +96,7 @@ async fn help(app: &AppState, args: &RequestHelpArgs, cancel: &Cancel) -> ToolRe
             "a status is not a request",
         ));
     };
-    if let (Some(input), HelpReason::SignIn | HelpReason::TwoFactor) = (&app.input, reason) {
+    if let Some(input) = &app.input {
         return told(input.ask(app, *reason, message.trim(), cancel).await);
     }
     let pending = match app.control.ask_for_help(*reason, message.trim()) {

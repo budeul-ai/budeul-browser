@@ -31,6 +31,28 @@
     <p class="after">확인이 끝나면 에이전트가 바로 이어서 일해요.</p>
     <button type="submit">확인</button>
   </form>
+  <section id="view" hidden>
+    <p class="after">에이전트는 멈춰 있어요. 여기서 누르고 입력한 것은 이 사이트에 바로 전달돼요.</p>
+    <div id="tabs" hidden></div>
+    <div id="frame">
+      <div id="scroller">
+        <canvas id="picture" width="1280" height="713" role="img" aria-label="사이트 화면"></canvas>
+        <textarea id="typed" rows="1" aria-label="사이트에 입력" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
+      </div>
+      <div id="dialog" role="alertdialog" aria-labelledby="question" hidden>
+        <p id="question"></p>
+        <input id="reply" type="text" autocomplete="off" aria-labelledby="question" hidden>
+        <div class="row"><button id="no" type="button">취소</button><button id="yes" type="button" class="act">확인</button></div>
+      </div>
+      <div id="items" role="listbox" aria-label="선택 목록" hidden></div>
+    </div>
+    <div class="row">
+      <button id="zoom" type="button" aria-pressed="false">크게 보기</button>
+      <span id="keys"><button id="keyboard" type="button">자판</button><button id="erase" type="button">지우기</button></span>
+    </div>
+    <button id="done" type="button" class="act">에이전트에게 돌려주기</button>
+    <p class="after">돌려준 뒤에는 에이전트가 이 화면을 읽어요. 비밀번호 칸의 값은 가려져요.</p>
+  </section>
   <p id="message" role="status" hidden></p>
   <footer>
     <p id="privacy" hidden>입력한 값은 이 기기에서 암호화돼요. 에이전트와 대화에는 전달되지 않아요.</p>

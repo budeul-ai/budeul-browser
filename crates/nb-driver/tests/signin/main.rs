@@ -1,4 +1,4 @@
-//! The sign-in against a real Chromium and the fixture site of `/signin/` (`qa/fixtures/server`).
+//! The sign-in, and the tab as a person elsewhere uses it ([`view`]), against a real Chromium and the fixture site of `/signin/` (`qa/fixtures/server`).
 //! `qa/secure-input/driver.sh` builds the fixture server and runs these; they are ignored
 //! otherwise, since they need a browser:
 //!
@@ -6,6 +6,8 @@
 //! - `BUDEUL_BROWSER_TEST_FIXTURE`: the fixture server to start.
 
 #![allow(clippy::unwrap_used)]
+
+mod view;
 
 use std::path::PathBuf;
 use std::process::Stdio;

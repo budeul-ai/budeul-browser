@@ -362,7 +362,7 @@ pub struct RequestHelp {
     /// What the person should do.
     #[arg(required_unless_present = "status")]
     pub message: Option<String>,
-    /// Wait for the sign-in request that answered `pending`, instead of starting one.
+    /// Wait for the request that answered `pending`, instead of starting one.
     #[arg(long, value_name = "REQUEST_ID", conflicts_with_all = ["reason", "message"])]
     pub status: Option<String>,
     #[command(flatten)]

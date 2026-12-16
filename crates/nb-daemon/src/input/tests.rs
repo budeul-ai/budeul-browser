@@ -4,8 +4,9 @@ use std::time::Instant as StdInstant;
 use nb_api::Secret;
 use nb_api::control::ControlState;
 use nb_api::tools::SiteSeen;
+use nb_api::view::{Act, Scene};
 use nb_driver::signin::{Cleaned, Digits, Entered, Entry, NotSent, Screen, Seen};
-use nb_input::{Ended, Knock, Note, Shown, Stage, Values};
+use nb_input::{Ended, Entry as Sees, Knock, Note, Shown, Stage, Values};
 use tokio::sync::oneshot;
 
 use super::clerk::Hands;
@@ -24,6 +25,9 @@ struct Fake {
     slow: Duration,
     cleans: Cleaned,
     looks: Option<Screen>,
+    /// What the tab shows when the person is done with it.
+    now: Option<Seen>,
+    scene: watch::Sender<Scene>,
     count: Arc<Count>,
 }
 
@@ -32,6 +36,7 @@ struct Count {
     enters: AtomicU32,
     cleared: AtomicU32,
     cleans: AtomicU32,
+    acts: AtomicU32,
 }
 
 fn read(count: &AtomicU32) -> u32 {
@@ -66,6 +71,19 @@ impl Hands for Fake {
     fn look(&mut self, _: &Cancel) -> impl Future<Output = Option<Screen>> + Send {
         std::future::ready(self.looks)
     }
+
+    fn view(&mut self) -> Option<watch::Receiver<Scene>> {
+        Some(self.scene.subscribe())
+    }
+
+    fn act(&mut self, _: Act) -> impl Future<Output = ()> + Send {
+        self.count.acts.fetch_add(1, Ordering::Relaxed);
+        std::future::ready(())
+    }
+
+    fn now(&mut self) -> impl Future<Output = Option<Seen>> + Send {
+        std::future::ready(self.now)
+    }
 }
 
 struct Bench {
@@ -78,11 +96,15 @@ struct Bench {
 }
 
 /// A workspace whose agent asked for a sign-in, and what the site will do.
-fn asked(screen: Screen, entered: &[Entered]) -> Bench {
+fn asked(screen: impl Into<Option<Screen>>, entered: &[Entered]) -> Bench {
     asked_with(screen, entered, |_| {})
 }
 
-fn asked_with(screen: Screen, entered: &[Entered], change: impl FnOnce(&mut Fake)) -> Bench {
+fn asked_with(
+    screen: impl Into<Option<Screen>>,
+    entered: &[Entered],
+    change: impl FnOnce(&mut Fake),
+) -> Bench {
     let volume = Scratch::new();
     let rules = volume.0.join("rules.json");
     let site = r#"{"version": 1, "sites": [{"name": "시험", "login": {
@@ -116,6 +138,8 @@ fn asked_with(screen: Screen, entered: &[Entered], change: impl FnOnce(&mut Fake
         slow: Duration::from_secs(1),
         cleans: Cleaned::Cleared,
         looks: None,
+        now: None,
+        scene: watch::Sender::new(Scene::default()),
         count: Arc::clone(&count),
     };
     change(&mut hands);
@@ -127,7 +151,7 @@ fn asked_with(screen: Screen, entered: &[Entered], change: impl FnOnce(&mut Fake
             "로그인해 주세요",
             site,
             hands,
-            screen,
+            screen.into(),
         )
         .unwrap();
     let HelpData::Pending {
@@ -159,6 +183,10 @@ impl Bench {
 
     /// The person opens it. `None` when they are turned away.
     async fn open(&self, session: &str) -> Option<watch::Receiver<Shown>> {
+        Some(self.enter(session).await?.shown)
+    }
+
+    async fn enter(&self, session: &str) -> Option<Sees> {
         let (reply, answer) = oneshot::channel();
         let knock = Knock::Open {
             session: session.to_owned(),
@@ -534,20 +562,129 @@ async fn a_page_that_changed_is_looked_at_again_before_another_try() {
         }
     );
 
-    // It is no screen that is registered any more.
+    // It is no screen that is registered any more: the person gets the tab itself.
     let bench = asked(Screen::Login, &[Entered::NotSent(NotSent::Changed)]);
     let mut shown = bench.open("s1").await.unwrap();
+    assert_eq!(bench.submit(&mut shown).await, Stage::View);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_no_rule_knows_goes_on_in_the_tab_itself() {
+    let seen = [
+        (Seen::PersonCheck, Seen::LeftLogin, SiteSeen::LeftLoginPage),
+        (Seen::Unknown, Seen::PersonCheck, SiteSeen::PersonCheck),
+        (
+            Seen::Unknown,
+            Seen::Screen(Screen::Login),
+            SiteSeen::StillOnLoginPage,
+        ),
+    ];
+    for (check, now, site) in seen {
+        let bench = asked_with(Screen::Login, &[Entered::Sent(check)], |hands| {
+            hands.now = Some(now);
+        });
+        let mut shown = bench.open("s1").await.unwrap();
+        assert_eq!(bench.submit(&mut shown).await, Stage::View, "{check:?}");
+        assert_eq!(bench.state(), ControlState::Human);
+        assert_eq!(read(&bench.count.cleans), 0, "the site may still need it");
+        // Another place of the same person does nothing here.
+        bench.knock().send(press("s0")).await.unwrap();
+        bench.knock().send(press("s1")).await.unwrap();
+        bench.knock().send(done("s0")).await.unwrap();
+        bench.knock().send(done("s1")).await.unwrap();
+        assert_eq!(
+            next_after_view(&mut shown).await,
+            Stage::Ended { how: Ended::Done }
+        );
+        assert_eq!(site_of(&bench.status().await.unwrap()), Some(site));
+        assert_eq!(
+            (read(&bench.count.acts), read(&bench.count.cleans)),
+            (2, 1),
+            "two acts of one place"
+        );
+        assert_eq!(bench.state(), ControlState::Agent);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_is_no_sign_in_is_shown_as_it_is() {
+    let scene = watch::Sender::new(Scene::default());
+    let ask = || {
+        let scene = scene.clone();
+        asked_with(None, &[], |hands| hands.scene = scene)
+    };
+    // Nothing was done in it: the person turned it down.
+    let bench = ask();
+    assert!(bench.input.list()[0].view);
+    let mut sees = bench.enter("s1").await.unwrap();
+    assert_eq!(next(&mut sees.shown).await, Stage::View);
+    scene.send_modify(|scene| scene.number = 5);
+    sees.scene
+        .wait_for(|scene| scene.number == 5)
+        .await
+        .unwrap();
+    let close = || Knock::Close {
+        session: "s1".to_owned(),
+    };
+    bench.knock().send(close()).await.unwrap();
     assert_eq!(
-        bench.submit(&mut shown).await,
+        next_after_view(&mut sees.shown).await,
+        Stage::Ended { how: Ended::Closed }
+    );
+    let ended = bench.status().await;
+    assert!(matches!(ended, Ok(HelpData::Declined { .. })), "{ended:?}");
+
+    // Something was: the agent has to look, and no sign-in is spoken of.
+    for end in [close(), done("s1")] {
+        let bench = ask();
+        let mut shown = bench.open("s1").await.unwrap();
+        assert_eq!(next(&mut shown).await, Stage::View);
+        bench.knock().send(press("s1")).await.unwrap();
+        bench.knock().send(end).await.unwrap();
+        next_after_view(&mut shown).await;
+        assert_eq!(site_of(&bench.status().await.unwrap()), None);
+        assert_eq!(bench.state(), ControlState::Agent);
+    }
+
+    // Looking is not doing: five minutes without an act end it.
+    let began = tokio::time::Instant::now();
+    let bench = ask();
+    let mut shown = bench.open("s1").await.unwrap();
+    assert_eq!(next(&mut shown).await, Stage::View);
+    assert_eq!(
+        next_after_view(&mut shown).await,
         Stage::Ended {
-            how: Ended::Unknown
+            how: Ended::Expired
         }
     );
+    assert_eq!(began.elapsed(), Duration::from_mins(5));
+}
+
+fn press(session: &str) -> Knock {
+    let (x, y) = (1.0, 1.0);
+    Knock::Act {
+        session: session.to_owned(),
+        acts: vec![
+            Act::Press { x, y, clicks: 1 },
+            Act::Release { x, y, clicks: 1 },
+        ],
+    }
+}
+
+fn done(session: &str) -> Knock {
+    Knock::Done {
+        session: session.to_owned(),
+    }
+}
+
+async fn next_after_view(shown: &mut watch::Receiver<Shown>) -> Stage {
+    let waited = shown.wait_for(|shown| !matches!(shown.stage, Stage::Working | Stage::View));
+    waited.await.unwrap().stage
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_tab_that_cannot_be_cleared_never_goes_back() {
-    let bench = asked_with(Screen::Login, &[Entered::Sent(Seen::Unknown)], |hands| {
+    let bench = asked_with(Screen::Login, &[Entered::Sent(Seen::LeftLogin)], |hands| {
         hands.cleans = Cleaned::Failed;
     });
     let mut shown = bench.open("s1").await.unwrap();

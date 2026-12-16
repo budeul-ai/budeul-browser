@@ -102,7 +102,10 @@ Keep the run directory and management sockets private to the owner. For external
 
 ## Sign in from the conversation
 
-A multi-workspace server has no live view. Turn on the input area so that a person can sign in to a website without leaving the chat. The person types into an iframe that the chat app shows. The password is encrypted on their device, decrypted only in the daemon, and typed once into the sign-in page you registered. The agent receives a request ID and the outcome.
+A multi-workspace server has no live view. Turn on the input area so that a person can sign in to a website, or do what only a person may, without leaving the chat. Both happen in an iframe that the chat app shows. The agent receives a request ID and the outcome.
+
+- **On a sign-in page you registered**, the person gets fields. The password is encrypted on their device, decrypted only in the daemon, and typed once into the page.
+- **Anywhere else**, such as a CAPTCHA, a payment check, or a sign-in no rule knows, the person sees the tab itself and clicks and types in it until they give it back. They see only the tab of their conversation. A sign-in that meets a CAPTCHA goes on this way in the same iframe.
 
 Set all four variables. With only some of them, or without `BUDEUL_BROWSER_MULTI_WORKSPACE=1`, the daemon exits and names the problem.
 
@@ -113,21 +116,21 @@ Set all four variables. With only some of them, or without `BUDEUL_BROWSER_MULTI
 | `BUDEUL_BROWSER_INPUT_PARENTS` | Origins of the chat apps that may embed it, separated by commas |
 | `BUDEUL_BROWSER_INPUT_RULES` | Absolute path of the sign-in rules |
 
-**Register the sites yourself.** Each rule gives the exact address of a sign-in page and the elements that take the name, the password, and the click. Optional entries describe a numeric code, a wait for approval on a phone, and the signs of a CAPTCHA. Anything else is refused. The daemon reads the file again at each request, so a changed rule needs no restart. Start from these [sample rules](../qa/secure-input/rules/sites.json), and deploy only the sites where an account owner has [tried a real sign-in](../qa/secure-input/README.md#실제-사이트에서-확인하기).
+**Register the sites yourself.** Each rule gives the exact address of a sign-in page and the elements that take the name, the password, and the click. Optional entries describe a numeric code, a wait for approval on a phone, and the signs of a CAPTCHA. On a page that matches no rule, the person gets the tab itself. The daemon reads the file again at each request, so a changed rule needs no restart. Start from these [sample rules](../qa/secure-input/rules/sites.json), and deploy only the sites where an account owner has [tried a real sign-in](../qa/secure-input/README.md#실제-사이트에서-확인하기).
 
 **Connect the chat app.** Its server holds the control token and calls port 7310.
 
-1. Subscribe to `GET /v1/events`. On `input_changed`, read `GET /v1/input/requests`. Each entry has the `thread_id` of its conversation.
+1. Subscribe to `GET /v1/events`. On `input_changed`, read `GET /v1/input/requests`. Each entry has the `thread_id` of its conversation, and `view` when the person gets the tab itself.
 2. Show a card only to the owner of that browser profile.
 3. When the authenticated owner opens the card, call `POST /v1/input/requests/{id}/ticket` with `{"user": "<display name>", "parent_origin": "<chat origin>"}`. The agent later sees this name as the person who helped.
-4. Load the returned `url` in an iframe. When it posts `{"type": "budeul-input", "event": "ready"}`, send `{"type": "budeul-input", "ticket": "…"}` to that origin. Set the iframe height from its `height` events. Never put the ticket in a URL, a log, or the conversation.
+4. Load the returned `url` in an iframe. When it posts `{"type": "budeul-input", "event": "ready"}`, send `{"type": "budeul-input", "ticket": "…"}` to that origin. Set the iframe height from its `height` events, and give it the width of the window while they say `"wide": true`. Never put the ticket in a URL, a log, or the conversation.
 5. When the request leaves the list, resume the agent.
 
 The [sample host](../qa/secure-input/host.mjs) and its [page](../qa/secure-input/chat.html) do all of this in two short files. Do not turn the input area on for an app that does not authenticate its users.
 
-**End TLS in front of it.** Route only `/input/v1/` of its host to the input listener, and keep port 7310 private. Whoever can serve another page on this host can read what people type, so restrict who may change its route and certificate. The [Kubernetes example](../deploy/k8s/agents/a1/input/kustomization.yaml) has the port, the network policy, and the Ingress. It has not run on a cluster.
+**End TLS in front of it.** Route only `/input/v1/` of its host to the input listener, and keep port 7310 private. Whoever can serve another page on this host can read what people type, so restrict who may change its route and certificate. The proxy can also see the pictures of the tab. The [Kubernetes example](../deploy/k8s/agents/a1/input/kustomization.yaml) has the port, the network policy, and the Ingress. It has not run on a cluster.
 
-Every conversation of the profile shares the resulting sign-in. QR codes, passkeys, CAPTCHAs, and sites that ask for the name and the password on separate pages are not supported. Websites can tell that the browser is automated and may refuse. See the [contract](design.md#89-보안-입력) and its [limits](secure-input-proposal.md#10-지키는-것과-한계).
+Every conversation of the profile shares the resulting sign-in. Passkeys, HTTP authentication, permission prompts, and file choosers do not work in the tab view. Typing there is encrypted like the password, but the picture of the tab is protected only by TLS, and the daemon does not clear what a person typed into the site directly. Websites can tell that the browser is automated and may refuse, even after a person passes their CAPTCHA. See the [contract](design.md#89-보안-입력) and its [limits](secure-input-proposal.md#10-지키는-것과-한계).
 
 ## Test and release
 

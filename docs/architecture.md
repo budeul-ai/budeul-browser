@@ -2,7 +2,7 @@
 
 ## 1. 목적과 의도
 
-budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서 작업한다.
+budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서, 다중 작업 공간 서버에서는 대화 안의 입력 영역에서 작업한다.
 
 - 같은 작업 공간에 연결한 CLI·stdio MCP·HTTP MCP는 다섯 도구와 제어권·승인 정책을 공유한다. StoneTread의 `McpToolset`은 HTTP MCP를 사용하는 클라이언트의 한 예다. 브라우저는 특정 에이전트 프레임워크 없이도 실행할 수 있다.
 - `act`는 여러 단계를 묶어 실행하고 결과 화면을 함께 돌려준다. 모델 호출 횟수와 전달하는 텍스트를 줄이는 것이 목적이다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
@@ -175,7 +175,7 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 |---|---|
 | `nb-api` | 도구·제어 API 타입, 작업 공간 ID와 목록 검증, 모델이 보는 도구 설명, 오류 코드와 "다음 할 일" 문장 |
 | `nb-cdp` | CDP 전송과 명령·이벤트 타입. 서버는 Chromium 파이프, 데스크톱은 앱에 연결된 Unix 스트림을 사용한다 |
-| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js`, 등록된 로그인 화면에 값을 넣는 `signin` |
+| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js`, 등록된 로그인 화면에 값을 넣는 `signin`, 탭 하나의 그림과 사람의 입력을 다루는 `view` |
 | `nb-guard` | 승인 범주 분류, 엄격 origin 목록, 승인 token과 묶기 |
 | `nb-live` | 라이브 뷰: RFB relay, 입력 filter, live token, vendored noVNC와 내장 viewer(`ime.js`, `paste.js`) |
 | `nb-input` | 보안 입력 영역: 입장권과 세션, HPKE 복호화, 전용 리스너의 경로와 입력 페이지, vendored `@hpke/core` |
@@ -313,7 +313,7 @@ budeul-browser approve a7 --by 김철수 --out /tmp/approval   # token은 파일
 budeul-browser act --approval-file /tmp/approval click e12
 ```
 
-**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다. 다중 작업 공간 서버에서는 [보안 입력](design.md#89-보안-입력)을 켜면 사용자가 대화 안의 입력 영역에서 내고, 데몬이 등록된 로그인 화면에 넣는다.
+**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다. 다중 작업 공간 서버에서는 [보안 입력](design.md#89-보안-입력)을 켜면 사용자가 대화 안의 입력 영역에서 내고, 데몬이 등록된 로그인 화면에 넣는다. CAPTCHA와 등록되지 않은 화면은 같은 영역에 그 탭만 띄워 사람이 직접 처리한다([탭 화면](design.md#탭-화면)).
 
 **서버 토큰과 권한.** agent token은 다섯 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
 

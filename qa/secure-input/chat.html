@@ -34,6 +34,8 @@ pre { margin: .5rem 0 0; max-height: 18rem; overflow: auto; white-space: pre-wra
 h2 { margin: 0; font-size: 1.125rem; }
 .site { margin: .125rem 0 0; color: var(--quiet); font-size: .875rem; overflow-wrap: anywhere; }
 .row { display: flex; gap: .5rem; margin-top: 1rem; }
+/* The tab itself is asked for: it gets the width of the window. */
+.card.wide { width: min(82rem, 100vw - 2rem); max-width: none; margin-left: calc(50% - min(41rem, 50vw - 1rem)); }
 iframe { display: block; width: 100%; border: 0; }
 button {
   min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: .5rem;
@@ -81,12 +83,12 @@ function card(request) {
   const box = make("section", null, "card");
   box.dataset.request = request.request_id;
   const ask = make("div", null, "ask");
-  const open = make("button", "로그인하기", "main");
+  const open = make("button", request.view ? "화면 열기" : "로그인하기", "main");
   const no = make("button", "나중에");
   open.type = no.type = "button";
   const row = make("div", null, "row");
   row.append(open, no);
-  ask.append(make("h2", `${request.name} 로그인`), make("p", request.site, "site"), make("p", request.message), row);
+  ask.append(make("h2", request.view ? "직접 확인해 주세요" : `${request.name} 로그인`), make("p", request.site, "site"), make("p", request.message), row);
   box.append(ask);
   const made = { box, ask, frame: null, done: false };
   open.addEventListener("click", async () => {
@@ -101,7 +103,7 @@ function card(request) {
 
 function show(made, { ticket, url }) {
   const frame = make("iframe");
-  frame.title = "로그인 입력";
+  frame.title = "사이트에 직접 입력";
   frame.src = url;
   frame.allow = "";
   frame.referrerPolicy = "no-referrer";
@@ -111,7 +113,10 @@ function show(made, { ticket, url }) {
     const said = event.data;
     if (said?.type !== "budeul-input") return;
     if (said.event === "ready") frame.contentWindow.postMessage({ type: "budeul-input", ticket }, origin);
-    else if (said.event === "height") frame.style.height = `${Math.min(Number(said.height) || 0, 900)}px`;
+    else if (said.event === "height") {
+      frame.style.height = `${Math.min(Number(said.height) || 0, 1400)}px`;
+      made.box.classList.toggle("wide", said.wide === true);
+    }
     else if (said.event === "ended") { made.done = true; removeEventListener("message", hear); }
   };
   addEventListener("message", hear);

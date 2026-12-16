@@ -3,6 +3,7 @@
 // typed leaves this file only encrypted, and nothing is stored.
 
 import { fromBase64, pack, seal } from "./seal.js";
+import { hands, packActs, queue, readScene, take } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
 const CHANNEL = "budeul-input";
@@ -12,6 +13,14 @@ let session = null;
 let seen = null;
 let active = false;
 let parentOrigin = null;
+/** The last scene of the tab: what is told of it, while it is shown. */
+let scene = null;
+/** What the person did in the tab and has not gone out, and the number of the last message. */
+let waiting = [];
+let sending = false;
+let acted = 0;
+/** The tab was shown: what went into it directly is not the daemon's to clear. */
+let viewed = false;
 
 const NOTES = {
   again: "사이트가 로그인 화면을 다시 보여줬어요. 확인하고 다시 입력해 주세요.",
@@ -21,12 +30,13 @@ const NOTES = {
 const ENDS = {
   left_login_page: ["입력이 끝났어요", "에이전트가 이어서 일해요."],
   still_on_login_page: ["로그인하지 못했어요", "사이트가 계속 로그인 화면을 보여줘요. 대화로 돌아가 주세요."],
-  person_check: ["사이트가 사람 확인을 요구해요", "여기서는 진행할 수 없어요. 대화로 돌아가 주세요."],
+  done: ["에이전트에게 돌려줬어요", "에이전트가 화면을 확인하고 이어서 일해요."],
   unknown: ["로그인됐는지 확인하지 못했어요", "사이트가 다른 화면을 보여줘요. 에이전트가 그 화면을 확인해요."],
   closed: ["그만뒀어요", "넣은 값은 지웠어요."],
   expired: ["시간이 지나 닫았어요", "넣은 값은 지웠어요. 필요하면 대화에서 다시 요청해 주세요."],
   failed: ["안전하게 마치지 못했어요", "브라우저의 이 작업 공간을 닫았어요."],
 };
+const LEFT = "사이트 화면에 직접 넣은 값은 그대로 남아 있을 수 있어요.";
 const GONE = ["이 입력은 닫혔어요", "다른 곳에서 열었거나 요청이 끝났어요. 대화에서 다시 확인해 주세요."];
 
 function tell(event, more = {}) {
@@ -64,7 +74,9 @@ function forget() {
 }
 
 function ended([title, message], how) {
+  if (viewed && (how === "closed" || how === "expired")) message = LEFT;
   forget();
+  leaveTab();
   $("username").value = "";
   session = null;
   $("login").hidden = true;
@@ -82,6 +94,7 @@ function render(screen) {
   const input = screen.kind === "login" || screen.kind === "code";
   text($("site"), screen.site);
   text($("note"), input && screen.note ? NOTES[screen.note] : null);
+  if (screen.kind !== "view") leaveTab();
   $("login").hidden = screen.kind !== "login";
   $("code").hidden = screen.kind !== "code";
   $("stop").hidden = false;
@@ -97,6 +110,13 @@ function render(screen) {
   } else if (screen.kind === "approve") {
     $("title").textContent = "휴대폰에서 승인해 주세요";
     text($("message"), `${screen.name}이(가) 휴대폰 승인을 기다리고 있어요. 승인하면 자동으로 넘어가요.`);
+  } else if (screen.kind === "view") {
+    $("title").textContent = "사이트 화면에서 직접 확인해 주세요";
+    text($("message"), null);
+    showTab();
+  } else if (!screen.version) {
+    $("title").textContent = "사이트 화면을 여는 중이에요";
+    text($("message"), null);
   } else {
     $("title").textContent = "사이트에 전달하고 있어요";
     text($("message"), "사이트의 답을 기다리고 있어요. 창을 닫지 마세요.");
@@ -131,6 +151,129 @@ async function follow() {
       await new Promise((done) => setTimeout(done, Math.min(1000 * failures, 5000)));
       // What was shown may be over: ask for it again as it is now.
       seen = null;
+    }
+  }
+}
+
+const hand = hands({
+  canvas: $("picture"),
+  scroller: $("scroller"),
+  field: $("typed"),
+  act: (act) => {
+    if (seen?.screen.kind !== "view") return;
+    queue(waiting, act);
+    // A hover or a turn of the wheel can wait for more of the same; a press or a key cannot.
+    setTimeout(passOn, act.do === "move" || act.do === "wheel" ? 40 : 0);
+  },
+});
+
+/** Sends what waits, one message after the other. One that is lost is not sent again. */
+async function passOn() {
+  if (sending) return;
+  sending = true;
+  while (waiting.length && session && seen?.screen.kind === "view") {
+    const screen = seen;
+    const plain = packActs((acted += 1), take(waiting));
+    try {
+      const message = await seal(session.publicKey, screen.bytes, plain);
+      await call("act", {
+        method: "POST",
+        body: JSON.stringify({ version: screen.screen.version, ...message }),
+      });
+      if (seen === screen) text($("note"), null);
+    } catch (error) {
+      waiting = [];
+      // Another place has it, or the screen changed: `follow` says what to show.
+      if (error.refused !== "stale" && error.refused !== "gone") {
+        text($("note"), "방금 한 조작을 전달하지 못했어요. 화면을 확인하고 다시 해 주세요.");
+      }
+    } finally {
+      plain.fill(0);
+    }
+  }
+  waiting = [];
+  sending = false;
+}
+
+function leaveTab() {
+  $("view").hidden = true;
+  document.querySelector("main").classList.remove("wide");
+  scene = null;
+  waiting = [];
+  hand.stop();
+}
+
+function button(label, act) {
+  const made = document.createElement("button");
+  made.type = "button";
+  made.textContent = label;
+  made.addEventListener("click", act);
+  return made;
+}
+
+/** What the picture does not have: the other tabs, a dialog of the page, an open list. */
+function tellTab(about) {
+  const same = (name) => JSON.stringify(scene?.[name]) === JSON.stringify(about[name]);
+  const act = (one) => { queue(waiting, one); passOn(); };
+  text($("site"), about.site);
+  if (!same("tabs")) {
+    $("tabs").hidden = about.tabs.length < 2;
+    $("tabs").replaceChildren(...about.tabs.map((tab) => {
+      const made = button(tab.title || "새 탭", () => act({ do: "tab", tab: tab.id }));
+      made.setAttribute("aria-current", String(tab.shown));
+      return made;
+    }));
+  }
+  if (!same("dialog")) {
+    const dialog = about.dialog;
+    $("dialog").hidden = !dialog;
+    $("question").textContent = dialog?.kind === "beforeunload"
+      ? "이 페이지를 떠날까요? 입력한 내용이 사라질 수 있어요." : dialog?.message ?? "";
+    $("reply").hidden = dialog?.kind !== "prompt";
+    $("reply").value = "";
+    $("no").hidden = dialog?.kind === "alert";
+    if (dialog) (dialog.kind === "prompt" ? $("reply") : $("yes")).focus();
+  }
+  if (!same("items")) {
+    $("items").hidden = !about.items;
+    $("items").replaceChildren(...(about.items ?? []).map((item, index) => {
+      const made = button(item.text || "(빈 항목)", () => act({ do: "choose", item: index }));
+      made.setAttribute("role", "option");
+      made.setAttribute("aria-selected", String(item.selected));
+      made.disabled = item.disabled;
+      return made;
+    }));
+    $("items").querySelector("[aria-selected=true]")?.focus();
+  }
+}
+
+/** Keeps the picture what the tab is, until something else is shown. */
+async function showTab() {
+  if (!$("view").hidden) return;
+  viewed = true;
+  $("view").hidden = false;
+  document.querySelector("main").classList.add("wide");
+  const mine = session;
+  let failures = 0;
+  while (session === mine && !$("view").hidden) {
+    const query = new URLSearchParams();
+    if (scene) {
+      query.set("seen", scene.number);
+      if (scene.picture) query.set("picture", scene.picture.number);
+    }
+    try {
+      const response = await call(`scene?${query}`);
+      const { about, jpeg } = readScene(await response.arrayBuffer());
+      if (session !== mine || $("view").hidden) return;
+      tellTab(about);
+      if (jpeg) await hand.draw(about.picture, jpeg);
+      // A picture that could not be drawn is asked for again.
+      scene = about;
+      failures = 0;
+    } catch (error) {
+      if (session !== mine || error.refused === "gone" || error.refused === "stale") return;
+      failures += 1;
+      await new Promise((done) => setTimeout(done, Math.min(500 * failures, 5000)));
     }
   }
 }
@@ -218,6 +361,37 @@ $("reveal").addEventListener("click", () => {
   $("password").focus();
 });
 
+$("yes").addEventListener("click", () => {
+  const prompt = scene?.dialog?.kind === "prompt";
+  queue(waiting, { do: "answer", accept: true, ...(prompt && { text: $("reply").value }) });
+  passOn();
+});
+$("no").addEventListener("click", () => {
+  queue(waiting, { do: "answer", accept: false });
+  passOn();
+});
+$("zoom").addEventListener("click", () => {
+  const zoomed = $("view").classList.toggle("zoomed");
+  $("zoom").textContent = zoomed ? "화면에 맞추기" : "크게 보기";
+  $("zoom").setAttribute("aria-pressed", String(zoomed));
+});
+$("keyboard").addEventListener("click", () => $("typed").focus({ preventScroll: true }));
+$("erase").addEventListener("click", () => {
+  queue(waiting, { do: "key", key: "Backspace" });
+  passOn();
+});
+$("done").addEventListener("click", async () => {
+  $("done").disabled = true;
+  // What was done last goes first, unless it does not get through.
+  for (let wait = 0; sending && wait < 250; wait += 1) await new Promise((done) => setTimeout(done, 20));
+  try {
+    await call("done", { method: "POST", body: "{}" });
+  } catch {
+    if (session) text($("note"), "아직 돌려주지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+  }
+  $("done").disabled = false;
+});
+
 $("stop").addEventListener("click", () => {
   $("stop").disabled = true;
   forget();
@@ -233,6 +407,10 @@ addEventListener("pagehide", () => {
   $("username").value = "";
 });
 
-new ResizeObserver(() => tell("height", { height: Math.ceil(document.documentElement.getBoundingClientRect().height) }))
+new ResizeObserver(() => tell("height", {
+  height: Math.ceil(document.documentElement.getBoundingClientRect().height),
+  // The tab is easier to read the more room the app gives it.
+  wide: document.querySelector("main").classList.contains("wide"),
+}))
   .observe(document.documentElement);
 tell("ready");

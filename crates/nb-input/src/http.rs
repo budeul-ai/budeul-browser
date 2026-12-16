@@ -16,14 +16,16 @@ use serde_json::json;
 use crate::area::{Input, Refused};
 
 pub(crate) const PAGE_PATH: &str = "/input/v1/";
-/// The largest body a request has: a sealed login is about 1.5 KB.
+/// The largest body a request has: a sealed login is about 1.5 KB, and the page sends what is
+/// done in the tab in pieces of at most 4 KB.
 pub const MAX_BODY: usize = 8 * 1024;
 
 const PAGE: &str = include_str!("../page/index.html");
 const JS: &str = "text/javascript; charset=utf-8";
-const FILES: [(&str, &str, &str); 5] = [
+const FILES: [(&str, &str, &str); 6] = [
     ("app.js", JS, include_str!("../page/app.js")),
     ("seal.js", JS, include_str!("../page/seal.js")),
+    ("view.js", JS, include_str!("../page/view.js")),
     (
         "style.css",
         "text/css; charset=utf-8",
@@ -44,6 +46,9 @@ pub fn router(input: Input) -> Router {
         .route("/input/v1/open", post(open))
         .route("/input/v1/state", get(state))
         .route("/input/v1/submit", post(submit))
+        .route("/input/v1/scene", get(scene))
+        .route("/input/v1/act", post(act))
+        .route("/input/v1/done", post(done))
         .route("/input/v1/close", post(close))
         .fallback(|| async { refused(StatusCode::NOT_FOUND, "not_found") })
         .method_not_allowed_fallback(|| async {
@@ -118,7 +123,7 @@ struct OpenBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SubmitBody {
+struct SealedBody {
     version: u32,
     enc: String,
     ct: String,
@@ -173,31 +178,88 @@ async fn state(
     )
 }
 
-async fn submit(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let taken = async {
-        let SubmitBody { version, enc, ct } = own(&input, &headers, &body)?;
+impl SealedBody {
+    /// The sender's key and the message.
+    fn bytes(&self) -> Result<(Vec<u8>, Vec<u8>), Refused> {
         let bytes = |text: &str| URL_SAFE_NO_PAD.decode(text).map_err(|_| Refused::Invalid);
-        let (sender, sealed) = (bytes(&enc)?, bytes(&ct)?);
-        input
-            .submit(credential(&headers)?, version, &sender, &sealed)
-            .await
+        Ok((bytes(&self.enc)?, bytes(&self.ct)?))
+    }
+}
+
+fn taken(result: Result<(), Refused>) -> Response {
+    answered(result.map(|()| StatusCode::NO_CONTENT.into_response()))
+}
+
+async fn submit(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
+    let submitted = async {
+        let body: SealedBody = own(&input, &headers, &body)?;
+        let (sender, sealed) = body.bytes()?;
+        let secret = credential(&headers)?;
+        input.submit(secret, body.version, &sender, &sealed).await
     };
-    answered(taken.await.map(|()| StatusCode::NO_CONTENT.into_response()))
+    taken(submitted.await)
+}
+
+async fn act(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
+    let acted = async {
+        let body: SealedBody = own(&input, &headers, &body)?;
+        let (sender, sealed) = body.bytes()?;
+        let secret = credential(&headers)?;
+        input.act(secret, body.version, &sender, &sealed).await
+    };
+    taken(acted.await)
+}
+
+#[derive(Deserialize)]
+struct Watching {
+    /// The scene and the picture the page shows.
+    seen: Option<u64>,
+    picture: Option<u64>,
+}
+
+/// Everything but the picture as JSON after its length in four bytes, then the picture unless
+/// the page has it.
+async fn scene(
+    State(input): State<Input>,
+    Query(watching): Query<Watching>,
+    headers: HeaderMap,
+) -> Response {
+    let scene = match credential(&headers) {
+        Ok(secret) => input.scene(secret, watching.seen).await,
+        Err(refused) => Err(refused),
+    };
+    answered(scene.and_then(|scene| {
+        let about = serde_json::to_vec(&scene).map_err(|_| Refused::Failed)?;
+        let length = u32::try_from(about.len()).map_err(|_| Refused::Failed)?;
+        let mut body = length.to_be_bytes().to_vec();
+        body.extend(about);
+        if let Some(picture) = &scene.picture
+            && Some(picture.number) != watching.picture
+        {
+            body.extend_from_slice(&picture.jpeg);
+        }
+        Ok(([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response())
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+async fn done(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
+    let given = async {
+        let Nothing {} = own(&input, &headers, &body)?;
+        input.done(credential(&headers)?).await
+    };
+    taken(given.await)
 }
 
 async fn close(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Nothing {}
     let closed = async {
         let Nothing {} = own(&input, &headers, &body)?;
         input.close(credential(&headers)?).await
     };
-    answered(
-        closed
-            .await
-            .map(|()| StatusCode::NO_CONTENT.into_response()),
-    )
+    taken(closed.await)
 }
 
 #[cfg(test)]

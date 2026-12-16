@@ -10,13 +10,14 @@ use hpke::aead::AesGcm128;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeS, Serializable};
+use nb_api::view::{Act, Picture, Scene};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
 use tower::ServiceExt;
 
-use crate::seal::{CODE_LEN, LOGIN_LEN};
-use crate::{Door, Ended, Input, Knock, Note, Shown, Stage, Values, router};
+use crate::seal::{ACTS_BLOCK, CODE_LEN, LOGIN_LEN};
+use crate::{Door, Ended, Entry, Input, Knock, Note, Shown, Stage, Values, router};
 
 const OWN: &str = "https://input.example.com";
 const APP: &str = "https://chat.example.com";
@@ -33,6 +34,7 @@ struct Bench {
     door: Door,
     knocks: mpsc::Receiver<Knock>,
     shown: watch::Sender<Shown>,
+    scene: watch::Sender<Scene>,
 }
 
 fn bench() -> Bench {
@@ -53,6 +55,7 @@ fn bench() -> Bench {
             stage: LOGIN,
         })
         .0,
+        scene: watch::Sender::new(Scene::default()),
     }
 }
 
@@ -99,7 +102,10 @@ impl Bench {
     async fn enter(&mut self) -> (String, Vec<u8>) {
         let ticket = self.ticket();
         let body = json!({"ticket": ticket, "parent": APP});
-        let shown = self.shown.subscribe();
+        let sees = Entry {
+            shown: self.shown.subscribe(),
+            scene: self.scene.subscribe(),
+        };
         let opened = {
             let opening = self.router.clone().oneshot(
                 Request::post("/input/v1/open")
@@ -112,7 +118,7 @@ impl Bench {
                     panic!("an open");
                 };
                 assert_eq!(user, "u1");
-                reply.send(shown).unwrap();
+                reply.send(sees).unwrap();
             };
             tokio::join!(opening, letting).0.unwrap()
         };
@@ -364,6 +370,150 @@ async fn the_state_waits_for_a_change_and_ends_with_the_request() {
     );
 }
 
+fn acts(seq: u64, acts: &Value) -> Vec<u8> {
+    let mut plain = json!({"seq": seq, "acts": acts}).to_string().into_bytes();
+    plain.resize(plain.len().next_multiple_of(ACTS_BLOCK), 0);
+    plain
+}
+
+/// What is told of the tab, and its picture.
+fn read_scene(body: &[u8]) -> (Value, Vec<u8>) {
+    let (length, rest) = body.split_at(4);
+    let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
+    let (about, jpeg) = rest.split_at(length);
+    (serde_json::from_slice(about).unwrap(), jpeg.to_vec())
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tab_is_shown_only_while_the_person_has_it() {
+    let mut bench = bench();
+    let (session, _) = bench.enter().await;
+    let refused = bench.get("scene", Some(&session)).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT, "fields are shown");
+    let draw = |number| Scene {
+        number,
+        site: "https://shop.example".to_owned(),
+        picture: Some(Picture {
+            number: 4,
+            width: 1280.0,
+            height: 713.0,
+            jpeg: b"a picture".as_slice().into(),
+        }),
+        ..Scene::default()
+    };
+    bench.scene.send_replace(draw(7));
+    let view = |version| Shown {
+        version,
+        stage: Stage::View,
+    };
+    bench.shown.send_replace(view(2));
+    let seen = bench.get("scene", Some(&session)).await;
+    assert_eq!(seen.headers()["cache-control"], "no-store");
+    let (about, jpeg) = read_scene(&bytes(seen).await);
+    assert_eq!(
+        (&about["number"], &about["site"], &about["picture"]["width"]),
+        (&json!(7), &json!("https://shop.example"), &json!(1280.0))
+    );
+    assert_eq!(jpeg, b"a picture");
+    // Something else changed: the picture is not sent again.
+    bench.scene.send_replace(draw(8));
+    let seen = bench.get("scene?seen=7&picture=4", Some(&session)).await;
+    let (about, jpeg) = read_scene(&bytes(seen).await);
+    assert!(about["number"] == 8 && jpeg.is_empty());
+    // Nothing changes: the answer comes after a while, as it was.
+    let began = tokio::time::Instant::now();
+    let same = bench.get("scene?seen=8&picture=4", Some(&session)).await;
+    assert_eq!(same.status(), StatusCode::OK);
+    assert_eq!(began.elapsed(), Duration::from_secs(20));
+    for stranger in [None, Some("x")] {
+        let refused = bench.get("scene", stranger).await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    }
+    // It ends while the page waits.
+    let (waited, ()) = tokio::join!(bench.get("scene?seen=8&picture=4", Some(&session)), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        bench.shown.send_replace(Shown {
+            version: 3,
+            stage: Stage::Ended { how: Ended::Done },
+        });
+    });
+    assert_eq!(waited.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn what_is_done_in_the_tab_arrives_once_and_in_order() {
+    let mut bench = bench();
+    let (session, key) = bench.enter().await;
+    let press = json!([{"do": "press", "x": 1.5, "y": 2.0}, {"do": "text", "text": "삼천이백"}]);
+    let screen = bench.screen(&session).await;
+    let early = sealed(&key, &screen, &acts(1, &press));
+    let refused = bench.post("act", Some(&session), early).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT, "fields are shown");
+
+    bench.shown.send_replace(Shown {
+        version: 2,
+        stage: Stage::View,
+    });
+    let screen = bench.screen(&session).await;
+    let message = sealed(&key, &screen, &acts(1, &press));
+    let taken = bench.post("act", Some(&session), message.clone()).await;
+    assert_eq!(taken.status(), StatusCode::NO_CONTENT);
+    let Some(Knock::Act { acts: done, .. }) = bench.knocks.recv().await else {
+        panic!("acts");
+    };
+    assert!(matches!(
+        done[0],
+        Act::Press {
+            x: 1.5,
+            y: 2.0,
+            clicks: 1
+        }
+    ));
+    assert!(matches!(&done[1], Act::Text { text } if text.expose() == "삼천이백"));
+    // The same message again, another of the same number, and one of a lower number.
+    for (seq, again) in [(1, message), (1, Value::Null), (0, Value::Null)] {
+        let again = match again {
+            Value::Null => sealed(&key, &screen, &acts(seq, &press)),
+            same => same,
+        };
+        let refused = bench.post("act", Some(&session), again).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{seq}");
+    }
+    let other_screen = String::from_utf8(screen.clone())
+        .unwrap()
+        .replace("login.example", "evil.example");
+    for (what, message) in [
+        (
+            "another screen",
+            sealed(&key, other_screen.as_bytes(), &acts(2, &press)),
+        ),
+        (
+            "a login",
+            sealed(&key, &screen, &packed(LOGIN_LEN, &["a", "b"])),
+        ),
+        (
+            "an unknown act",
+            sealed(&key, &screen, &acts(2, &json!([{"do": "goto"}]))),
+        ),
+    ] {
+        let refused = bench.post("act", Some(&session), message).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{what}");
+    }
+    let next = sealed(&key, &screen, &acts(2, &press));
+    let refused = bench
+        .post_from("act", Some(&session), Some(APP), next.clone())
+        .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "another origin");
+    assert!(bench.knocks.try_recv().is_err(), "the daemon was told");
+    let taken = bench.post("act", Some(&session), next).await;
+    assert_eq!(taken.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Act { .. })));
+
+    let done = bench.post("done", Some(&session), json!({})).await;
+    assert_eq!(done.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Done { .. })));
+}
+
 #[tokio::test]
 async fn serves_its_own_files_and_nothing_else() {
     let bench = bench();
@@ -384,6 +534,7 @@ async fn serves_its_own_files_and_nothing_else() {
         "",
         "app.js",
         "seal.js",
+        "view.js",
         "style.css",
         "hpke-core.js",
         "hpke-license.txt",

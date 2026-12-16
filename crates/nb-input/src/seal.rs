@@ -13,6 +13,7 @@ use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeR, Serializable};
 use nb_api::Secret;
+use nb_api::view::Act;
 use zeroize::Zeroizing;
 
 const INFO: &[u8] = b"budeul-secure-input/1";
@@ -20,6 +21,10 @@ const INFO: &[u8] = b"budeul-secure-input/1";
 pub const LOGIN_LEN: usize = 1024;
 /// The length of a code's plaintext.
 pub const CODE_LEN: usize = 64;
+/// What a person does in the tab is padded to a multiple of this.
+pub const ACTS_BLOCK: usize = 256;
+/// The most things in one message.
+const MAX_ACTS: usize = 64;
 
 type Private = <DhP256HkdfSha256 as Kem>::PrivateKey;
 
@@ -81,6 +86,24 @@ impl Key {
         .ok()
         .map(Zeroizing::new)
     }
+}
+
+/// What a person did in the tab, as the page sends it: JSON, then zeros up to a multiple of
+/// [`ACTS_BLOCK`]. `seq` is higher in every message of a session.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Acts {
+    pub seq: u64,
+    pub acts: Vec<Act>,
+}
+
+pub fn unpack_acts(plain: &[u8]) -> Option<Acts> {
+    if plain.is_empty() || !plain.len().is_multiple_of(ACTS_BLOCK) {
+        return None;
+    }
+    let end = plain.iter().rposition(|byte| *byte != 0)? + 1;
+    let acts: Acts = serde_json::from_slice(&plain[..end]).ok()?;
+    (acts.acts.len() <= MAX_ACTS).then_some(acts)
 }
 
 pub fn unpack_login(plain: &[u8]) -> Option<Values> {
@@ -189,6 +212,28 @@ mod tests {
         assert!(plain.len() <= len);
         plain.resize(len, 0);
         plain
+    }
+
+    #[test]
+    fn acts_are_json_and_zeros() {
+        let padded = |text: &str, len: usize| {
+            let mut plain = text.as_bytes().to_vec();
+            plain.resize(len, 0);
+            plain
+        };
+        let one = r#"{"seq":7,"acts":[{"do":"text","text":"삼천이백"}]}"#;
+        let acts = unpack_acts(&padded(one, ACTS_BLOCK)).unwrap();
+        assert!(acts.seq == 7 && acts.acts.len() == 1 && !format!("{acts:?}").contains("삼천"));
+        assert!(
+            unpack_acts(&padded(one, ACTS_BLOCK + 1)).is_none(),
+            "its length is told"
+        );
+        assert!(unpack_acts(&padded("", ACTS_BLOCK)).is_none());
+        let many = format!(
+            r#"{{"seq":1,"acts":[{}]}}"#,
+            vec![r#"{"do":"move","x":1,"y":1}"#; MAX_ACTS + 1].join(",")
+        );
+        assert!(unpack_acts(&padded(&many, 8 * ACTS_BLOCK)).is_none());
     }
 
     #[test]

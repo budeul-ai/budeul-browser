@@ -9,7 +9,10 @@
 //! ```text
 //! app --issue()--> ticket --postMessage--> page --open--> session
 //! page <--state-- Shown <--watch-- daemon        page --submit--> Knock::Submit --> daemon
+//! page <--scene-- Scene <--watch-- daemon        page ----act---> Knock::Act -----> daemon
 //! ```
+//!
+//! The second line is the fields of a registered sign-in, the third the tab itself.
 
 mod area;
 mod http;
@@ -21,6 +24,7 @@ pub use http::{MAX_BODY, router};
 pub use seal::Values;
 pub use settings::{Settings, SettingsError};
 
+use nb_api::view::{Act, Scene};
 use serde::Serialize;
 use tokio::sync::{oneshot, watch};
 
@@ -49,6 +53,8 @@ pub enum Stage {
     },
     /// The site waits for the person's phone.
     Approve,
+    /// The tab itself, as the [`Scene`] has it.
+    View,
     /// The daemon types, or waits for the site, or cleans up.
     Working,
     Ended {
@@ -73,14 +79,22 @@ pub enum Note {
 pub enum Ended {
     LeftLoginPage,
     StillOnLoginPage,
-    PersonCheck,
     Unknown,
+    /// The person was done with the tab and gave it back.
+    Done,
     /// The person or their app ended it.
     Closed,
     /// Its time was over.
     Expired,
     /// The tab could not be cleared, and the browser closed the workspace.
     Failed,
+}
+
+/// What a person who was let in sees, now and from now on.
+#[derive(Debug)]
+pub struct Entry {
+    pub shown: watch::Receiver<Shown>,
+    pub scene: watch::Receiver<Scene>,
 }
 
 /// What a person does, for the daemon. `session` is who did it: the daemon listens to the last
@@ -91,7 +105,7 @@ pub enum Knock {
         session: String,
         user: String,
         /// What to show from now on. Dropped when the person may not come in.
-        reply: oneshot::Sender<watch::Receiver<Shown>>,
+        reply: oneshot::Sender<Entry>,
     },
     Submit {
         session: String,
@@ -99,6 +113,15 @@ pub enum Knock {
         values: Values,
         /// Whether it was taken. Taken means that `version` is over.
         reply: oneshot::Sender<bool>,
+    },
+    /// What the person does in the tab, in order.
+    Act {
+        session: String,
+        acts: Vec<Act>,
+    },
+    /// The person is done with the tab.
+    Done {
+        session: String,
     },
     /// The person typed something.
     Touch {

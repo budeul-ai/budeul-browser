@@ -1,4 +1,5 @@
-// A small chat app around budeul-browser: what a host such as Agent N has to do for sign-ins.
+// A small chat app around budeul-browser: what a host such as Agent N has to do so that a person
+// signs in, or does what only a person can, from the conversation.
 //
 // The control token stays in this process. The page in the browser gets a request's name and
 // site, and for the person who opens it a ticket; the password goes from the input area's
@@ -58,8 +59,8 @@ export async function startHost({ port, service, agent, control, person = "시�
   async function refresh() {
     const { status, body } = await asApp("GET", "/v1/input/requests");
     if (status !== 200) return;
-    requests = body.requests.map(({ request_id, name, site, message, stage }) => (
-      { request_id, name, site, message, stage }));
+    requests = body.requests.map(({ request_id, name, site, message, view, stage }) => (
+      { request_id, name, site, message, view, stage }));
     tellAll();
   }
 
@@ -84,7 +85,7 @@ export async function startHost({ port, service, agent, control, person = "시�
   }
 
   /**
-   * The agent's side of a sign-in: open the page, ask, wait, look again. Says in the chat what
+   * The agent's side: open the page, ask for a person, wait, look again. Says in the chat what
    * it does and returns how it ended. `detail` shows what the agent reads afterwards.
    */
   async function run(url, { reason = "sign_in", detail = true } = {}) {
@@ -92,20 +93,20 @@ export async function startHost({ port, service, agent, control, person = "시�
     tellAll();
     try {
       if (url) {
-        say("agent", "로그인이 필요한 일이에요. 로그인 화면을 열게요.");
+        say("agent", reason === "sign_in" ? "로그인이 필요한 일이에요. 로그인 화면을 열게요." : "화면을 열어 볼게요.");
         const went = await tool("act", { steps: [{ do: "goto", url }] });
         if (went.body.error) {
           say("agent", `화면을 열지 못했어요: ${went.body.error.code}`);
           return went.body;
         }
       }
-      let answer = await tool("request_help", { reason, message: "이어서 일하려면 로그인이 필요해요." });
-      if (answer.body.data?.outcome === "pending") say("agent", "아래에서 로그인해 주세요. 끝나면 제가 이어서 할게요.");
+      let answer = await tool("request_help", { reason, message: ASK[reason] });
+      if (answer.body.data?.outcome === "pending") say("agent", "아래에서 직접 해 주세요. 끝나면 제가 이어서 할게요.");
       while (answer.body.data?.outcome === "pending") {
         answer = await tool("request_help", { request_id: answer.body.data.request_id });
       }
       const data = answer.body.data;
-      say("agent", data ? AFTER[data.site ?? data.why ?? data.outcome] ?? AFTER.unknown : `요청이 끊겼어요: ${answer.body.error?.code}`);
+      say("agent", data ? AFTER[data.site ?? data.outcome] : `요청이 끊겼어요: ${answer.body.error?.code}`);
       if (data?.outcome === "handed_back") {
         const seen = await tool("snapshot", {});
         if (detail) say("sees", seen.body.text);
@@ -173,16 +174,17 @@ export async function startHost({ port, service, agent, control, person = "시�
   return host;
 }
 
+const ASK = {
+  sign_in: "이어서 일하려면 로그인이 필요해요.",
+  captcha: "사이트가 사람인지 물어요. 화면을 보고 직접 답해 주세요.",
+};
 const AFTER = {
   left_login_page: "로그인 화면을 벗어난 걸 확인했어요. 이어서 할게요.",
   still_on_login_page: "사이트가 아직 로그인 화면을 보여줘요. 아이디와 비밀번호를 확인한 뒤 다시 알려주세요.",
-  person_check: "사이트가 사람 확인을 요구해서 여기서는 로그인할 수 없어요.",
-  declined: "알겠어요. 로그인하지 않고 할 수 있는 일을 찾아볼게요.",
-  nobody_came: "시간이 지나 로그인 요청을 닫았어요. 준비되면 다시 알려주세요.",
-  left_idle: "입력이 없어 로그인 창을 닫았어요. 준비되면 다시 알려주세요.",
-  not_registered: "이 사이트는 여기서 로그인할 수 없어요.",
-  unrecognized: "사이트의 로그인 화면이 등록된 모습과 달라요. 여기서는 로그인할 수 없어요.",
-  unreachable: "로그인 화면이 열리지 않았어요.",
-  rules: "로그인 설정을 읽지 못했어요. 운영자에게 알려주세요.",
+  person_check: "사이트가 아직 사람 확인을 기다려요. 준비되면 다시 알려주세요.",
+  handed_back: "돌려받았어요. 화면을 읽어볼게요.",
+  declined: "알겠어요. 그 일 없이 할 수 있는 일을 찾아볼게요.",
+  nobody_came: "시간이 지나 요청을 닫았어요. 준비되면 다시 알려주세요.",
+  left_idle: "입력이 없어 창을 닫았어요. 준비되면 다시 알려주세요.",
   unknown: "로그인됐는지 확인하지 못했어요. 사이트가 보여준 화면을 읽어볼게요.",
 };

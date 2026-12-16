@@ -17,6 +17,8 @@ use crate::site::{Answer, HTML, JSON, Reply, Request, TEXT};
 pub const NAME: &str = "moon.rabbit@example.com";
 pub const WORD: &str = "Gyesu-나무아래 7!";
 pub const CODE: &str = "482913";
+/// To the question of `puzzle`.
+pub const ANSWER: &str = "삼천이백";
 
 /// How long `slow` takes to answer.
 const SLOW: Duration = Duration::from_secs(10);
@@ -59,6 +61,20 @@ impl Signin {
             "login" => login(variant, request),
             "frame" => Answer::now(page("안쪽 로그인", &plain("plain", ""), "")),
             "code" if request.method == Method::POST => self.code(variant, request),
+            "answer" if request.method == Method::POST => self.answer(variant, request),
+            // A tab that is told from another by its colour, and changes where it is clicked.
+            "colour" if matches!(variant, "red" | "blue") => Answer::now(page(
+                variant,
+                &format!("<style>html {{ height: 100%; background: {variant} }}</style>\n"),
+                "onmousedown = () => { document.documentElement.style.background = 'lime'; };",
+            )),
+            "receipt" => Answer::now(page(
+                "영수증",
+                "<p>합계 삼천이백 원</p>\n\
+                 <button style=\"position: fixed; left: 40px; top: 300px; width: 240px; height: 40px\" \
+                 onclick=\"window.close()\">닫기</button>\n",
+                "",
+            )),
             "code" => Answer::now(code_page(variant, "")),
             "approve" => Answer::now(approve_page(variant)),
             "approved" => {
@@ -126,6 +142,7 @@ impl Signin {
         let next = match variant {
             "otp" | "otp-auto" | "otp-same" => "code",
             "approve" => "approve",
+            "puzzle" => "login?error=1",
             _ => "home",
         };
         let reply = match (right, script) {
@@ -141,6 +158,20 @@ impl Signin {
             Duration::ZERO
         };
         Answer::after(delay, reply)
+    }
+
+    fn answer(&self, variant: &str, request: &Request) -> Answer {
+        let fields = form::pairs(&request.body);
+        let right =
+            first(&fields, "answer") == Some(ANSWER) && first(&fields, "unit") == Some("원");
+        self.lock().log.push(Submission {
+            variant: variant.to_owned(),
+            step: "answer",
+            right,
+            method: request.method.to_string(),
+        });
+        let next = if right { "home" } else { "login?error=1" };
+        Answer::now(see(&format!("/signin/{variant}/{next}")))
     }
 
     fn code(&self, variant: &str, request: &Request) -> Answer {
@@ -196,6 +227,21 @@ fn plain(variant: &str, attributes: &str) -> String {
     )
 }
 
+/// A question for a person, with what a picture of the tab does not have: a drop-down list, a
+/// dialog and a page in a new tab. Everything is at a fixed place, for a test that clicks on
+/// the picture.
+const PUZZLE: &str = "<style>#p > *, #receipt { position: fixed; left: 40px; width: 240px; height: 40px }</style>\n\
+     <p>영수증에서 산 물건의 값은 모두 얼마인가요?</p>\n\
+     <a id=\"receipt\" href=\"/signin/puzzle/receipt\" target=\"_blank\" rel=\"opener\" style=\"top: 300px\">영수증 크게 보기</a>\n\
+     <form id=\"p\" method=\"post\" action=\"/signin/puzzle/answer\">\n\
+     <input id=\"answer\" name=\"answer\" aria-label=\"정답\" style=\"top: 360px\">\n\
+     <select id=\"unit\" name=\"unit\" aria-label=\"단위\" style=\"top: 420px\">\
+     <option value=\"\">고르세요</option><option>원</option><option>개</option></select>\n\
+     <button id=\"check\" style=\"top: 480px\">확인</button>\n</form>\n";
+
+const PLACES: &str = "<style>#id, #pw, #go { position: fixed; left: 40px; width: 240px; height: 40px }\
+     #id { top: 300px } #pw { top: 360px } #go { top: 420px }</style>\n";
+
 const FIELDS: &str = "<label>아이디 <input id=\"id\"></label>\n\
                       <label>비밀번호 <input id=\"pw\" type=\"password\"></label>\n\
                       <button id=\"go\" type=\"button\">로그인</button>\n<p id=\"say\" role=\"alert\"></p>\n";
@@ -239,6 +285,8 @@ fn login(variant: &str, request: &Request) -> Answer {
         ),
         // The fields are in no form.
         "no-form" | "slow" => (FIELDS.to_owned(), fetches(variant)),
+        // The same at fixed places, for a test that clicks on the picture.
+        "placed" => (format!("{PLACES}{FIELDS}"), fetches(variant)),
         // Drawn by script a while after the page loaded; the button comes alive with the
         // last field.
         "script" => (
@@ -309,9 +357,10 @@ fn login(variant: &str, request: &Request) -> Answer {
         ),
         // The same, in place of the login and in a way no rule knows.
         "puzzle" if failed => (
-            "<p>그림에 보이는 물건의 값은 얼마인가요?</p>\n<label>답 <input id=\"answer\"></label>\n"
+            PUZZLE.to_owned(),
+            "document.getElementById('p').onsubmit = (event) => {\n\
+             if (!confirm('이 답을 보낼까요?')) event.preventDefault(); };"
                 .to_owned(),
-            String::new(),
         ),
         _ => (plain(variant, ""), String::new()),
     };

@@ -16,6 +16,7 @@ mod secret;
 pub mod shape;
 mod text;
 pub mod tools;
+pub mod view;
 #[cfg(unix)]
 pub mod workspace;
 

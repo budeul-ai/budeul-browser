@@ -57,9 +57,9 @@ export async function startPerson() {
     input.write(`${JSON.stringify({ id: last, method, params, sessionId })}\0`);
   });
 
-  /** A tab of its own, `width` wide. */
+  /** A window of its own, `width` wide: a tab that was behind another loses the clicks in its frames. */
   async function open(url, { width = 900, height = 900 } = {}) {
-    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const frames = new Map();
     const requests = [];
@@ -144,6 +144,45 @@ export async function startPerson() {
         await here("Input.insertText", { text: words });
       },
       press: (words) => tab.clickWithin(button(words)),
+      /** Clicks on the picture of the tab, at a point of the tab. */
+      async clickPicture(x, y) {
+        const look = async () => {
+          const at = await within(`(() => { const c = document.getElementById("picture");
+            const { x, y, width } = c.getBoundingClientRect(); const scale = width / 1280;
+            return c.checkVisibility() && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
+          return at && evaluate(`(() => { const f = [...document.querySelectorAll("iframe")].at(-1);
+            const at = () => f.getBoundingClientRect().y + ${at.y};
+            if (at() < 20 || at() > innerHeight - 20) scrollBy(0, at() - innerHeight / 2);
+            return { x: f.getBoundingClientRect().x + ${at.x}, y: at() }; })()`);
+        };
+        let before;
+        await clickAt(await until("the picture to rest", async () => {
+          const now = await look();
+          const rests = now && before && now.x === before.x && now.y === before.y;
+          before = now;
+          return rests && now;
+        }));
+      },
+      /** The colour of the picture at a point of the tab, as `[red, green, blue]`. */
+      colour: (x, y) => within(`(() => { const c = document.getElementById("picture");
+        const scale = c.width / 1280;
+        return [...c.getContext("2d").getImageData(${x} * scale, ${y} * scale, 1, 1).data].slice(0, 3); })()`),
+      /** Types Korean as an input method does: each syllable grows before it is there. */
+      async compose(words) {
+        for (const syllable of words) {
+          const first = String.fromCharCode(syllable.charCodeAt(0) - ((syllable.charCodeAt(0) - 0xac00) % 28));
+          for (const text of new Set([first, syllable])) {
+            await here("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+          }
+          await here("Input.insertText", { text: syllable });
+        }
+      },
+      async key(name, code) {
+        for (const type of ["rawKeyDown", "keyUp"]) {
+          await here("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
+        }
+      },
+      type: (text) => here("Input.insertText", { text }),
       async picture(path) {
         const { data } = await here("Page.captureScreenshot", { format: "png" });
         await (await import("node:fs/promises")).writeFile(path, Buffer.from(data, "base64"));

@@ -9,7 +9,7 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | `qa/run.sh selftest` | 로컬 채점, 브라우저 어댑터, 실행기 검사 |
 | `qa/run.sh build` | Podman 아키텍처에 맞춰 호스트에서 시험용 CLI와 fixture 서버 빌드 |
 | `qa/run.sh e2e` 또는 `scripts/e2e.sh` | 실제 Chromium 컨테이너에 대한 드라이버, 승인, 인계와 재시작 검사 |
-| [`qa/secure-input/run.sh`](secure-input/README.md) | 대화 안에서 로그인하는 카드, 입력 영역, 제출, 에이전트의 재개와 값 노출 |
+| [`qa/secure-input/run.sh`](secure-input/README.md) | 대화 안에서 로그인하는 카드, 입력 영역, 제출, 탭 화면, 에이전트의 재개와 값 노출 |
 | `qa/run.sh desktop --help` | 설치된 Electron 앱의 탭과 직접 렌더링, 제어권 전환, CLI·MCP 연동 |
 | `qa/run.sh bench workspace --help` | 설치본의 이동·클릭·페이지 렌더링 시간과 외부 Chromium 호환 경로의 프레임 전송량 |
 | `qa/run.sh bench default-wait --help` | 로컬 페이지에서 행동과 첫 관찰까지의 소요 시간 |

@@ -285,6 +285,15 @@ impl Signin {
         }
     }
 
+    /// What the tab shows now that a person is done with it, at one look.
+    pub async fn now(&self) -> Seen {
+        match self.look(Instant::now() + CLEAR, &Cancel::new()).await {
+            Ok(look) => self.seen(&look),
+            Err(Halt::Closed) => Seen::Gone,
+            Err(_) => Seen::Unknown,
+        }
+    }
+
     /// Empties the password or code field before the person tries again.
     pub async fn clear_secret(&mut self) {
         let deadline = Instant::now() + CLEAR;

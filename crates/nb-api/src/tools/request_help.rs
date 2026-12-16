@@ -11,7 +11,7 @@ use crate::text::{Elapsed, PageText, Quoted};
 /// The longest `message` a call may carry, in characters.
 pub const MAX_HELP_MESSAGE_CHARS: usize = 1_000;
 
-/// Ask for a person, or ask how an earlier sign-in request stands.
+/// Ask for a person, or ask how an earlier request stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Wire", into = "Wire")]
 pub enum RequestHelpArgs {
@@ -115,7 +115,7 @@ impl Arguments for RequestHelpArgs {
     }
 }
 
-/// The shape of the ids of sign-in requests: `help-`, what this start of the daemon is called,
+/// The shape of the ids of requests that go on by themselves: `help-`, what this start of the daemon is called,
 /// and a number.
 fn is_request_id(id: &str) -> bool {
     let mut parts = id.split('-');
@@ -130,7 +130,7 @@ fn is_request_id(id: &str) -> bool {
         && parts.next().is_none()
 }
 
-/// Where a sign-in request stands that has not ended (design §8.9).
+/// Where a request stands that has not ended (design §8.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputStage {
@@ -149,22 +149,6 @@ pub enum SiteSeen {
     StillOnLoginPage,
     PersonCheck,
     Unknown,
-}
-
-/// Why a sign-in request cannot begin on the page that is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InputUnsupported {
-    /// The operator registered no sign-in for this address.
-    NotRegistered,
-    /// The address is registered, and the page is not what was registered.
-    Unrecognized,
-    /// The site wants to see a person first.
-    PersonCheck,
-    /// No tab, or a page that does not answer.
-    Unreachable,
-    /// The operator's rules cannot be read.
-    Rules,
 }
 
 /// How a help request ended, or where it stands.
@@ -191,19 +175,16 @@ pub enum HelpData {
     NobodyCame {
         waited_ms: u64,
     },
-    /// A sign-in request that a person has not finished. It goes on without this call.
+    /// A request that a person has not finished. It goes on without this call.
     Pending {
         request_id: String,
         stage: InputStage,
-        /// The origin of the sign-in page.
+        /// The origin of the page it is about.
         site: String,
     },
-    /// The person, or the app they were asked in, turned the sign-in down.
+    /// The person, or the app they were asked in, turned it down.
     Declined {
         waited_ms: u64,
-    },
-    Unsupported {
-        why: InputUnsupported,
     },
 }
 
@@ -265,16 +246,16 @@ impl fmt::Display for HelpData {
             } => {
                 let stands = match stage {
                     InputStage::Waiting => "waits for the person to open it",
-                    InputStage::Open => "is open; the person is signing in",
+                    InputStage::Open => "is open; the person is at it",
                 };
                 writeln!(
                     f,
-                    "[help] {request_id}: the sign-in at {} {stands}",
+                    "[help] {request_id}: the request at {} {stands}",
                     PageText(site)
                 )?;
                 writeln!(
                     f,
-                    "End your turn and say that a sign-in is needed, or call request_help with \
+                    "End your turn and say that the person is needed, or call request_help with \
                      only this request_id to wait for it. Do not start another one and do not ask \
                      for a password."
                 )
@@ -282,19 +263,12 @@ impl fmt::Display for HelpData {
             HelpData::Declined { waited_ms } => {
                 writeln!(
                     f,
-                    "[help] the sign-in was turned down after {}",
+                    "[help] the request was turned down after {}",
                     Elapsed(*waited_ms)
                 )?;
                 writeln!(
                     f,
-                    "Do not ask again; go on without signing in or report that it is needed."
-                )
-            }
-            HelpData::Unsupported { why } => {
-                writeln!(f, "[help] {}", why.said())?;
-                writeln!(
-                    f,
-                    "Do not ask for the password yourself; report what the person has to do."
+                    "Do not ask again; go on without it or report that it is needed."
                 )
             }
         }
@@ -314,27 +288,6 @@ impl SiteSeen {
                 "The site asks for a check that only a person can pass; do not try to pass it."
             }
             SiteSeen::Unknown => "What the site shows now was not recognized.",
-        }
-    }
-}
-
-impl InputUnsupported {
-    fn said(self) -> &'static str {
-        match self {
-            InputUnsupported::NotRegistered => {
-                "no sign-in is registered for the page that is open; open the site's login page \
-                 first, or the site is not supported here"
-            }
-            InputUnsupported::Unrecognized => {
-                "the page that is open is not the login page that was registered"
-            }
-            InputUnsupported::PersonCheck => {
-                "the site asks for a check that only a person can pass"
-            }
-            InputUnsupported::Unreachable => {
-                "there is no page to sign in on, or it does not answer"
-            }
-            InputUnsupported::Rules => "the sign-in rules of this browser cannot be read",
         }
     }
 }
@@ -403,7 +356,7 @@ mod tests {
         };
         assert!(
             pending.to_string().starts_with(
-                "[help] help-9c1f22ab-3: the sign-in at https://login.example waits for the person \
+                "[help] help-9c1f22ab-3: the request at https://login.example waits for the person \
                  to open it\nEnd your turn"
             ),
             "{pending}"
@@ -428,13 +381,6 @@ mod tests {
         assert!(
             back.to_string().contains("check on the page whether"),
             "{back}"
-        );
-        let unsupported = HelpData::Unsupported {
-            why: InputUnsupported::NotRegistered,
-        };
-        assert_eq!(
-            serde_json::to_value(&unsupported).unwrap(),
-            serde_json::json!({"outcome": "unsupported", "why": "not_registered"})
         );
     }
 

@@ -6,13 +6,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use nb_api::view::Scene;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::seal::{self, Key, Values};
-use crate::{Knock, Shown, Stage};
+use crate::{Entry, Knock, Shown, Stage};
 
 /// How long a ticket opens the input area.
 pub const TICKET_TTL: Duration = Duration::from_secs(60);
@@ -71,7 +72,9 @@ struct Session {
     id: String,
     door: Door,
     key: Key,
-    shown: watch::Receiver<Shown>,
+    sees: Entry,
+    /// The number of the last message of acts that was taken.
+    acted: Mutex<u64>,
     ends: Instant,
 }
 
@@ -180,7 +183,7 @@ impl Input {
         };
         let door = ticket.door;
         door.knocks.send(knock).await.map_err(|_| Refused::Gone)?;
-        let shown = answer.await.map_err(|_| Refused::Gone)?;
+        let sees = answer.await.map_err(|_| Refused::Gone)?;
         let opened = Opened {
             public_key: URL_SAFE_NO_PAD.encode(key.public()),
             session: secret.clone(),
@@ -195,7 +198,8 @@ impl Input {
                 id,
                 door,
                 key,
-                shown,
+                sees,
+                acted: Mutex::new(0),
                 ends: Instant::now() + SESSION_TTL,
             }),
         );
@@ -215,7 +219,7 @@ impl Input {
                 session: session.id.clone(),
             });
         }
-        let mut shown = session.shown.clone();
+        let mut shown = session.sees.shown.clone();
         let changed = shown.wait_for(|shown| Some(shown.version) != seen);
         if let Ok(Err(_)) = tokio::time::timeout(STATE_WAIT, changed).await {
             // The daemon let go of the request without a last word.
@@ -235,7 +239,7 @@ impl Input {
         sealed: &[u8],
     ) -> Result<(), Refused> {
         let session = self.session(secret)?;
-        let shown = *session.shown.borrow();
+        let shown = *session.sees.shown.borrow();
         if shown.version != version {
             return Err(Refused::Stale);
         }
@@ -265,14 +269,76 @@ impl Input {
         }
     }
 
-    /// The person is done with it.
+    /// The tab, as soon as it is not scene `seen` any more, or after a while as it is.
+    pub(crate) async fn scene(&self, secret: &str, seen: Option<u64>) -> Result<Scene, Refused> {
+        let session = self.session(secret)?;
+        let mut scene = session.sees.scene.clone();
+        let mut shown = session.sees.shown.clone();
+        if shown.borrow_and_update().stage != Stage::View {
+            return Err(Refused::Stale);
+        }
+        let over = async {
+            let left = shown.wait_for(|shown| shown.stage != Stage::View).await;
+            drop(left);
+        };
+        tokio::select! {
+            biased;
+            () = over => return Err(Refused::Stale),
+            changed = scene.wait_for(|scene| Some(scene.number) != seen) => {
+                drop(changed.map_err(|_| Refused::Stale)?);
+            }
+            () = tokio::time::sleep(STATE_WAIT) => {}
+        }
+        // Somebody may have opened it elsewhere in the meantime.
+        let session = self.session(secret)?;
+        Ok(session.sees.scene.borrow().clone())
+    }
+
+    /// Opens what the person did in the tab and hands it to the daemon, once and in order.
+    pub(crate) async fn act(
+        &self,
+        secret: &str,
+        version: u32,
+        sender: &[u8],
+        sealed: &[u8],
+    ) -> Result<(), Refused> {
+        let session = self.session(secret)?;
+        let shown = *session.sees.shown.borrow();
+        if shown.version != version || shown.stage != Stage::View {
+            return Err(Refused::Stale);
+        }
+        let plain = session
+            .key
+            .open(sender, sealed, &session.screen(shown))
+            .ok_or(Refused::Invalid)?;
+        let acts = seal::unpack_acts(&plain).ok_or(Refused::Invalid)?;
+        {
+            let mut last = session.acted.lock().unwrap_or_else(PoisonError::into_inner);
+            if acts.seq <= *last {
+                return Err(Refused::Stale);
+            }
+            *last = acts.seq;
+        }
+        session
+            .pass(Knock::Act {
+                session: session.id.clone(),
+                acts: acts.acts,
+            })
+            .await
+    }
+
+    /// The person gives the tab back.
+    pub(crate) async fn done(&self, secret: &str) -> Result<(), Refused> {
+        let session = self.session(secret)?;
+        let id = session.id.clone();
+        session.pass(Knock::Done { session: id }).await
+    }
+
+    /// The person stops it.
     pub(crate) async fn close(&self, secret: &str) -> Result<(), Refused> {
         let session = self.session(secret)?;
-        let knock = Knock::Close {
-            session: session.id.clone(),
-        };
-        let sent = session.door.knocks.send(knock).await;
-        sent.map_err(|_| Refused::Gone)
+        let id = session.id.clone();
+        session.pass(Knock::Close { session: id }).await
     }
 
     fn session(&self, secret: &str) -> Result<Arc<Session>, Refused> {
@@ -312,6 +378,11 @@ impl Session {
         };
         // Only strings and numbers: it cannot fail, and an empty description opens nothing.
         serde_json::to_vec(&screen).unwrap_or_default()
+    }
+
+    async fn pass(&self, knock: Knock) -> Result<(), Refused> {
+        let sent = self.door.knocks.send(knock).await;
+        sent.map_err(|_| Refused::Gone)
     }
 
     /// Passes on what may be lost.

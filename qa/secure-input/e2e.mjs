@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { startHost } from "./host.mjs";
-import { startPerson, until } from "./person.mjs";
+import { sleep, startPerson, until } from "./person.mjs";
 
 const run = promisify(execFile);
 const { NB_CONTAINER: container, NB_SERVICE: service, NB_INPUT: input, NB_CHAT_PORT: port, NB_TOKENS: tokens, NB_PICTURES: pictures } = process.env;
@@ -22,6 +22,7 @@ const NAME = "moon.rabbit@example.com";
 const WORD = "Gyesu-나무아래 7!";
 const CODE = "482913";
 const WRONG = "Gyesu-잘못된값 3?";
+const ANSWER = "삼천이백";
 const SITE = "http://127.0.0.1:18080";
 
 const inside = async (...args) => (await run("podman", ["exec", ...args], { maxBuffer: 1 << 26 })).stdout;
@@ -36,10 +37,24 @@ const person = await startPerson();
 const state = async () => (await host.asApp("GET", "/v1/state")).body.control;
 const listed = async () => (await host.asApp("GET", "/v1/input/requests")).body.requests;
 const page = (variant) => `${SITE}/signin/${variant}/login`;
-/** The chat page, new for each case: a tab that was behind another may not get its focus back. */
+/** The chat page, new for each case. */
 let chat;
-/** What the page of the first case sent. */
+/** What the page of the first case sent, and of the one with a check. */
 let first = [];
+let answered = [];
+
+/** The agent asks for a person on `url`, who gets the tab itself. */
+async function viewed(url, reason, tab = chat) {
+  await site("reset", "POST");
+  const agent = host.run(url, { reason });
+  await tab.click("화면 열기");
+  await showsTab(tab);
+  return { agent };
+}
+const showsTab = async (tab) => {
+  await says(tab, "사이트 화면에서 직접 확인해 주세요");
+  await until("a picture", () => tab.colour(5, 5).then((seen) => seen?.some((part) => part > 0)));
+};
 
 /** The agent asks, and the person opens the card. `agent` is the agent's run, still going. */
 async function opened(variant, tab = chat) {
@@ -59,6 +74,21 @@ async function picture(name, tab = chat) {
   if (pictures) await tab.picture(join(pictures, `${name}.png`));
 }
 
+/** Another conversation of the same profile, open. */
+async function secondRoom() {
+  await cli("workspace", "ensure", "--thread-id", "room-2", "--name", "둘째 대화");
+  const rows = JSON.parse(await cli("--json", "workspace", "list"));
+  const { workspace } = rows.find((row) => row.thread_id === "room-2");
+  await cli("workspace", "open", workspace);
+  return workspace;
+}
+/** A chat page that shows nothing but the card of this request. */
+async function onlyCard(request) {
+  const tab = await person.open(`${host.origin}/`);
+  await until("the second card", () => tab.evaluate(`!!document.querySelector('[data-request="${request}"]')`));
+  await tab.evaluate(`document.querySelectorAll('.card:not([data-request="${request}"])').forEach((card) => card.remove())`);
+  return tab;
+}
 const RESTART = "a restart of the service is said, not hidden";
 const cases = {
   async "a wrong password, a right one, and the agent goes on"() {
@@ -131,19 +161,108 @@ const cases = {
     assert.equal((await submissions()).length, 1);
   },
 
-  async "the site wants to see a person"() {
+  async "a check for a person that they give back as it is"() {
     const { agent } = await opened("picture");
     await login(chat, NAME, WRONG);
-    assert.equal((await agent).data.site, "person_check");
+    await showsTab(chat);
+    assert.equal(await state(), "human");
+    await chat.press("에이전트에게 돌려주기");
+    await says(chat, "에이전트에게 돌려줬어요");
+    assert.deepEqual([(await agent).data.site, await state()], ["person_check", "agent"]);
   },
 
-  // Sites change their words and their checks. What no rule knows must not pass for a login.
-  async "a check that no rule knows is not called a login"() {
+  // Sites change their words and their checks. What no rule knows is shown as it is, and the
+  // person goes on in the same place: a tab that opens, a list, a dialog.
+  async "a check that no rule knows is passed in the tab itself"() {
     const { agent } = await opened("puzzle");
-    await login(chat, NAME, WRONG);
-    await says(chat, "로그인됐는지 확인하지 못했어요");
-    assert.deepEqual([(await agent).data.site, (await submissions()).length, await state()], ["unknown", 1, "agent"]);
-    assert.match((await host.tool("snapshot", {})).body.text, /얼마인가요/);
+    await login(chat, NAME, WORD);
+    await showsTab(chat);
+    await picture("tab");
+    await chat.clickPicture(160, 320);
+    await until("the receipt", async () => (await chat.area())?.includes("영수증"));
+    await until("its tab", () => chat.within(`document.querySelectorAll("#tabs button").length === 2
+      && document.querySelector("#tabs [aria-current=true]").textContent === "영수증"`));
+    await picture("tab-receipt");
+    await sleep(300);
+    await chat.clickPicture(160, 320);
+    await until("one tab", () => chat.within(`document.getElementById("tabs").hidden`));
+    await chat.clickPicture(160, 380);
+    await chat.compose(`${ANSWER}일`);
+    await chat.key("Backspace", 8);
+    await chat.clickPicture(160, 440);
+    await until("the list", () => chat.within(`document.querySelectorAll("#items button").length === 3`));
+    await picture("tab-list");
+    await chat.press("원");
+    await until("no list", () => chat.within(`document.getElementById("items").hidden`));
+    await chat.clickPicture(160, 500);
+    await says(chat, "이 답을 보낼까요?");
+    await picture("tab-dialog");
+    await chat.press("확인");
+    await until("the answer", async () => (await submissions()).length === 2);
+    assert.deepEqual((await submissions()).map(({ step, right }) => [step, right]), [["login", true], ["answer", true]]);
+    assert.equal(await state(), "human", "the person has it until they give it back");
+    await chat.press("에이전트에게 돌려주기");
+    const { data } = await agent;
+    assert.deepEqual([data.outcome, data.site, data.by], ["handed_back", "left_login_page", "시험 사용자"]);
+    assert.ok(host.lines.at(-1).text.includes("달토끼님, 반갑습니다"), "the agent goes on");
+    answered = chat.requests;
+  },
+
+  async "what is done in the tab leaves this page sealed"() {
+    const acts = answered.filter(({ method, url }) => method === "POST" && url.endsWith("/act"));
+    assert.ok(acts.length >= 8, `${acts.length} messages`);
+    for (const { postData = "" } of acts) {
+      assert.deepEqual(Object.keys(JSON.parse(postData)).sort(), ["ct", "enc", "version"]);
+      assert.ok(!postData.includes(ANSWER) && !postData.includes("press"));
+    }
+  },
+
+  async "a CAPTCHA the agent met, and a person who changes their mind"() {
+    const { agent } = await viewed(`${SITE}/signin/red/colour`, "captcha");
+    assert.deepEqual((await chat.colour(600, 400)).map((part) => part > 128), [true, false, false]);
+    // The agent has no way in meanwhile.
+    assert.equal((await host.tool("act", { steps: [{ do: "goto", url: page("plain") }] })).body.error.code, "human_in_control");
+    await chat.press("그만두기");
+    assert.equal((await agent).data.outcome, "declined");
+    const { agent: again } = await viewed(`${SITE}/signin/red/colour`, "captcha");
+    await chat.clickPicture(600, 400);
+    await until("another colour", async () => (await chat.colour(600, 400))[1] > 128);
+    await chat.press("에이전트에게 돌려주기");
+    const { data } = await again;
+    assert.deepEqual([data.outcome, data.site], ["handed_back", undefined]);
+  },
+
+  async "two conversations show their tabs at once, each its own"() {
+    const second = await secondRoom();
+    const { agent } = await viewed(`${SITE}/signin/red/colour`, "captcha");
+    await inWorkspace(second, "act", "goto", `${SITE}/signin/blue/colour`);
+    await inWorkspace(second, "request-help", "captcha", "둘째 대화의 확인");
+    const ticket = (await until("two requests", async () => { const all = await listed(); return all.length === 2 && all; }))
+      .find((request) => request.workspace === second).request_id;
+    const other = await onlyCard(ticket);
+    await other.click("화면 열기");
+    await showsTab(other);
+    const colours = async () => [await chat.colour(600, 400), await other.colour(600, 400)]
+      .map((colour) => ["red", "lime", "blue"][colour.indexOf(Math.max(...colour))]);
+    for (let look = 0; look < 20; look += 1) {
+      assert.deepEqual(await colours(), ["red", "blue"]);
+      await sleep(50);
+    }
+    await other.clickPicture(600, 400);
+    await until("the second to change", async () => (await colours())[1] === "lime");
+    assert.deepEqual(await colours(), ["red", "lime"], "the click went to one tab");
+    await chat.clickPicture(600, 400);
+    await until("the first to change", async () => (await colours())[0] === "lime");
+    await other.press("에이전트에게 돌려주기");
+    assert.match(await inWorkspace(second, "request-help", "--status", ticket), /handed/);
+    assert.equal(await state(), "human", "the first goes on");
+    // The page moves when the second card goes: the next click waits for that.
+    await until("the second card to go", () => chat.evaluate(`document.querySelectorAll(".card").length === 1`));
+    await chat.press("에이전트에게 돌려주기");
+    const { data } = await agent;
+    assert.deepEqual([data.outcome, data.by, data.site], ["handed_back", "시험 사용자", undefined]);
+    await other.close();
+    await cli("workspace", "close", second);
   },
 
   async "three wrong passwords and no fourth"() {
@@ -188,14 +307,27 @@ const cases = {
     await other.close();
   },
 
-  async "pages that are not registered, or not any more"() {
-    const ask = async (path) => {
-      await host.tool("act", { steps: [{ do: "goto", url: SITE + path }] });
-      return (await host.tool("request_help", { reason: "sign_in", message: "로그인" })).body.data;
-    };
-    assert.deepEqual(await ask("/index.html"), { outcome: "unsupported", why: "not_registered" });
-    assert.deepEqual(await ask("/signin/get/login"), { outcome: "unsupported", why: "unrecognized" });
+  // No rule has this page, so the person signs in on it themselves. It is drawn by script and
+  // keeps what was typed: the agent must not read the password there.
+  async "a login that is not registered, in the tab itself"() {
+    const { agent } = await viewed(page("placed"), "sign_in");
+    await chat.clickPicture(160, 320);
+    await chat.type("somebody");
+    await chat.key("Tab", 9);
+    await chat.type(WRONG);
+    await chat.clickPicture(160, 440);
+    await until("the login to be refused", async () => (await submissions()).length === 1);
+    await picture("tab-login");
+    await chat.press("에이전트에게 돌려주기");
+    const { data } = await agent;
+    assert.deepEqual([data.outcome, data.site], ["handed_back", undefined]);
     assert.equal(await state(), "agent");
+  },
+
+  async "a registered login that does not look as it did"() {
+    const { agent } = await viewed(page("get"), "sign_in");
+    await chat.press("그만두기");
+    assert.equal((await agent).data.outcome, "declined");
   },
 
   async "only the registered app, the app's token and the same person"() {
@@ -229,10 +361,7 @@ const cases = {
   },
 
   async "two conversations sign in at once, and neither waits for the other"() {
-    await cli("workspace", "ensure", "--thread-id", "room-2", "--name", "둘째 대화");
-    const rows = JSON.parse(await cli("--json", "workspace", "list"));
-    const second = rows.find((row) => row.thread_id === "room-2").workspace;
-    await cli("workspace", "open", second);
+    const second = await secondRoom();
     const { agent } = await opened("slow");
     await inWorkspace(second, "act", "goto", page("otp-auto"));
     await inWorkspace(second, "request-help", "sign_in", "둘째 대화의 로그인");
@@ -241,9 +370,7 @@ const cases = {
     await login(chat, NAME, WORD);
     // The first waits ten seconds for its site. The second goes all the way meanwhile.
     const ticket = both.find((request) => request.workspace === second).request_id;
-    const other = await person.open(`${host.origin}/`);
-    await until("the second card", () => other.evaluate(`!!document.querySelector('[data-request="${ticket}"]')`));
-    await other.evaluate(`document.querySelectorAll('.card:not([data-request="${ticket}"])').forEach((card) => card.remove())`);
+    const other = await onlyCard(ticket);
     await other.click("로그인하기");
     await says(other, "시험 사이트 로그인");
     await login(other, NAME, WORD);
@@ -325,8 +452,8 @@ async function exposure() {
     const log = await run("podman", ["logs", container], { maxBuffer: 1 << 28 });
     const said = { "the log": Buffer.from(log.stdout + log.stderr), "what agent and app heard": Buffer.from(host.heard.join("\n")) };
     // The scan sees what is there: things that must be in each place.
-    assert.ok(holds(said["the log"], "a sign-in ended"), "the log was read");
-    assert.ok(holds(said["what agent and app heard"], "이어서 일하려면 로그인이 필요해요."), "the answers were read");
+    assert.ok(holds(said["the log"], "a request ended"), "the log was read");
+    assert.ok(holds(said["what agent and app heard"], "input_changed"), "the answers were read");
     const chromium = `${work}/data`;
     await mkdir(chromium);
     await run("podman", ["cp", `${container}:/data/.`, chromium]);
@@ -342,6 +469,9 @@ async function exposure() {
       for (const [what, value] of Object.entries({ NAME, WORD, WRONG })) {
         if (holds(bytes, value)) found.push(`${what} in ${where}`);
       }
+      // What was typed into the site itself is in no writing of the service. The browser keeps
+      // the text of a field that is no password, as it does for anybody.
+      if (!where.startsWith("/data/profile") && holds(bytes, ANSWER)) found.push(`ANSWER in ${where}`);
       // Six digits turn up by chance in the browser's own files; in text they stand alone, and
       // as the browser keeps the text of a field they are twelve bytes.
       const alone = !where.startsWith("/data/profile") && /(?<![0-9a-zA-Z.])482 ?913(?![0-9a-zA-Z])/.test(bytes.toString("latin1"));

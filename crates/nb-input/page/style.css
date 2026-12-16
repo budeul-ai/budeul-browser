@@ -49,14 +49,50 @@ button {
   white-space: nowrap;
   cursor: pointer;
 }
-button[type=submit] {
-  width: 100%;
+button[type=submit], .act {
   border-color: transparent;
   background: var(--act);
   color: var(--on-act);
   font-weight: 600;
 }
+button[type=submit], #done { width: 100%; }
 :focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
 .after { margin: 1rem 0 .5rem; color: var(--quiet); font-size: .875rem; }
 footer { margin-top: 1rem; color: var(--quiet); font-size: .8125rem; }
 #stop { margin-top: .75rem; color: var(--quiet); font-size: .875rem; }
+
+/* The tab itself is 1280 px wide: it gets the room there is. */
+main.wide { max-width: 80rem; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+#tabs { display: flex; gap: .375rem; margin-bottom: .5rem; overflow-x: auto; }
+#tabs button, #items button { overflow: hidden; text-overflow: ellipsis; }
+#tabs button { max-width: 14rem; font-size: .875rem; color: var(--quiet); }
+#tabs button[aria-current=true] { border-color: var(--act); color: var(--ink); }
+#frame { position: relative; }
+#scroller { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: .5rem; }
+#picture { display: block; width: 100%; height: auto; background: #fff; cursor: default; touch-action: none; }
+.zoomed #scroller { overflow: auto; max-height: 75vh; }
+.zoomed #picture { width: auto; }
+/* Takes the keys. Seen only while an input method composes, since the picture cannot show that. */
+#typed {
+  position: absolute; left: 0; top: 0; width: 8rem; height: 2rem; padding: 0 .25rem; resize: none;
+  border: 0; border-radius: .25rem; background: var(--ground); color: var(--ink);
+  font: 16px/2rem system-ui, sans-serif; opacity: 0; pointer-events: none;
+}
+#typed.composing { opacity: 1; outline: 1px solid var(--act); }
+#scroller:focus-within { border-color: var(--act); }
+#dialog, #items {
+  position: absolute; inset: 1rem auto auto 50%; transform: translateX(-50%);
+  width: min(22rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto;
+  padding: 1rem; border: 1px solid var(--line); border-radius: .75rem;
+  background: var(--ground); box-shadow: 0 .5rem 2rem rgb(0 0 0 / .25);
+}
+#question { white-space: pre-wrap; overflow-wrap: anywhere; }
+#reply { margin-top: .75rem; }
+#dialog .row { justify-content: flex-end; margin-bottom: 0; }
+#items { padding: .375rem; }
+#items button { display: block; width: 100%; border-color: transparent; text-align: left; }
+#items button[aria-selected=true] { font-weight: 600; background: color-mix(in srgb, var(--act) 14%, transparent); }
+#items button:disabled { color: var(--quiet); cursor: default; }
+#keys { display: none; gap: .5rem; }
+@media (pointer: coarse) { #keys { display: flex; } }

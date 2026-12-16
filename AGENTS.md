@@ -36,7 +36,7 @@ Agent N 같은 플랫폼은 VM·Pod 안에서 CLI 또는 stdio MCP를 실행하�
 │   ├── nb-driver/    # 탭, 화면 읽기, 요소 조작, 결과 대기
 │   ├── nb-guard/     # 행동별 승인 정책과 승인 검증
 │   ├── nb-live/      # 라이브 뷰와 사용자 입력 중계
-│   ├── nb-input/     # 대화 안의 로그인 입력 영역: 입장권, 복호화, 입력 페이지
+│   ├── nb-input/     # 대화 안의 입력 영역: 입장권, 복호화, 로그인 입력과 탭 화면 페이지
 │   ├── nb-daemon/    # 프로필 데몬, 작업 공간과 서버 프로세스 관리, HTTP API·MCP
 │   └── nb-cli/       # CLI, stdio MCP, 프로필·작업 공간 런처 (budeul-browser-desktop)
 ├── packaging/
@@ -68,14 +68,14 @@ scripts/e2e.sh            # 브라우저 동작·CLI·이미지·fixture 변경 
 
 작업 공간 변경 시 [서버 다중 작업 공간 검사](qa/server-workspaces/README.md)와 [StoneTread 연동 검사](qa/stonetread/README.md)로 한 프로필의 두 대화가 동시에 진행되는지 확인한다. 한쪽 인계·종료 중 다른 쪽의 동작, 쿠키 공유와 프로필 간 격리, 다른 작업 공간의 토큰 거절, 전환 전 입력 폐기와 기본 경로 호환성을 검사한다.
 
-로그인 입력(`nb-input`, `nb-driver`의 `signin`, 데몬의 `input`) 변경 시 [대화 속 로그인 검사](qa/secure-input/README.md)를 실행한다. 사이트별 주소와 칸은 규칙 파일에만 두고 코드에 사이트 이름으로 나뉘는 동작을 넣지 않는다. 입력한 값을 로그, 오류 메시지, 결과에 넣지 않는다.
+로그인 입력과 탭 화면(`nb-input`, `nb-driver`의 `signin`·`view`, 데몬의 `input`) 변경 시 [대화 속 로그인 검사](qa/secure-input/README.md)를 실행한다. 사이트별 주소와 칸은 규칙 파일에만 두고 코드에 사이트 이름으로 나뉘는 동작을 넣지 않는다. 입력한 값을 로그, 오류 메시지, 결과에 넣지 않는다.
 
 실사이트 QA는 새 프로필로 진행한다. 로그인·사람 확인이 필요하면 멈추고, 실제 예약·주문·결제·전송은 수행하지 않는다. [QA 실행 기준](qa/README.md)
 
 ## 주요 환경변수
 
 - `BUDEUL_BROWSER_MULTI_WORKSPACE` — 서버에서 한 Chromium으로 여러 대화를 실행할 때만 1. 이 모드는 전체 화면 라이브 뷰를 끈다.
-- `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` — 다중 작업 공간 서버의 로그인 입력 영역. 넷을 모두 지정해야 켜진다. [연결 방법](docs/server.md#sign-in-from-the-conversation)
+- `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` — 다중 작업 공간 서버의 로그인 입력 영역과 탭 화면. 넷을 모두 지정해야 켜진다. [연결 방법](docs/server.md#sign-in-from-the-conversation)
 - `BUDEUL_BROWSER_IMAGE_TAG` — 개발·테스트 이미지 태그 (기본 `dev`)
 - `BUDEUL_BROWSER_E2E_NAME`, `BUDEUL_BROWSER_E2E_PORT` — 통합 테스트 컨테이너 이름과 호스트 포트
 - `BUDEUL_BROWSER_DESKTOP_HOME` — 데스크톱 앱과 CLI가 함께 쓰는 데이터 루트

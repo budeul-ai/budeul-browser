@@ -33,6 +33,7 @@ mod steps;
 #[cfg(test)]
 mod testkit;
 mod tree;
+pub mod view;
 mod wait;
 
 use std::path::PathBuf;
