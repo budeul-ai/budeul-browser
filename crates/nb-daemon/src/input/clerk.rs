@@ -442,7 +442,10 @@ impl<H: Hands> Clerk<H> {
             };
             match came {
                 Came::Acts(acts) => {
-                    self.sent |= !acts.is_empty();
+                    // Looking around is not doing: they may still turn it down.
+                    self.sent |= acts.iter().any(|act| {
+                        !matches!(act, Act::Move { .. } | Act::Wheel { .. } | Act::Tab { .. })
+                    });
                     for act in acts {
                         self.hands.act(act).await;
                     }

@@ -28,7 +28,10 @@ export async function startPerson() {
   const profile = await mkdtemp(join(tmpdir(), "nb-person-"));
   const child = spawn(chrome, [
     "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
-    "--password-store=basic", "--use-mock-keychain", "--force-device-scale-factor=2", `--user-data-dir=${profile}`, "about:blank",
+    "--password-store=basic", "--use-mock-keychain", "--force-device-scale-factor=2",
+    // A window is drawn also while another one, or a locked screen, covers it.
+    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
+    `--user-data-dir=${profile}`, "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const [, , , input, output] = child.stdio;
   const waiting = new Map();
@@ -154,7 +157,7 @@ export async function startPerson() {
         const look = async () => {
           const at = await within(`(() => { const c = document.getElementById("picture");
             const { x, y, width } = c.getBoundingClientRect(); const scale = width / 1280;
-            return c.checkVisibility() && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
+            return c.checkVisibility() && c.getAttribute("aria-busy") === "false" && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
           return at && onPage(at);
         };
         let before;

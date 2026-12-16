@@ -71,6 +71,7 @@ main.wide { max-width: 80rem; }
 #frame { position: relative; }
 #scroller { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: .5rem; }
 #picture { display: block; width: 100%; height: auto; background: #fff; cursor: default; touch-action: none; }
+#picture[aria-busy=true] { opacity: .4; }
 .zoomed #scroller { overflow: auto; }
 .zoomed #picture { width: auto; }
 /* Takes the keys. Seen only while an input method composes, since the picture cannot show that. */

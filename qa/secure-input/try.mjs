@@ -15,5 +15,5 @@ const host = await startHost({
   port: Number(port), service, agent, control, url,
   said: ({ who, text }) => { if (who === "agent") console.log(text); },
 });
-console.log(`브라우저에서 ${host.origin}/ 을 열고 카드의 "로그인하기"를 눌러 주세요. 끝내려면 여기서 Ctrl-C를 누르세요.`);
+console.log(`브라우저에서 ${host.origin}/ 을 열고 카드의 "로그인하기"를 눌러 주세요. 사이트가 사람 확인을 요구하면 같은 자리에서 직접 답하고 "에이전트에게 돌려주기"를 누르세요. 끝내려면 여기서 Ctrl-C를 누르세요.`);
 host.run(url);

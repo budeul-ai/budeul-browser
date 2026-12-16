@@ -216,6 +216,8 @@ function tellTab(about) {
   const same = (name) => JSON.stringify(scene?.[name]) === JSON.stringify(about[name]);
   const act = (one) => { queue(waiting, one); passOn(); };
   text($("site"), about.site);
+  // Another tab has no picture yet, and what is done on the one before goes nowhere.
+  $("picture").setAttribute("aria-busy", String(!about.picture));
   if (!same("tabs")) {
     $("tabs").hidden = about.tabs.length < 2;
     $("tabs").replaceChildren(...about.tabs.map((tab) => {

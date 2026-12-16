@@ -613,7 +613,7 @@ async fn a_page_that_is_no_sign_in_is_shown_as_it_is() {
         let scene = scene.clone();
         asked_with(None, &[], |hands| hands.scene = scene)
     };
-    // Nothing was done in it: the person turned it down.
+    // They only looked around in it, and turned it down.
     let bench = ask();
     assert!(bench.input.list()[0].view);
     let mut sees = bench.enter("s1").await.unwrap();
@@ -626,6 +626,20 @@ async fn a_page_that_is_no_sign_in_is_shown_as_it_is() {
     let close = || Knock::Close {
         session: "s1".to_owned(),
     };
+    let (x, y) = (1.0, 1.0);
+    let looked = Knock::Act {
+        session: "s1".to_owned(),
+        acts: vec![
+            Act::Move { x, y },
+            Act::Wheel {
+                x,
+                y,
+                dx: 0.0,
+                dy: 90.0,
+            },
+        ],
+    };
+    bench.knock().send(looked).await.unwrap();
     bench.knock().send(close()).await.unwrap();
     assert_eq!(
         next_after_view(&mut sees.shown).await,

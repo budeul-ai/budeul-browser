@@ -72,6 +72,8 @@ struct At {
     tab: Option<TabId>,
     /// The session whose pictures come.
     cast: Option<(Cdp, SessionId)>,
+    /// How many pictures there were, of any tab.
+    pictures: u64,
     items: Option<Vec<SceneItem>>,
     titles: BTreeMap<TabId, String>,
     /// The press opened a list instead, so its release means nothing.
@@ -230,6 +232,9 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
                 if let Some((_, before)) = at.cast.take() {
                     let _ = cdp.send(Some(&before), &StopScreencast {});
                 }
+                // What is done on the picture of the tab before is not meant for this one:
+                // without a picture there is no place to press; see `within`.
+                desk.tell(|scene| scene.picture.take().is_some());
                 at.items = None;
                 at.held = false;
                 state.active = Some(now.tab);
@@ -295,14 +300,15 @@ async fn follow(inner: Arc<Inner>, desk: Arc<Desk>, cdp: Cdp, mut newest: u64) {
 /// Takes the picture in, when `event` is one of the tab that is shown: what to acknowledge.
 fn drawn(desk: &Desk, event: &Event) -> Option<(SessionId, i64)> {
     let frame = event.parse::<ScreencastFrame>()?.ok()?;
-    let session = {
-        let at = desk.at();
+    let (session, number) = {
+        let mut at = desk.at();
         let (_, session) = at.cast.as_ref()?;
-        (event.session() == Some(session.as_str())).then(|| session.clone())?
+        let session = (event.session() == Some(session.as_str())).then(|| session.clone())?;
+        at.pictures += 1;
+        (session, at.pictures)
     };
     let jpeg = STANDARD.decode(&frame.data).ok()?;
     desk.tell(|scene| {
-        let number = scene.picture.as_ref().map_or(0, |picture| picture.number) + 1;
         scene.picture = Some(Picture {
             number,
             width: frame.metadata.device_width,

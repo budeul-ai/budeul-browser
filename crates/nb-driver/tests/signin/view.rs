@@ -91,7 +91,10 @@ async fn a_person_passes_a_check_that_no_rule_knows() {
     person.clicks(RECEIPT).await;
     let both = person
         .sees("the receipt", |scene| {
-            scene.tabs.len() == 2 && scene.tabs[1].shown && scene.tabs[1].title == "영수증"
+            scene.picture.is_some()
+                && scene.tabs.len() == 2
+                && scene.tabs[1].shown
+                && scene.tabs[1].title == "영수증"
         })
         .await;
     let question = both.tabs[0].id;
@@ -111,7 +114,7 @@ async fn a_person_passes_a_check_that_no_rule_knows() {
     person.clicks(CLOSE).await;
     person
         .sees("only the question", |scene| {
-            scene.tabs.len() == 1 && scene.tabs[0].shown && scene.tabs[0].id == question
+            scene.picture.is_some() && scene.tabs.len() == 1 && scene.tabs[0].id == question
         })
         .await;
 

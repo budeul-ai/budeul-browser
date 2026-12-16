@@ -3,8 +3,9 @@
 //!
 //! A request outlives the call that began it. The call is answered `pending` and the request
 //! goes on in a task of its own ([`clerk`]), which waits for the person, shows them the fields
-//! of a registered sign-in or the tab itself, and gives the browser back once the tab is clear. The app that shows the
-//! requests reads them and gets tickets here; the agent asks how its own stands.
+//! of a registered sign-in or the tab itself, and gives the browser back once the tab is clear.
+//! The app that shows the requests reads them and gets tickets here; the agent asks how its own
+//! stands.
 //!
 //! Everything is in this process's memory. The ids carry a name of this start of the daemon, so
 //! that one from before is known as such.
@@ -252,7 +253,8 @@ impl Inputs {
             task: Mutex::default(),
         });
         tracing::info!(
-            request = live.id, workspace = %live.workspace, site = live.site, view = live.view, "a person is asked for"
+            request = live.id, workspace = %live.workspace, site = live.site, view = live.view,
+            "a person is asked for"
         );
         let pending = live.pending();
         lock(&shared.desks)
