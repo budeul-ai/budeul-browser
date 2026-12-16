@@ -24,6 +24,7 @@ uv run --isolated --with cryptography python -B qa/site-plugins/server.py --imag
 - [registry.py](registry.py)는 임시 미러에 규칙을 발행하고 서명, 버전, 기한, 권한 확대, 변조, 롤백, 회수와 루트 키 교체를 검사한다.
 - [desktop.py](desktop.py)는 CLI와 stdio·HTTP MCP로 같은 호출을 재시도한다. 같은 문서 재조회, 후보 무효화, 광고 제외, 판매자와 상세 가격, 판매자 불일치 시 가격 제외, 동시 회수와 도구 제한을 확인한다.
 - [server.py](server.py)는 외부 네트워크가 없는 컨테이너에서 두 사이트의 검색과 상세, 닫은 뒤 방문자 쿠키 초기화 및 권한 축소를 확인한다.
+- [shopping.py](shopping.py)는 두 환경에서 같은 검사를 실행한다. 화면에 보이기 전까지 가격을 표시하지 않는 팝업, 나중에 대체된 판매자, 이름이 같은 다른 상품, 광고 문구가 붙은 행과 가격 없는 상세가 대상이다. 각각 상세 요청이 정확히 한 번 도착해야 한다. 확실한 판매자·제목·상품 번호 불일치는 2초짜리 단계 제한이 끝나기 전에 반환해야 한다.
 - [fixture.py](fixture.py)는 로컬 페이지와 임시 미러를 제공한다. 로컬 실행에서만 루프백 주소를 허용한다.
 
 ## 기본 도구와 비교
@@ -46,7 +47,11 @@ python3 -B qa/site-plugins/benchmark.py target/server-site.log
 ```sh
 uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
   --image "$image" --public navermap '노들섬'
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
+  --image "$image" --public navershopping '로지텍 무선 마우스'
 ```
+
+쇼핑 검사는 검색에서 선택한 후보 ID, 상세 확인 방식, 상품명, 판매처와 양수인 원화 판매가를 확인한다. 상세에 가격이 없으면 가격 확인 검사는 실패한다. 등록한 브랜드 이동에서는 검색과 상세의 표시명이 달라도 된다.
 
 ## Terra 6.1 비교
 

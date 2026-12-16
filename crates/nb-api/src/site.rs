@@ -221,13 +221,16 @@ fn output_schema(site: Site, detail: bool, id: &Value) -> Value {
     let ok = if detail {
         item["status"] = json!({"const":"ok"});
         item["verified_by"] = json!({"const":proof});
-        if site == Site::Navermap {
-            for field in ["address", "hours", "group_seating"] {
-                item[field] = nullable.clone();
+        match site {
+            Site::Navermap => {
+                for field in ["address", "hours", "group_seating"] {
+                    item[field] = nullable.clone();
+                }
             }
-        } else {
-            item["option"] = nullable;
-            item["availability"] = json!({"enum":["in_stock","sold_out","unknown"]});
+            Site::Navershopping => {
+                item["option"] = nullable;
+                item["availability"] = json!({"enum":["in_stock","sold_out","unknown"]});
+            }
         }
         record(item)
     } else {

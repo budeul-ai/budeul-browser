@@ -42,7 +42,13 @@ CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 
 - `ambiguous`, `stale_result`, `detail_mismatch`는 대상을 확정할 수 없다는 뜻이다. 다른 후보를 임의로 선택하지 않는다. `blocked`, `needs_user` 또는 `origin_denied`가 나오면 중단한다. 공개 검색에는 로그인, 예약, 장바구니, 주문, 결제 동작이 없다.
 - `layout_changed` 또는 `unverified_query`이면 `plugin_version`과 `update`를 확인한다. `plugin_disabled`, `plugin_revoked`, `index_stale`은 소유자가 설치 상태와 서명된 색인을 확인해야 한다.
 
-실사이트에서는 화면 구조 변경이나 접근 제한으로 중단될 수 있다. 특히 네이버쇼핑의 실사이트 상세 가격과 판매처 확인은 검증이 남아 있다.
+### 쇼핑 상세의 확인 기준
+
+목록의 상점 표기와 상세의 브랜드 이름은 다를 수 있다. 선택한 행에서 연 한 개의 탭만 활성화한다. 상품 번호와 허용 경로를 먼저 확인한 뒤, 그 상점 첫 화면으로 연결되는 판매자 링크와 뒤따르는 상품 제목을 대조한다. 브랜드 이동은 [등록한 경로와 판매자 이름 쌍](navershopping.json)에 한정한다. 모델과 색상·수량이 다르면 일치로 처리하지 않는다.
+
+상품명·평점만 먼저 그려지고 가격은 더 늦게 표시될 수 있다. 같은 탭을 다시 읽되 상품을 다시 클릭하지 않는다. 완성된 판매 영역에서 판매자나 제목이 다르면 즉시 `detail_mismatch`로 끝낸다. 이때는 가격도 반환하지 않는다. 마지막 관찰까지 판매처와 상품은 일치하지만 판매가가 보이지 않으면 `price_krw`는 `null`이다. 목록의 최저가, 적립 포인트, 추천 상품 가격으로 채우지 않는다.
+
+쇼핑 규칙 1.0.4는 복합 광고 표시와 색상 표기를 추가한다. 가격이 늦게 표시되는 경우의 대기와 판매처 검증은 이 변경이 포함된 실행기가 담당한다. 사이트의 다음 배포, 다른 상점의 표기 방식과 접근 제한에 따라 지원 여부가 달라진다.
 
 ## 설치와 업데이트
 
@@ -107,3 +113,15 @@ uv run --isolated --with cryptography python -B qa/site-plugins/registry.py targ
 ```
 
 마지막 검사는 임시 키와 미러만 사용한다. [검사 범위](../qa/site-plugins/README.md)
+
+## 플러그인을 추가할 때
+
+기존 사이트에서 이름이나 경로가 바뀌면 먼저 해당 JSON의 안정 버전을 올리고 `plugin check`와 [서명 미러 검사](../qa/site-plugins/README.md)를 실행한다. 버전마다 파일 내용은 고정한다. 기존 실행기가 모르는 동작이나 새 사이트는 Rust 변경과 앱 배포가 필요하다.
+
+| 단계 | 수정할 위치 | 확인할 계약 |
+| --- | --- | --- |
+| 사이트 등록 | [Site와 도구 스키마](../crates/nb-api/src/site.rs), [ToolName](../crates/nb-api/src/tools/mod.rs) | 패키지 ID, 고유 후보 접두사, 검색·상세 쌍, 성공 근거와 실패 응답을 정한다. 일반 도구 목록은 유지한다. |
+| 규칙과 배포 | [플러그인 규칙](../crates/nb-plugin/src/rules.rs), [배포 스크립트](../scripts/plugin-release.py) | 허용 출처, 시작 주소, 경로 템플릿, 광고·빈 결과 표시와 공개 필드를 정한다. 새 권한이나 출처를 넓히는 변경은 별도로 검토한다. |
+| 브라우저 실행 | [공통 실행기](../crates/nb-driver/src/site/mod.rs), [문서 확인](../crates/nb-driver/src/site/evidence.rs), [필드 추출](../crates/nb-driver/src/site/fields.rs) | 사이트별 판정은 `Site`별로 명시한다. 미완성 화면만 다시 읽는다. 클릭·제출을 반복하지 않고 출처 이탈과 명백한 불일치는 중단한다. |
+| 연결 | [CLI](../crates/nb-cli/src/args.rs), [명령 분기](../crates/nb-cli/src/main.rs), [MCP 안내](../skills/budeul-browser/mcp-public.md) | 설치 후에도 별도 공개 작업 공간의 `--tools`가 필요하다. 허용한 항목만 양쪽 MCP 목록과 안내에 보여 준다. |
+| 회귀 검사 | [공통 등록 검사](../crates/nb-plugin/src/lib.rs), [QA](../qa/site-plugins/README.md) | 패키지 ID와 실행 근거가 스키마와 일치하는지 확인한다. 새 모의 페이지로 광고·중복·지연·회수·잘못된 상세 및 재요청을 검사한다. 공개 검사는 새 비로그인 프로필에서 한 건씩 진행한다. |

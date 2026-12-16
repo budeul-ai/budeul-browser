@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from fixture import Fixture, Mirror
-from public_cases import CASES, limit, selected
+from public_cases import CASES, check_detail, limit, selected
 
 BIN = "budeul-browser"
 HOST = "127.0.0.1"
@@ -115,8 +115,7 @@ def inside(public, bench, kind, update):
                     detail.get("label") == item["label"],
                     flush=True,
                 )
-                if detail["status"] != "ok":
-                    raise SystemExit(4)
+                check_detail(site, item, detail)
             return
         for site, q in (("navermap", "정자역 회식"), ("navershopping", "무선 마우스")):
             result = cli(*prefix, site, "search", q, "--limit", "1")["data"]
@@ -127,6 +126,12 @@ def inside(public, bench, kind, update):
             detail = cli(*prefix, site, "detail", item["item_id"])["data"]
             assert detail["label"] == item["label"] and detail["item_id"] == item["item_id"]
             print("PASS", site, "verified fresh and repeated search, selected detail", flush=True)
+        from shopping import check_offers
+
+        def tool(*args, ok=True):
+            return cli(*prefix, *args, ok=ok)["data"]
+
+        check_offers(tool, Fixture.requests)
         cli(*WS, "workspace", "close", ws)
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
@@ -151,7 +156,7 @@ def host(image, public, bench, kind, update=False):
         folder = Path(tmp) / "qa"
         folder.mkdir()
         here = Path(__file__).resolve().parent
-        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py"]:
+        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py"]:
             (folder / filename).write_bytes((here / filename).read_bytes())
         opts = [
             "--env",
@@ -167,6 +172,8 @@ def host(image, public, bench, kind, update=False):
             opts = ["--env", "BUDEUL_BROWSER_MULTI_WORKSPACE=1"]
         if not public:
             opts.extend(["--network", "none", "--env", "BUDEUL_BROWSER_ALLOW_LOOPBACK=1"])
+            if not bench:
+                opts.extend(["--env", "BUDEUL_BROWSER_STEP_TIMEOUT=2"])
         quiet("run", "--pull=never", "--detach", "--name", name, "--volume", "/data", *opts, image)
         try:
             for _ in range(60):

@@ -571,6 +571,43 @@ mod tests {
     }
 
     #[test]
+    fn bundled_sites_and_the_mcp_catalog_agree() {
+        let mut names = BTreeSet::new();
+        for site in Site::ALL {
+            assert_eq!(site.id().parse::<Site>(), Ok(site));
+            let package = Package::parse(bundled(site), false).expect("bundled rules");
+            assert_eq!(package.id, site);
+            for detail in [false, true] {
+                let tool = site.action(detail);
+                assert_eq!(tool.site(), Some(site));
+                assert_eq!(tool.detail(), detail);
+                assert!(ToolName::SITE.contains(&tool));
+                assert!(!ToolName::ALL.contains(&tool));
+                let spec = nb_api::site::spec(tool).expect("public tool schema");
+                assert_eq!(spec["name"], tool.as_str());
+                assert!(names.insert(tool.as_str()));
+                let proof = if detail {
+                    &package.detail.binding
+                } else {
+                    &package.search.binding
+                };
+                let verification = &spec["outputSchema"]["oneOf"][0]["properties"]["verified_by"];
+                if detail {
+                    assert_eq!(verification["const"], proof.as_str());
+                } else {
+                    assert!(
+                        verification["enum"]
+                            .as_array()
+                            .expect("evidence")
+                            .contains(&json!(proof))
+                    );
+                }
+            }
+        }
+        assert_eq!(names.len(), ToolName::SITE.len());
+    }
+
+    #[test]
     fn disable_does_not_wait_for_download_or_revive_old_pins() {
         let temp = Temp::new();
         let store = Store::new(temp.0.join("plugins"), false);

@@ -72,18 +72,62 @@ class Fixture(BaseHTTPRequestHandler):
             form = f'<form action="/ns/search"><input name=query aria-label="검색어 입력" value="{escape(query)}"></form>'
             if u.path == "/shop":
                 return form
-            product = "124" if query == "seller-mismatch" else "123"
+            product = {
+                "seller-mismatch": "124",
+                "delayed-offer": "125",
+                "replaced-offer": "126",
+                "title-mismatch": "127",
+                "id-mismatch": "128",
+                "no-price": "129",
+            }.get(query, "123")
+            promotions = ""
+            if query == "delayed-offer":
+                promotions = """
+                  <li><a href="/shop/products/994">슈퍼적립 모의점 새 창에서 열림</a>
+                  <button>광고 상품 찜하기</button><button>슈퍼적립 광고</button>
+                  <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a></li>
+                  <li><a href="/shop/products/995">플러스세일 광고 모의점 새 창에서 열림</a>
+                  <button>다른 상품 찜하기</button>
+                  <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a></li>"""
             return (
                 form
                 + f"""<h2>{escape(query)} 검색결과</h2><h3>상품목록</h3><ul>
-            <li><a href="/shop/products/999">광고 새 창에서 열림</a></li>
+            <li><a href="/shop/products/999">광고 새 창에서 열림</a></li>{promotions}
             <li><a href="/shop/products/{product}" target="_blank" rel="opener">무선 마우스 M 새 창에서 열림</a>
             <button>무선 마우스 M 찜하기</button>
             <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a><p>무선 마우스 M12,300원 무료배송</p>
             <ul><li>검정</li><li>흰색</li></ul></li></ul>"""
             )
         if u.path == "/shop/products/124":
-            return """<a href="/shop">다른 판매자</a><h1>무선 마우스 M</h1><p>판매가 9,900원</p>"""
+            return """<p>모의 상점</p><a href="/shop">다른 판매자</a>
+            <h1>무선 마우스 M</h1><p>판매가 9,900원</p>"""
+        if u.path in ("/shop/products/125", "/shop/products/126"):
+            # Render an identified store and product shell first, then a visible offer.
+            change = 'document.querySelector("a").textContent = "다른 판매자";' if u.path.endswith("126") else ""
+            return f"""<h1><a href="/shop">모의 상점</a></h1><h3>무선 마우스 M</h3>
+            <p>평점 4.9</p><div id="offer"></div>
+            <script>
+            function render() {{
+              if (document.hidden) return;
+              document.removeEventListener("visibilitychange", render);
+              setTimeout(() => {{
+                {change}
+                document.getElementById("offer").innerHTML =
+                  "<p>상품 가격 12,800원</p><p>&#8203;배송비 무료배송 적립 최대 적립 포인트 3,000원</p><p>색상 블랙</p>";
+              }}, 900);
+            }}
+            document.addEventListener("visibilitychange", render);
+            render();
+            </script>"""
+        if u.path == "/shop/products/127":
+            return """<a href="/shop">모의 상점</a><h1>무선 마우스 L</h1><p>판매가 8,000원</p>
+            <h3>무선 마우스 M</h3><p>판매가 900원</p>"""
+        if u.path == "/shop/products/128":
+            return """<script>history.replaceState(null, "", "/shop/products/888")</script>
+            <a href="/shop">모의 상점</a><h1>무선 마우스 M</h1><p>판매가 8,000원</p>"""
+        if u.path == "/shop/products/129":
+            return """<a href="/shop">모의 상점</a><h1>무선 마우스 M</h1>
+            <p>최대 적립 포인트 3,000원</p><h3>함께 본 상품</h3><p>판매가 990원</p>"""
         if u.path == "/shop/products/123":
             return """<a href="/shop">모의 상점</a><h1>무선 마우스 M</h1><p>판매가 12,500원</p><p>무료배송</p><p>선택한 옵션 블랙</p><p>재고 있음</p>"""
         return ""

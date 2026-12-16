@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fixture import Fixture, Mirror
-from public_cases import CASES, limit, selected
+from public_cases import CASES, check_detail, limit, selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from desktop_mcp import HOST, free_port, private_token
@@ -212,7 +212,7 @@ def exercise(app, root, mirror, public, rounds=0):
                                     re.sub(r"\x1b\[[0-9;]+m", "", line),
                                 ),
                             )
-                raise SystemExit(4)
+            check_detail(site, candidate, detail)
         return
     first = tool("navermap", "search", "정자역 회식", "--limit", "1", "--call-id", "map-search-1")
     assert first["status"] == "ok" and first["ads_skipped"] == 1 and len(first["items"]) == 1, first
@@ -261,6 +261,10 @@ def exercise(app, root, mirror, public, rounds=0):
     assert rejected["isError"] and rejected["structuredContent"] == {"status": "detail_mismatch"}
     assert json.loads(rejected["content"][0]["text"]) == {"status": "detail_mismatch"}
     print("PASS same product with different seller returns no detail or price", flush=True)
+    from shopping import check_offers
+
+    check_offers(tool, Fixture.requests)
+
     for term, status in (
         ("stale", "unverified_query"),
         ("duplicate", "unverified_query"),

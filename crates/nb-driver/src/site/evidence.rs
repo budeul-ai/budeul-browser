@@ -1,5 +1,5 @@
 //! Evidence is owned by the committed document. Frame titles are only locators.
-use super::{Failure, Result, Row};
+use super::{Failure, Observation, Result, Row, fields};
 use crate::{
     Inner,
     capture::Capture,
@@ -28,6 +28,7 @@ pub(super) struct Proof {
 pub(super) struct Page {
     pub capture: Box<Capture>,
     pub top: Document,
+    loaded: bool,
     frames: Vec<Option<Document>>,
 }
 pub(super) struct Listing {
@@ -130,9 +131,11 @@ impl Page {
             .and_then(Clone::clone)
             .filter(|d| d.id == live.main.as_ref() && d.url == top_url)
             .ok_or(Failure("unverified_query"))?;
+        let loaded = top.loaded;
         drop(state);
         Ok(Self {
             capture,
+            loaded,
             top: doc,
             frames,
         })
@@ -147,26 +150,29 @@ impl Page {
     pub fn check_link(&self, p: &Package, i: usize, href: &str) -> Result<()> {
         let node = &self.nodes()[i];
         let mut url = web(href)?;
-        if p.id == Site::Navershopping {
-            let expected = node
-                .href
-                .as_deref()
-                .and_then(|s| Url::parse(s).ok())
-                .and_then(|u| product_key(p, &u))
-                .ok_or(Failure("origin_denied"))?;
-            if product_key(p, &url) != Some(expected) {
-                return Err(Failure("origin_denied"));
+        match p.id {
+            Site::Navershopping => {
+                let expected = node
+                    .href
+                    .as_deref()
+                    .and_then(|s| Url::parse(s).ok())
+                    .and_then(|u| product_key(p, &u))
+                    .ok_or(Failure("origin_denied"))?;
+                if product_key(p, &url) != Some(expected) {
+                    return Err(Failure("origin_denied"));
+                }
             }
-        } else {
-            let mut source = self.frames[usize::from(node.frame)]
-                .as_ref()
-                .ok_or(Failure("stale_result"))?
-                .url
-                .clone();
-            source.set_fragment(None);
-            url.set_fragment(None);
-            if source != url {
-                return Err(Failure("origin_denied"));
+            Site::Navermap => {
+                let mut source = self.frames[usize::from(node.frame)]
+                    .as_ref()
+                    .ok_or(Failure("stale_result"))?
+                    .url
+                    .clone();
+                source.set_fragment(None);
+                url.set_fragment(None);
+                if source != url {
+                    return Err(Failure("origin_denied"));
+                }
             }
         }
         Ok(())
@@ -272,27 +278,27 @@ impl Page {
 
     fn list_document(&self, p: &Package, q: &str) -> Result<(u16, &Document)> {
         let s = &p.search;
-        let map = p.id == Site::Navermap;
-        let (frame, doc) = if map {
-            if self.top.url.origin() != web(&p.start)?.origin() {
-                return Err(Failure("origin_denied"));
+        let (frame, doc) = match p.id {
+            Site::Navermap => {
+                if self.top.url.origin() != web(&p.start)?.origin() {
+                    return Err(Failure("origin_denied"));
+                }
+                let (frame, doc) = self.panel(
+                    s.frame_title.as_deref().unwrap_or_default(),
+                    std::slice::from_ref(&s.origin),
+                )?;
+                let mut path = self.top.url.path().split('/');
+                if path.nth(1) != Some("p")
+                    || path.next() != Some("search")
+                    || !path.next().is_some_and(|part| {
+                        percent_decode_str(part).decode_utf8().is_ok_and(|v| v == q)
+                    })
+                {
+                    return Err(Failure("unverified_query"));
+                }
+                (frame, doc)
             }
-            let (frame, doc) = self.panel(
-                s.frame_title.as_deref().unwrap_or_default(),
-                std::slice::from_ref(&s.origin),
-            )?;
-            let mut path = self.top.url.path().split('/');
-            if path.nth(1) != Some("p")
-                || path.next() != Some("search")
-                || !path.next().is_some_and(|part| {
-                    percent_decode_str(part).decode_utf8().is_ok_and(|v| v == q)
-                })
-            {
-                return Err(Failure("unverified_query"));
-            }
-            (frame, doc)
-        } else {
-            (0, &self.top)
+            Site::Navershopping => (0, &self.top),
         };
         if doc.url.origin().ascii_serialization() != s.origin {
             return Err(Failure("origin_denied"));
@@ -309,17 +315,15 @@ impl Page {
     pub fn listing(&self, p: &Package, q: &str) -> Result<Listing> {
         let (frame, doc) = self.list_document(p, q)?;
         let s = &p.search;
-        let map = p.id == Site::Navermap;
         let nodes = self.nodes();
         let empty = nodes.iter().any(|n| {
             n.frame == frame
                 && !n.has(flag::UNDRAWN | flag::SECRET)
                 && s.empty_labels.iter().any(|e| e == n.said())
         });
-        let parent = if map {
-            None
-        } else {
-            Some(self.shopping_list(p, q)?)
+        let parent = match p.id {
+            Site::Navermap => None,
+            Site::Navershopping => Some(self.shopping_list(p, q)?),
         };
         let mut rows = Vec::new();
         let mut keys = Vec::new();
@@ -349,19 +353,23 @@ impl Page {
                 continue;
             }
             if node.has(flag::AD)
-                || range
-                    .clone()
-                    .any(|j| s.ad_labels.iter().any(|a| a == nodes[j].said()))
+                || range.clone().any(|j| {
+                    let child = &nodes[j];
+                    child.has(flag::AD)
+                        || s.ad_labels.iter().any(|a| a == child.said())
+                        || p.id == Site::Navershopping
+                            && child.role == "link"
+                            && fields::sponsored_link(child.said(), &s.ad_labels)
+                })
             {
                 ads += 1;
                 keys.push(format!("ad:{}", node.backend));
                 continue;
             }
             seen += 1;
-            let row = if map {
-                super::fields::place(nodes, range)
-            } else {
-                super::fields::product(p, nodes, range)
+            let row = match p.id {
+                Site::Navermap => fields::place(nodes, range),
+                Site::Navershopping => fields::product(p, nodes, range),
             };
             if let Some(row) = row {
                 if owner.replace(node.parent).is_some_and(|n| n != node.parent) {
@@ -391,39 +399,55 @@ impl Page {
         })
     }
 
-    pub fn detail(&self, p: &Package, q: &str, row: &Row) -> Result<Value> {
-        let map = p.id == Site::Navermap;
-        let (frame, url) = if map {
-            let mut path = self.top.url.path().split('/');
-            if self.top.url.origin() != web(&p.start)?.origin() {
-                return Err(Failure("origin_denied"));
-            }
-            if path.nth(1) != Some("p")
-                || path.next() != Some("search")
-                || !path
-                    .next()
-                    .is_some_and(|s| percent_decode_str(s).decode_utf8().is_ok_and(|v| v == q))
-                || path.next() != Some("place")
-            {
-                return Err(Failure("detail_mismatch"));
-            }
-            let id = path.next().ok_or(Failure("detail_mismatch"))?;
-            let (frame, doc) = self.panel(
-                p.detail.frame_title.as_deref().unwrap_or_default(),
-                &p.detail.origins,
-            )?;
-            if !p
-                .detail
-                .paths
-                .iter()
-                .any(|path| template_id(path, &doc.url) == Some(id))
-            {
-                return Err(Failure("detail_mismatch"));
-            }
-            (frame, &doc.url)
-        } else {
-            (0, &self.top.url)
+    pub fn detail(&self, p: &Package, q: &str, row: &Row) -> Result<Observation<Value>> {
+        match p.id {
+            Site::Navermap => self.place_detail(p, q, row),
+            Site::Navershopping => self.product_detail(p, row),
+        }
+    }
+
+    fn visible_fields(&self, frame: u16) -> Vec<&Node> {
+        self.nodes()
+            .iter()
+            .filter(|n| n.frame == frame && !n.has(flag::UNDRAWN | flag::SECRET))
+            .collect()
+    }
+
+    fn place_detail(&self, p: &Package, q: &str, row: &Row) -> Result<Observation<Value>> {
+        let mut path = self.top.url.path().split('/');
+        if self.top.url.origin() != web(&p.start)?.origin() {
+            return Err(Failure("origin_denied"));
+        }
+        // Map paths and their entry frame can commit in separate turns.
+        if path.nth(1) != Some("p")
+            || path.next() != Some("search")
+            || !path
+                .next()
+                .is_some_and(|s| percent_decode_str(s).decode_utf8().is_ok_and(|v| v == q))
+            || path.next() != Some("place")
+        {
+            return Ok(Observation::waiting_for_detail());
+        }
+        let Some(id) = path.next() else {
+            return Ok(Observation::waiting_for_detail());
         };
+        let (frame, doc) = self.panel(
+            p.detail.frame_title.as_deref().unwrap_or_default(),
+            &p.detail.origins,
+        )?;
+        if !p
+            .detail
+            .paths
+            .iter()
+            .any(|path| parse_path(path, &doc.url).is_some_and(|target| target.id == id))
+        {
+            return Ok(Observation::waiting_for_detail());
+        }
+        Ok(fields::place_detail(p, &self.visible_fields(frame), row))
+    }
+
+    fn product_detail(&self, p: &Package, row: &Row) -> Result<Observation<Value>> {
+        let url = &self.top.url;
         if !p
             .detail
             .origins
@@ -431,22 +455,25 @@ impl Page {
         {
             return Err(Failure("origin_denied"));
         }
-        let fields = self
-            .nodes()
-            .iter()
-            .filter(|n| n.frame == frame && !n.has(flag::UNDRAWN | flag::SECRET))
-            .collect::<Vec<_>>();
-        if map {
-            super::fields::place_detail(p, &fields, row)
+        let (key, store) = product_target(p, url).ok_or(Failure("detail_mismatch"))?;
+        let route = if row.identity == key {
+            None
         } else {
-            let key = product_key(p, url).ok_or(Failure("detail_mismatch"))?;
-            let route = if row.identity == key {
-                None
-            } else {
-                Some(brand_route(p, row, &key).ok_or(Failure("detail_mismatch"))?)
-            };
-            super::fields::product_detail(p, &fields, row, route)
-        }
+            Some(brand_route(p, row, &key).ok_or(Failure("detail_mismatch"))?)
+        };
+        // The signed template determines the store segment, even when the
+        // site's product path changes. The store root must share this origin.
+        let store_url = url
+            .join(&format!("/{store}"))
+            .map_err(|_| Failure("detail_mismatch"))?;
+        fields::product_detail(
+            p,
+            &self.visible_fields(0),
+            row,
+            route,
+            &store_url,
+            self.loaded,
+        )
     }
 }
 
@@ -478,20 +505,35 @@ fn ancestor(nodes: &[Node], index: usize, role: &str) -> bool {
     false
 }
 
-fn template_id<'a>(pattern: &str, url: &'a Url) -> Option<&'a str> {
+#[derive(PartialEq, Eq)]
+struct DetailPath<'a> {
+    id: &'a str,
+    store: Option<&'a str>,
+}
+
+fn parse_path<'a>(pattern: &str, url: &'a Url) -> Option<DetailPath<'a>> {
     let mut path = url.path().split('/');
     let mut id = None;
+    let mut store = None;
     for part in pattern.split('/') {
         let actual = path.next()?;
         match part {
-            "{id}" if !actual.is_empty() && actual.bytes().all(|c| c.is_ascii_digit()) => {
+            "{id}" => {
+                if actual.is_empty() || !actual.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
                 id = Some(actual);
             }
-            "{store}"
-                if !actual.is_empty()
-                    && actual
+            "{store}" => {
+                if actual.is_empty()
+                    || !actual
                         .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)) => {}
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+                {
+                    return None;
+                }
+                store = Some(actual);
+            }
             _ if actual == part => (),
             _ => return None,
         }
@@ -499,20 +541,48 @@ fn template_id<'a>(pattern: &str, url: &'a Url) -> Option<&'a str> {
     if path.next().is_some() {
         return None;
     }
-    id
+    Some(DetailPath { id: id?, store })
+}
+
+fn product_target<'a>(p: &Package, u: &'a Url) -> Option<(String, &'a str)> {
+    let origin = u.origin().ascii_serialization();
+    if !u.username().is_empty() || u.password().is_some() || !p.detail.origins.contains(&origin) {
+        return None;
+    }
+    let mut matches = p.detail.paths.iter().filter_map(|t| parse_path(t, u));
+    let target = matches.next()?;
+    if matches.any(|other| other != target) {
+        return None;
+    }
+    Some((format!("{origin}{}", u.path()), target.store?))
 }
 
 pub(super) fn product_key(p: &Package, u: &Url) -> Option<String> {
-    (u.username().is_empty()
-        && u.password().is_none()
-        && p.detail.origins.contains(&u.origin().ascii_serialization())
-        && p.detail.paths.iter().any(|t| template_id(t, u).is_some()))
-    .then(|| format!("{}{}", u.origin().ascii_serialization(), u.path()))
+    product_target(p, u).map(|(key, _)| key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn store_and_id_must_be_unambiguous_in_a_signed_template() {
+        let mut p = Package::parse(
+            include_bytes!("../../../../plugins/navershopping.json"),
+            false,
+        )
+        .expect("packaged shopping rules");
+        let url = Url::parse("https://brand.naver.com/products/demo/345").expect("url");
+        assert!(product_target(&p, &url).is_none());
+        p.detail.paths = vec!["/products/{store}/{id}".to_owned()];
+        assert_eq!(product_target(&p, &url).expect("permitted path").1, "demo");
+        p.detail.paths.push("/{store}/demo/{id}".to_owned());
+        assert!(product_target(&p, &url).is_none());
+        for extra in ["234a", "345/other", "%2f"] {
+            let modified = url.join(extra).expect("url");
+            assert!(product_key(&p, &modified).is_none());
+        }
+    }
+
     #[test]
     fn one_decoded_query_only() {
         for (suffix, want) in [

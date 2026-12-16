@@ -1,6 +1,6 @@
 {
   "id": "navershopping",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "engine_api": 1,
   "start": "https://shopping.naver.com/ns/home",
   "search": {
@@ -14,7 +14,7 @@
     "query_key": "query",
     "product_label_suffix": " 찜하기",
     "seller_badges": ["인증", "우수셀러", "새 창에서 열림"],
-    "ad_labels": ["광고", "광고 새 창에서 열림", "스폰서"],
+    "ad_labels": ["광고", "광고 새 창에서 열림", "스폰서", "슈퍼적립 광고", "플러스세일 광고"],
     "empty_labels": []
   },
   "detail": {
@@ -30,7 +30,7 @@
       }
     ],
     "fields": {
-      "option": ["선택한 옵션", "선택 옵션"],
+      "option": ["선택한 옵션", "선택 옵션", "색상"],
       "shipping": ["배송비", "무료배송"],
       "price": ["상품 가격", "판매가", "할인가"],
       "sold_out": ["품절", "일시품절"],

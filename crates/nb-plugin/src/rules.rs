@@ -203,32 +203,33 @@ impl Package {
         {
             return Err(invalid("invalid site field or path"));
         }
-        let map = p.id == Site::Navermap;
-        let ok = if map {
-            s.binding == "frame_query_new_document"
-                && d.binding == "place_path_frame_match"
-                && s.input_role == "combobox"
-                && s.frame_title.as_deref().is_some_and(legal)
-                && d.frame_title.as_deref().is_some_and(legal)
-                && s.heading_suffix.is_none()
-                && s.list_heading.is_none()
-                && s.product_label_suffix.is_none()
-                && s.seller_badges.is_empty()
-        } else {
-            s.binding == "top_query_heading_new_document"
-                && d.binding == "product_path_seller_match"
-                && s.input_role == "textbox"
-                && s.heading_suffix.as_deref().is_some_and(legal)
-                && s.list_heading.as_deref().is_some_and(legal)
-                && s.product_label_suffix.as_deref().is_some_and(legal)
-                && labels(&s.seller_badges)
-                && s.frame_title.is_none()
-                && d.frame_title.is_none()
-        };
-        let fields: &[&str] = if map {
-            &["address", "hours", "group_seating"]
-        } else {
-            &["option", "shipping", "price", "sold_out", "in_stock"]
+        let (ok, fields, store_count): (bool, &[&str], usize) = match p.id {
+            Site::Navermap => (
+                s.binding == "frame_query_new_document"
+                    && d.binding == "place_path_frame_match"
+                    && s.input_role == "combobox"
+                    && s.frame_title.as_deref().is_some_and(legal)
+                    && d.frame_title.as_deref().is_some_and(legal)
+                    && s.heading_suffix.is_none()
+                    && s.list_heading.is_none()
+                    && s.product_label_suffix.is_none()
+                    && s.seller_badges.is_empty(),
+                &["address", "hours", "group_seating"],
+                0,
+            ),
+            Site::Navershopping => (
+                s.binding == "top_query_heading_new_document"
+                    && d.binding == "product_path_seller_match"
+                    && s.input_role == "textbox"
+                    && s.heading_suffix.as_deref().is_some_and(legal)
+                    && s.list_heading.as_deref().is_some_and(legal)
+                    && s.product_label_suffix.as_deref().is_some_and(legal)
+                    && labels(&s.seller_badges)
+                    && s.frame_title.is_none()
+                    && d.frame_title.is_none(),
+                &["option", "shipping", "price", "sold_out", "in_stock"],
+                1,
+            ),
         };
         if !ok
             || !validate_routes(&p)
@@ -236,7 +237,7 @@ impl Package {
             || fields.iter().any(|f| !d.fields.contains_key(*f))
             || !d.paths.iter().all(|v| {
                 v.split('/').filter(|s| *s == "{id}").count() == 1
-                    && v.split('/').filter(|s| *s == "{store}").count() == usize::from(!map)
+                    && v.split('/').filter(|s| *s == "{store}").count() == store_count
                     && path(&v.replace("{id}", "1").replace("{store}", "store"))
             })
         {

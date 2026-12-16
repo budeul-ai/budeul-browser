@@ -27,3 +27,22 @@ def selected(query, rows):
             raise SystemExit(5)
         return matches[0]
     return None
+
+
+def check_detail(site, item, detail):
+    """A store shell with an unknown price is not a passing public price check."""
+    if detail.get("status") != "ok" or item["item_id"] != detail.get("item_id"):
+        raise SystemExit(4)
+    if site == "navershopping":
+        price = detail.get("price_krw")
+        verified = (
+            detail.get("verified_by") == "product_path_seller_match"
+            and type(price) is int
+            and price > 0
+            and detail.get("seller")
+            and detail.get("label")
+        )
+        if not verified:
+            print("PUBLIC unconfirmed product, seller or price", flush=True)
+            raise SystemExit(4)
+        print("PASS confirmed product, seller and detail price", flush=True)

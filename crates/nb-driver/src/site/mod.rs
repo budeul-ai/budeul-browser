@@ -54,6 +54,20 @@ struct Row {
     price: Option<u64>,
     shipping: Option<u64>,
 }
+/// A pending observation may have a verified partial result. Only the last
+/// observation can supply it, so a navigation or later refusal invalidates it.
+enum Observation<T> {
+    Ready(T),
+    Pending { on_timeout: Result<T> },
+}
+impl<T> Observation<T> {
+    fn waiting_for_detail() -> Self {
+        Self::Pending {
+            on_timeout: Err(Failure("detail_mismatch")),
+        }
+    }
+}
+
 struct Previous {
     at: Instant,
     tab: TabId,
@@ -206,25 +220,32 @@ impl Flow<'_> {
         Page::new(self.inner, tab, cap)
     }
 
-    /// Only read observations are retried. Never repeat input on timeout.
+    /// Repeat only reads. A definitive rejection (including `detail_mismatch`)
+    /// stops immediately. Every sample checks the current document and grant.
     async fn observe<T>(
         &self,
         tab: TabId,
-        mut verify: impl FnMut(&Page) -> Result<T>,
+        mut verify: impl FnMut(&Page) -> Result<Observation<T>>,
     ) -> Result<(Page, T)> {
         let deadline = Instant::now() + self.inner.options.step_timeout;
         loop {
-            let result = match self.inspect(tab).await {
-                Ok(page) => verify(&page).map(|v| (page, v)),
-                Err(e) => Err(e),
-            };
+            let result = self
+                .inspect(tab)
+                .await
+                .and_then(|page| verify(&page).map(|reading| (page, reading)));
+            let now = Instant::now();
             match result {
-                Err(Failure("unverified_query" | "layout_changed" | "detail_mismatch"))
-                    if Instant::now() < deadline =>
-                {
-                    tokio::time::sleep(Duration::from_millis(150)).await;
+                Ok((page, Observation::Ready(value))) => return Ok((page, value)),
+                Ok((page, Observation::Pending { on_timeout })) if now >= deadline => {
+                    return on_timeout.map(|v| (page, v));
                 }
-                other => return other,
+                Ok((_, Observation::Pending { .. })) => {}
+                Err(Failure("unverified_query" | "layout_changed")) if now < deadline => {}
+                Err(error) => return Err(error),
+            }
+            tokio::select! {
+                () = self.request.cancel.cancelled() => return Err(self.request.cancel.error().into()),
+                () = tokio::time::sleep_until(deadline.min(now + Duration::from_millis(150))) => {}
             }
         }
     }
@@ -361,7 +382,9 @@ impl Flow<'_> {
         }
         self.close_detail(session).await?;
         let tab = self.home(session).await?;
-        let (page, field) = self.observe(tab, |page| page.field(p)).await?;
+        let (page, field) = self
+            .observe(tab, |page| page.field(p).map(Observation::Ready))
+            .await?;
         let popups = self
             .act(tab, Some((&page, field)), |target| {
                 let Some(target) = target else {
@@ -399,7 +422,7 @@ impl Flow<'_> {
                 {
                     return Err(Failure("unverified_query"));
                 }
-                Ok(current)
+                Ok(Observation::Ready(current))
             })
             .await?;
         self.present(session, args, listing, tab, None)
@@ -422,12 +445,13 @@ impl Flow<'_> {
             let nonce = u128::from_be_bytes(bytes);
             let id = format!("{}{nonce:032x}", p.id.prefix());
             let mut item = json!({"item_id":id,"label":row.label});
-            if p.id == Site::Navermap {
-                item["category"] = json!(row.secondary);
-            } else {
-                item["seller"] = json!(row.secondary);
-                item["price_krw"] = json!(row.price);
-                item["shipping_krw"] = json!(row.shipping);
+            match p.id {
+                Site::Navermap => item["category"] = json!(row.secondary),
+                Site::Navershopping => {
+                    item["seller"] = json!(row.secondary);
+                    item["price_krw"] = json!(row.price);
+                    item["shipping_krw"] = json!(row.shipping);
+                }
             }
             items.push(item);
             candidates.insert(id, row);
@@ -543,14 +567,30 @@ impl Flow<'_> {
                         .is_some_and(|t| t.opener == Some(tab)) =>
             {
                 session.detail_tab = Some(*popup);
+                // A background store tab may render just the title and defer
+                // the selling panel until visible. Focus only this click's popup.
+                let extra = self
+                    .act(tab, None, |_| {
+                        vec![Step::Tab {
+                            op: TabOp::Focus,
+                            id: Some(*popup),
+                            url: None,
+                        }]
+                    })
+                    .await?;
+                if !extra.is_empty() {
+                    return Err(Failure("origin_denied"));
+                }
                 *popup
             }
             _ => return Err(Failure("origin_denied")),
         };
         let (_, mut data) = self
             .observe(detail, |new| {
-                if p.id == Site::Navershopping && new.top.number == page.top.number {
-                    return Err(Failure("detail_mismatch"));
+                if p.id == Site::Navershopping
+                    && (new.top.number == page.top.number || new.top.url.as_str() == "about:blank")
+                {
+                    return Ok(Observation::waiting_for_detail());
                 }
                 new.detail(p, &last.query, selected)
             })
