@@ -2,7 +2,7 @@
 
 ## 1. 목적과 의도
 
-budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서 작업한다.
+budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서, 다중 작업 공간 서버에서는 대화 안의 입력 영역에서 작업한다.
 
 - 같은 작업 공간에 연결한 CLI·stdio MCP·HTTP MCP는 작업 공간의 도구와 제어권·승인 정책을 공유한다. StoneTread의 `McpToolset`은 HTTP MCP를 사용하는 클라이언트의 한 예다. 브라우저는 특정 에이전트 프레임워크 없이도 실행할 수 있다.
 - `act`는 여러 단계를 묶어 실행하고 결과 화면을 함께 돌려준다. 모델 호출 횟수와 전달하는 텍스트를 줄이는 것이 목적이다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
@@ -175,9 +175,10 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 |---|---|
 | `nb-api` | 도구·제어 API 타입, 작업 공간 ID와 목록 검증, 모델이 보는 도구 설명, 오류 코드와 "다음 할 일" 문장 |
 | `nb-cdp` | CDP 전송과 명령·이벤트 타입. 서버는 Chromium 파이프, 데스크톱은 앱에 연결된 Unix 스트림을 사용한다 |
-| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js` |
+| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js`, 등록된 로그인 화면에 값을 넣는 `signin`, 탭 하나의 그림과 사람의 입력을 다루는 `view` |
 | `nb-guard` | 승인 범주 분류, 엄격 origin 목록, 승인 token과 묶기 |
 | `nb-live` | 라이브 뷰: RFB relay, 입력 filter, live token, vendored noVNC와 내장 viewer(`ime.js`, `paste.js`) |
+| `nb-input` | 보안 입력 영역: 입장권과 세션, HPKE 복호화, 전용 리스너의 경로와 입력 페이지, vendored `@hpke/core` |
 | `nb-daemon` | `budeul-browserd`의 서버 프로세스 감독 또는 데스크톱 작업 공간별 드라이버와 탭 연결, HTTP API·MCP, 제어 상태와 호출 기록 |
 | `nb-cli` | CLI와 stdio MCP를 제공하는 `budeul-browser`, 프로필·작업 공간·데몬을 관리하는 `budeul-browser-desktop` |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
@@ -320,7 +321,7 @@ budeul-browser approve a7 --by 김철수 --out /tmp/approval   # token은 파일
 budeul-browser act --approval-file /tmp/approval click e12
 ```
 
-**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다.
+**비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다. 다중 작업 공간 서버에서는 [보안 입력](design.md#89-보안-입력)을 켜면 사용자가 대화 안의 입력 영역에서 내고, 데몬이 등록된 로그인 화면에 넣는다. CAPTCHA와 등록되지 않은 화면은 같은 영역에 그 탭만 띄워 사람이 직접 처리한다([탭 화면](design.md#탭-화면)).
 
 **서버 토큰과 권한.** agent token은 작업 공간에서 허용한 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
 
@@ -330,7 +331,7 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 **배포(예시).** `deploy/k8s/`는 클러스터에서 돌려 보지 않은 예시다. 에이전트 인스턴스마다 StatefulSet(replica 1, `/data` claim) 하나와 ClusterIP Service. `replicas: 0`이 재우고 claim은 남는다. token은 Secret 파일, `/run`에 emptyDir, liveness `/healthz`, readiness `/readyz`, grace 30초, uid 1000, capability 모두 버림, requests 500m/768Mi와 limits 2/2Gi(출발점). NetworkPolicy는 앱의 namespace에서 7310으로만 들이고, DNS와 늘 거절하는 범위를 뺀 인터넷으로만 내보낸다. 예시는 seccomp 프로필을 정하지 않는다(kubelet이 `--seccomp-default` 없이 도는 기본 K3s에서는 Unconfined). containerd의 `RuntimeDefault`는 Chromium sandbox의 user namespace를 막으므로, 굳힌 길로 runtime 기본에 그 호출을 더한 Localhost 프로필(`deploy/k8s/seccomp/`)을 component로 싣는다. arm64 프로필은 podman에서 capability 없이 한 번 돌려 sandbox가 켜졌다(n=1). 점검은 `scripts/k8s-check.sh`(오프라인, API schema 검증 아님)다(design.md §10).
 
-**TLS.** daemon에는 TLS가 없다. 클러스터 안에서 daemon으로 가는 것은 평문 HTTP다: bearer token, live token, 라이브 뷰의 화면과 사람의 입력. 그래서 TLS는 앞에서 끝낸다. 사람의 브라우저는 HTTPS로 앱에 닿고, 앱이 viewer 페이지(`/live/`), 라이브 뷰 WebSocket(`GET /v1/live`), `GET /v1/live/state`, controller의 take와 release를 daemon에 넘긴다. daemon의 7310을 Ingress나 Gateway로 바로 내지 않는다. 클러스터 안의 평문까지 막아야 하면 mesh의 mTLS처럼 pod 밖의 것이 맡는다.
+**TLS.** daemon에는 TLS가 없다. 클러스터 안에서 daemon으로 가는 것은 평문 HTTP다: bearer token, live token, 라이브 뷰의 화면과 사람의 입력. 그래서 TLS는 앞에서 끝낸다. 사람의 브라우저는 HTTPS로 앱에 닿고, 앱이 viewer 페이지(`/live/`), 라이브 뷰 WebSocket(`GET /v1/live`), `GET /v1/live/state`, controller의 take와 release를 daemon에 넘긴다. daemon의 7310을 Ingress나 Gateway로 바로 내지 않는다. 클러스터 안의 평문까지 막아야 하면 mesh의 mTLS처럼 pod 밖의 것이 맡는다. 보안 입력의 값은 이 구간에서도 암호문이다. 다만 입력 영역의 페이지를 보내는 것도 같은 프록시이므로 그 앞단을 바꿀 수 있는 운영자는 막지 못한다([한계](secure-input-proposal.md#10-지키는-것과-한계)).
 
 ## 5. 성능과 효율
 
@@ -463,6 +464,10 @@ budeul-browser act --approval-file /tmp/approval click e12
 | `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | 그 범주의 단계를 사람에게 묻거나(`ask`), 그냥 하거나(`allow`), 막는다(`deny`) |
 | `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | 없음 | 무언가를 바꾸는 모든 단계가 묻는 host를 쉼표로 더한다. 256개까지 |
 | `BUDEUL_BROWSER_APPROVAL_TTL` | `300` | 승인 token의 초, 1~3600 |
+| `BUDEUL_BROWSER_INPUT_LISTEN` | 없음 | [보안 입력](design.md#89-보안-입력) 리스너의 주소, 예: `0.0.0.0:7311`. 아래 셋과 함께, 다중 작업 공간 서버에서만 |
+| `BUDEUL_BROWSER_INPUT_URL` | 없음 | 사용자 기기에서 보는 입력 영역의 출처. `https://…`이거나 시험용 `http://localhost:포트`, `http://127.0.0.1:포트` |
+| `BUDEUL_BROWSER_INPUT_PARENTS` | 없음 | 입력 영역을 iframe에 넣을 수 있는 대화 앱의 출처. 쉼표로 나누고 16개까지 |
+| `BUDEUL_BROWSER_INPUT_RULES` | 없음 | 로그인 규칙 파일의 경로 |
 | `BUDEUL_BROWSER_DEV_CDP` | 꺼짐 | `1`이면 날 CDP를 보내는 `POST /v1/dev/cdp`를 낸다. 개발용이고 배포에서는 켜지 않는다 |
 | `BUDEUL_BROWSER_LOG` | `info` | log filter, 예: `info,nb_cdp=debug` |
 
@@ -482,6 +487,7 @@ CLI는 `BUDEUL_BROWSER_SOCKET` 또는 `BUDEUL_BROWSER_RUN_DIR`로 Unix 소켓을
 | 이 문서 | 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정 |
 | [design.md](design.md) | 자세한 계약과 규칙, [결정] 기록과 근거: 도구 §4, driver §5, 제어와 라이브 뷰 §6, 승인 §7, daemon 인터페이스 §8, 이미지와 생명주기 §9, Kubernetes §10, trace §11, 성능 §12, 밖의 조각이 쓸 계약 §13, 검증과 QA §14, 열린 결정 §15, 위험 §16, 출처 §17 |
 | [browser-performance-proposal.md](browser-performance-proposal.md) | 행동을 일찍 끝내는 방법과 패널 단위 스냅샷의 제안, 그 근거 측정 |
+| [secure-input-proposal.md](secure-input-proposal.md) | 대화 안에서 로그인하는 입력 영역의 근거, 화면 흐름, 한계와 검사 결과. 계약은 design.md §8.9 |
 | [qa/README.md](../qa/README.md) | 모델 QA의 방법, 실제 사이트의 규칙, 판정 |
 | [qa/fixtures/site/README.md](../qa/fixtures/site/README.md) | 시험 페이지마다의 사실 |
 | [AGENTS.md](../AGENTS.md) | 이 저장소에서 일할 때의 명령, 검증 목록, 규칙 |

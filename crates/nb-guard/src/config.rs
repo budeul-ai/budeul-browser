@@ -213,6 +213,12 @@ impl GuardConfig {
             .chain(self.strict.extra().iter().map(String::as_str))
     }
 
+    /// Is `host`, as an address has it, on the strict list in use?
+    #[must_use]
+    pub fn is_strict_host(&self, host: &str) -> bool {
+        self.strict.covering(&format!("https://{host}")).is_some()
+    }
+
     pub(crate) fn strict(&self) -> &StrictHosts {
         &self.strict
     }

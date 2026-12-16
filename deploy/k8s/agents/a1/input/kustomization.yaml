@@ -1,0 +1,22 @@
+# The input area of the agent "a1". Put your own names in before use:
+#
+#   url      the origin people see the input area at: one host per agent, the same as in
+#            ingress.yaml, and never the chat app's own (that app could read what is typed)
+#   parents  the origins of the chat apps that show it, separated by commas
+#   signin.json  the sites a person can sign in to. The daemon reads it at every request; an
+#            address that is not in it is refused. Register only sites tried with a real
+#            sign-in (qa/secure-input/README.md)
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+components:
+  - ../../../secure-input
+resources:
+  - ingress.yaml
+configMapGenerator:
+  - name: browser-input
+    namespace: budeul-browser
+    literals:
+      - url=https://input-a1.example.com
+      - parents=https://chat.example.com
+    files:
+      - signin.json

@@ -127,6 +127,14 @@ The list contains up to 100 recent downloads for the workspace. Anyone with its 
 
 Keep the `request_help` call connected while the person works. On `handed_back`, read the same tab again. Stop on timeout or automatic return.
 
+On a server with [sign-in from the conversation](server.md#sign-in-from-the-conversation), `request_help` answers `pending` at once with a `request_id`, whatever the reason. End your turn, or ask again with that ID. The answer comes when something changes or after 20 seconds.
+
+```sh
+budeul-browser request-help --status help-9c1f22ab-3
+```
+
+The equivalent MCP arguments are `{"request_id": "help-9c1f22ab-3"}`. On `handed_back`, take a new snapshot and check the page. After a sign-in, `site` says only whether the login page is gone. On `declined`, `nobody_came`, or `left_idle`, stop and tell the user. Do not start another request by yourself, and never ask for the password in the conversation.
+
 If the person explicitly says they have finished and asks to continue, the local desktop owner can also reclaim control in that workspace.
 
 ```sh

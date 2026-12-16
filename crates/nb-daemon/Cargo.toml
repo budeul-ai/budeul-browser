@@ -17,6 +17,7 @@ axum.workspace = true
 base64.workspace = true
 command-fds.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["server"] }
 hyper-util = { workspace = true, features = ["service"] }
@@ -24,6 +25,7 @@ nb-api.workspace = true
 nb-cdp.workspace = true
 nb-driver.workspace = true
 nb-guard.workspace = true
+nb-input.workspace = true
 nb-live.workspace = true
 nb-plugin.workspace = true
 sha2.workspace = true

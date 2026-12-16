@@ -127,6 +127,7 @@ async fn a_person_signs_in_through_the_live_view_where_the_agent_may_not() {
         by,
         waited_ms,
         note,
+        ..
     } = data
     else {
         panic!("not handed back: {data:?}\n{text}")

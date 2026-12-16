@@ -10,6 +10,7 @@
 mod endpoints;
 mod form;
 mod server;
+mod signin;
 mod site;
 mod workflows;
 

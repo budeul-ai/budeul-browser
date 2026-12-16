@@ -90,6 +90,9 @@ impl WorkspaceRuntime {
             () = app.workspace_quit.notified() => None,
             result = &mut supervisor => Some(result),
         };
+        if let Some(input) = &app.input {
+            input.leave(app.config.initial_workspace());
+        }
         let cancelled = app.calls.close();
         app.events.close();
         tracing::info!(workspace=%app.config.initial_workspace(),cancelled,"closing workspace");

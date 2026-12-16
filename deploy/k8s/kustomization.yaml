@@ -4,7 +4,9 @@
 #
 #   namespace/   once per cluster: the namespace and the NetworkPolicy of every browser pod
 #   agent/       one agent's browser: StatefulSet (with its /data claim) and Service
-#   agents/a1/   an instance of agent/ for the agent "a1", with its own tokens
+#   agents/a1/   an instance of agent/ for the agent "a1", with its own tokens; its input/
+#                adds sign-ins from the conversation, off until listed there
+#   secure-input/  what every agent's input/ has in common
 #   seccomp/     the Localhost seccomp profiles and the component that switches to them
 #
 # Before the first apply, put the instance's two tokens next to its kustomization (never in

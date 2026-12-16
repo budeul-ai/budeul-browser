@@ -1,0 +1,32 @@
+[package]
+name = "nb-input"
+description = "The input area of the conversation: one-time tickets, encrypted input and the page a person signs in or uses the tab on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["query"] }
+base64.workspace = true
+getrandom.workspace = true
+hpke.workspace = true
+nb-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# Tests seal messages too; the daemon only opens them.
+hpke = { workspace = true, features = ["getrandom"] }
+tokio = { workspace = true, features = ["rt", "test-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true

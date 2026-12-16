@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "sites": [
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/plain/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/script/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/slow/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/picture/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/puzzle/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/otp/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}], "code": {"origin": "http://127.0.0.1:18080", "path": "/signin/otp/code", "field": [{"role": "textbox", "label": "인증번호"}], "digits": 6, "submit": [{"role": "button", "label": "확인"}]}},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/otp-auto/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}], "code": {"origin": "http://127.0.0.1:18080", "path": "/signin/otp-auto/code", "field": [{"role": "textbox", "label": "인증번호"}], "digits": 6}},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/approve/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}], "approve": {"origin": "http://127.0.0.1:18080", "path": "/signin/approve/approve", "shows": [{"role": "heading", "label": "휴대폰 승인"}]}},
+    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/get/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]}
+  ]
+}

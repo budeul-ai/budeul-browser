@@ -1,0 +1,24 @@
+# TLS ends here, and only the input area is behind it. Keep who may change this host's route
+# and certificate apart from who deploys the chat app: whoever can serve another page here can
+# read what people type. Leave request bodies and the Authorization header out of its logs.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: browser-input
+  namespace: budeul-browser
+spec:
+  tls:
+    - hosts:
+        - input-a1.example.com
+      secretName: input-a1-tls
+  rules:
+    - host: input-a1.example.com
+      http:
+        paths:
+          - path: /input/v1/
+            pathType: Prefix
+            backend:
+              service:
+                name: browser
+                port:
+                  name: input

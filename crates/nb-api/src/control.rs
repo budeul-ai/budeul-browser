@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::info::BrowserStatus;
 use crate::text::{Elapsed, NotShown, PageText, Quoted, Utc};
-use crate::tools::{ActArgs, HelpReason, StepOutcome};
+use crate::tools::{ActArgs, HelpReason, InputStage, StepOutcome};
+use crate::workspace::WorkspaceId;
 use crate::{ApiError, ApprovalId, CallId, SnapshotId, TabId};
 
 /// Who drives the browser.
@@ -677,6 +678,13 @@ pub enum DaemonEvent {
         restarts: u32,
         at_ms: u64,
     },
+    /// A request for a person began, changed or ended in some workspace of the profile. Only a hint to
+    /// read `GET /v1/input/requests` again: events can be lost.
+    InputChanged {
+        request_id: String,
+        workspace: WorkspaceId,
+        at_ms: u64,
+    },
     /// This subscriber read too slowly and `missed` events were dropped for it; `GET
     /// /v1/state` says where things stand.
     Lagged {
@@ -694,9 +702,57 @@ impl DaemonEvent {
             DaemonEvent::ControlChanged { .. } => "control_changed",
             DaemonEvent::ApprovalNeeded { .. } => "approval_needed",
             DaemonEvent::BrowserRestarted { .. } => "browser_restarted",
+            DaemonEvent::InputChanged { .. } => "input_changed",
             DaemonEvent::Lagged { .. } => "lagged",
         }
     }
+}
+
+/// One live request for a person, as `GET /v1/input/requests` lists it (design §8.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputRequest {
+    pub request_id: String,
+    pub workspace: WorkspaceId,
+    /// The conversation the workspace was registered for, when it was registered for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub reason: HelpReason,
+    /// The agent's words, for the app to quote.
+    pub message: String,
+    /// The origin of the page it is about; empty for an empty page.
+    pub site: String,
+    /// The name the operator gave the site, or its host.
+    pub name: String,
+    /// The person gets the tab itself, and no fields to fill in.
+    pub view: bool,
+    pub stage: InputStage,
+    /// When the request ends if nothing happens.
+    pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputRequests {
+    pub requests: Vec<InputRequest>,
+}
+
+/// The body of `POST /v1/input/requests/{id}/ticket`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputTicketRequest {
+    /// The person the app has authenticated. The first one a request sees stays its person, and
+    /// the agent is told it as `by`.
+    pub user: String,
+    /// The origin of the page that will hold the input area.
+    pub parent_origin: String,
+}
+
+/// A ticket that opens the input area once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputTicketResponse {
+    pub ticket: String,
+    /// Where the input area is. Open it in an iframe and hand it the ticket with `postMessage`.
+    pub url: String,
+    pub expires_at_ms: u64,
 }
 
 /// `GET /v1/trace/{call_id}`: what one `act` did. One line of JSON in the trace.

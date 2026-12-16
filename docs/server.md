@@ -7,7 +7,7 @@ Run one container per agent instance and login environment. The Rust daemon star
 | Mode | Browser sessions | Human access |
 | --- | --- | --- |
 | Default | One workspace | Watch or take over through [live view](#live-view). |
-| `BUDEUL_BROWSER_MULTI_WORKSPACE=1` | Multiple conversations share one Chromium process and sign-in. | Manage control per workspace. Full-display live view and raw CDP access are disabled. |
+| `BUDEUL_BROWSER_MULTI_WORKSPACE=1` | Multiple conversations share one Chromium process and sign-in. | Manage control per workspace. People can [sign in from the conversation](#sign-in-from-the-conversation). Full-display live view and raw CDP access are disabled. |
 
 ## Run locally
 
@@ -100,13 +100,45 @@ Each workspace has its own tabs, action order, approvals, control, and records. 
 
 Keep the run directory and management sockets private to the owner. For external access, supply a distinct `--mcp-port` and `--mcp-token-file` when opening each named workspace. Its authenticated `/mcp` listener uses the IP from `BUDEUL_BROWSER_LISTEN`. Publish only the required ports and give each agent its assigned endpoint and token.
 
+## Sign in from the conversation
+
+A multi-workspace server has no live view. Turn on the input area so that a person can sign in to a website, or do what only a person may, without leaving the chat. Both happen in an iframe that the chat app shows. The agent receives a request ID and the outcome.
+
+- **On a sign-in page you registered**, the person gets fields. The password is encrypted on their device, decrypted only in the daemon, and typed once into the page.
+- **Anywhere else**, such as a CAPTCHA, a payment check, or a sign-in no rule knows, the person sees the tab itself and clicks and types in it until they give it back. They see only the tab of their conversation. A sign-in that meets a CAPTCHA goes on this way in the same iframe.
+
+Set all four variables. With only some of them, or without `BUDEUL_BROWSER_MULTI_WORKSPACE=1`, the daemon exits and names the problem.
+
+| Variable | Value |
+| --- | --- |
+| `BUDEUL_BROWSER_INPUT_LISTEN` | A listener of its own, such as `0.0.0.0:7311` |
+| `BUDEUL_BROWSER_INPUT_URL` | The HTTPS origin people reach it at. Use one host per server, different from the chat app’s. |
+| `BUDEUL_BROWSER_INPUT_PARENTS` | Origins of the chat apps that may embed it, separated by commas |
+| `BUDEUL_BROWSER_INPUT_RULES` | Absolute path of the sign-in rules |
+
+**Register the sites yourself.** Each rule gives the exact address of a sign-in page and the elements that take the name, the password, and the click. Optional entries describe a numeric code, a wait for approval on a phone, and the signs of a CAPTCHA. On a page that matches no rule, the person gets the tab itself. The daemon reads the file again at each request, so a changed rule needs no restart. Start from these [sample rules](../qa/secure-input/rules/sites.json), and deploy only the sites where an account owner has [tried a real sign-in](../qa/secure-input/README.md#실제-사이트에서-확인하기).
+
+**Connect the chat app.** Its server holds the control token and calls port 7310.
+
+1. Subscribe to `GET /v1/events`. On `input_changed`, read `GET /v1/input/requests`. Each entry has the `thread_id` of its conversation, and `view` when the person gets the tab itself.
+2. Show a card only to the owner of that browser profile.
+3. When the authenticated owner opens the card, call `POST /v1/input/requests/{id}/ticket` with `{"user": "<display name>", "parent_origin": "<chat origin>"}`. The agent later sees this name as the person who helped.
+4. Load the returned `url` in an iframe. When it posts `{"type": "budeul-input", "event": "ready"}`, send `{"type": "budeul-input", "ticket": "…"}` to that origin. Set the iframe height from its `height` events, and give it the width of the window while they say `"wide": true`. Never put the ticket in a URL, a log, or the conversation.
+5. When the request leaves the list, resume the agent.
+
+The [sample host](../qa/secure-input/host.mjs) and its [page](../qa/secure-input/chat.html) do all of this in two short files. Do not turn the input area on for an app that does not authenticate its users.
+
+**End TLS in front of it.** Route only `/input/v1/` of its host to the input listener, and keep port 7310 private. Whoever can serve another page on this host can read what people type, so restrict who may change its route and certificate. The proxy can also see the pictures of the tab. The [Kubernetes example](../deploy/k8s/agents/a1/input/kustomization.yaml) has the port, the network policy, and the Ingress. It has not run on a cluster.
+
+Every conversation of the profile shares the resulting sign-in. Passkeys, HTTP authentication, permission prompts, and file choosers do not work in the tab view. Typing there is encrypted like the password, but the picture of the tab is protected only by TLS, and the daemon does not clear what a person typed into the site directly. Websites can tell that the browser is automated and may refuse, even after a person passes their CAPTCHA. See the [contract](design.md#89-보안-입력) and its [limits](secure-input-proposal.md#10-지키는-것과-한계).
+
 ## Test and release
 
 - `scripts/check.sh` runs formatting, linting, unit tests, dependency checks, and offline Kubernetes checks.
-- `scripts/e2e.sh` builds and tests Chromium in disposable containers. `qa/server-workspaces/run.sh` exercises [parallel workspaces](../qa/server-workspaces/README.md) on a local image.
+- `scripts/e2e.sh` builds and tests Chromium in disposable containers. `qa/server-workspaces/run.sh` exercises [parallel workspaces](../qa/server-workspaces/README.md) on a local image. `qa/secure-input/run.sh` signs in [from a conversation](../qa/secure-input/README.md), through the input area, to a test site.
 - `qa/run.sh eval` evaluates agent tasks. `qa/run.sh bench` measures latency without a model. See the [QA guide](../qa/README.md) for prerequisites.
 - The [release workflow](../.github/workflows/release.yml) builds and tests desktop packages and Linux images on pull requests to `main`. A matching `vMAJOR.MINOR.PATCH` tag publishes the archives, checksums, and container images after verification.
 
 ## Third-party notices
 
-Desktop packages include the Electron license and Chromium third-party notices. The server image redistributes Debian packages under their individual licenses. The viewer includes noVNC (MPL-2.0). The [seccomp profiles](../deploy/k8s/seccomp) derive from containers-common (Apache-2.0).
+Desktop packages include the Electron license and Chromium third-party notices. The server image redistributes Debian packages under their individual licenses. The viewer includes noVNC (MPL-2.0). The input area includes [@hpke/core](../crates/nb-input/vendor/README.md) (MIT). The [seccomp profiles](../deploy/k8s/seccomp) derive from containers-common (Apache-2.0).

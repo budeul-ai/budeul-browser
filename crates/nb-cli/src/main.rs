@@ -202,8 +202,9 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         Command::Extract(extract) => extract_tool(global, extract).await,
         Command::RequestHelp(help) => {
             let mut arguments = Map::new();
-            put(&mut arguments, "reason", Some(help.reason));
-            put(&mut arguments, "message", Some(help.message));
+            put(&mut arguments, "reason", help.reason);
+            put(&mut arguments, "message", help.message);
+            put(&mut arguments, "request_id", help.status);
             tool(
                 global,
                 ToolName::RequestHelp,

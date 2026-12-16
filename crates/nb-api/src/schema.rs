@@ -97,7 +97,8 @@ The only way a person can see and use this browser: it hands the browser over an
 task needs a sign-in, a code, a CAPTCHA, confirming a payment or anything only the account owner \
 may do, call it instead of ending with a request in your answer; never ask for a password in chat. \
 Say exactly what they should do. It returns when they hand it back, with their note, or when \
-nobody came in time. Then take a new snapshot: the page and its refs may have changed.";
+nobody came in time. Then take a new snapshot: the page and its refs may have changed. Open the \
+login page before a sign-in. On pending end your turn or call again with only its request_id.";
 
 fn tab() -> Value {
     json!({
@@ -411,7 +412,7 @@ fn extract_schema() -> Value {
 }
 
 fn request_help_schema() -> Value {
-    object(
+    let mut help = object(
         json!({
             "reason": {
                 "type": "string",
@@ -421,11 +422,20 @@ fn request_help_schema() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": MAX_HELP_MESSAGE_CHARS,
-                "description": "What the person should do, in a sentence or two."
+                "description": "What the person should do."
+            },
+            "request_id": {
+                "type": "string",
+                "description": "Alone: wait for this pending request."
             }
         }),
-        &["reason", "message"],
-    )
+        &[],
+    );
+    help["oneOf"] = json!([
+        {"required": ["reason", "message"]},
+        {"required": ["request_id"]}
+    ]);
+    help
 }
 
 #[cfg(test)]
@@ -724,8 +734,14 @@ mod tests {
             &[json!({"what": "images"}), json!({"selector": "#main"})],
         );
         agrees::<RequestHelpArgs>(
-            &[json!({"reason": "sign_in", "message": "네이버에 로그인해 주세요."})],
             &[
+                json!({"reason": "sign_in", "message": "네이버에 로그인해 주세요."}),
+                json!({"request_id": "help-9c1f22ab-3"}),
+            ],
+            &[
+                json!({}),
+                json!({"request_id": "help-9c1f22ab-3", "reason": "sign_in", "message": "x"}),
+                json!({"request_id": 3}),
                 json!({"reason": "sign_in"}),
                 json!({"reason": "lonely", "message": "x"}),
                 json!({"reason": "other", "message": "x", "urgent": true}),

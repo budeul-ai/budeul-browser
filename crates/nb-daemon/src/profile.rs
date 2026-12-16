@@ -9,12 +9,14 @@ use nb_api::info::BrowserStatus;
 use nb_api::workspace::{Catalog, OpenWorkspace, WorkspaceId, WorkspaceSpec};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
+use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::{Id, JoinSet};
 
 use crate::browser::{BrowserState, SharedBrowser};
 use crate::config::{Config, Tokens};
 use crate::control::Control;
+use crate::input::Inputs;
 use crate::workspace::{Host, WorkspaceRuntime};
 use crate::{DRAIN_GRACE, http};
 
@@ -74,11 +76,17 @@ struct ProfileRuntime {
     active: BTreeMap<WorkspaceId, Slot>,
     tasks: JoinSet<io::Result<()>>,
     shutdown: watch::Sender<bool>,
+    input: Option<Inputs>,
 }
 
 impl ProfileRuntime {
     fn new(config: &Config, browser: Option<SharedBrowser>) -> io::Result<Self> {
         Ok(Self {
+            input: config
+                .input
+                .as_ref()
+                .map(|area| Inputs::new(config, area))
+                .transpose()?,
             base: config.workspace(&WorkspaceId::default(), None)?,
             host: browser.map_or(Host::Dedicated(None), Host::Shared),
             active: BTreeMap::new(),
@@ -122,7 +130,13 @@ impl ProfileRuntime {
             ));
         }
         let port = config.mcp_port();
-        let runtime = WorkspaceRuntime::bind(config).await?;
+        let mut runtime = WorkspaceRuntime::bind(config).await?;
+        if let Some(input) = &self.input {
+            if id.is_default() {
+                input.tell(runtime.state.events.clone());
+            }
+            runtime.state.input = Some(input.clone());
+        }
         let status = runtime.state.browser.clone();
         let config = runtime.state.config.clone();
         let generation = runtime.state.generation.clone();
@@ -321,6 +335,16 @@ pub(super) async fn run(
         profile.shutdown.subscribe(),
         config.multi_server(),
     )?;
+    let mut area = JoinSet::new();
+    if let (Some(input), Some(settings)) = (&profile.input, &config.input) {
+        let listener = TcpListener::bind(settings.listen).await.map_err(|error| {
+            let shown = settings.listen;
+            io::Error::new(error.kind(), format!("cannot listen on {shown}: {error}"))
+        })?;
+        tracing::info!(listen = %settings.listen, url = settings.url, "serving the input area");
+        let stop = profile.shutdown.subscribe();
+        area.spawn(http::serve_input(listener, input.area().clone(), stop));
+    }
     profile
         .start(config.into_initial_workspace())
         .await

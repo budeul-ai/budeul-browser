@@ -26,13 +26,16 @@ mod policy;
 mod refs;
 mod render;
 mod roles;
+mod script;
 mod settle;
+pub mod signin;
 pub mod site;
 mod snapshot;
 mod steps;
 #[cfg(test)]
 mod testkit;
 mod tree;
+pub mod view;
 mod wait;
 
 use std::path::PathBuf;

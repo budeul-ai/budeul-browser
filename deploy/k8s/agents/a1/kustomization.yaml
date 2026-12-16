@@ -25,3 +25,6 @@ secretGenerator:
 # profile file is on every node.
 # components:
 #   - ../../seccomp
+# Sign-ins from the conversation (see input/kustomization.yaml): under `components` too, once
+# its names are your own.
+#   - input

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks deploy/k8s offline, without a cluster. Renders it with kustomize (or kubectl's own
-# kustomize, which needs no server) in a copy with two throwaway token files, as it is and with
-# the seccomp component, and checks what would fail silently on a cluster: the selectors of the
+# kustomize, which needs no server) in a copy with two throwaway token files, as it is, with
+# the seccomp component and with the input area, and checks what would fail silently on a cluster: the selectors of the
 # Service and the NetworkPolicy, the addresses the NetworkPolicy keeps the browser from, the
 # pod's security settings, the settings that must never be on, the grace period. Then the
 # seccomp profiles. Field names and references are left to the API server and kustomize.
@@ -28,6 +28,8 @@ mkdir "$work/localhost"
 printf 'resources: [../k8s]\ncomponents: [../k8s/seccomp]\n' >"$work/localhost/kustomization.yaml"
 render "$work/k8s" >"$work/plain.yaml"
 render "$work/localhost" >"$work/localhost.yaml"
+printf 'components:\n  - input\n' >>"$work/k8s/agents/a1/kustomization.yaml"
+render "$work/k8s" >"$work/input.yaml"
 
 python3 -I - "$work" "$root/deploy/k8s/seccomp" <<'PYTHON'
 import ipaddress, json, sys, yaml
@@ -39,10 +41,11 @@ def check(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
     failed += not ok
 
-for variant in ("plain", "localhost"):
+for variant in ("plain", "localhost", "input"):
     docs = [d for d in yaml.safe_load_all(open(f"{sys.argv[1]}/{variant}.yaml")) if d]
     one = lambda kind: next(d for d in docs if d["kind"] == kind)
-    sts, svc, np_ = one("StatefulSet"), one("Service"), one("NetworkPolicy")
+    policies = {d["metadata"]["name"]: d for d in docs if d["kind"] == "NetworkPolicy"}
+    sts, svc, np_ = one("StatefulSet"), one("Service"), policies.pop("budeul-browser")
     labels = sts["spec"]["template"]["metadata"]["labels"]
     picks = lambda selector: all(labels.get(k) == v for k, v in selector.items())
     pod = sts["spec"]["template"]["spec"]
@@ -61,7 +64,7 @@ for variant in ("plain", "localhost"):
     check(not any(pod.get(k) for k in ("hostNetwork", "hostPID", "hostIPC"))
           and all("hostPath" not in v for v in pod["volumes"]), f"{variant}: no host namespaces or hostPath")
     check(pod["terminationGracePeriodSeconds"] > 9, f"{variant}: grace above the daemon's 9 s stop")
-    want = None if variant == "plain" else {"type": "Localhost", "localhostProfile": "budeul-browser.json"}
+    want = None if variant != "localhost" else {"type": "Localhost", "localhostProfile": "budeul-browser.json"}
     check(psc.get("seccompProfile") == want, f"{variant}: seccomp profile {want}")
     spec = np_["spec"]
     check(spec["policyTypes"] == ["Ingress", "Egress"], f"{variant}: both directions are policed")
@@ -78,6 +81,31 @@ for variant in ("plain", "localhost"):
         check(not reachable(address), f"{variant}: out to {address} is refused")
     for address in ("1.1.1.1", "223.130.200.104", "2606:4700::1111"):
         check(reachable(address), f"{variant}: out to {address} is allowed")
+    ports = {p["name"]: p["port"] for p in svc["spec"]["ports"]}
+    kinds = {d["kind"] for d in docs}
+    if variant != "input":
+        check(ports == {"http": 7310} and not policies and "Ingress" not in kinds, f"{variant}: no input area")
+        continue
+    values = {e["name"]: e for e in c["env"]}
+    settings = one("ConfigMap")
+    ref = lambda name: values[f"BUDEUL_BROWSER_INPUT_{name}"]["valueFrom"]["configMapKeyRef"]
+    check(values["BUDEUL_BROWSER_MULTI_WORKSPACE"]["value"] == "1" and ports == {"http": 7310, "input": 7311}
+          and values["BUDEUL_BROWSER_INPUT_LISTEN"]["value"] == "0.0.0.0:7311", "input: a multi-workspace server with a listener of its own")
+    volume = next(v for v in pod["volumes"] if v["name"] == "input")["configMap"]
+    check(settings["metadata"]["namespace"] == sts["metadata"]["namespace"]
+          and {ref("URL")["name"], ref("PARENTS")["name"], volume["name"]} == {settings["metadata"]["name"]}
+          and {ref("URL")["key"], ref("PARENTS")["key"], "signin.json"} == set(settings["data"]), "input: its settings are found")
+    ingress = one("Ingress")["spec"]
+    (rule,), (tls,) = ingress["rules"], ingress["tls"]
+    (path,) = rule["http"]["paths"]
+    check(settings["data"]["url"] == f"https://{rule['host']}" and tls["hosts"] == [rule["host"]]
+          and settings["data"]["url"] not in settings["data"]["parents"].split(","), "input: one host with TLS, not the app's")
+    check(path["path"] == "/input/v1/" and path["backend"]["service"] == {"name": svc["metadata"]["name"], "port": {"name": "input"}},
+          "input: only the input area is behind it")
+    (extra,) = policies.values()
+    check(picks(extra["spec"]["podSelector"]["matchLabels"]) and extra["spec"]["policyTypes"] == ["Ingress"]
+          and [p["port"] for r in extra["spec"]["ingress"] for p in r["ports"]] == [7311], "input: in for the proxy: 7311 only")
+    check(json.loads(settings["data"]["signin.json"])["version"] == 1, "input: the sign-in rules are JSON")
 
 for arch, native in (("amd64", "SCMP_ARCH_X86_64"), ("arm64", "SCMP_ARCH_AARCH64")):
     profile = json.loads((Path(sys.argv[2]) / f"budeul-browser-{arch}.json").read_text())

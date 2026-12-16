@@ -1,0 +1,13 @@
+# Sign-ins from the conversation (docs/design.md 8.9): the input area of one agent's browser,
+# on a port of its own. Makes the server a multi-workspace one, which has no live view. Reads
+# the settings that differ per agent from the ConfigMap browser-input, so this is listed by
+# the component that makes one: see agents/a1/input.
+#
+# Not run on a cluster.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - networkpolicy.yaml
+patches:
+  - path: statefulset.yaml
+  - path: service.yaml

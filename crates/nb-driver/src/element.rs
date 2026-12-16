@@ -17,10 +17,7 @@ use nb_cdp::protocol::dom::{
     BackendNodeId, DescribeNode, GetContentQuads, GetFrameOwner, GetNodeForLocation,
     NodeForLocation, ResolveNode,
 };
-use nb_cdp::protocol::input::{
-    DispatchKeyEvent, DispatchMouseEvent, ImeSetComposition, InsertText, KeyEventType,
-    MouseEventType,
-};
+use nb_cdp::protocol::input::{DispatchMouseEvent, InsertText, MouseEventType};
 use nb_cdp::protocol::page::{CreateIsolatedWorld, GetLayoutMetrics, LayoutViewport};
 use nb_cdp::protocol::runtime::{CallArgument, CallFunctionOn, ExecutionContextId, RemoteObject};
 use nb_cdp::{CdpError, SessionId};
@@ -2218,19 +2215,7 @@ impl Run<'_> {
     /// dialog or closed its tab over it.
     pub(crate) async fn key(&self, tab: TabId, modifiers: u8, key: &Key) -> Result<bool, Stop> {
         let session = self.top_session(tab)?;
-        let event = |kind, text| DispatchKeyEvent {
-            kind,
-            modifiers,
-            key: &key.key,
-            code: &key.code,
-            windows_virtual_key_code: key.vk,
-            text,
-        };
-        let down = match key.text.as_deref() {
-            Some(text) => event(KeyEventType::KeyDown, Some(text)),
-            None => event(KeyEventType::RawKeyDown, None),
-        };
-        let up = event(KeyEventType::KeyUp, None);
+        let (down, up) = key.events(modifiers);
         let pressed = self
             .page_call(tab, self.cdp.call(Some(&session), &down))
             .await;
@@ -2255,15 +2240,7 @@ impl Run<'_> {
     pub(crate) async fn insert(&self, tab: TabId, text: &str) -> Result<bool, Stop> {
         let session = self.top_session(tab)?;
         let key = &keys::COMPOSING;
-        let event = |kind| DispatchKeyEvent {
-            kind,
-            modifiers: 0,
-            key: &key.key,
-            code: &key.code,
-            windows_virtual_key_code: key.vk,
-            text: None,
-        };
-        let (down, up) = (event(KeyEventType::RawKeyDown), event(KeyEventType::KeyUp));
+        let (down, up) = key.events(0);
         let later = || Unreleased::Key {
             modifiers: 0,
             key: (&*key.key).into(),
@@ -2284,13 +2261,7 @@ impl Run<'_> {
 
     /// The text itself, composed first where people compose it.
     async fn commit(&self, tab: TabId, session: &SessionId, text: &str) -> Result<(), Halt> {
-        if keys::composed(text) {
-            let end = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
-            let compose = ImeSetComposition {
-                text,
-                selection_start: end,
-                selection_end: end,
-            };
+        if let Some(compose) = keys::composition(text) {
             self.page_call(tab, self.cdp.call(Some(session), &compose))
                 .await?;
         }
@@ -2509,7 +2480,7 @@ struct FocusNode {
 }
 
 /// A mouse event at a point of the tab's viewport.
-fn mouse_event(
+pub(crate) fn mouse_event(
     at: Point,
     kind: MouseEventType,
     button: &'static str,

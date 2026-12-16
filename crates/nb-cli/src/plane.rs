@@ -650,6 +650,15 @@ pub fn event_line(name: &str, data: &str) -> String {
         DaemonEvent::BrowserRestarted { restarts, at_ms } => {
             format!("{} browser_restarted ({restarts} restarts)", at(*at_ms))
         }
+        DaemonEvent::InputChanged {
+            request_id,
+            workspace,
+            at_ms,
+        } => format!(
+            "{} input_changed {} in {workspace}",
+            at(*at_ms),
+            PageText(request_id)
+        ),
         DaemonEvent::Lagged { missed, at_ms } => {
             format!("{} lagged: {missed} events were missed", at(*at_ms))
         }
