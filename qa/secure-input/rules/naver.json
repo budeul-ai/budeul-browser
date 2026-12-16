@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "sites": [
+    {
+      "name": "네이버",
+      "login": {
+        "origin": "https://nid.naver.com",
+        "path": "/nidlogin.login",
+        "username": [{ "id": "id" }],
+        "password": [{ "id": "pw" }],
+        "submit": [{ "id": "loginBtn_column" }, { "id": "loginBtn_row" }]
+      }
+    }
+  ]
+}
