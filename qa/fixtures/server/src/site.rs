@@ -18,6 +18,7 @@ pub struct Site {
     origin_a: String,
     origin_b: String,
     audit: PathBuf,
+    signin: crate::signin::Signin,
 }
 
 /// A request, with its body already read.
@@ -119,11 +120,13 @@ impl Site {
             origin_a,
             origin_b,
             audit: crate::workflows::audit_path(),
+            signin: crate::signin::Signin::default(),
         }
     }
 
     pub fn route(&self, request: &Request) -> Answer {
         crate::workflows::route(&self.audit, request)
+            .or_else(|| self.signin.route(request))
             .or_else(|| endpoints::route(request))
             .unwrap_or_else(|| Answer::now(self.file(request)))
     }

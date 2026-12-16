@@ -59,6 +59,8 @@ tower = { version = "0.5.3", default-features = false, features = ["util"] }
 # Only event macros are used. Attribute macros would add a second syn to release builds.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+# Wipes what a person typed for a site when it is dropped. Pure Rust; `hpke` uses it too.
+zeroize = { version = "1.8.2", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

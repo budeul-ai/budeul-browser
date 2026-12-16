@@ -684,6 +684,11 @@ impl Tab {
         self.requests_until(now, self.activity + window)
     }
 
+    /// Whether a request that began after `at` has no answer yet, however long it takes.
+    pub fn waits_since(&self, at: Instant) -> bool {
+        self.requests.values().any(|request| request.at >= at)
+    }
+
     pub fn requests_until(&self, now: Instant, mut until: Instant) -> Option<Instant> {
         for request in self.requests.values() {
             let stream_at = request.at + STREAM_AFTER;
