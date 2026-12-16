@@ -9,7 +9,8 @@
         "username": [{ "id": "id" }],
         "password": [{ "id": "pw" }],
         "submit": [{ "id": "loginBtn_column" }, { "id": "loginBtn_row" }]
-      }
+      },
+      "person_check": [{ "id": "captcha" }, { "id": "captchaimg" }]
     },
     {
       "name": "GitHub",

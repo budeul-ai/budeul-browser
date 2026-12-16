@@ -307,6 +307,12 @@ fn login(variant: &str, request: &Request) -> Answer {
             ),
             String::new(),
         ),
+        // The same, in place of the login and in a way no rule knows.
+        "puzzle" if failed => (
+            "<p>그림에 보이는 물건의 값은 얼마인가요?</p>\n<label>답 <input id=\"answer\"></label>\n"
+                .to_owned(),
+            String::new(),
+        ),
         _ => (plain(variant, ""), String::new()),
     };
     Answer::now(page("로그인", &format!("{sorry}{inner}"), &script))

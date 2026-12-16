@@ -137,6 +137,15 @@ const cases = {
     assert.equal((await agent).data.site, "person_check");
   },
 
+  // Sites change their words and their checks. What no rule knows must not pass for a login.
+  async "a check that no rule knows is not called a login"() {
+    const { agent } = await opened("puzzle");
+    await login(chat, NAME, WRONG);
+    await says(chat, "로그인됐는지 확인하지 못했어요");
+    assert.deepEqual([(await agent).data.site, (await submissions()).length, await state()], ["unknown", 1, "agent"]);
+    assert.match((await host.tool("snapshot", {})).body.text, /얼마인가요/);
+  },
+
   async "three wrong passwords and no fourth"() {
     const { agent } = await opened("plain");
     for (const left of [2, 1]) {
