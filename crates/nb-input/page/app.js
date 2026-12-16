@@ -92,7 +92,6 @@ function render(screen) {
     ($("username").value ? $("password") : $("username")).focus();
   } else if (screen.kind === "code") {
     $("title").textContent = `${screen.name} 인증번호`;
-    $("digits").maxLength = screen.max;
     text($("message"), null);
     $("digits").focus();
   } else if (screen.kind === "approve") {
@@ -206,7 +205,8 @@ $("code").addEventListener("submit", (event) => {
 
 $("digits").addEventListener("input", () => {
   // A pasted or autofilled code can have spaces, a hyphen or full-width digits.
-  const digits = $("digits").value.normalize("NFKC").replace(/\D/g, "");
+  // The length counts after that, so that what is pasted is not cut short before.
+  const digits = $("digits").value.normalize("NFKC").replace(/\D/g, "").slice(0, seen?.screen.max);
   if (digits !== $("digits").value) $("digits").value = digits;
 });
 

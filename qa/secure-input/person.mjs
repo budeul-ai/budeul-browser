@@ -1,0 +1,168 @@
+// A person at a real browser: Chrome, without a window, driven over a pipe. Clicks and types
+// where a person would; nothing is put into the page by script.
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const FOUND = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium", "/usr/bin/google-chrome"];
+
+export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Waits until `look` gives something truthy, and returns it. */
+export async function until(what, look, seconds = 30) {
+  const late = Date.now() + seconds * 1000;
+  for (;;) {
+    const found = await look();
+    if (found) return found;
+    if (Date.now() > late) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+export async function startPerson() {
+  const chrome = process.env.BUDEUL_BROWSER_TEST_CHROME ?? FOUND.find(existsSync);
+  if (!chrome) throw new Error("set BUDEUL_BROWSER_TEST_CHROME to a Chromium or Chrome");
+  const profile = await mkdtemp(join(tmpdir(), "nb-person-"));
+  const child = spawn(chrome, [
+    "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
+    "--password-store=basic", "--use-mock-keychain", "--force-device-scale-factor=2", `--user-data-dir=${profile}`, "about:blank",
+  ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const [, , , input, output] = child.stdio;
+  const waiting = new Map();
+  const hearing = new Set();
+  let last = 0;
+  let rest = Buffer.alloc(0);
+  output.on("data", (chunk) => {
+    rest = Buffer.concat([rest, chunk]);
+    for (let end = rest.indexOf(0); end >= 0; end = rest.indexOf(0)) {
+      const message = JSON.parse(rest.subarray(0, end).toString());
+      rest = rest.subarray(end + 1);
+      if (message.id) {
+        const { done, failed } = waiting.get(message.id);
+        waiting.delete(message.id);
+        if (message.error) failed(new Error(message.error.message));
+        else done(message.result);
+      } else {
+        hearing.forEach((hear) => hear(message));
+      }
+    }
+  });
+  const send = (method, params = {}, sessionId) => new Promise((done, failed) => {
+    last += 1;
+    const late = setTimeout(() => failed(new Error(`${method} had no answer`)), 15_000);
+    waiting.set(last, { done: (result) => { clearTimeout(late); done(result); }, failed });
+    input.write(`${JSON.stringify({ id: last, method, params, sessionId })}\0`);
+  });
+
+  /** A tab of its own, `width` wide. */
+  async function open(url, { width = 900, height = 900 } = {}) {
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    const frames = new Map();
+    const requests = [];
+    const hear = ({ method, params, sessionId: from }) => {
+      if (method === "Target.attachedToTarget" && from === sessionId) {
+        frames.set(params.sessionId, params.targetInfo);
+        send("Network.enable", {}, params.sessionId).catch(() => {});
+      }
+      else if (method === "Target.detachedFromTarget") frames.delete(params.sessionId);
+      else if (method === "Network.requestWillBeSent" && (from === sessionId || frames.has(from))) requests.push(params.request);
+    };
+    hearing.add(hear);
+    const here = (method, params) => send(method, params, sessionId);
+    await here("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await here("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    await here("Network.enable");
+    await here("Page.navigate", { url });
+
+    const evaluate = async (expression, session = sessionId) => {
+      const { result, exceptionDetails } = await send("Runtime.evaluate",
+        { expression, awaitPromise: true, returnByValue: true }, session);
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+    /** The session of the input area's own process, when there is one. */
+    const inner = () => [...frames].filter(([, info]) => info.type === "iframe").map(([id]) => id).at(-1);
+    const within = async (expression) => {
+      const session = inner();
+      return session ? evaluate(expression, session).catch(() => undefined) : undefined;
+    };
+
+    async function clickAt({ x, y }) {
+      await here("Page.bringToFront");
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await here("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      }
+    }
+    const middle = (find, scroll = true) => `(() => {
+      const found = ${find};
+      if (!found || !found.checkVisibility() || found.disabled) return null;
+      if (${scroll}) found.scrollIntoView({ block: "center" });
+      const { x, y, width, height } = found.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    })()`;
+    const button = (words) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(words)} && b.checkVisibility())`;
+
+    const tab = {
+      requests,
+      evaluate,
+      within,
+      /** The text a person sees in the input area. */
+      area: () => within("document.body.innerText"),
+      async click(words) {
+        await clickAt(await until(`the button ${words}`, () => evaluate(middle(button(words)))));
+      },
+      /** Clicks inside the input area: a position on the page, as the hand would, once it rests. */
+      async clickWithin(find) {
+        const look = async () => {
+          // The frame is as high as its page, and only the page around it scrolls.
+          const at = await within(middle(find, false));
+          const frame = await evaluate(`(() => { const f = [...document.querySelectorAll("iframe")].at(-1);
+            f.scrollIntoView({ block: "nearest" });
+            const { x, y } = f.getBoundingClientRect(); return { x, y }; })()`);
+          return at && { x: at.x + frame.x, y: at.y + frame.y };
+        };
+        let before;
+        await clickAt(await until(`${find} to rest`, async () => {
+          const now = await look();
+          const rests = now && before && now.x === before.x && now.y === before.y;
+          before = now;
+          return rests && now;
+        }));
+      },
+      async typeInto(id, words) {
+        const focused = () => within(`document.activeElement?.id === "${id}" && document.hasFocus()`);
+        await until(`the focus in ${id}`, async () => {
+          await tab.clickWithin(`document.getElementById("${id}")`);
+          await sleep(100);
+          return focused();
+        });
+        await within(`document.activeElement.select()`);
+        await here("Input.insertText", { text: words });
+      },
+      press: (words) => tab.clickWithin(button(words)),
+      async picture(path) {
+        const { data } = await here("Page.captureScreenshot", { format: "png" });
+        await (await import("node:fs/promises")).writeFile(path, Buffer.from(data, "base64"));
+      },
+      dark: () => here("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }),
+      async close() {
+        hearing.delete(hear);
+        await send("Target.closeTarget", { targetId });
+      },
+    };
+    return tab;
+  }
+
+  return {
+    open,
+    async close() {
+      child.kill();
+      await new Promise((done) => (child.exitCode === null && child.signalCode === null ? child.once("exit", done) : done()));
+      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+    },
+  };
+}

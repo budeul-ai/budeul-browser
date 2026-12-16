@@ -57,6 +57,25 @@
     let strayed = 0;
     let leaked = false;
 
+    // The browser writes the fields of a page to its session file, to restore them after a
+    // restart: all but passwords and fields that say no. These say no while they hold what was
+    // typed, and their forms for the copies that a site's script keeps in hidden fields.
+    const quiet = new Map();
+    const hush = (el) => {
+      for (const one of [el, el.form]) {
+        if (!one || quiet.has(one)) continue;
+        quiet.set(one, one.getAttribute('autocomplete'));
+        one.setAttribute('autocomplete', 'off');
+      }
+    };
+    const unhush = () => {
+      for (const [one, before] of quiet) {
+        if (before === null) one.removeAttribute('autocomplete');
+        else one.setAttribute('autocomplete', before);
+      }
+      quiet.clear();
+    };
+
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const setArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
     const boxes = () => {
@@ -204,6 +223,9 @@
       // Before the first key: from here the page may hold it.
       note: (token, which, value) => {
         if (token !== doc) return gone;
+        const el = parts.get(which);
+        if (!el?.isConnected) return { problem: 'moved' };
+        hush(el);
         typed.set(which, value);
         return {};
       },
@@ -243,6 +265,7 @@
         if (token !== doc) return gone;
         const left = holding(which).length;
         if (!left) for (const key of [...typed.keys()]) if (!which || which.includes(key)) typed.delete(key);
+        if (!typed.size) unhush();
         return { left };
       },
     };
