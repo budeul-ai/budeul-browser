@@ -162,10 +162,14 @@ async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
         }
         Op::Open {
             id,
+            tools,
             mcp_port,
             mcp_token_file,
         } => {
             helper.args(["open", profile, "--workspace", id.as_str()]);
+            if let Some(names) = tools {
+                helper.arg("--tools").arg(names.csv());
+            }
             if let (Some(port), Some(file)) = (mcp_port, mcp_token_file) {
                 helper
                     .arg("--mcp-port")
@@ -248,10 +252,12 @@ async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
         }
         Op::Open {
             id,
+            tools,
             mcp_port,
             mcp_token_file,
         } => {
             let req = OpenWorkspace {
+                tools: tools.clone(),
                 workspace: id.clone(),
                 mcp_port: *mcp_port,
                 mcp_token_file: mcp_token_file.clone(),

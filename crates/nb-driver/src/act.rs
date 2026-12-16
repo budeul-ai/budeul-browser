@@ -104,6 +104,7 @@ pub(crate) enum Expect<'s> {
 
 /// One `act` call while it runs.
 pub(crate) struct Run<'a> {
+    restriction: Option<&'a crate::site::Restriction<'a>>,
     pub inner: &'a Inner,
     pub cdp: Cdp,
     /// The id of the call, for the guard.
@@ -248,11 +249,22 @@ impl Inner {
         args: &ActArgs,
         cancel: &Cancel,
     ) -> (ToolResponse<ActData>, Traced) {
-        let mut traced = Traced::default();
         let _turn = match self.enter(ToolName::Act, cancel).await {
             Ok(turn) => turn,
-            Err(error) => return (failure(error), traced),
+            Err(error) => return (failure(error), Traced::default()),
         };
+        self.act_held(call, args, cancel, None).await
+    }
+
+    /// All actions of a site call share the one turn held by its outer state machine.
+    pub(crate) async fn act_held(
+        &self,
+        call: &CallId,
+        args: &ActArgs,
+        cancel: &Cancel,
+        restriction: Option<&crate::site::Restriction<'_>>,
+    ) -> (ToolResponse<ActData>, Traced) {
+        let mut traced = Traced::default();
         // The call's clock starts with its turn: the wait for another call is not its time.
         let started = Instant::now();
         let (cdp, tab) = match self.starts_with(args.tab) {
@@ -266,6 +278,7 @@ impl Inner {
         }
         let approval = args.approval.as_deref();
         let mut run = Run::new(self, cdp, call, cancel, tab, started, approval);
+        run.restriction = restriction;
         // The tab its first step acts on is brought to the front first: a tab behind
         // another is not drawn and gives no picture. A `tab` step picks its own.
         if let Some(tab) = tab
@@ -294,7 +307,7 @@ impl Inner {
         // Every step ran and what the call waited for is there: a cancel that comes now
         // stops nothing, and the call does not say it was cancelled (it may still say so
         // when the cancel came a moment before this line).
-        if error.is_none() && !cancel.past_steps() {
+        if error.is_none() && restriction.is_none() && !cancel.past_steps() {
             error = Some(cancel.error());
         }
         // Cancelled, the browser gone, or a person at the controls: there is no page to wait
@@ -489,6 +502,7 @@ impl<'a> Run<'a> {
         approval: Option<&'a str>,
     ) -> Self {
         Self {
+            restriction: None,
             inner,
             cdp,
             call,
@@ -992,6 +1006,9 @@ impl Run<'_> {
     ) -> Result<(), Stop> {
         self.still_ours()?;
         let site = self.site(tab, number, step, aim);
+        if let Some(check) = self.restriction {
+            check.before(&site)?;
+        }
         let said = self
             .inner
             .policy

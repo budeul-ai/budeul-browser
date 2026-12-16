@@ -48,6 +48,9 @@ enum Action {
         profile: String,
         #[arg(long, allow_hyphen_values = true)]
         agent_instance_id: Option<String>,
+        /// A disposable visitor session for one named conversation.
+        #[arg(long, conflicts_with = "agent_instance_id")]
+        public_search: bool,
     },
     /// Register a workspace in an existing profile. This does not open it.
     CreateWorkspace {
@@ -71,6 +74,8 @@ enum Action {
     Open {
         #[command(flatten)]
         target: Target,
+        #[arg(long)]
+        tools: Option<nb_api::site::SiteTools>,
         /// Serve only /mcp on 127.0.0.1 at this port until the session ends.
         #[arg(long, requires = "mcp_token_file")]
         mcp_port: Option<NonZeroU16>,
@@ -143,8 +148,9 @@ async fn run(action: Action) -> Result<Value> {
         Action::Create {
             profile,
             agent_instance_id,
+            public_search,
         } => {
-            Profile::create(&profile, agent_instance_id.clone())?;
+            Profile::create_kind(&profile, agent_instance_id.clone(), public_search)?;
             let mut response = json!({"profile": profile});
             if let Some(id) = agent_instance_id {
                 response["agent_instance_id"] = Value::String(id);
@@ -181,9 +187,10 @@ async fn run(action: Action) -> Result<Value> {
         }
         Action::Open {
             target,
+            tools,
             mcp_port,
             mcp_token_file,
-        } => target.open(mcp_port, mcp_token_file).await,
+        } => target.open(tools, mcp_port, mcp_token_file).await,
         Action::Quit(target) => {
             let profile = Profile::existing(&target.profile)?;
             if let Some(workspace) = target.workspace {
@@ -230,6 +237,7 @@ async fn state_at(endpoint: &Endpoint) -> Result<Option<StateResponse>> {
 impl Target {
     async fn open(
         self,
+        tools: Option<nb_api::site::SiteTools>,
         mcp_port: Option<NonZeroU16>,
         mcp_token_file: Option<PathBuf>,
     ) -> Result<Value> {
@@ -245,15 +253,37 @@ impl Target {
         } else {
             Profile::existing(&self.profile)?
         };
+        let catalog = nb_api::workspace::Catalog::read(&profile.data)?;
+        if catalog.public_search != tools.is_some()
+            || catalog.public_search && workspace.is_default()
+        {
+            return Err("public profiles require a named workspace and --tools; regular profiles cannot use --tools".into());
+        }
+        let check_workspace = workspace.clone();
         session::open(
             &profile,
             &OpenWorkspace {
+                tools: tools.clone(),
                 workspace,
                 mcp_port,
                 mcp_token_file,
             },
         )
         .await?;
+        if let Some(tools) = tools {
+            let path = profile
+                .workspace(&check_workspace)?
+                .socket("control.sock")?;
+            let state = state_at(&Endpoint::Unix(path))
+                .await?
+                .ok_or("workspace not open")?;
+            if state.site_tools.as_ref() != Some(&tools) {
+                return Err("workspace did not install the requested tool policy".into());
+            }
+            return Ok(
+                json!({"open":true,"profile":self.profile,"workspace":check_workspace,"tools":tools,"available_tools":state.available_tools,"generation":state.generation}),
+            );
+        }
         Ok(json!({"open": true}))
     }
 

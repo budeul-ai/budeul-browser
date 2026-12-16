@@ -7,8 +7,10 @@
 //! | `BUDEUL_BROWSER_DESKTOP_WORKSPACE` | `default` | The initial workspace of a native app profile, also the sole target of its initial MCP settings |
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_MULTI_WORKSPACE` | off | Manage isolated workspaces on a shared server Chromium, without whole-display live access |
+//! | `BUDEUL_BROWSER_PROFILE_KIND` | `regular` | `public_search` isolates the visitor profile |
+//! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first public desktop workspace |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
-//! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token of the agent scope (the five tools) |
+//! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token for this workspace’s allowed tools |
 //! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
 //! | `BUDEUL_BROWSER_RUN_DIR` | `/run/budeul-browser` | `agent.sock`, `control.sock`, the display's `vnc.sock` and its cookie `xauthority`; must belong to the daemon's user, which makes it 0755 |
 //! | `BUDEUL_BROWSER_DATA_DIR` | `/data` | The volume: `profile/`, `downloads/`, `journal/` and `trace/`, each made 0700 |
@@ -79,6 +81,7 @@ const MAX_WAIT_FOR_PERSON_S: u64 = 86_400;
 #[derive(Debug)]
 pub struct Config {
     pub mode: Mode,
+    pub policy: ToolPolicy,
     pub run_dir: PathBuf,
     pub data_dir: PathBuf,
     pub tokens: Arc<Tokens>,
@@ -253,6 +256,57 @@ impl ConfigError {
     }
 }
 
+#[derive(Debug)]
+pub struct ToolPolicy {
+    pub public_search: bool,
+    pub site_tools: Option<nb_api::site::SiteTools>,
+}
+impl ToolPolicy {
+    fn read(
+        lookup: &impl Fn(&str) -> Option<String>,
+        mode: Mode,
+        engine: &Engine,
+        workspace: &WorkspaceId,
+        dev_cdp: bool,
+    ) -> Result<Self, ConfigError> {
+        if matches!(mode, Mode::SharedServer(_)) && dev_cdp {
+            return Err(ConfigError::new(
+                "BUDEUL_BROWSER_MULTI_WORKSPACE",
+                "requires server mode without raw developer CDP access",
+            ));
+        }
+        let kind = "BUDEUL_BROWSER_PROFILE_KIND";
+        let public_search = match lookup(kind).as_deref() {
+            None | Some("regular") => false,
+            Some("public_search") => true,
+            _ => return Err(ConfigError::new(kind, "expected regular or public_search")),
+        };
+        let key = "BUDEUL_BROWSER_SITE_TOOLS";
+        let site_tools = lookup(key)
+            .map(|v| {
+                v.parse::<nb_api::site::SiteTools>()
+                    .map_err(|e| ConfigError::new(key, e))
+            })
+            .transpose()?;
+
+        if public_search
+            && (dev_cdp
+                || !(matches!(mode, Mode::SharedServer(_))
+                    || matches!(engine, Engine::Native) && !workspace.is_default()))
+            || site_tools.is_some() != (public_search && !workspace.is_default())
+        {
+            return Err(ConfigError::new(
+                kind,
+                "public search needs isolated named workspaces, an explicit tool policy and no development CDP",
+            ));
+        }
+        Ok(Self {
+            public_search,
+            site_tools,
+        })
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         // A malformed explicit target must not silently select the default.
@@ -341,15 +395,13 @@ impl Config {
         let guard = GuardConfig::from_vars(&get)
             .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
         let engine = Engine::read(&get, mode)?;
-        if matches!(mode, Mode::SharedServer(_)) && dev_cdp {
-            return Err(ConfigError::new(
-                "BUDEUL_BROWSER_MULTI_WORKSPACE",
-                "requires server mode without raw developer CDP access",
-            ));
-        }
+        let workspace = workspace_id(&engine, lookup(WORKSPACE))?;
+        let policy = ToolPolicy::read(&lookup, mode, &engine, &workspace, dev_cdp)?;
+        let trace = trace && !policy.public_search;
         Ok(Self {
             mode,
-            workspace: workspace_id(&engine, lookup(WORKSPACE))?,
+            policy,
+            workspace,
             profile_roots: None,
             engine,
             run_dir: dir("BUDEUL_BROWSER_RUN_DIR", DEFAULT_RUN_DIR)?,
@@ -373,6 +425,36 @@ impl Config {
         })
     }
 
+    pub fn plugins(&self) -> nb_plugin::Store {
+        let root = self.profile_roots().0;
+        let base = if self.desktop() {
+            root.parent().and_then(Path::parent).unwrap_or(root)
+        } else {
+            root
+        };
+        nb_plugin::Store::new(base.join("plugins"), self.allow_loopback)
+    }
+    pub fn allowed(&self, tool: nb_api::ToolName) -> bool {
+        if self.policy.public_search {
+            self.policy
+                .site_tools
+                .as_ref()
+                .is_some_and(|list| list.names().contains(&tool))
+        } else {
+            tool.site().is_none()
+        }
+    }
+    pub fn available(&self) -> Option<Vec<nb_api::ToolName>> {
+        self.policy.public_search.then(|| {
+            let store = self.plugins();
+            self.policy
+                .site_tools
+                .iter()
+                .flat_map(|s| s.names().iter().copied())
+                .filter(|t| store.pin(*t).is_ok())
+                .collect()
+        })
+    }
     pub fn desktop(&self) -> bool {
         matches!(self.mode, Mode::Desktop(_))
     }
@@ -458,6 +540,10 @@ impl Config {
                     Mode::SharedServer(addr)
                 }
                 Mode::Container(_) => unreachable!("only managed profiles create workspaces"),
+            },
+            policy: ToolPolicy {
+                public_search: self.policy.public_search,
+                site_tools: None,
             },
             engine: self.engine.clone(),
             workspace: id.clone(),

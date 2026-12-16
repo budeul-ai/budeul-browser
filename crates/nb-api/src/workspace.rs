@@ -125,6 +125,8 @@ impl Default for WorkspaceSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_search: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_instance_id: Option<String>,
     pub workspaces: Vec<WorkspaceSpec>,
@@ -133,6 +135,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            public_search: false,
             agent_instance_id: None,
             workspaces: vec![WorkspaceSpec::default()],
         }
@@ -195,6 +198,18 @@ impl Catalog {
             .is_some_and(|v| !text(v, 256))
         {
             return Err(invalid("invalid agent instance id"));
+        }
+        if self.public_search
+            && (self.agent_instance_id.is_some()
+                || self.workspaces.len() > 2
+                || self
+                    .workspaces
+                    .iter()
+                    .any(|w| w.id.is_default() != w.thread_id.is_none()))
+        {
+            return Err(invalid(
+                "public search requires a separate profile and a single named conversation",
+            ));
         }
         let mut ids = HashSet::new();
         let mut threads = HashSet::new();
@@ -298,6 +313,8 @@ impl Catalog {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenWorkspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<crate::site::SiteTools>,
     pub workspace: WorkspaceId,
     pub mcp_port: Option<NonZeroU16>,
     pub mcp_token_file: Option<PathBuf>,

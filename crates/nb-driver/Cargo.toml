@@ -9,10 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-sha2 = "0.10.9"
+sha2.workspace = true
+getrandom.workspace = true
+percent-encoding = "2.3.2"
 base64.workspace = true
 nix = { workspace = true, features = ["fs"] }
 nb-api.workspace = true
+nb-plugin.workspace = true
+url.workspace = true
 nb-cdp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

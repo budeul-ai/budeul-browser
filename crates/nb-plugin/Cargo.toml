@@ -1,0 +1,22 @@
+[package]
+name = "nb-plugin"
+description = "Budeul Browser's signed data-only site rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+nb-api.workspace = true
+nix = { workspace = true, features = ["fs", "user"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

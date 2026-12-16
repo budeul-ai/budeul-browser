@@ -92,11 +92,26 @@ async fn handle(
         return StatusCode::ACCEPTED.into_response();
     };
     let result = match mcp::request(era, method, params, LEGACY) {
+        Ok(mcp::Reply::Result(result))
+            if matches!(method, "initialize" | "server/discover")
+                && app.config.policy.public_search =>
+        {
+            mcp::site_handshake(result, &app.config.available().unwrap_or_default())
+        }
+        Ok(mcp::Reply::Result(_)) if method == "tools/list" && app.config.policy.public_search => {
+            mcp::site_list(era, &app.config.available().unwrap_or_default())
+        }
         Ok(mcp::Reply::Result(result)) => result,
-        Ok(mcp::Reply::Call { tool, arguments }) => match call(app, tool, arguments).await {
-            Ok(reply) => reply.content(era),
-            Err(text) => mcp::tool_result(era, &text, true),
-        },
+        Ok(mcp::Reply::Call { tool, arguments }) => {
+            let stable = match mcp::site_call_id(tool, params) {
+                Ok(id) => id,
+                Err(e) => return rpc(StatusCode::OK, mcp::failure(id, &e)),
+            };
+            match call(app, tool, arguments, stable).await {
+                Ok(reply) => reply.content(era),
+                Err(text) => mcp::tool_result(era, &text, true),
+            }
+        }
         Err(error) => {
             let status = if era == Era::Modern && error.code == mcp::METHOD_NOT_FOUND {
                 StatusCode::NOT_FOUND
@@ -223,17 +238,25 @@ fn matches_name(header: &str, value: &str) -> bool {
     header == value
 }
 
-async fn call(app: AppState, tool: ToolName, arguments: Value) -> Result<mcp::ToolReply, String> {
+async fn call(
+    app: AppState,
+    tool: ToolName,
+    arguments: Value,
+    stable: Option<nb_api::CallId>,
+) -> Result<mcp::ToolReply, String> {
+    if !app.config.allowed(tool) {
+        return Err("forbidden: tool outside this workspace".into());
+    }
     nb_api::shape::arguments(tool, &arguments).map_err(|error| error.to_string())?;
     let request = ToolRequest {
-        call_id: nb_api::new_call_id("mcp-http")?,
+        call_id: stable.map_or_else(|| nb_api::new_call_id("mcp-http"), Ok)?,
         caller: Some("mcp-http".into()),
         arguments,
     };
     let bytes = Bytes::from(serde_json::to_vec(&request).map_err(|error| error.to_string())?);
     let response = tools::dispatch(app, tool, bytes).await;
     let status = response.status();
-    // These are the finite JSON responses of the five internal handlers, never a client stream.
+    // These are the finite JSON responses of the internal handlers, never a client stream.
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
         .map_err(|error| error.to_string())?;

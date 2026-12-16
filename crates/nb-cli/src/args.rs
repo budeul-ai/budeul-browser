@@ -119,6 +119,15 @@ pub enum Command {
     /// List, create, open, or close workspaces.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
+    /// Install, inspect and update the signed public site rules (owner only).
+    #[command(subcommand)]
+    Plugin(PluginCommand),
+    /// Search public Naver Map results or inspect one verified candidate.
+    #[command(subcommand)]
+    Navermap(SiteCommand),
+    /// Search public Naver Shopping results or inspect one verified seller and product.
+    #[command(subcommand)]
+    Navershopping(SiteCommand),
     /// Read the visible page as an outline with element references.
     Snapshot(Snapshot),
     /// Run browser steps and read the resulting page.
@@ -224,6 +233,9 @@ pub enum WorkspaceCommand {
     /// Open or resume a workspace. Desktop sessions require the app to be running.
     Open {
         id: WorkspaceId,
+        /// Public profiles only. Comma-separated MCP names, e.g. `navermap_search,navermap_detail`.
+        #[arg(long)]
+        tools: Option<nb_api::site::SiteTools>,
         /// Serve this workspace's authenticated MCP endpoint on 127.0.0.1.
         #[arg(long, requires = "mcp_token_file")]
         mcp_port: Option<NonZeroU16>,
@@ -470,4 +482,63 @@ pub struct Screenshot {
     /// The new file to write the JPEG to; `-` writes it to stdout unless that is a terminal.
     #[arg(long, value_hint = ValueHint::FilePath, value_name = "FILE")]
     pub out: PathBuf,
+}
+
+#[derive(Subcommand)]
+pub enum SiteCommand {
+    /// Search the public site once. Only confirmed rows are returned.
+    Search {
+        query: String,
+        #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u8).range(1..=10))]
+        limit: u8,
+        #[command(flatten)]
+        call: Call,
+    },
+    /// Read a candidate returned by the same workspace.
+    Detail {
+        item_id: String,
+        #[command(flatten)]
+        call: Call,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PluginCommand {
+    /// Install navermap@latest or navershopping@latest.
+    Install {
+        package: String,
+        #[arg(long)]
+        approve_scope: bool,
+    },
+    /// Switch to the latest compatible stable release.
+    Update {
+        site: nb_api::site::Site,
+        #[arg(long)]
+        approve_scope: bool,
+    },
+    /// Restore the previous compatible, unrevoked release.
+    Rollback {
+        site: nb_api::site::Site,
+        #[arg(long)]
+        approve_scope: bool,
+    },
+    /// Stop a plugin immediately on this installation.
+    Disable { site: nb_api::site::Site },
+    /// Re-enable an installed version after checking current policy.
+    Enable { site: nb_api::site::Site },
+    /// Show the active version, digest and availability.
+    Describe { site: nb_api::site::Site },
+    /// List the installed plugins.
+    List,
+    /// Fetch signed metadata only.
+    Refresh,
+    /// Pin the initial offline root for an operator-managed registry.
+    Registry {
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        root: PathBuf,
+    },
+    /// Validate a data package without installing it.
+    Check { file: PathBuf },
 }

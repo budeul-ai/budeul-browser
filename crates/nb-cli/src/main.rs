@@ -8,6 +8,7 @@ mod args;
 mod completion;
 mod output;
 mod plane;
+mod plugin;
 mod skill;
 mod steps;
 mod workspace;
@@ -151,6 +152,13 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
             completion::register(&shell)
         }
         Command::Skill { command } => skill::run(command, global),
+        Command::Plugin(command) => plugin::manage(global, command),
+        Command::Navermap(command) => {
+            plugin::call(global, nb_api::site::Site::Navermap, command).await
+        }
+        Command::Navershopping(command) => {
+            plugin::call(global, nb_api::site::Site::Navershopping, command).await
+        }
         Command::Workspace(command) => workspace::manage(global, command).await,
         Command::Snapshot(snapshot) => snapshot_tool(global, snapshot).await,
         Command::Act(act) => {
