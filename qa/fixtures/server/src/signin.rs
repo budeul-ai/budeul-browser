@@ -62,11 +62,18 @@ impl Signin {
             "frame" => Answer::now(page("안쪽 로그인", &plain("plain", ""), "")),
             "code" if request.method == Method::POST => self.code(variant, request),
             "answer" if request.method == Method::POST => self.answer(variant, request),
-            // A tab that is told from another by its colour, and changes where it is clicked.
+            // A tab that is told from another by its colour. It turns green where it is pressed,
+            // blue once something is dragged across it, and is white further down.
             "colour" if matches!(variant, "red" | "blue") => Answer::now(page(
                 variant,
-                &format!("<style>html {{ height: 100%; background: {variant} }}</style>\n"),
-                "onmousedown = () => { document.documentElement.style.background = 'lime'; };",
+                &format!(
+                    "<style>html {{ height: 100%; background: {variant} }} \
+                     #down {{ position: absolute; top: 1500px; left: 0; right: 0; height: 2000px; background: white }}</style>\n\
+                     <div id=\"down\"></div>\n"
+                ),
+                "let from = null; const paint = (colour) => { document.documentElement.style.background = colour; };\n\
+                 onmousedown = (event) => { from = event.clientX; paint('lime'); event.preventDefault(); };\n\
+                 onmouseup = (event) => { if (event.clientX - from > 200) paint('blue'); };",
             )),
             "receipt" => Answer::now(page(
                 "영수증",

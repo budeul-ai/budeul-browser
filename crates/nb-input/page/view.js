@@ -136,9 +136,13 @@ export function hands({ canvas, scroller, field, act }) {
     clearTimeout(press.timer);
     press.mode = "scroll";
     [press.x, press.y] = [event.clientX, event.clientY];
-    if (scroller.scrollWidth > scroller.clientWidth) return scroller.scrollBy(-dx, -dy);
+    // The larger picture moves first, and the tab with what is left.
+    const { scrollLeft, scrollTop } = scroller;
+    scroller.scrollBy(-dx, -dy);
+    const left = [-dx - scroller.scrollLeft + scrollLeft, -dy - scroller.scrollTop + scrollTop];
+    if (Math.hypot(...left) < 1) return;
     const scale = picture.width / canvas.clientWidth;
-    act({ do: "wheel", ...press.at, dx: -dx * scale, dy: -dy * scale });
+    act({ do: "wheel", ...press.at, dx: left[0] * scale, dy: left[1] * scale });
   });
   const end = (event) => {
     if (event.pointerId !== press?.id) return;

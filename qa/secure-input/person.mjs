@@ -58,7 +58,7 @@ export async function startPerson() {
   });
 
   /** A window of its own, `width` wide: a tab that was behind another loses the clicks in its frames. */
-  async function open(url, { width = 900, height = 900 } = {}) {
+  async function open(url, { width = 900, height = 900, phone = false } = {}) {
     const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const frames = new Map();
@@ -75,6 +75,7 @@ export async function startPerson() {
     const here = (method, params) => send(method, params, sessionId);
     await here("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     await here("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    if (phone) await here("Emulation.setTouchEmulationEnabled", { enabled: true });
     await here("Network.enable");
     await here("Page.navigate", { url });
 
@@ -104,6 +105,11 @@ export async function startPerson() {
       const { x, y, width, height } = found.getBoundingClientRect();
       return { x: x + width / 2, y: y + height / 2 };
     })()`;
+    /** Where a point of the input area is in the window, which scrolls to it if it must. */
+    const onPage = (at) => evaluate(`(() => { const f = [...document.querySelectorAll("iframe")].at(-1);
+      const y = () => f.getBoundingClientRect().y + ${at.y};
+      if (y() < 20 || y() > innerHeight - 20) scrollBy(0, y() - innerHeight / 2);
+      return { x: f.getBoundingClientRect().x + ${at.x}, y: y() }; })()`);
     const button = (words) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(words)} && b.checkVisibility())`;
 
     const tab = {
@@ -120,10 +126,7 @@ export async function startPerson() {
         const look = async () => {
           // The frame is as high as its page, and only the page around it scrolls.
           const at = await within(middle(find, false));
-          const frame = await evaluate(`(() => { const f = [...document.querySelectorAll("iframe")].at(-1);
-            f.scrollIntoView({ block: "nearest" });
-            const { x, y } = f.getBoundingClientRect(); return { x, y }; })()`);
-          return at && { x: at.x + frame.x, y: at.y + frame.y };
+          return at && onPage(at);
         };
         let before;
         await clickAt(await until(`${find} to rest`, async () => {
@@ -145,23 +148,35 @@ export async function startPerson() {
       },
       press: (words) => tab.clickWithin(button(words)),
       /** Clicks on the picture of the tab, at a point of the tab. */
-      async clickPicture(x, y) {
+      clickPicture: async (x, y) => clickAt(await tab.onPicture(x, y)),
+      /** Where a point of the tab is on the page, once the picture rests. */
+      async onPicture(x, y) {
         const look = async () => {
           const at = await within(`(() => { const c = document.getElementById("picture");
             const { x, y, width } = c.getBoundingClientRect(); const scale = width / 1280;
             return c.checkVisibility() && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
-          return at && evaluate(`(() => { const f = [...document.querySelectorAll("iframe")].at(-1);
-            const at = () => f.getBoundingClientRect().y + ${at.y};
-            if (at() < 20 || at() > innerHeight - 20) scrollBy(0, at() - innerHeight / 2);
-            return { x: f.getBoundingClientRect().x + ${at.x}, y: at() }; })()`);
+          return at && onPage(at);
         };
         let before;
-        await clickAt(await until("the picture to rest", async () => {
+        return until("the picture to rest", async () => {
           const now = await look();
           const rests = now && before && now.x === before.x && now.y === before.y;
           before = now;
           return rests && now;
-        }));
+        });
+      },
+      /** A finger on the picture: down at the first point, over the others, and up. */
+      async finger(points, { rest = 0 } = {}) {
+        const { x, y } = await tab.onPicture(...points[0]);
+        const scale = await within(`document.getElementById("picture").getBoundingClientRect().width / 1280`);
+        const touch = (type, touchPoints) => here("Input.dispatchTouchEvent", { type, touchPoints });
+        await touch("touchStart", [{ x, y }]);
+        await sleep(rest);
+        for (const [toX, toY] of points.slice(1)) {
+          await touch("touchMove", [{ x: x + (toX - points[0][0]) * scale, y: y + (toY - points[0][1]) * scale }]);
+          await sleep(30);
+        }
+        await touch("touchEnd", []);
       },
       /** The colour of the picture at a point of the tab, as `[red, green, blue]`. */
       colour: (x, y) => within(`(() => { const c = document.getElementById("picture");

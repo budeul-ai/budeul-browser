@@ -232,6 +232,45 @@ const cases = {
     assert.deepEqual([data.outcome, data.site], ["handed_back", undefined]);
   },
 
+  async "a finger on a phone taps, scrolls and drags"() {
+    const phone = await person.open(`${host.origin}/`, { width: 390, height: 780, phone: true });
+    const { agent } = await viewed(`${SITE}/signin/red/colour`, "captcha", phone);
+    const is = (colour) => async () => {
+      const [red, green, blue] = await phone.colour(600, 400);
+      return [red > 200, green > 200, blue > 200].join() === colour.join();
+    };
+    const [RED, GREEN, BLUE, WHITE] = [[true, false, false], [false, true, false], [false, false, true], [true, true, true]];
+    const pull = [[600, 600], [600, 450], [600, 300], [600, 150]];
+    for (let pulls = 0; pulls < 8 && !(await is(WHITE)()); pulls += 1) {
+      await phone.finger(pull);
+      await sleep(300);
+    }
+    assert.ok(await is(WHITE)(), "a finger that moves scrolls");
+    for (let pulls = 0; pulls < 8 && !(await is(RED)()); pulls += 1) {
+      await phone.finger(pull.toReversed());
+      await sleep(300);
+    }
+    assert.ok(await is(RED)(), "and presses nothing");
+    await phone.finger([[600, 400]]);
+    await until("the tap", is(GREEN));
+    await phone.finger([[300, 400], [500, 400], [700, 400], [900, 400]], { rest: 500 });
+    await until("the drag of a finger that rested first", is(BLUE));
+    await picture("phone", phone);
+    await phone.press("크게 보기");
+    assert.ok(await phone.within(`(() => { const s = document.getElementById("scroller"); return s.scrollWidth > s.clientWidth * 2; })()`));
+    await picture("phone-large", phone);
+    // At its end the larger picture stays, and the tab scrolls.
+    for (let pulls = 0; pulls < 12 && !(await is(WHITE)()); pulls += 1) {
+      const top = await phone.within(`document.getElementById("scroller").scrollTop`);
+      await phone.finger([320, 240, 160, 80].map((y) => [200, top + y]));
+      await sleep(300);
+    }
+    assert.ok(await is(WHITE)(), "the tab scrolls under the larger picture");
+    await phone.press("에이전트에게 돌려주기");
+    assert.equal((await agent).data.outcome, "handed_back");
+    await phone.close();
+  },
+
   async "two conversations show their tabs at once, each its own"() {
     const second = await secondRoom();
     const { agent } = await viewed(`${SITE}/signin/red/colour`, "captcha");
