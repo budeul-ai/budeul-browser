@@ -1,0 +1,254 @@
+"""Isolated Chromium server smoke test. Public mode is explicit, single-query and read-only."""
+
+import argparse
+import json
+import secrets
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from fixture import Fixture, Mirror
+from public_cases import CASES, limit, selected
+
+BIN = "budeul-browser"
+HOST = "127.0.0.1"
+WS = ("--run-dir", "/run/budeul-browser")
+SITE_TOOLS = "navermap_search,navermap_detail,navershopping_search,navershopping_detail"
+FIXTURE_PORT = 19327
+
+
+def inside(public, bench, kind, update):
+    server = None
+    if not public:
+        server = ThreadingHTTPServer((HOST, FIXTURE_PORT), Fixture)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+
+        def cli(*args, ok=True):
+            result = subprocess.run(
+                [BIN, "--json", *args], check=False, capture_output=True, text=True, timeout=65
+            )
+            if ok is not None and (result.returncode == 0) != ok:
+                raise AssertionError((args[:3], result.stderr[:175], result.stdout[:200]))
+            if result.stdout:
+                return json.loads(result.stdout)
+
+        if bench and kind == "generic":
+            from benchmark import measure
+
+            measure(cli, f"http://{HOST}:{FIXTURE_PORT}", "generic", bench)
+            return
+        if not public:
+            cli(
+                "plugin", "registry", "--source", "/opt/qa/registry", "--root", "/opt/qa/registry/1.root.json"
+            )
+        for package in ("navermap", "navershopping"):
+            cli("plugin", "install", package + "@latest", *(["--approve-scope"] if not public else []))
+        if update:
+            name = public[0]
+            prior = cli("plugin", "describe", name)["plugins"][0]["version"]
+            cli(
+                "plugin", "registry", "--source", "/opt/qa/registry", "--root", "/opt/qa/registry/1.root.json"
+            )
+            active = cli("plugin", "update", name, "--approve-scope")["plugins"][0]["version"]
+            print("signed rule update", name, prior, "→", active, flush=True)
+        cli("snapshot", ok=False)
+        ws = cli(*WS, "workspace", "ensure", "--thread-id", "thread-qa")["workspace"]
+        cli(*WS, "workspace", "open", ws, ok=False)
+        cli(*WS, "workspace", "open", ws, "--tools", "act", ok=False)
+        started = cli(*WS, "workspace", "open", ws, "--tools", SITE_TOOLS)
+        assert started["tools"] == SITE_TOOLS.split(",") and started["available_tools"] == started["tools"]
+        prefix = (*WS, "--workspace", ws)
+        cli(*prefix, "snapshot", ok=False)
+        cli(*prefix, "act", "goto", "about:blank", ok=False)
+        print("PASS closed default and generic tools, explicitly opened all four actions", flush=True)
+
+        if bench:
+            from benchmark import measure
+
+            measure(lambda *a: cli(*prefix, *a), f"http://{HOST}:{FIXTURE_PORT}", "site", bench)
+            return
+        if public:
+            site, q = public
+            data = cli(*prefix, site, "search", q, "--limit", limit(q), ok=None)["data"]
+            print(
+                "PUBLIC",
+                site,
+                q,
+                data["status"],
+                data.get("verified_by"),
+                len(data.get("items", [])),
+                data.get("ads_skipped"),
+                flush=True,
+            )
+            if data["status"] not in ("ok", "partial") or not data["items"]:
+                from urllib.parse import urlsplit
+
+                state = cli(*prefix, "state")
+                for item in state.get("tabs", []):
+                    u = urlsplit(item["url"])
+                    print(
+                        "status",
+                        u.hostname
+                        if u.hostname in ("map.naver.com", "shopping.naver.com", "search.shopping.naver.com")
+                        else "other",
+                        u.path
+                        if u.path in ("/", "/p", "/p/", "/ns/home", "/ns/search")
+                        else "result"
+                        if u.path.startswith("/p/search/")
+                        else "other",
+                    )
+                raise SystemExit(3)
+            if item := selected(q, data["items"]):
+                detail = cli(*prefix, site, "detail", item["item_id"], ok=None)["data"]
+                print(
+                    "PUBLIC detail",
+                    detail["status"],
+                    detail.get("reason"),
+                    detail.get("verified_by"),
+                    "same_id",
+                    detail.get("item_id") == item["item_id"],
+                    "same_label",
+                    detail.get("label") == item["label"],
+                    flush=True,
+                )
+                if detail["status"] != "ok":
+                    raise SystemExit(4)
+            return
+        for site, q in (("navermap", "정자역 회식"), ("navershopping", "무선 마우스")):
+            result = cli(*prefix, site, "search", q, "--limit", "1")["data"]
+            assert len(result["items"]) == 1 and result["ads_skipped"] == 1, result
+            repeat = cli(*prefix, site, "search", q, "--limit", "1")["data"]
+            assert repeat["verified_by"] == "verified_same_document"
+            item = repeat["items"][0]
+            detail = cli(*prefix, site, "detail", item["item_id"])["data"]
+            assert detail["label"] == item["label"] and detail["item_id"] == item["item_id"]
+            print("PASS", site, "verified fresh and repeated search, selected detail", flush=True)
+        cli(*WS, "workspace", "close", ws)
+        second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
+        assert started["generation"] != second["generation"]
+        cli(*prefix, "navermap", "search", "again", "--limit", "1")
+        assert Fixture.visits == ["", ""], "a previous generation left a visitor cookie"
+        cli(*prefix, "navershopping", "search", "test", ok=False)
+        print("PASS visitor storage reset and policy narrowing after close", flush=True)
+    finally:
+        if server:
+            server.shutdown()
+
+
+def host(image, public, bench, kind, update=False):
+    def run(*command, **options):
+        return subprocess.run(["podman", *command], check=True, **options)
+
+    def quiet(*args):
+        run(*args, stdout=subprocess.DEVNULL)
+
+    name = "budeul-browser-qa-sites-" + secrets.token_hex(7)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "qa"
+        folder.mkdir()
+        here = Path(__file__).resolve().parent
+        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py"]:
+            (folder / filename).write_bytes((here / filename).read_bytes())
+        opts = [
+            "--env",
+            "BUDEUL_BROWSER_PROFILE_KIND=public_search",
+            "--env",
+            "BUDEUL_BROWSER_MULTI_WORKSPACE=1",
+        ]
+        if public:
+            opts.extend(
+                ["--env", "BUDEUL_BROWSER_STEP_TIMEOUT=25", "--env", "BUDEUL_BROWSER_BATCH_TIMEOUT=75"]
+            )
+        if kind == "generic":
+            opts = ["--env", "BUDEUL_BROWSER_MULTI_WORKSPACE=1"]
+        if not public:
+            opts.extend(["--network", "none", "--env", "BUDEUL_BROWSER_ALLOW_LOOPBACK=1"])
+        quiet("run", "--pull=never", "--detach", "--name", name, "--volume", "/data", *opts, image)
+        try:
+            for _ in range(60):
+                if (
+                    subprocess.run(
+                        ["podman", "exec", name, BIN, "health", "--ready"], check=False, capture_output=True
+                    ).returncode
+                    == 0
+                ):
+                    break
+                time.sleep(0.3)
+            else:
+                raise RuntimeError("server not ready")
+            # Podman's VM may have slept while the host was awake. Sign only the
+            # disposable test index using the client's clock, never alter either clock.
+            if update or not public:
+                stamp = int(run("exec", name, "date", "+%s", capture_output=True, text=True).stdout)
+                mirror = Mirror(
+                    folder / "registry",
+                    None if update else f"http://{HOST}:{FIXTURE_PORT}",
+                    clock=lambda: stamp,
+                )
+                if update:
+                    for package in ("navermap", "navershopping"):
+                        mirror.current_package(package)
+                    mirror.publish()
+            quiet("cp", str(folder), name + ":/opt/")
+            quiet("exec", "--user", "root", name, "chmod", "-R", "a+rX", "/opt/qa")
+            run(
+                "exec",
+                "--user",
+                "1000:1000",
+                name,
+                "python3",
+                "-EBu",
+                "/opt/qa/server.py",
+                "--inside",
+                "--kind",
+                kind,
+                "--benchmark",
+                str(bench),
+                *(["--public", *public] if public else []),
+                *(["--rule-update"] if update else []),
+            )
+        finally:
+            logs = subprocess.run(["podman", "logs", name], text=True, check=False, capture_output=True)
+            for line in (logs.stderr + logs.stdout).splitlines():
+                if "public site " in line:
+                    import re
+
+                    print(
+                        "check",
+                        re.findall(
+                            r"(?:same_[a-z_]+|code|download)=[a-zA-Z]+", re.sub(r"\x1b\[[0-9;]+m", "", line)
+                        ),
+                    )
+            quiet("rm", "--force", "--time", "10", "--volumes", name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--inside", action="store_true")
+    parser.add_argument("--image", default="localhost/budeul-browser:dev")
+    parser.add_argument("--public", nargs=2)
+    parser.add_argument(
+        "--rule-update", action="store_true", help="use the repository rules from a temporary signed mirror"
+    )
+    parser.add_argument("--benchmark", type=int, choices=[0, 1, 5], default=0)
+    parser.add_argument("--kind", choices=["generic", "site"], default="site")
+    args = parser.parse_args()
+    if args.rule_update and not args.public:
+        parser.error("--rule-update requires a public scenario")
+    if args.public and (args.benchmark or args.kind == "generic"):
+        parser.error("public QA cannot use fixture options")
+    if args.public and args.public[1] not in CASES.get(args.public[0], ()):
+        parser.error("unsupported public QA request")
+    if args.inside:
+        inside(args.public, args.benchmark, args.kind, args.rule_update)
+    else:
+        if args.benchmark:
+            from fixture import packages
+
+            Mirror.bundles = packages()
+            host(args.image, None, args.benchmark, "generic")
+        host(args.image, args.public, args.benchmark, "site", args.rule_update)
