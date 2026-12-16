@@ -75,6 +75,13 @@ impl Signin {
                  onmousedown = (event) => { from = event.clientX; paint('lime'); event.preventDefault(); };\n\
                  onmouseup = (event) => { if (event.clientX - from > 200) paint('blue'); };",
             )),
+            // Never rests: another colour with every frame.
+            "moving" => Answer::now(page(
+                "움직이는 화면",
+                "<style>@keyframes round { to { background: hsl(300 90% 40%) } }\n\
+                 html { height: 100%; background: hsl(0 90% 40%); animation: round 1s linear infinite alternate }</style>\n",
+                "",
+            )),
             "receipt" => Answer::now(page(
                 "영수증",
                 "<p>합계 삼천이백 원</p>\n\

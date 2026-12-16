@@ -424,6 +424,29 @@ const cases = {
     await cli("workspace", "close", second);
   },
 
+  async "a page that never rests is sent in a bounded number of pictures, and to nobody who is away"() {
+    const { agent } = await viewed(`${SITE}/signin/plain/moving`, "captcha");
+    const each = async (seconds) => {
+      const asked = () => chat.requests.filter(({ url }) => url.includes("/scene?")).length;
+      const before = asked();
+      await sleep(seconds * 1000);
+      return (asked() - before) / seconds;
+    };
+    const often = await each(3);
+    assert.ok(often > 5 && often <= 26, `${often} pictures a second`);
+    await chat.minimize(true);
+    await until("the window to be away", () => chat.within("document.hidden"));
+    await sleep(500);
+    assert.equal(await each(2), 0);
+    await chat.minimize(false);
+    await until("the window to be back", () => chat.within("!document.hidden"));
+    assert.ok(await each(2) > 5, "it goes on");
+    // A window that was away loses the clicks in its frames, so the app ends it.
+    const [{ request_id }] = await listed();
+    await host.asApp("POST", `/v1/input/requests/${request_id}/cancel`, {});
+    assert.equal((await agent).data.outcome, "declined");
+  },
+
   async "the agent asks over MCP"() {
     let id = 0;
     const mcp = async (method, params) => {

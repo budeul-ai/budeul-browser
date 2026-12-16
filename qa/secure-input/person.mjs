@@ -200,6 +200,11 @@ export async function startPerson() {
         const { data } = await here("Page.captureScreenshot", { format: "png" });
         await writeFile(path, Buffer.from(data, "base64"));
       },
+      /** Puts the window away, or brings it back. */
+      async minimize(away) {
+        const { windowId } = await send("Browser.getWindowForTarget", { targetId });
+        await send("Browser.setWindowBounds", { windowId, bounds: { windowState: away ? "minimized" : "normal" } });
+      },
       dark: () => here("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }),
       async close() {
         hearing.delete(hear);
