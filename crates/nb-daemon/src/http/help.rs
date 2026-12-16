@@ -9,12 +9,16 @@
 //! answer once it has one, so that a retry does not call a person twice. A request whose
 //! client hung up stands for [`RETRY_GRACE`] more, so that the retry finds it; a request that
 //! is refused because the agent may not ask now leaves nothing in the journal.
+//!
+//! Where the daemon has an input area (§8.9), a request for a sign-in or a code is answered at
+//! once and goes on without the call ([`crate::input`]); asking how it stands is a read.
 
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::Bytes;
-use axum::response::Response;
-use nb_api::tools::{HelpData, RequestHelpArgs, ToolResponse};
+use axum::response::{IntoResponse, Response};
+use nb_api::tools::{HelpData, HelpReason, RequestHelpArgs, ToolResponse};
 use nb_api::{ApiError, CallId, ErrorCode, ToolName};
 use nb_driver::Cancel;
 
@@ -36,6 +40,20 @@ pub(super) async fn request_help(app: AppState, body: Bytes) -> Response {
         Ok(request) => request,
         Err(refusal) => return refusal,
     };
+    if let RequestHelpArgs::Status { request_id } = &request.arguments {
+        let listed = app.calls.list(&request.call_id);
+        let stands = match &app.input {
+            Some(input) => {
+                let workspace = app.config.initial_workspace();
+                input.status(workspace, request_id, &listed.cancel).await
+            }
+            None => Err(ApiError::new(
+                ErrorCode::NotFound,
+                "this browser has no sign-in requests; call request_help with reason and message",
+            )),
+        };
+        return Json(told(stands)).into_response();
+    }
     // The tool is part of what a call is: an `act` cannot come again as a request for help.
     let mut printed = TOOL.as_bytes().to_vec();
     if let Err(error) = serde_json::to_writer(&mut printed, &request.arguments) {
@@ -72,7 +90,16 @@ async fn help(app: &AppState, args: &RequestHelpArgs, cancel: &Cancel) -> ToolRe
     if let Some(error) = cancel.stopped() {
         return only(error);
     }
-    let pending = match app.control.ask_for_help(args.reason, args.message.trim()) {
+    let RequestHelpArgs::Ask { reason, message } = args else {
+        return only(ApiError::new(
+            ErrorCode::Internal,
+            "a status is not a request",
+        ));
+    };
+    if let (Some(input), HelpReason::SignIn | HelpReason::TwoFactor) = (&app.input, reason) {
+        return told(input.ask(app, *reason, message.trim(), cancel).await);
+    }
+    let pending = match app.control.ask_for_help(*reason, message.trim()) {
         Ok(pending) => pending,
         Err(error) => return only(error),
     };
@@ -86,6 +113,13 @@ async fn help(app: &AppState, args: &RequestHelpArgs, cancel: &Cancel) -> ToolRe
         .map_or_else(String::new, |span| format!("{span}\n"));
     text.push_str(&answer.data.to_string());
     ToolResponse::new(text, Some(answer.data), None)
+}
+
+fn told(stands: Result<HelpData, ApiError>) -> ToolResponse<HelpData> {
+    match stands {
+        Ok(data) => ToolResponse::new(data.to_string(), Some(data), None),
+        Err(error) => only(error),
+    }
 }
 
 fn only(error: ApiError) -> ToolResponse<HelpData> {

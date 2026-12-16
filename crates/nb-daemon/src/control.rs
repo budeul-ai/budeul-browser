@@ -15,6 +15,10 @@
 //! their live token was revoked, and when their live token has expired and no connection of
 //! it is open, since nobody can type or hand back with that link any more.
 //!
+//! A sign-in request that a person has opened has the browser in a person's place
+//! ([`Control::begin_input`]): HUMAN then ends only when the daemon has cleared what it typed
+//! ([`Control::end_input`]), and none of the ways above ends it.
+//!
 //! The state is in this process's memory: a daemon that restarted begins in AGENT.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -113,6 +117,8 @@ struct Detail {
     open: Option<(u64, bool)>,
     help: Option<Help>,
     helps: u64,
+    /// A sign-in request has the browser, not a person: only [`Control::end_input`] ends it.
+    input: bool,
     /// Only the next browser turn may claim this time. A help answer or an
     /// interrupted call can report the hand-back before that turn begins.
     released_at: Option<Instant>,
@@ -133,6 +139,12 @@ pub struct PendingHelp {
     number: u64,
     asked: Instant,
     answer: oneshot::Receiver<Answer>,
+}
+
+impl PendingHelp {
+    pub fn number(&self) -> u64 {
+        self.number
+    }
 }
 
 pub struct Answer {
@@ -314,23 +326,45 @@ impl Control {
                 person(detail.by.as_deref())
             )));
         }
-        let now = Instant::now();
-        // A pause that becomes a take is one time without the agent.
-        let began = detail
-            .open
-            .map_or_else(|| shared.timestamp(now), |(began, _)| began);
-        detail.open = Some((began, true));
-        detail.by = by.map(str::to_owned);
-        shared.input_at.store(
-            millis(now.saturating_duration_since(shared.born)),
-            Ordering::Release,
-        );
-        shared
-            .holder
-            .store(link.map_or(0, |link| link.token.0), Ordering::Release);
-        detail.link_ends_ms = link.map(|link| link.expires_at_ms);
-        shared.become_state(&mut detail, HUMAN, by, ControlReason::Take, now);
+        shared.taken(&mut detail, by, link);
         Ok(())
+    }
+
+    /// The person opened the sign-in of help request `number`: from `HELP_REQUESTED` by that
+    /// request only. Nobody types in the browser; the daemon does, and [`Control::end_input`]
+    /// is the only way back.
+    pub fn begin_input(&self, number: u64, by: &str) -> Result<(), ApiError> {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        let asked = detail
+            .help
+            .as_ref()
+            .is_some_and(|help| help.number == number);
+        if !asked || shared.state.load(Ordering::Acquire) != HELP_REQUESTED {
+            return Err(wrong_state(format!(
+                "the sign-in cannot be opened now (the state is {})",
+                self.state()
+            )));
+        }
+        detail.input = true;
+        shared.taken(&mut detail, Some(by), None);
+        Ok(())
+    }
+
+    /// The sign-in ended and nothing of it is left in the tab: the browser goes back to the
+    /// agent. The next browser call is told of the time, whatever reads the request's result.
+    pub fn end_input(&self, reason: ControlReason) {
+        let shared = &*self.shared;
+        let mut detail = shared.lock();
+        if !std::mem::take(&mut detail.input) {
+            return;
+        }
+        detail.help = None;
+        let by = detail.by.clone();
+        let now = Instant::now();
+        detail.released_at = Some(now);
+        shared.close_span(&mut detail, reason, now);
+        shared.become_state(&mut detail, AGENT, by.as_deref(), reason, now);
     }
 
     /// The live token `token` was revoked. If its person has the browser, it goes back to
@@ -399,6 +433,11 @@ impl Control {
         let shared = &*self.shared;
         let mut detail = shared.lock();
         let turn = self.human_turn_locked(&detail)?;
+        if detail.input {
+            return Err(wrong_state(
+                "a person is signing in; cancel the sign-in request to end it".to_owned(),
+            ));
+        }
         if confirmed.is_some_and(|expected| turn != expected) {
             return Err(wrong_state("a new person has taken the browser".to_owned()));
         }
@@ -553,6 +592,25 @@ impl Shared {
         self.born_ms + millis(at.saturating_duration_since(self.born))
     }
 
+    /// HUMAN begins.
+    fn taken(&self, detail: &mut Detail, by: Option<&str>, link: Option<Link>) {
+        let now = Instant::now();
+        // A pause that becomes a take is one time without the agent.
+        let began = detail
+            .open
+            .map_or_else(|| self.timestamp(now), |(began, _)| began);
+        detail.open = Some((began, true));
+        detail.by = by.map(str::to_owned);
+        self.input_at.store(
+            millis(now.saturating_duration_since(self.born)),
+            Ordering::Release,
+        );
+        self.holder
+            .store(link.map_or(0, |link| link.token.0), Ordering::Release);
+        detail.link_ends_ms = link.map(|link| link.expires_at_ms);
+        self.become_state(detail, HUMAN, by, ControlReason::Take, now);
+    }
+
     /// Sets the state under the lock and tells everyone.
     fn become_state(
         &self,
@@ -670,6 +728,7 @@ impl Shared {
                     by,
                     waited_ms,
                     note: note.map(str::to_owned),
+                    site: None,
                 }
             };
             let span = detail.back.take();
@@ -734,7 +793,8 @@ impl Shared {
     /// look again while a person has it.
     fn idle_check(&self) -> Option<Instant> {
         let mut detail = self.lock();
-        if self.state.load(Ordering::Acquire) != HUMAN {
+        // A sign-in keeps its own time: its end clears the tab first.
+        if self.state.load(Ordering::Acquire) != HUMAN || detail.input {
             return None;
         }
         let last = Duration::from_millis(self.input_at.load(Ordering::Acquire));
@@ -1080,6 +1140,7 @@ mod tests {
                     by: by.to_owned(),
                     waited_ms: 0,
                     note: Some(note.to_owned()),
+                    site: None,
                 }
             );
         }
@@ -1130,6 +1191,7 @@ mod tests {
                 by: "김철수".to_owned(),
                 waited_ms: 35_000,
                 note: Some("로그인했어요".to_owned()),
+                site: None,
             }
         );
         assert_eq!(

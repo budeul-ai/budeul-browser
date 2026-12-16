@@ -5,6 +5,8 @@
 //! - `BUDEUL_BROWSER_TEST_CHROME`: the browser to start;
 //! - `BUDEUL_BROWSER_TEST_FIXTURE`: the fixture server to start.
 
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -33,7 +35,7 @@ struct Bench {
     driver: Driver,
     port: u16,
     rules: Rules,
-    _cdp: Cdp,
+    cdp: Cdp,
     _chrome: Child,
     _fixture: Child,
     profile: PathBuf,
@@ -140,7 +142,7 @@ async fn bench(variant: &str) -> Bench {
         driver,
         port,
         rules: Rules::parse(&text, &limits).unwrap(),
-        _cdp: cdp,
+        cdp,
         _chrome: chrome,
         _fixture: fixture,
         profile,
@@ -172,7 +174,7 @@ impl Bench {
     async fn evaluate(&self, expression: &str) -> Value {
         let target = json!({"targetId": target(self).await, "flatten": true});
         let reply = self
-            ._cdp
+            .cdp
             .call_raw(None, "Target.attachToTarget", &target)
             .await
             .unwrap();
@@ -180,7 +182,7 @@ impl Bench {
         let session = reply["sessionId"].as_str().unwrap().into();
         let ask = json!({"expression": expression, "returnByValue": true});
         let answer = self
-            ._cdp
+            .cdp
             .call_raw(Some(&session), "Runtime.evaluate", &ask)
             .await
             .unwrap();
@@ -307,7 +309,7 @@ async fn refuses_pages_that_are_not_what_the_rule_says() {
     ] {
         let bench = bench(variant).await;
         assert_eq!(bench.start().await.err(), Some(why), "{variant}");
-        assert!(bench.sent().await.is_empty());
+        assert_eq!(bench.sent().await, [""; 0]);
     }
     let bench = bench("plain").await;
     bench.goto("/signin/no-form/login").await;
@@ -327,7 +329,7 @@ async fn sends_nothing_when_the_page_changes_under_the_keys() {
         let entered = signin.enter(&login(WORD), &Cancel::new()).await;
         assert_eq!(entered, Entered::NotSent(NotSent::Changed), "{variant}");
         assert_eq!(signin.clean().await, Cleaned::Cleared, "{variant}");
-        assert!(bench.sent().await.is_empty(), "{variant}");
+        assert_eq!(bench.sent().await, [""; 0], "{variant}");
         let page = bench.page().await;
         assert!(
             !page.contains("esu") && !page.contains(NAME),
@@ -344,7 +346,7 @@ async fn a_form_never_puts_the_password_in_the_address() {
     let entered = signin.enter(&login(WORD), &Cancel::new()).await;
     assert_eq!(entered, Entered::Sent(Seen::Screen(Screen::Login)));
     assert_eq!(signin.clean().await, Cleaned::Cleared);
-    assert!(bench.sent().await.is_empty());
+    assert_eq!(bench.sent().await, [""; 0]);
     assert!(!bench.driver.tabs()[0].url.contains("pw="));
 }
 
@@ -457,7 +459,7 @@ async fn a_tab_that_closes_ends_it() {
     let (entered, ()) = tokio::join!(signin.enter(&entry, &cancel), async {
         sleep(Duration::from_secs(2)).await;
         bench
-            ._cdp
+            .cdp
             .call_raw(
                 None,
                 "Target.closeTarget",
@@ -472,7 +474,7 @@ async fn a_tab_that_closes_ends_it() {
 
 async fn target(bench: &Bench) -> String {
     let found = bench
-        ._cdp
+        .cdp
         .call_raw(None, "Target.getTargets", &json!({}))
         .await
         .unwrap();

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 입력</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">연결하고 있어요</h1>
+    <p id="site" hidden></p>
+  </header>
+  <p id="note" role="alert" hidden></p>
+  <form id="login" hidden autocomplete="off">
+    <label for="username">아이디</label>
+    <input id="username" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="256">
+    <label for="password">비밀번호</label>
+    <div class="secret">
+      <input id="password" type="password" autocomplete="off" maxlength="256">
+      <button id="reveal" type="button" aria-pressed="false" aria-controls="password">보기</button>
+    </div>
+    <p class="after">로그인이 끝나면 에이전트가 바로 이어서 일해요.</p>
+    <button type="submit">로그인</button>
+  </form>
+  <form id="code" hidden autocomplete="off">
+    <label for="digits">인증번호</label>
+    <input id="digits" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false">
+    <p class="after">확인이 끝나면 에이전트가 바로 이어서 일해요.</p>
+    <button type="submit">확인</button>
+  </form>
+  <p id="message" role="status" hidden></p>
+  <footer>
+    <p id="privacy" hidden>입력한 값은 이 기기에서 암호화돼요. 에이전트와 대화에는 전달되지 않아요.</p>
+    <button id="stop" type="button" hidden>그만두기</button>
+  </footer>
+</main>
+<noscript>이 화면은 자바스크립트가 필요해요.</noscript>
+</body>
+</html>

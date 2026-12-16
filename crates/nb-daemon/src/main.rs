@@ -17,6 +17,7 @@ mod display;
 mod events;
 mod gate;
 mod http;
+mod input;
 mod journal;
 mod marks;
 mod native;

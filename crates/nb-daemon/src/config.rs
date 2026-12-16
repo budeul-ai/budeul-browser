@@ -26,6 +26,7 @@
 //! | `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | What happens to a step of that category: `ask` a person, `allow`, or `deny` |
 //! | `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | none | Hosts, separated by commas, on which every step that changes something asks, whatever the category says |
 //! | `BUDEUL_BROWSER_APPROVAL_TTL` | `300` | Seconds an approval token is good for, 1 to 3600 |
+//! | `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` | none | The input area for sign-ins, on a multi-workspace server: its listener, the origin people see it at, the origins of the apps that hold it, and the file of sign-in rules. All four or none |
 //! | `BUDEUL_BROWSER_DEV_CDP` | off | `1` serves `POST /v1/dev/cdp` (control scope): raw CDP, for development only |
 //! | `BUDEUL_BROWSER_LOG` | `info` | Log filter, such as `info,nb_cdp=debug` |
 //!
@@ -102,6 +103,8 @@ pub struct Config {
     /// Whether what `act` does is traced.
     pub trace: bool,
     pub guard: GuardConfig,
+    /// The input area of the profile. A named workspace's settings do not have it.
+    pub input: Option<nb_input::Settings>,
 }
 
 #[derive(Debug)]
@@ -285,16 +288,7 @@ impl Config {
                 format!("`{language}` is not a language tag such as ko or en-US"),
             ));
         }
-        let time_zone = or("TZ", DEFAULT_TIME_ZONE);
-        if !time_zone
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
-        {
-            return Err(ConfigError::new(
-                "TZ",
-                format!("`{time_zone}` is not a time zone name such as Asia/Seoul"),
-            ));
-        }
+        let time_zone = time_zone(or("TZ", DEFAULT_TIME_ZONE))?;
         let dev_cdp = switch(&get, "BUDEUL_BROWSER_DEV_CDP", false)?;
         let allow_loopback = switch(&get, "BUDEUL_BROWSER_ALLOW_LOOPBACK", false)?;
         // The setting this one replaced also opened private ranges, through which a container
@@ -347,6 +341,7 @@ impl Config {
                 "requires server mode without raw developer CDP access",
             ));
         }
+        let input = input_area(&get, mode, allow_loopback, &guard)?;
         Ok(Self {
             mode,
             workspace: workspace_id(&engine, lookup(WORKSPACE))?,
@@ -370,6 +365,7 @@ impl Config {
             control_idle: Duration::from_secs(control_idle),
             trace,
             guard,
+            input,
         })
     }
 
@@ -478,6 +474,7 @@ impl Config {
             control_idle: self.control_idle,
             trace: self.trace,
             guard: self.guard.clone(),
+            input: None,
         }
         .into_initial_workspace())
     }
@@ -628,6 +625,39 @@ fn desktop_token(path: &Path) -> Result<Secret, ConfigError> {
         ));
     }
     Ok(Secret::new(token))
+}
+
+fn time_zone(name: String) -> Result<String, ConfigError> {
+    let known = |b| matches!(b, b'/' | b'_' | b'+' | b'-');
+    if name.bytes().all(|b| b.is_ascii_alphanumeric() || known(b)) {
+        return Ok(name);
+    }
+    let problem = format!("`{name}` is not a time zone name such as Asia/Seoul");
+    Err(ConfigError::new("TZ", problem))
+}
+
+/// The input area's settings, with rules that can be read. Only a multi-workspace server has one.
+fn input_area(
+    get: &impl Fn(&str) -> Option<String>,
+    mode: Mode,
+    loopback: bool,
+    guard: &GuardConfig,
+) -> Result<Option<nb_input::Settings>, ConfigError> {
+    let settings = nb_input::Settings::from_vars(get)
+        .map_err(|refused| ConfigError::new(refused.variable, refused.problem))?;
+    let Some(settings) = settings else {
+        return Ok(None);
+    };
+    if !matches!(mode, Mode::SharedServer(_)) {
+        return Err(ConfigError::new(
+            "BUDEUL_BROWSER_INPUT_LISTEN",
+            "needs BUDEUL_BROWSER_MULTI_WORKSPACE=1: elsewhere a person signs in at the browser \
+             itself",
+        ));
+    }
+    crate::input::read_rules(&settings.rules, loopback, guard)
+        .map_err(|problem| ConfigError::new("BUDEUL_BROWSER_INPUT_RULES", problem))?;
+    Ok(Some(settings))
 }
 
 /// The two tokens of the server TCP listener, which must differ.

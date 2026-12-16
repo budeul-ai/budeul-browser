@@ -356,10 +356,15 @@ pub struct Extract {
 
 #[derive(Args)]
 pub struct RequestHelp {
-    #[arg(value_parser = ["sign_in", "two_factor", "captcha", "payment_auth", "other"])]
-    pub reason: String,
+    #[arg(value_parser = ["sign_in", "two_factor", "captcha", "payment_auth", "other"],
+        required_unless_present = "status")]
+    pub reason: Option<String>,
     /// What the person should do.
-    pub message: String,
+    #[arg(required_unless_present = "status")]
+    pub message: Option<String>,
+    /// Wait for the sign-in request that answered `pending`, instead of starting one.
+    #[arg(long, value_name = "REQUEST_ID", conflicts_with_all = ["reason", "message"])]
+    pub status: Option<String>,
     #[command(flatten)]
     pub call: Call,
 }

@@ -4,6 +4,7 @@ mod access;
 mod control;
 mod desktop;
 mod help;
+mod input;
 pub(crate) mod manager;
 mod mcp;
 #[cfg(test)]
@@ -162,6 +163,20 @@ fn app(state: &AppState, listener: Listener, limits: Limits) -> axum::Router {
             .merge(nb_live::router(Arc::clone(&state.live)))
             .method_not_allowed_fallback(routes::wrong_method),
     }
+}
+
+/// Serves the input area on its own listener, until `shutdown` turns true.
+pub async fn serve_input(
+    listener: TcpListener,
+    input: nb_input::Input,
+    shutdown: watch::Receiver<bool>,
+) {
+    let limits = Limits {
+        max_body: nb_input::MAX_BODY,
+        ..LIMITS
+    };
+    let app = nb_input::router(input).layer(from_fn_with_state(limits, serve::limit_body));
+    serve::serve(listener, app, limits, shutdown).await;
 }
 
 /// Binds a Unix socket in place of one a previous run left behind.

@@ -1,0 +1,232 @@
+//! What a person sends, encrypted in their browser and opened here (design §8.9).
+//!
+//! One HPKE message (RFC 9180, base mode) per submission, to a key made for the session. The
+//! suite is fixed: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-128-GCM. The associated data is
+//! the description of the screen the person saw, byte for byte, so a message opens only for the
+//! request, the session, the site and the version it was typed for.
+//!
+//! The plaintext has one length per kind, so that its length says nothing: each value as two
+//! bytes of length and its UTF-8, then zeros.
+
+use hpke::aead::AesGcm128;
+use hpke::kdf::HkdfSha256;
+use hpke::kem::DhP256HkdfSha256;
+use hpke::{Deserializable, Kem, OpModeR, Serializable};
+use nb_api::Secret;
+use zeroize::Zeroizing;
+
+const INFO: &[u8] = b"budeul-secure-input/1";
+/// The length of a login's plaintext.
+pub const LOGIN_LEN: usize = 1024;
+/// The length of a code's plaintext.
+pub const CODE_LEN: usize = 64;
+
+type Private = <DhP256HkdfSha256 as Kem>::PrivateKey;
+
+/// What was typed, as [`unpack_login`] and [`unpack_code`] find it.
+#[derive(Debug)]
+pub enum Values {
+    Login { username: Secret, password: Secret },
+    Code(Secret),
+}
+
+/// The key of one session.
+pub struct Key {
+    private: Private,
+    public: Vec<u8>,
+}
+
+impl Key {
+    /// A key from the kernel's randomness, by RFC 9180's own derivation.
+    pub fn new() -> Result<Self, getrandom::Error> {
+        let mut seed = Zeroizing::new([0_u8; 32]);
+        getrandom::fill(seed.as_mut_slice())?;
+        Ok(Self::derived(seed.as_slice()))
+    }
+
+    fn derived(seed: &[u8]) -> Self {
+        let (private, public) = DhP256HkdfSha256::derive_keypair(seed);
+        Self {
+            private,
+            public: public.to_bytes().to_vec(),
+        }
+    }
+
+    /// The public half, as an uncompressed point.
+    pub fn public(&self) -> &[u8] {
+        &self.public
+    }
+
+    /// Opens one message. `None` says only that it is not one for this key and `seen`.
+    pub fn open(&self, sender: &[u8], sealed: &[u8], seen: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        self.open_for(INFO, sender, sealed, seen)
+    }
+
+    fn open_for(
+        &self,
+        info: &[u8],
+        sender: &[u8],
+        sealed: &[u8],
+        seen: &[u8],
+    ) -> Option<Zeroizing<Vec<u8>>> {
+        let sender = <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(sender).ok()?;
+        hpke::single_shot_open::<AesGcm128, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Base,
+            &self.private,
+            &sender,
+            info,
+            sealed,
+            seen,
+        )
+        .ok()
+        .map(Zeroizing::new)
+    }
+}
+
+pub fn unpack_login(plain: &[u8]) -> Option<Values> {
+    let mut rest = (plain.len() == LOGIN_LEN).then_some(plain)?;
+    let (username, password) = (value(&mut rest)?, value(&mut rest)?);
+    padded(rest).then(|| Values::Login { username, password })
+}
+
+/// A code of `least` to `most` digits.
+pub fn unpack_code(plain: &[u8], least: u8, most: u8) -> Option<Values> {
+    let mut rest = (plain.len() == CODE_LEN).then_some(plain)?;
+    let code = value(&mut rest)?;
+    let digits = code.expose();
+    let fits = (usize::from(least)..=usize::from(most)).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit());
+    (fits && padded(rest)).then_some(Values::Code(code))
+}
+
+/// The next value: not empty, and nothing a key press would do something else for.
+fn value(rest: &mut &[u8]) -> Option<Secret> {
+    let (head, tail) = rest.split_first_chunk::<2>()?;
+    let (text, tail) = tail.split_at_checked(usize::from(u16::from_be_bytes(*head)))?;
+    let text = std::str::from_utf8(text).ok()?;
+    let fits = !text.is_empty() && !text.chars().any(char::is_control);
+    *rest = tail;
+    fits.then(|| Secret::new(text.to_owned()))
+}
+
+fn padded(rest: &[u8]) -> bool {
+    rest.iter().all(|byte| *byte == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// RFC 9180, A.3.1: the first message of DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
+    /// AES-128-GCM in base mode.
+    #[test]
+    fn opens_the_message_of_the_rfc() {
+        let key = Key::derived(&hex(
+            "668b37171f1072f3cf12ea8a236a45df23fc13b82af3609ad1e354f6ef817550",
+        ));
+        let sender = "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac98536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4";
+        assert_eq!(
+            key.public(),
+            hex(
+                "04fe8c19ce0905191ebc298a9245792531f26f0cece2460639e8bc39cb7f706a826a779b4cf969b8a0e539c7f62fb3d30ad6aa8f80e30f1d128aafd68a2ce72ea0"
+            )
+        );
+        let sealed = hex(
+            "5ad590bb8baa577f8619db35a36311226a896e7342a6d836d8b7bcd2f20b6c7f9076ac232e3ab2523f39513434",
+        );
+        let info = hex("4f6465206f6e2061204772656369616e2055726e");
+        let seen = hex("436f756e742d30");
+        let plain = key.open_for(&info, &hex(sender), &sealed, &seen).unwrap();
+        assert_eq!(plain.as_slice(), b"Beauty is truth, truth beauty");
+        // Under this protocol's own name it is not a message.
+        assert!(key.open(&hex(sender), &sealed, &seen).is_none());
+    }
+
+    /// Made by `page/seal.js` with the vendored library, for the key of 32 bytes of 7.
+    #[test]
+    fn opens_what_the_page_sealed() {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let read = |text: &str| URL_SAFE_NO_PAD.decode(text).unwrap();
+        let sender = read(
+            "BI3BDPc2d3TgP2JVKo4m_9Wyuv-FMSE2vuOnraOvs7Qd6CG6BSgvK7yE68ULR7ivdExNLtOkrJaJqpJHNQFUPT0",
+        );
+        let sealed = read(
+            "JifRz5bDhVR_j6zps5v9lx-rRJrqR9s0iVYJA36ltFWUuwSsqBbv95NSnYSo2CxqKjEeMi7IZ5yW09zBbXpVSB7qtR38c2n_m54QadFQOFU",
+        );
+        let key = Key::derived(&[7; 32]);
+        let seen = r#"{"version":4,"name":"시험"}"#.as_bytes();
+        let plain = key.open(&sender, &sealed, seen).unwrap();
+        let Some(Values::Code(code)) = unpack_code(&plain, 6, 6) else {
+            panic!("a code");
+        };
+        assert_eq!(code.expose(), "482913");
+        assert!(
+            key.open(&sender, &sealed, b"{}").is_none(),
+            "another screen"
+        );
+        assert!(
+            Key::derived(&[8; 32])
+                .open(&sender, &sealed, seen)
+                .is_none(),
+            "another key"
+        );
+    }
+
+    fn packed(len: usize, values: &[&str]) -> Vec<u8> {
+        let mut plain = Vec::new();
+        for value in values {
+            plain.extend(u16::try_from(value.len()).unwrap().to_be_bytes());
+            plain.extend(value.as_bytes());
+        }
+        assert!(plain.len() <= len);
+        plain.resize(len, 0);
+        plain
+    }
+
+    #[test]
+    fn a_login_is_two_values_and_zeros() {
+        let plain = packed(LOGIN_LEN, &["달토끼@example.com", "나무아래 7!"]);
+        let Some(Values::Login { username, password }) = unpack_login(&plain) else {
+            panic!("a login");
+        };
+        assert_eq!(
+            (username.expose(), password.expose()),
+            ("달토끼@example.com", "나무아래 7!")
+        );
+        assert!(unpack_login(&plain[1..]).is_none(), "another length");
+        for bad in [
+            vec!["a", ""],
+            vec!["", "b"],
+            vec!["a", "b\n"],
+            vec!["a\t", "b"],
+            vec!["a"],
+            vec!["a", "b", "c"],
+        ] {
+            assert!(unpack_login(&packed(LOGIN_LEN, &bad)).is_none(), "{bad:?}");
+        }
+        let mut long = packed(LOGIN_LEN, &["a", "b"]);
+        long[3] = 0xff;
+        assert!(unpack_login(&long).is_none(), "a length past the end");
+        let mut broken = packed(LOGIN_LEN, &["가", "b"]);
+        broken[2] = 0xff;
+        assert!(unpack_login(&broken).is_none(), "not UTF-8");
+    }
+
+    #[test]
+    fn a_code_is_as_many_digits_as_the_site_asks_for() {
+        let code = |text: &str| unpack_code(&packed(CODE_LEN, &[text]), 6, 8);
+        assert!(matches!(code("482913"), Some(Values::Code(code)) if code.expose() == "482913"));
+        assert!(code("48291377").is_some());
+        for bad in ["48291", "482913777", "48291a", "４８２９１３", "48 913"] {
+            assert!(code(bad).is_none(), "{bad}");
+        }
+    }
+}

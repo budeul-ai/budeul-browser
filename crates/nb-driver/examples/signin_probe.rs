@@ -157,8 +157,7 @@ async fn run(driver: &Driver, cdp: &Cdp, rules: &Rules, url: &str, look: bool) -
         driver
             .tabs()
             .first()
-            .map(|tab| tab.url.clone())
-            .unwrap_or_default()
+            .map_or_else(String::new, |tab| tab.url.clone())
     };
     let found = driver.signin(rules, &cancel).await;
     println!(

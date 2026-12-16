@@ -15,7 +15,10 @@ pub use act::{
 };
 pub use extract::{ExtractArgs, ExtractData, ExtractWhat};
 pub use find::{DEFAULT_FIND_LIMIT, FindArgs, FindData, FindMatch, MAX_FIND_LIMIT, Position};
-pub use request_help::{HelpData, HelpReason, MAX_HELP_MESSAGE_CHARS, RequestHelpArgs};
+pub use request_help::{
+    HelpData, HelpReason, InputStage, InputUnsupported, MAX_HELP_MESSAGE_CHARS, RequestHelpArgs,
+    SiteSeen,
+};
 pub use snapshot::{
     Cut, DialogKind, OpenDialog, OutOfView, PageHeader, SnapshotArgs, SnapshotData, SnapshotMode,
     View, bot_check_note,

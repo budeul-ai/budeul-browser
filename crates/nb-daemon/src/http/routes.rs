@@ -31,6 +31,7 @@ use crate::calls::Calls;
 use crate::config::Config;
 use crate::control::Control;
 use crate::events::Events;
+use crate::input::Inputs;
 use crate::rules::Rules;
 use crate::trace::Trace;
 
@@ -60,6 +61,9 @@ pub struct AppState {
     pub live: Arc<Live>,
     /// `None` when `BUDEUL_BROWSER_TRACE=0`.
     pub trace: Option<Trace>,
+    /// The profile's sign-in requests, where the daemon has an input area. Set by whoever runs
+    /// the profile's workspaces.
+    pub input: Option<Inputs>,
 }
 
 impl AppState {
@@ -125,6 +129,7 @@ impl AppState {
             guard,
             live,
             trace,
+            input: None,
         })
     }
 }
@@ -151,6 +156,11 @@ pub fn router(state: AppState) -> Router {
             .route("/v1/desktop/quit", post(desktop_quit));
     } else if !state.config.multi_server() {
         router = router.merge(super::control::live_token_routes());
+    }
+    // One place for the whole profile: the app that shows the sign-ins has the control token of
+    // the workspace that lives with the server.
+    if state.input.is_some() && state.config.initial_workspace().is_default() {
+        router = router.merge(super::input::routes());
     }
     if state.config.dev_cdp {
         router = router.route("/v1/dev/cdp", post(dev_cdp));

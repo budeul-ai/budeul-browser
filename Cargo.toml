@@ -16,6 +16,7 @@ nb-cdp = { path = "crates/nb-cdp" }
 nb-cli = { path = "crates/nb-cli" }
 nb-driver = { path = "crates/nb-driver" }
 nb-guard = { path = "crates/nb-guard" }
+nb-input = { path = "crates/nb-input" }
 nb-live = { path = "crates/nb-live" }
 
 # Plain HTTP/1.1 on TCP and Unix sockets; no TLS, so no C code.
@@ -38,6 +39,8 @@ command-fds = { version = "0.3.3", features = ["tokio"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 # Live tokens (nb-live): the kernel's random source, no C.
 getrandom = { version = "0.3.4", default-features = false }
+# The input area (nb-input): RFC 9180 with P-256, HKDF-SHA256 and AES-128-GCM. Pure Rust.
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "aes", "nistp"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.0", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
@@ -48,6 +51,8 @@ memchr = "2.8.3"
 nix = { version = "0.31.2", default-features = false, features = ["signal"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+# The same version `hpke` uses.
+sha2 = { version = "0.11.1", default-features = false }
 # TCP keepalive on the daemon's accepted connections (tokio has no setter for its timings).
 socket2 = { version = "0.6.5", features = ["all"] }
 subtle = "2.6.1"

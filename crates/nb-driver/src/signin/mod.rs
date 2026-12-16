@@ -302,7 +302,7 @@ impl Signin {
             self.cleared = true;
             self.typed_into = None;
         }
-        tracing::info!(?cleaned, site = self.site.name, "what was typed is gone");
+        tracing::info!(?cleaned, site = self.site.name, "cleared what was typed");
         cleaned
     }
 

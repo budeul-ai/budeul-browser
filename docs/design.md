@@ -518,6 +518,7 @@ viewport만이 아니라 페이지 전체(모든 프레임)를 찾는다. 결과
 |---|---|
 | `reason` | `sign_in`, `two_factor`, `captcha`, `payment_auth`, `other` |
 | `message` | 사람이 무엇을 해야 하는지. 1~1,000자 |
+| `request_id` | 이미 시작한 보안 입력 요청의 상태를 묻는다. 이때 `reason`과 `message`는 쓰지 않는다. |
 
 효과: 제어 상태가 HELP_REQUESTED가 되고 소유자에게 알린다(`GET /v1/events`의 `help_requested` 이벤트). 호출은 사람이 오거나 한도가 될 때까지 기다린다. 도구 설명은 이것이 사람이 이 브라우저에 닿는 유일한 길이라고 말한다(§4.3의 "도구 설명").
 
@@ -530,6 +531,15 @@ viewport만이 아니라 페이지 전체(모든 프레임)를 찾는다. 결과
 - **[결정, 2026-12-04]** client가 연결을 끊으면 요청은 30초 더 서 있다. 그동안 같은 `call_id`로 다시 오면 그 기다림에 합류한다. 아무도 오지 않으면 그때 거두어진다. 기다리는 마지막 요청이 떠날 때마다 30초가 다시 시작된다.
 - journal에 `act`처럼 남는다(§4.8). 같은 `call_id`가 기다리는 동안 오면 합류하고, 끝난 뒤면 journal이 답하고 아무에게도 다시 묻지 않는다. 다른 인자나 같은 id의 `act`는 `call_conflict`, 재시작 전에 끝나지 않은 것은 `browser_restarted`다. daemon이 멈추면 `cancelled` "the browser service is stopping"이다.
 - HTTP 계층은 한도 전에 이 호출을 끝내지 않는다. 머리와 본문의 10초 한도는 요청을 읽을 때만 걸린다(13초 기다림으로 확인). 그래서 client 쪽에는 도움 한도보다 짧은 시간 한도가 없어야 한다(§8.7, §8.8, §13.1의 8행).
+
+**[결정, 2026-12-16] 보안 입력.** [보안 입력](#89-보안-입력)을 켠 서버에서 `sign_in`과 `two_factor`는 사람을 기다리지 않고 바로 답한다. 다른 사유와 이 기능을 켜지 않은 환경은 위의 규칙 그대로다.
+
+- 시작하면 지금 탭을 등록된 로그인 규칙과 대조한다. 맞으면 HELP_REQUESTED가 되고 `pending {request_id, stage, site}`다. `stage`는 `waiting`(카드를 기다림)이나 `open`(사용자가 입력 중)이다. 맞지 않으면 상태를 바꾸지 않고 `unsupported {why}`다.
+- 작업 공간에는 살아 있는 요청이 하나뿐이다. 다시 시작하면 같은 `request_id`로 답한다. 그래서 응답을 잃은 MCP client가 다시 불러도 카드가 늘지 않는다.
+- `request_id`로 조회하면 끝났을 때 곧바로, 아니면 단계가 바뀌거나 20초가 지났을 때 답한다. HUMAN에서도 된다. 조회는 journal에 남지 않는다.
+- 끝난 결과는 `handed_back {by, waited_ms, site}`, `declined`, `nobody_came`, `left_idle`이다. `site`는 데몬이 본 사실인 `left_login_page`, `still_on_login_page`, `person_check`, `unknown` 가운데 하나이고 로그인 성공을 뜻하지 않는다. 작업 공간마다 최근 32건을 기억한다.
+- 요청 id에는 daemon 실행마다 다른 값이 들어 있다. 재시작 전의 id는 `browser_restarted`, 모르는 id는 `not_found`다.
+- 사람이 제어한 구간을 알리는 `[control]` 줄은 조회 결과가 아니라 다음 브라우저 도구 결과에 실린다.
 
 StoneTread에서는 이 도구를 다르게 돈다(§13.1의 5행).
 
@@ -826,6 +836,7 @@ pause|   |resume
 - **idle.** HUMAN은 `BUDEUL_BROWSER_CONTROL_IDLE`(기본 600초) 동안 쥔 사람의 입력이 없으면 AGENT로 돌아간다(이유 `idle`). 쥔 live token의 키, 포인터, 클립보드 메시지가 시계를 다시 건다. 보기만 하는 연결은 걸지 않는다. live token 없이 control scope로 가져갔으면 입력할 길이 없으니 가져간 때부터 센다.
 - **링크가 사라질 때.** 쥔 live token이 취소되면 곧바로 AGENT로 간다(이유 `revoked`, §6.4). 만료되었고 그 token의 연결이 하나도 없으면 AGENT로 간다(이유 `left`). 만료 뒤에도 연결이 열려 있으면 그 사람은 돌려주거나 idle 한도까지 쥔다.
 - **HELP_REQUESTED.** 도움 한도(`BUDEUL_BROWSER_HELP_TIMEOUT`, 기본 600초) 안에 아무도 가져가지 않으면 AGENT로 간다(이유 `help_timeout`). 그 `request_help` 호출이 취소되거나 거두어지면 AGENT로 간다(이유 `help_withdrawn`, §4.6).
+- **입력 세션. [결정, 2026-12-16]** HELP_REQUESTED인 보안 입력 요청을 사용자가 열면 HUMAN이 되고 소유자는 사람이 아니라 입력 세션이다(§8.9). 이동안 `take`와 `release`는 409 `wrong_state`이고 위의 idle 규칙을 적용하지 않는다. daemon이 넣은 값을 비운 것을 확인한 뒤에만 AGENT로 돌아간다. 확인하지 못하면 돌려주지 않고 작업 공간을 닫는다. 사용자가 끝내면 이유는 `release`, 시간이 다하면 `idle`, 요청을 취소하면 `help_withdrawn`이다.
 - **이벤트.** 상태가 바뀔 때마다 `GET /v1/events`에 `control_changed`(`from`, `to`, 이유, 누가)가 간다. 이유는 `help_requested`, `help_timeout`, `help_withdrawn`, `take`, `release`, `idle`, `pause`, `resume`, `left`, `revoked`다(§8.2).
 - **메모리에만.** 상태, 기다리는 승인, live token은 daemon 프로세스의 메모리에만 있다. 재시작한 daemon은 AGENT에서 시작하고, 그 전의 승인과 token을 모른다(e2e restart 단계가 본다). 재시작 전에 끝나지 않은 `request_help`는 다시 묻지 않고 `browser_restarted`다(§4.6).
 - HUMAN에서 `snapshot`을 거절하는 이유: 사람이 친 일회용 코드가 모델에 닿지 않게 하려는 것이다. 같은 이유로 HUMAN에서는 trace 그림을 찍지 않는다(§11).
@@ -1104,7 +1115,10 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | `POST /v1/preflight` | 계획한 `act`의 단계별 판정과 사실(§7.4) | control |
 | `GET /v1/approvals` | 기다리는 승인(§7.3) | control |
 | `POST /v1/approvals` | 승인 token을 만든다(§7.3) | control |
-| `GET /v1/events` | server-sent events: `help_requested`, `control_changed`, `approval_needed`, `browser_restarted`, `lagged` | control |
+| `GET /v1/events` | server-sent events: `help_requested`, `control_changed`, `approval_needed`, `browser_restarted`, `input_changed`, `lagged` | control |
+| `GET /v1/input/requests` | 프로필 전체의 살아 있는 보안 입력 요청(§8.9) | control, 기본 작업 공간 |
+| `POST /v1/input/requests/{id}/ticket` | 사용자 한 명의 입력 영역을 여는 입장권(§8.9) | control, 기본 작업 공간 |
+| `POST /v1/input/requests/{id}/cancel` | 보안 입력 요청을 취소한다(§8.9) | control, 기본 작업 공간 |
 | `GET /v1/trace/{call_id}`, `GET /v1/trace/{call_id}/{before.jpg,after.jpg}` | 그 호출의 trace와 그림(§11) | control |
 | `GET /v1/screenshot[?tab=tN]` | 지금 화면, JPEG quality 80(§7.6) | control |
 | `POST /v1/cancel` | 호출을 취소한다 | control |
@@ -1217,6 +1231,19 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
 - **외부 MCP 연결.** daemon의 TCP 리스너는 `POST /mcp`에서 세션 ID 없이 JSON으로 답한다. 각 요청을 bearer token으로 인증한다. Accept 헤더가 JSON 응답을 허용하지 않으면 도구 실행 전에 406을 돌려준다. 독립 클라이언트는 Origin을 보내지 않는다. 브라우저 Origin이 있는 요청은 403으로 거절한다. 2026-07-28 판은 요청 본문과 버전·메서드·도구 이름 헤더의 일치를 검사한다. 2025-11-25와 2025-06-18 클라이언트는 initialize로 연결한다. 알림은 빈 202, 별도 SSE 연결을 위한 GET은 405로 응답한다. 이 주소는 agent 자격이 있는 MCP 클라이언트가 사용한다. `tools/list`와 `tools/call`은 stdio 버전의 도구 스키마와 결과 계약을 재사용하고, 호출은 CLI와 동일한 daemon 처리기로 보낸다. 제어권 전환과 승인 발급은 사람용 control API가 담당한다. 기존 `POST /v1/tools/{name}`은 일반 HTTP 도구 API다.
 - **호출 수명.** HTTP에서는 호출별 연결을 닫으면 해당 호출의 대기가 끝난다. 각 클라이언트가 같은 JSON-RPC ID를 써도 서로의 호출을 취소하지 않는다. stdio에서는 취소 알림, 입력 종료·오류, 출력 오류가 진행 중 작업을 정리한다. 출력이 실패하면 stdin의 EOF를 기다리지 않고 종료 코드 3으로 끝난다. 두 전송 모두 유효한 JSON-RPC 2.0 요청만 실행한다. 연결이 끊겨 실행 결과가 불확실한 `act`를 Bash나 MCP로 자동 재전송하지 않는다. 재시도를 지원할 때에는 같은 논리 호출의 `call_id`를 daemon까지 보존해 §4.8의 journal을 사용한다. `request_help`는 사용자가 돌아올 때까지 기다릴 수 있으므로 HTTP 클라이언트의 호출 한도를 daemon의 도움 대기 한도에 맞춘다(§13.1).
+
+### 8.9 보안 입력
+
+**[결정, 2026-12-16]** 다중 작업 공간 서버(§3.4.1)에는 라이브 뷰가 없으므로, 사용자는 대화 안의 입력 영역에서 로그인한다. 값은 사용자 기기에서 암호화되어 daemon에서만 풀리고, daemon이 등록된 로그인 화면에 넣어 한 번 제출한다. 근거, 화면 흐름과 한계는 [최종 설계](secure-input-proposal.md)에 있다. 여기에는 계약만 둔다.
+
+- **설정.** `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` 넷을 모두 주면 켜진다. 일부만 있거나 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`이 아니면 daemon은 시작하지 않는다.
+- **규칙.** 어느 사이트에 무엇을 넣을지는 운영자의 규칙 파일이 정한다. 코드에는 사이트별 처리가 없다. 규칙은 `login`(아이디, 비밀번호, 제출 버튼)과 선택 항목 `code`(숫자 코드), `approve`(휴대폰 승인 대기), `person_check`(사람 확인 화면의 표시)로 된다. 출처와 경로가 정확히 같고, 후보 가운데 보이는 요소가 하나일 때만 쓴다. 엄격 목록(§7.2)의 host는 거절한다. daemon은 시작할 때 파일을 검사하고 요청마다 다시 읽는다.
+- **control 경로.** 기본 작업 공간의 리스너에서 프로필 전체의 요청을 다룬다. `GET /v1/input/requests`는 `{requests: [{request_id, workspace, thread_id, reason, message, site, name, stage, expires_at_ms}]}`다. `ticket`은 `{user, parent_origin}`을 받아 `{ticket, url, expires_at_ms}`를 준다. 첫 `user`가 그 요청에 고정되고 다른 `user`는 403이다. `user`는 결과의 `by`로 에이전트에게 보이므로 host는 보여도 되는 이름을 쓴다. `parent_origin`은 설정에 있는 출처여야 한다. `cancel`은 열린 요청이면 값을 비운 뒤 끝낸다.
+- **입력 리스너.** `GET /input/v1/`(페이지), `POST /input/v1/open`, `GET /input/v1/state`, `POST /input/v1/submit`, `POST /input/v1/close`만 있다. control API, `/mcp`와 사이트 파일은 없다. 입장권은 32바이트 난수이고 60초 안에 한 번 쓴다. daemon은 해시만 둔다. 세션 자격은 요청 헤더로만 오가고 쿠키는 없다.
+- **암호화.** 제출마다 HPKE(RFC 9180) Base 모드, P-256, HKDF-SHA256, AES-128-GCM 메시지 한 건이다. 로그인은 1,024바이트, 코드는 64바이트로 채운다. 인증 데이터는 daemon이 마지막으로 보낸 화면 정보의 원문 바이트다. 요청, 세션, 사이트, 입력 종류와 버전이 들어 있어 다른 화면이나 이전 버전의 제출은 풀리지 않는다.
+- **제출과 정리.** 요청 하나에 세 번까지 제출하고 같은 시도를 daemon이 다시 누르지 않는다. 끝날 때는 칸 비우기(2초), `about:blank`(5초), 새 탭으로 바꾸기(5초)를 차례로 확인하고, 모두 실패하면 작업 공간을 닫는다.
+- **시간.** 카드를 기다리는 한도는 `BUDEUL_BROWSER_HELP_TIMEOUT`이다. 연 뒤에는 조작이 없으면 5분, 최대 15분이고 다시 열어도 늘지 않는다.
+- **기록.** 요청 id, 작업 공간, 사이트, 시도 번호와 결과만 로그에 남긴다. 값, 입장권, 세션 자격과 암호문은 남기지 않는다.
 
 ## 9. 이미지와 프로세스 생명주기
 
@@ -1440,7 +1467,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 
 표의 행을 이을 때 알아야 할 것:
 
-- **5행.** **[해석]** StoneTread 흐름에서는 adapter가 daemon의 `request_help`를 부르지 않는다. 부르면 daemon이 HELP_REQUESTED에 들어가 돌려받을 때까지 붙들기 때문이다. gate가 `Input` 질문을 내고 run이 끝나면, 사람은 웹에서 제어를 가져가고(AGENT에서 HUMAN으로) 돌려준다. 이어지는 run의 도구 본체는 `GET /v1/state`의 마지막 사람 제어 구간과 질문의 답으로 결과를 만든다. HELP_REQUESTED 상태는 daemon의 `request_help`를 직접 부르는 경로(CLI, MCP)에서 쓴다.
+- **5행.** **[해석]** StoneTread 흐름에서는 adapter가 daemon의 `request_help`를 부르지 않는다. 부르면 daemon이 HELP_REQUESTED에 들어가 돌려받을 때까지 붙들기 때문이다. gate가 `Input` 질문을 내고 run이 끝나면, 사람은 웹에서 제어를 가져가고(AGENT에서 HUMAN으로) 돌려준다. 이어지는 run의 도구 본체는 `GET /v1/state`의 마지막 사람 제어 구간과 질문의 답으로 결과를 만든다. HELP_REQUESTED 상태는 daemon의 `request_help`를 직접 부르는 경로(CLI, MCP)에서 쓴다. **[결정, 2026-12-16]** 보안 입력을 켠 서버의 `sign_in`과 `two_factor`는 바로 `pending`으로 답하므로(§4.6) `McpToolset`의 기본 한도 30초 안에서 직접 부를 수 있다. 에이전트는 `pending`을 받으면 run을 마치고, host는 요청이 끝난 것을 보고 이어지는 run을 시작한다. 이어지는 run은 같은 `request_id`로 결과를 읽는다.
 - **6행.** adapter는 다섯 도구를 모두 idempotent로 선언한다. daemon이 같은 `call_id`에 journal로 답하기 때문이다.
 - **8행.** `McpToolset`으로 붙이면 그 자체 시간 한도의 기본이 30초다([ST] `stonetread-mcp/src/toolset.rs:34`). 묶음 기본 한도와 같으므로 늘려야 한다. **[결정, 2026-12-04]** 호출의 한도는 차례를 얻은 때부터 세고 차례는 120초까지 기다리므로(§4.3), 도구 호출 하나는 240초까지 갈 수 있다. adapter의 한도는 그보다 커야 한다. CLI와 MCP stdio는 250초다(§8.7, §8.8). `request_help`는 daemon의 `BUDEUL_BROWSER_HELP_TIMEOUT`(기본 600초, 하루까지)이 끝낸다. client가 먼저 연결을 닫으면 요청은 30초 뒤 거두어진다(§4.6). 그래서 `request_help`를 부르는 client(CLI, MCP stdio, 5행의 직접 경로)에는 그보다 짧은 한도가 없어야 한다. CLI와 MCP stdio는 한도가 없다. 실제 MCP client(Claude Code 등)의 도구 한도는 확인하지 않았다(§16).
 - **9행.** 상한은 바이트다. `max_chars` 60,000의 한국어는 약 180 KB로 128 KiB를 넘는다. 기본 20,000자(약 60 KB)도 `McpToolset`의 64 KiB에 가깝다. **[해석]** adapter는 모델이 준 `max_chars`를 결과가 상한 아래에 들도록 줄인다.
@@ -1460,6 +1487,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 | 서버의 browser gateway module | daemon control API(§8.2), TCP 7310과 pod별 control token. 인스턴스를 pod로 잇고, 사람을 인증한 뒤 live token을 만들고, `/v1/live`를 relay하고, preflight와 승인 token을 다룬다 |
 | 웹의 라이브 뷰 패널과 승인 보강 | gateway가 relay하는 live WebSocket(RFB, noVNC), preflight의 사실과 미리보기(§7.6). **[결정, 2026-12-04]** 웹 client가 지킬 것(§6.3~§6.5): live token은 noVNC의 `wsProtocols`로 `binary`, `live-token.<token>`을 보내고 주소에 싣지 않는다. 링크로 건넬 때는 fragment(`#token=`)에 싣고 읽자마자 지운다. controller token 하나에는 연결 하나다. 붙여넣기와 입력기는 내장 viewer처럼 한다(§6.5): 붙여넣기 단축키는 브라우저에 맡기고 `paste` 이벤트에서 글을 받아, `rfb.clipboardPasteFrom` 다음 맨 Ctrl+V를 다른 키와 순서대로 보내고, 63.5 KiB를 넘는 글은 거절하고, 건넨 뒤와 돌려줄 때 noVNC의 `_clipboardText`를 버린다. 입력기로 조합한 글은 Unicode keysym으로, key map 밖의 새 글자는 150 ms마다 16개까지 보낸다. 브라우저에서 나오는 클립보드는 없다. 연결은 1008 "the live token expired"나 "the live token was revoked"로 닫힐 수 있다. 상태는 `GET /v1/events`의 `control_changed`나 `GET /v1/live/state`로 본다 |
 | 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Budeul의 `/mcp`에 Streamable HTTP로 연결해 같은 다섯 도구를 쓴다(§8.8) |
+| 보안 입력을 쓰는 대화 앱 | §8.9. 서버가 `input_changed`를 받으면 `GET /v1/input/requests`를 읽고, `thread_id`의 대화에서 프로필 주인에게만 카드를 보인다. 주인을 인증한 뒤 입장권을 받아 iframe에 `postMessage`로 건넨다. 입장권을 주소, 로그와 대화 기록에 넣지 않는다. 사용자 인증이 없는 앱은 이 기능을 켜지 않는다 |
 | 추가 네이티브 `BrowserToolset` adapter와 앱 gate 규칙 | §13.1에서 검토한 확장. 기본 MCP 연결은 StoneTread의 기존 클라이언트를 쓴다 |
 | pod를 만들고 재우는 controller | §10의 StatefulSet 모양 |
 | 파일 upload와 download | `upload`, `download` 단계와 `file_transfer` 범주(§4.3, §7.1) |
@@ -1611,7 +1639,7 @@ budeul-browser/
 |---|---|---|---|
 | 1 | 라이브 뷰를 CDP screencast 대신 daemon의 WebSocket 위 RFB로(B6 변경) | RFB | Xvnc 대신 Xvfb를 쓰고, relay가 screencast 프레임과 CDP 입력을 옮긴다. 사람은 주소창, popup, 브라우저 수준 창을 보지 못하고 다룰 수 없다. computer use 때 display 경로를 따로 더해야 한다 |
 | 2 | CDP 자동화 신호를 감추는 일을 할 것인가 | 하지 않는다. 소유자가 정하기 전까지 감추지 않고, 감추는 flag나 script를 만들거나 시험하지 않는다. 로그인, 2단계 인증, CAPTCHA 단계는 사람이 하고, CAPTCHA 풀이는 만들지 않는다. 이 driver가 보이는 신호: pipe로 몰면 `navigator.webdriver`가 true다. 같은 컨테이너, 같은 프로필 플래그로 `--remote-debugging-port`면 false였다(n=1씩, 2026-12-04). 그래서 B2와 §5.1의 전송이 주된 자동화 신호를 모든 페이지에 보인다. driver는 모든 session에 `Runtime.enable`을 켠다(관찰자의 binding 때문, §5.1). 이것도 페이지가 알아챌 수 있는 신호다. 둘 다 봇 자가 진단 페이지로 재지 않았다. probe에서 봇 자가 진단 페이지는 agent-browser가 붙어 있을 때만 봇으로 판정했다(`isAutomatedWithCDP`, probe F절). 실제 페이지에서 본 것은 8행이다. 새 탭의 이른 script가 바깥 창 크기 0x0을 보는 것도 이 질문 아래 둔다(§16) | 별도 작업으로 범위를 정한다. 사이트 약관과 계정 위험을 함께 따진다. 선택지: pod 안 loopback의 debugging port(CDP 포트를 열지 않는다는 §5.1의 결정을 깨고, 따로 격리해야 한다), `--disable-blink-features=AutomationControlled`(§9.2가 막은 감추는 flag다), binding 대신 driver가 묻거나(pull) promise로 받는 관찰자로 `Runtime.enable`을 없앤다 |
-| 3 | 에이전트가 password, 일회용 코드, 카드 입력란에 쓸 수 있는가 | 없다(`secret_field`) | `secret_field`를 승인 범주로 바꾸고, 값이 결과, journal, trace에 남지 않는 입력 경로를 더한다 |
+| 3 | 에이전트가 password, 일회용 코드, 카드 입력란에 쓸 수 있는가 | 없다(`secret_field`). 보안 입력(§8.9)도 이것을 바꾸지 않는다. 사용자가 입력 영역에서 낸 값을 daemon이 넣고, 에이전트는 값을 받지도 넣지도 않는다 | `secret_field`를 승인 범주로 바꾸고, 값이 결과, journal, trace에 남지 않는 입력 경로를 더한다 |
 | 4 | 누가 제어를 가져가고 승인하는가 | 인스턴스 소유자만 | 서버의 live token 발급 규칙과 StoneTread의 `may_answer`를 바꾼다. 프로필 규칙(B7)과 함께 본다 |
 | 5 | CI와 이미지 발행 | 버전 태그로 플랫폼별 binary와 Linux 다중 아키텍처 이미지를 발행한다(§14.2) | 발행 주기나 태그 규칙을 바꾼다 |
 | 6 | 브라우저 빌드 | Debian chromium. Widevine이 없어 DRM 영상은 재생되지 않는다. 받아들인다 | Widevine을 손으로 넣거나 다른 빌드를 쓴다. Google Chrome은 약관이 배포를 금하고, Chrome for Testing은 라이선스가 없다(§9.1) |
