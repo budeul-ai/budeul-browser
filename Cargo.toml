@@ -18,6 +18,7 @@ nb-driver = { path = "crates/nb-driver" }
 nb-guard = { path = "crates/nb-guard" }
 nb-input = { path = "crates/nb-input" }
 nb-live = { path = "crates/nb-live" }
+nb-plugin = { path = "crates/nb-plugin" }
 
 # Plain HTTP/1.1 on TCP and Unix sockets; no TLS, so no C code.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
@@ -51,8 +52,7 @@ memchr = "2.8.3"
 nix = { version = "0.31.2", default-features = false, features = ["signal"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
-# The same version `hpke` uses.
-sha2 = { version = "0.11.1", default-features = false }
+sha2 = "0.10.9"
 # TCP keepalive on the daemon's accepted connections (tokio has no setter for its timings).
 socket2 = { version = "0.6.5", features = ["all"] }
 subtle = "2.6.1"
@@ -64,6 +64,7 @@ tower = { version = "0.5.3", default-features = false, features = ["util"] }
 # Only event macros are used. Attribute macros would add a second syn to release builds.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+url = "2.5.8"
 # Wipes what a person typed for a site when it is dropped. Pure Rust; `hpke` uses it too.
 zeroize = { version = "1.8.2", default-features = false, features = ["alloc"] }
 

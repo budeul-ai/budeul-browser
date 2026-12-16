@@ -26,13 +26,13 @@ budeul-browser의 서버 모드는 에이전트 인스턴스마다 하나씩 뜨
 
 1. 인스턴스마다 pod 하나, 그 안에 컨테이너 하나. daemon이 X 서버(Xvnc), 창 관리자(openbox), Chromium을 직접 띄운다. 프로필은 volume의 `/data/profile`에 있다. (§3)
 2. 우리 Rust CDP driver. Chromium을 `--remote-debugging-pipe`로 띄우고 daemon이 유일한 CDP client다. CDP TCP 포트와 CDP crate는 쓰지 않는다. (§5)
-3. 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 기본 결과는 평문이다. 명시적으로 요청한 시각 스냅샷과 다운로드에는 첨부가 추가된다. (§4)
+3. 일반 프로필에서 모델이 쓰는 도구는 `snapshot`, `act`, `find`, `extract`, `request_help` 다섯이다. 기본 결과는 평문이다. 명시적으로 요청한 시각 스냅샷과 다운로드에는 첨부가 추가된다. (§4)
 4. `act`는 1~20단계를 실행하고, 조건이 맞을 때까지 기다리고, 다음 관찰을 같은 결과에 담는다. 실패한 단계에서 멈추고, 실행하지 않은 단계를 그렇다고 적는다. (§4)
 5. 스냅샷은 모든 프레임의 접근성 트리로 만든다. 기본은 viewport 범위와 20,000자 상한이다. 화면 밖은 `find`와 `extract`로 닿는다. 비밀 입력란의 값은 결과에 나오지 않는다. (§4, §5)
 6. ref는 문서에 묶이고, 문서가 바뀌면 소리 내어 실패한다. 행동이 navigation을 일으켰는지는 행동마다 여는 barrier로 안다. (§5)
 7. 제어권 상태 기계(AGENT, HELP_REQUESTED, HUMAN, PAUSED)가 에이전트 입력과 사람 입력을 가른다. 라이브 뷰는 X display 전체를 RFB로 보낸다. 이 라이브 뷰 방식은 소유자가 아직 확정하지 않았다. (§6)
 8. daemon은 페이지 사실을 내고, 정책은 밖에서 정한다. daemon은 승인 token이 그 페이지, 그 대상, 양식이 보내는 값과 맞을 때만 누른다. 에이전트는 비밀번호, 일회용 코드, 카드 입력란에 쓰지 못하고, 봇 확인과 차단 페이지에 입력하지 못한다. 그런 것은 사람이 라이브 뷰로 한다. (§4.2, §7)
-9. 권한 범위(scope)는 둘이다. agent scope는 다섯 도구만 부른다. 승인, 제어권 가져오기, 라이브 뷰, trace는 control scope만 한다. 사람 한 명의 라이브 뷰에는 control scope가 만드는 짧은 live token을 쓴다. (§6.4, §8)
+9. 권한 범위(scope)는 둘이다. agent scope는 해당 작업 공간에서 허용한 도구만 부른다. 승인, 제어권 가져오기, 라이브 뷰, trace는 control scope만 한다. 사람 한 명의 라이브 뷰에는 control scope가 만드는 짧은 live token을 쓴다. (§6.4, §8)
 10. 브라우저는 독립 실행할 수 있다. 서버 모드에서는 Pod 밖의 MCP 클라이언트가 인증 후 같은 브라우저를 사용할 수 있도록 Streamable HTTP를 제공한다. (§3.5, §8.8)
 
 ## 2. 목표, 범위, 범위 밖
@@ -219,7 +219,7 @@ Pod 밖의 MCP 클라이언트 ── Streamable HTTP + agent token ──> /mcp
 Pod 안의 budeul-browser CLI ──────────────── agent.sock ──────────┘
 ```
 
-두 경로는 같은 브라우저 세션에서 다섯 도구와 제어권·승인 규칙을 공유한다. MCP에는 agent 범위의 도구만 제공한다(§8.8). 서버 프로필은 배포 시 연결한 볼륨에 보관하며 사람은 라이브 뷰로 해당 화면을 사용할 수 있다.
+두 경로는 같은 브라우저 세션에서 허용된 도구와 제어권·승인 규칙을 공유한다. MCP에는 agent 범위의 도구만 제공한다(§8.8). 서버 프로필은 배포 시 연결한 볼륨에 보관하며 사람은 라이브 뷰로 해당 화면을 사용할 수 있다.
 
 **완료 기준.** Budeul 서버를 Pod에 띄우고 Pod 밖의 독립 MCP 클라이언트로 인증, 도구 목록 조회, 도구 호출을 확인한다. CLI로 연 fixture 탭을 외부 MCP의 `snapshot`으로 읽고 MCP의 `act`로 바꾼 값을 CLI의 `extract`로 확인한다. 유효한 agent 자격이 없는 호출은 거절되어야 한다.
 
@@ -229,7 +229,7 @@ Pod 안의 budeul-browser CLI ──────────────── a
 
 이 절이 계약이다. 이름, 인자, 기본값, 한도, 오류 코드는 구현이 이대로 지킨다.
 
-**[결정]** v1의 도구는 다섯이다. 탭, 대화상자, 이동, 대기는 이 다섯 안의 단계나 머리 줄로 다룬다. 이유: agent-browser의 MCP `core` 프로필은 도구 33개, 스키마 29,399 B였다(probe B절). 도구가 적으면 스키마 토큰이 줄고 모델이 고를 것이 준다.
+**[결정]** 일반 프로필의 도구는 다섯이다. 공개 검색 전용 프로필은 §4.10을 따른다. 탭, 대화상자, 이동, 대기는 이 다섯 안의 단계나 머리 줄로 다룬다. 이유: agent-browser의 MCP `core` 프로필은 도구 33개, 스키마 29,399 B였다(probe B절). 도구가 적으면 스키마 토큰이 줄고 모델이 고를 것이 준다.
 
 ### 4.1 공통 규칙
 
@@ -617,6 +617,18 @@ StoneTread에서는 이 도구를 다르게 돈다(§13.1의 5행).
 제어 끝점은 첫 표의 코드도 HTTP 상태와 함께 쓴다. `POST /v1/preflight`와 `GET /v1/screenshot`의 `human_in_control`과 `paused`, preflight의 `bot_check`는 409, 취소되거나 정지에 걸린 preflight의 `cancelled`는 503이다.
 
 **[해석]** MCP에서는 `invalid_argument`가 도구 오류 결과가 된다. StoneTread는 인자를 gate 전에 스키마로 검사하므로 그 경로에서는 daemon까지 오지 않는다([ST] `tools.rs:583-585`).
+
+### 4.10 공개 사이트 플러그인
+
+**[결정]** 일반 프로필에는 기존 다섯 도구를 제공한다. 공개 검색은 소유자가 별도 프로필을 만들고 대화 한 개에 연결한 작업 공간에서만 실행한다. 공개 프로필은 인스턴스에 귀속되지 않는다. 기본 작업 공간은 사이트를 조회할 수 없다. 이름 있는 작업 공간을 열 때 `--tools`로 검색과 상세 중 허용할 도구를 명시한다. 상세에는 같은 사이트의 검색 권한이 필요하다. 공개 연결에서는 일반 도구와 직접 입력을 거절한다.
+
+- `navermap@latest`, `navershopping@latest`는 설치·갱신할 때 해석한다. 관리자가 등록한 서명 저장소가 없으면 내장 규칙을 사용한다. 설치는 사용 권한을 부여하지 않는다. [규칙 배포와 회수](../plugins/README.md)
+- 검색은 현재 문서와 목록의 출처, 검색어, 구조를 확인한다. 보이는 결과 없음 문구만 빈 목록의 근거로 사용한다. 상품이나 판매자가 일치하지 않으면 상세 가격을 반환하지 않는다. 같은 검색어는 60초 안에 동일한 문서와 행을 다시 검증한 경우에만 제출을 생략한다. 확인하지 못한 결과를 빈 목록으로 보고하지 않는다.
+- 상세는 같은 작업 공간에서 마지막 검색으로 받은 후보만 허용한다. 발급 후 최대 5분이며 재검색, 규칙 변경, 작업 공간 종료로 무효화한다. 광고, 모호한 대상, 신원 불일치, 로그인 및 사람 확인 단계에서 추측하거나 거래를 진행하지 않는다. [CLI와 MCP 사용법](../plugins/README.md)
+- **쇼핑 목록**에서 행과 그 안의 배지, 상품 링크의 앞부분에 표시한 광고를 제외한다. 검색 결과에 보인 최저가로 상세 판매가를 채우지 않는다.
+- **쇼핑 상세**는 선택한 행에서 연 탭만 읽는다. 새 문서로 전환되기 전, 판매자와 상품 제목이 나타나기 전, 판매가 영역이 비어 있는 동안에는 같은 탭을 제한 시간 안에서 관찰한다. 다시 클릭하지 않는다. 상품 번호나 등록된 이동 경로가 다르거나, 완성된 판매 영역에서 제목·판매자가 명백히 다르면 즉시 `detail_mismatch`로 끝낸다. 이 응답에는 상품 데이터가 없다.
+- **상세 값의 근거**는 도착한 상품 주소, 해당 상점으로 연결되는 판매자 표시, 상품 제목이다. 브랜드 상점으로 이동하면 규칙에 등록한 판매처 이름 쌍과 모델·옵션을 대조한다. 해당 상품의 명시적인 판매가만 반환한다. 가격이 끝까지 나타나지 않아도 마지막 관찰에서 상품과 판매자를 확인했다면 가격은 `null`로 둔다. 사용자 인증, 차단, 취소, 회수는 대기 중에도 우선한다.
+- 연결마다 사용할 수 있는 도구를 다시 조회한다. 설치 버전과 지문을 호출 시작 때 고정하고 각 행동 및 응답 직전까지 중지와 회수를 확인한다. 규칙 파일에는 실행할 코드나 일반 도구 호출을 넣을 수 없다.
 
 ## 5. driver 내부
 
@@ -1102,8 +1114,9 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 | 메서드와 경로 | 하는 일 | 필요한 것 |
 |---|---|---|
-| `POST /v1/tools/snapshot` 외 도구 넷 | 다섯 도구 | agent 또는 control |
-| `POST /mcp` | Streamable HTTP의 다섯 도구(§8.8), TCP에서만 제공 | agent 또는 control bearer |
+| `GET /v1/tools/_catalog` | 일반 프로필은 `null`, 공개 프로필은 사용 가능한 사이트 도구 이름 배열 | agent 또는 control |
+| `POST /v1/tools/{tool}` | 일반 도구 5개 또는 허용된 공개 검색·상세 도구(§4.10) | agent 또는 control |
+| `POST /mcp` | 허용된 도구의 Streamable HTTP 연결(§8.8), TCP에서만 제공 | agent 또는 control bearer |
 | `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간 | control |
 | `POST /v1/control/take` | 사람이 제어를 가져간다(§6.1, §6.4) | control 또는 `controller` live token |
 | `POST /v1/control/release` | 제어를 돌려준다 | control 또는 쥔 `controller` live token |
@@ -1139,14 +1152,14 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 ### 8.3 두 scope
 
-- agent scope는 다섯 도구를 부르고 그 밖에는 아무것도 하지 못한다.
+- agent scope는 해당 작업 공간의 도구 목록 조회와 허용된 호출만 할 수 있다.
 - control scope는 모든 것을 한다.
 - **[결정]** agent scope만 가진 것은 자기 행동을 승인하거나, 제어를 가져가거나, 라이브 뷰를 보거나, trace를 읽을 수 없다. 이유: 페이지의 글을 읽는 쪽이 자기 행동을 승인할 수 있으면 승인이 무의미하다. 라이브 뷰와 trace에는 사람이 친 값이나 화면이 담길 수 있다.
 - **[결정, 2026-12-04]** 셋째로 live token이 있다(§6.4). 한 사람의 라이브 뷰를 위한 것이고, `GET /v1/live`, `GET /v1/live/state`, 그리고 `controller`면 `take`와 `release` 둘만 연다. 다른 경로에서는 401이다. `agent.sock`에서는 live token이 통하지 않는다. agent scope로 control이나 live 경로를 부르면 403이다(e2e `control::` 경우가 경로마다 본다).
 
 ### 8.4 소켓, 포트, token
 
-- `/run/budeul-browser/agent.sock`: 다섯 도구만.
+- `/run/budeul-browser/agent.sock`: 해당 작업 공간의 도구 목록 조회와 허용된 호출만.
 - `/run/budeul-browser/control.sock`: 모든 것.
 - TCP 리스너 하나, 기본 포트 7310. 도구는 agent token이나 control token을, 나머지는 control token을 받는다. token은 `Authorization: Bearer`로 받는다 **[해석]**.
 - token은 pod마다 다르다. **[결정, 2026-12-04]** daemon은 token을 파일(`BUDEUL_BROWSER_AGENT_TOKEN_FILE`, `BUDEUL_BROWSER_CONTROL_TOKEN_FILE`)이나 환경 변수(`BUDEUL_BROWSER_AGENT_TOKEN`, `BUDEUL_BROWSER_CONTROL_TOKEN`)에서 읽는다. 한 token을 둘 다로 주면 시작하지 않는다. 클러스터에서는 Kubernetes Secret을 파일로 mount한다. 개발 스크립트는 podman secret을 daemon 사용자(uid 1000)만 읽는 0400 파일로 mount한다.
@@ -1227,7 +1240,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
 
-- **지금.** `budeul-browser mcp`가 같은 다섯 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
+- **지금.** `budeul-browser mcp`가 작업 공간에서 허용된 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
 - **[결정, 2026-12-04]** 첫 블록은 daemon의 `text`이며 요청한 경우에만 이미지나 파일 블록을 뒤에 붙인다.  `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
 - **[결정, 2026-12-04] 판.** MCP 2026-07-28(상태 없음, `server/discover`, 요청마다 `_meta`)과, `initialize`를 쓰는 앞의 판 2025-11-25, 2025-06-18, 2024-11-05를 말한다. 2025-03-26은 JSON-RPC batch를 요구해서 뺐다. 그 판을 청하는 client에게는 2025-11-25를 내놓는다. QA의 Claude Code 2.1.332는 2026-07-28로 말했다(handshake, 2026-12-04). 도구 목록은 11,150 B다(agent-browser `core` 33개는 29,399 B).
@@ -1501,7 +1514,7 @@ Agent N이 외부 MCP 클라이언트가 되는 경우 §3.5의 접점을 사용
 |---|---|
 | 서버의 browser gateway module | daemon control API(§8.2), TCP 7310과 pod별 control token. 인스턴스를 pod로 잇고, 사람을 인증한 뒤 live token을 만들고, `/v1/live`를 relay하고, preflight와 승인 token을 다룬다 |
 | 웹의 라이브 뷰 패널과 승인 보강 | gateway가 relay하는 live WebSocket(RFB, noVNC), preflight의 사실과 미리보기(§7.6). **[결정, 2026-12-04]** 웹 client가 지킬 것(§6.3~§6.5): live token은 noVNC의 `wsProtocols`로 `binary`, `live-token.<token>`을 보내고 주소에 싣지 않는다. 링크로 건넬 때는 fragment(`#token=`)에 싣고 읽자마자 지운다. controller token 하나에는 연결 하나다. 붙여넣기와 입력기는 내장 viewer처럼 한다(§6.5): 붙여넣기 단축키는 브라우저에 맡기고 `paste` 이벤트에서 글을 받아, `rfb.clipboardPasteFrom` 다음 맨 Ctrl+V를 다른 키와 순서대로 보내고, 63.5 KiB를 넘는 글은 거절하고, 건넨 뒤와 돌려줄 때 noVNC의 `_clipboardText`를 버린다. 입력기로 조합한 글은 Unicode keysym으로, key map 밖의 새 글자는 150 ms마다 16개까지 보낸다. 브라우저에서 나오는 클립보드는 없다. 연결은 1008 "the live token expired"나 "the live token was revoked"로 닫힐 수 있다. 상태는 `GET /v1/events`의 `control_changed`나 `GET /v1/live/state`로 본다 |
-| 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Budeul의 `/mcp`에 Streamable HTTP로 연결해 같은 다섯 도구를 쓴다(§8.8) |
+| 외부 MCP 클라이언트(예: StoneTread `McpToolset`) | Budeul의 `/mcp`에 Streamable HTTP로 연결해 해당 작업 공간의 도구를 쓴다(§8.8) |
 | 보안 입력을 쓰는 대화 앱 | §8.9. 서버가 `input_changed`를 받으면 `GET /v1/input/requests`를 읽고, `thread_id`의 대화에서 프로필 주인에게만 카드를 보인다. 주인을 인증한 뒤 입장권을 받아 iframe에 `postMessage`로 건넨다. 입장권을 주소, 로그와 대화 기록에 넣지 않는다. 사용자 인증이 없는 앱은 이 기능을 켜지 않는다 |
 | 추가 네이티브 `BrowserToolset` adapter와 앱 gate 규칙 | §13.1에서 검토한 확장. 기본 MCP 연결은 StoneTread의 기존 클라이언트를 쓴다 |
 | pod를 만들고 재우는 controller | §10의 StatefulSet 모양 |

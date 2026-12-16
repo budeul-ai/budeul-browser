@@ -23,6 +23,7 @@ pub fn arguments(tool: ToolName, arguments: &Value) -> Result<(), ApiError> {
             .check(),
         ToolName::Extract => typed::<ExtractArgs>(arguments),
         ToolName::RequestHelp => typed::<RequestHelpArgs>(arguments),
+        action => crate::site::Input::parse(action, arguments).map(drop),
     }
 }
 

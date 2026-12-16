@@ -1,0 +1,238 @@
+"""Local, non-transactional site surfaces and an ephemeral signed test mirror."""
+
+import base64
+import hashlib
+import json
+import time
+from html import escape
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import ClassVar
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+
+class Fixture(BaseHTTPRequestHandler):
+    requests: ClassVar[list[str]] = []
+    visits: ClassVar[list[str]] = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        self.requests.append(u.path)
+        if u.path == "/map":
+            self.visits.append(self.headers.get("Cookie", ""))
+        html = self.content(u)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html;charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        if u.path == "/map":
+            self.send_header("Set-Cookie", "visitor=qa; Path=/; HttpOnly")
+        self.end_headers()
+        self.wfile.write(("<!doctype html><meta charset=utf-8><title>Fixture</title>" + html).encode())
+
+    @staticmethod
+    def content(u):
+        query = parse_qs(u.query).get("query", [""])[0]
+        if u.path == "/map":
+            return """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
+            <input name=q role=combobox aria-label="네이버지도 검색"></form>"""
+        if u.path.startswith("/p/search/"):
+            text = unquote(u.path.split("/")[3])
+            q = quote(text, safe="")
+            args = "query=" + q
+            if text == "stale":
+                args = "query=old"
+            if text == "duplicate":
+                args += "&query=" + q
+            return f"""<iframe width=570 height=430 title="Naver Place Search" src="/place/list?{args}"></iframe>
+            <script>onmessage=e=>{{
+              if(e.origin!==location.origin || e.data!=='open')return;
+              history.pushState(null,'',location.pathname+'/place/334');
+              let frame=document.createElement('iframe');
+              frame.width=480;frame.height=420;frame.title='Naver Place Entry';frame.src='/place/334/home';document.body.append(frame);
+            }}</script>"""
+        if u.path == "/place/list":
+            if query == "login":
+                return "<label>로그인<input type=password></label>"
+            if query == "empty":
+                return "<p>검색 결과 없음</p>"
+            if query == "blocked":
+                return "<p>접근이 차단되었습니다</p>"
+            row = """<li><a href="#" role="button" onclick="parent.postMessage('open',location.origin);return false">모의 식당 · 한식</a></li>"""
+            if query == "twins":
+                row += row
+            if query == "onlyads":
+                row = ""
+            return "<ul><li><button>광고</button><button>다른 식당 · 한식</button></li>" + row + "</ul>"
+        if u.path == "/place/334/home":
+            return """<h1>모의 식당</h1><p>모의 식당 · 한식</p><p>주소</p><button>예시로 10</button><p>단체 이용 가능</p>"""
+        if u.path in ("/shop", "/ns/search"):
+            form = f'<form action="/ns/search"><input name=query aria-label="검색어 입력" value="{escape(query)}"></form>'
+            if u.path == "/shop":
+                return form
+            product = {
+                "seller-mismatch": "124",
+                "delayed-offer": "125",
+                "replaced-offer": "126",
+                "title-mismatch": "127",
+                "id-mismatch": "128",
+                "no-price": "129",
+            }.get(query, "123")
+            promotions = ""
+            if query == "delayed-offer":
+                promotions = """
+                  <li><a href="/shop/products/994">슈퍼적립 모의점 새 창에서 열림</a>
+                  <button>광고 상품 찜하기</button><button>슈퍼적립 광고</button>
+                  <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a></li>
+                  <li><a href="/shop/products/995">플러스세일 광고 모의점 새 창에서 열림</a>
+                  <button>다른 상품 찜하기</button>
+                  <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a></li>"""
+            return (
+                form
+                + f"""<h2>{escape(query)} 검색결과</h2><h3>상품목록</h3><ul>
+            <li><a href="/shop/products/999">광고 새 창에서 열림</a></li>{promotions}
+            <li><a href="/shop/products/{product}" target="_blank" rel="opener">무선 마우스 M 새 창에서 열림</a>
+            <button>무선 마우스 M 찜하기</button>
+            <a href="/shop">모의 상점 · 인증 · 새 창에서 열림</a><p>무선 마우스 M12,300원 무료배송</p>
+            <ul><li>검정</li><li>흰색</li></ul></li></ul>"""
+            )
+        if u.path == "/shop/products/124":
+            return """<p>모의 상점</p><a href="/shop">다른 판매자</a>
+            <h1>무선 마우스 M</h1><p>판매가 9,900원</p>"""
+        if u.path in ("/shop/products/125", "/shop/products/126"):
+            # Render an identified store and product shell first, then a visible offer.
+            change = 'document.querySelector("a").textContent = "다른 판매자";' if u.path.endswith("126") else ""
+            return f"""<h1><a href="/shop">모의 상점</a></h1><h3>무선 마우스 M</h3>
+            <p>평점 4.9</p><div id="offer"></div>
+            <script>
+            function render() {{
+              if (document.hidden) return;
+              document.removeEventListener("visibilitychange", render);
+              setTimeout(() => {{
+                {change}
+                document.getElementById("offer").innerHTML =
+                  "<p>상품 가격 12,800원</p><p>&#8203;배송비 무료배송 적립 최대 적립 포인트 3,000원</p><p>색상 블랙</p>";
+              }}, 900);
+            }}
+            document.addEventListener("visibilitychange", render);
+            render();
+            </script>"""
+        if u.path == "/shop/products/127":
+            return """<a href="/shop">모의 상점</a><h1>무선 마우스 L</h1><p>판매가 8,000원</p>
+            <h3>무선 마우스 M</h3><p>판매가 900원</p>"""
+        if u.path == "/shop/products/128":
+            return """<script>history.replaceState(null, "", "/shop/products/888")</script>
+            <a href="/shop">모의 상점</a><h1>무선 마우스 M</h1><p>판매가 8,000원</p>"""
+        if u.path == "/shop/products/129":
+            return """<a href="/shop">모의 상점</a><h1>무선 마우스 M</h1>
+            <p>최대 적립 포인트 3,000원</p><h3>함께 본 상품</h3><p>판매가 990원</p>"""
+        if u.path == "/shop/products/123":
+            return """<a href="/shop">모의 상점</a><h1>무선 마우스 M</h1><p>판매가 12,500원</p><p>무료배송</p><p>선택한 옵션 블랙</p><p>재고 있음</p>"""
+        return ""
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def sign(role, payload, keys):
+    value = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    signatures = [b64(key.sign(("budeul-" + role + "-v1\n" + value).encode())) for key in keys]
+    return json.dumps({"payload": value, "signatures": signatures})
+
+
+# Snapshot sources once. Long-running comparisons must use the same data at both ends.
+def packages():
+    return {
+        name: (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        for name in ("navermap", "navershopping")
+    }
+
+
+class Mirror:
+    bundles = None
+
+    def __init__(self, directory, origin, *, clock=time.time):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        self.clock = clock
+        self.generate = Ed25519PrivateKey.generate
+        self.root = directory
+        directory.mkdir()
+        self.origin = origin
+        self.releases = []
+        self.disabled = []
+        self.revoked = []
+        self.serial = 0
+        self.version = 0
+        self.keys = []
+        self.rotate()
+        if self.origin:
+            self.release("navermap")
+            self.release("navershopping")
+        self.publish()
+
+    def rotate(self, count=2):
+        self.version += 1
+        previous = self.keys
+        self.keys = [self.generate() for _ in range(3)]
+        self.index_key = self.generate()
+        self.package_key = self.generate()
+
+        def public(key):
+            return b64(key.public_key().public_bytes_raw())
+
+        root = {
+            "version": self.version,
+            "expires": int(self.clock()) + 36000,
+            "keys": list(map(public, self.keys)),
+            "index_key": public(self.index_key),
+            "package_key": public(self.package_key),
+        }
+        signed = sign("root", root, previous[:count] + self.keys[:2])
+        (self.root / f"{self.version}.root.json").write_text(signed)
+
+    def current_package(self, name):
+        payload = (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        (self.root / (digest + ".json")).write_bytes(payload)
+        self.releases.append(
+            {"id": name, "version": json.loads(payload)["version"], "engine_api": 1, "sha256": digest}
+        )
+
+    def release(self, name, version="1.1.0", transform=None):
+        rules = json.loads((self.bundles or packages())[name])
+        rules["start"] = self.origin + ("/map" if name == "navermap" else "/shop")
+        rules.pop("landing_paths", None)
+        rules["search"]["origin"] = self.origin
+        rules["detail"]["origins"] = [self.origin]
+        # A loopback placeholder cannot be an approved public merchant.
+        rules["detail"].pop("brand_routes", None)
+        rules["search"]["empty_labels"] = ["검색 결과 없음"]
+        rules["version"] = version
+        if transform:
+            transform(rules)
+        payload = json.dumps(rules).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        (self.root / (digest + ".json")).write_bytes(payload)
+        self.releases.append({"id": name, "version": version, "engine_api": 1, "sha256": digest})
+        return digest
+
+    def publish(self, *, expires=3600):
+        self.serial += 1
+        for r in self.releases:
+            message = "budeul-package-v1\n{id}\n{version}\n{engine_api}\n{sha256}".format(**r)
+            r["signature"] = b64(self.package_key.sign(message.encode()))
+        now = int(self.clock())
+        index = {
+            "root_version": self.version,
+            "serial": self.serial,
+            "issued": now,
+            "expires": now + expires,
+            "releases": self.releases,
+            "revoked": self.revoked,
+            "disabled": self.disabled,
+        }
+        (self.root / "index.json").write_text(sign("index", index, [self.index_key]))

@@ -107,10 +107,13 @@ impl Hub {
     }
 
     pub(super) fn create(&mut self, call: Call, first: bool) -> io::Result<()> {
-        // Separate windows share the default Chromium profile, not its selected tab.
+        let mut params = json!({"url":"about:blank","newWindow":true});
+        if let Some(context) = &self.clients[&call.owner].context {
+            params["browserContextId"] = json!(context);
+        }
         self.internal(
             "Target.createTarget",
-            &json!({"url":"about:blank","newWindow":true}),
+            &params,
             Some(Pending::Create(PendingTab { call, first })),
         )
     }

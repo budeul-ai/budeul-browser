@@ -42,7 +42,13 @@ use crate::trace::ActTrace;
 
 pub fn routes() -> Router<AppState> {
     let mut router = Router::new().route("/v1/cancel", post(cancel));
-    for tool in ToolName::ALL {
+    router = router.route(
+        "/v1/tools/_catalog",
+        axum::routing::get(
+            |State(app): State<AppState>| async move { Json(app.config.available()) },
+        ),
+    );
+    for tool in ToolName::ALL.into_iter().chain(ToolName::SITE) {
         router = router.route(
             &format!("/v1/tools/{}", tool.as_str()),
             post(move |State(app), body: Bytes| dispatch(app, tool, body)),
@@ -51,8 +57,14 @@ pub fn routes() -> Router<AppState> {
     router
 }
 
-/// The five agent operations, shared by REST, the local sockets and HTTP MCP.
+/// Agent operations, shared by REST, the local sockets and HTTP MCP.
 pub(super) async fn dispatch(app: AppState, tool: ToolName, body: Bytes) -> Response {
+    if !app.config.allowed(tool) {
+        return super::control::refused(ApiError::new(
+            ErrorCode::Forbidden,
+            "tool outside this workspace's allowed set",
+        ));
+    }
     match tool {
         ToolName::Snapshot => {
             read(
@@ -78,6 +90,7 @@ pub(super) async fn dispatch(app: AppState, tool: ToolName, body: Bytes) -> Resp
         }
         ToolName::Act => act(app, body).await,
         ToolName::RequestHelp => super::help::request_help(app, body).await,
+        site => super::site::run(app, site, body).await,
     }
 }
 
@@ -109,7 +122,7 @@ async fn act(app: AppState, body: Bytes) -> Response {
     .await
 }
 
-/// A call of a journaled tool (`act`, `request_help`) under `id`, whose arguments have the
+/// A call of a journaled tool (`act`, `request_help`, site actions) under `id`, whose arguments have the
 /// fingerprint `args`: run by `run` if it is new, answered from the call that runs or from the
 /// journal if it is known. A new call the agent may not make now (a person has the browser,
 /// the agent is paused) is answered so and leaves nothing in the journal: it did nothing,
@@ -137,6 +150,7 @@ where
         }
         Begin::Wait(outcome) => answer(tool, id, calls::outcome(outcome).await),
         Begin::Replay(body) => json(body),
+        Begin::Conflict if app.config.policy.public_search => super::site::stop("call_conflict"),
         Begin::Conflict => said(&ApiError::new(
             ErrorCode::CallConflict,
             format!(

@@ -1,5 +1,5 @@
 //! The contract of the budeul-browser daemon: what callers send, what comes back, the stable
-//! error codes, and the five tools as a model sees them.
+//! error codes, and the ordinary and public site tools as a model sees them.
 //!
 //! Tool calls go to `POST /v1/tools/{tool}` as a [`ToolRequest`] and come back as a
 //! [`ToolResponse`]: `text` is what the model reads, `data` the same result for programs. The
@@ -14,6 +14,7 @@ pub mod mcp;
 mod schema;
 mod secret;
 pub mod shape;
+pub mod site;
 mod text;
 pub mod tools;
 pub mod view;

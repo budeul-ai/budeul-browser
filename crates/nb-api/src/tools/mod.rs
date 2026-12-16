@@ -1,4 +1,4 @@
-//! The five tools: arguments, results, and the envelope of a call.
+//! Built-in tool types and the request envelope shared with public site tools.
 
 mod act;
 mod extract;
@@ -43,9 +43,14 @@ pub enum ToolName {
     Find,
     Extract,
     RequestHelp,
+    NavermapSearch,
+    NavermapDetail,
+    NavershoppingSearch,
+    NavershoppingDetail,
 }
 
 impl ToolName {
+    /// Tools offered on ordinary workspaces. Public profiles use `ToolName::SITE` instead.
     pub const ALL: [ToolName; 5] = [
         ToolName::Snapshot,
         ToolName::Act,
@@ -63,6 +68,10 @@ impl ToolName {
             ToolName::Find => "find",
             ToolName::Extract => "extract",
             ToolName::RequestHelp => "request_help",
+            Self::NavermapSearch => "navermap_search",
+            Self::NavermapDetail => "navermap_detail",
+            Self::NavershoppingSearch => "navershopping_search",
+            Self::NavershoppingDetail => "navershopping_detail",
         }
     }
 
@@ -97,15 +106,23 @@ pub struct ToolRequest<A> {
 /// The longest `caller` of a tool call, in characters. It is kept with the call's trace.
 pub const MAX_CALLER_CHARS: usize = 128;
 
-impl<A: Arguments> ToolRequest<A> {
-    /// Checks what the JSON schema cannot say, of the call and of the tool's arguments.
-    pub fn check(&self) -> Result<(), ApiError> {
+impl<A> ToolRequest<A> {
+    /// Check the shared envelope even when the tool name selects the argument type.
+    pub fn check_caller(&self) -> Result<(), ApiError> {
         let caller = self.caller.as_deref().unwrap_or_default();
         if caller.len() > MAX_CALLER_CHARS && caller.chars().count() > MAX_CALLER_CHARS {
             return Err(ApiError::invalid_argument(format!(
                 "caller is at most {MAX_CALLER_CHARS} characters"
             )));
         }
+        Ok(())
+    }
+}
+
+impl<A: Arguments> ToolRequest<A> {
+    /// Checks what the JSON schema cannot say, of the call and of the tool's arguments.
+    pub fn check(&self) -> Result<(), ApiError> {
+        self.check_caller()?;
         self.arguments.check()
     }
 }

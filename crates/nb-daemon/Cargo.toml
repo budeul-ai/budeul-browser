@@ -27,6 +27,8 @@ nb-driver.workspace = true
 nb-guard.workspace = true
 nb-input.workspace = true
 nb-live.workspace = true
+nb-plugin.workspace = true
+sha2.workspace = true
 nix = { workspace = true, features = ["fs", "user"] }
 serde.workspace = true
 serde_json.workspace = true

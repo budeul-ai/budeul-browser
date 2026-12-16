@@ -124,6 +124,37 @@ async fn run(config: Config) -> Result<(), Error> {
         None
     };
 
+    if config.managed() {
+        let catalog = nb_api::workspace::Catalog::read(&config.data_dir)?;
+        if catalog.public_search != config.policy.public_search {
+            if config.multi_server()
+                && config.policy.public_search
+                && !config.profile_dir().try_exists()?
+                && !config.data_dir.join("workspaces.json").try_exists()?
+            {
+                nb_api::workspace::Catalog {
+                    public_search: true,
+                    ..Default::default()
+                }
+                .write(&config.data_dir)?;
+            } else {
+                return Err(io::Error::other(
+                    "profile kind mismatch; use a new dedicated public profile",
+                )
+                .into());
+            }
+        }
+    }
+    if config.policy.public_search {
+        let plugins = config.plugins();
+        tokio::spawn(async move {
+            loop {
+                let copy = plugins.clone();
+                let _ = tokio::task::spawn_blocking(move || copy.refresh(false, None)).await;
+                tokio::time::sleep(Duration::from_secs(300)).await;
+            }
+        });
+    }
     // The original container and explicit Chromium compatibility mode use
     // the very same workspace execution state and shutdown contract.
     let mut display = if config.desktop() {

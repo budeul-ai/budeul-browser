@@ -28,6 +28,7 @@ mod render;
 mod roles;
 mod settle;
 pub mod signin;
+pub mod site;
 mod snapshot;
 mod steps;
 #[cfg(test)]

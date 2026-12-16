@@ -90,6 +90,10 @@ pub(crate) mod flag {
     /// it. A field is never marked so: pages hide the real check box or radio button and
     /// draw their own next to it.
     pub const UNDRAWN: u32 = 1 << 25;
+    /// Preserve structural provenance for site readers even when the text outline
+    /// elides a nameless wrapper with a single child.
+    pub const ONLY_IN_ROW: u32 = 1 << 26;
+    pub const ONLY_IN_LIST: u32 = 1 << 27;
 }
 
 /// Where a node is relative to the viewport.
@@ -133,6 +137,9 @@ pub(crate) struct Node {
     pub hint: Option<Box<str>>,
     /// Where a link goes.
     pub href: Option<Box<str>>,
+    /// A link may expose itself as a button and omit its URL in the AX tree.
+    /// Keep this only for binding an action, never for the rendered outline.
+    pub anchor: Option<Box<str>>,
     /// The DOM node, or 0 when the accessibility node has none.
     pub backend: BackendNodeId,
     pub rect: Rect,
@@ -779,7 +786,6 @@ impl<'a> Builder<'_, 'a> {
                 } else {
                     0
                 },
-                role: out_role,
                 kind,
                 flags,
                 name: Box::default(),
@@ -787,6 +793,17 @@ impl<'a> Builder<'_, 'a> {
                 options: 0,
                 value: value.map(Into::into),
                 hint: hint.map(Into::into),
+                anchor: if out_role == "button" && facts.href.is_none() {
+                    context
+                        .source
+                        .dom
+                        .as_ref()
+                        .zip(dom_node)
+                        .and_then(|(dom, index)| anchor_url(dom, index))
+                } else {
+                    None
+                },
+                role: out_role,
                 href: facts.href,
                 backend,
                 rect: Rect::NONE,
@@ -863,6 +880,13 @@ impl<'a> Builder<'_, 'a> {
             && build.children.len() == 1
             && matches!(build.children[0], Piece::Node(_))
         {
+            if let [Piece::Node(child)] = build.children.as_mut_slice() {
+                match node.role.as_ref() {
+                    "listitem" => child.node.flags |= flag::ONLY_IN_ROW,
+                    "list" => child.node.flags |= flag::ONLY_IN_LIST,
+                    _ => (),
+                }
+            }
             self.created -= 1;
             out.append(&mut build.children);
             return;
@@ -1385,6 +1409,19 @@ fn needs_hint(build: &Build) -> bool {
 
 /// What the DOM says about a control without a name: its title, the picture inside it, its
 /// icon class, its id.
+fn anchor_url(dom: &DomDoc<'_, '_>, index: u32) -> Option<Box<str>> {
+    if !matches!(dom.tag(index), "A" | "AREA") {
+        return None;
+    }
+    let value = dom.attribute(index, dom.keys.href)?;
+    let base = dom.snapshot.string(dom.document.base_url);
+    if value.len() > 8192 || base.len() > 8192 {
+        return None;
+    }
+    let target = url::Url::parse(base).ok()?.join(value).ok()?;
+    Some(target.as_str().into())
+}
+
 fn dom_hint(dom: &DomDoc<'_, '_>, node: u32) -> Option<String> {
     let keys = dom.keys;
     let own = |name: i32| {
@@ -1699,6 +1736,7 @@ fn flatten(piece: Piece, parent: u32, depth: u16, out: &mut Vec<Node>) {
             value: None,
             hint: None,
             href: None,
+            anchor: None,
             backend,
             rect: Rect::NONE,
             place: Place::Unknown,

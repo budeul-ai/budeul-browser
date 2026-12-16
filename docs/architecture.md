@@ -4,7 +4,7 @@
 
 budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 확인할 때 사용한다. 사용자는 로그인, 일회용 코드, 결제 인증이 필요한 순간에 같은 탭을 넘겨받는다. 데스크톱에서는 앱 창에서, 서버에서는 라이브 뷰에서, 다중 작업 공간 서버에서는 대화 안의 입력 영역에서 작업한다.
 
-- 같은 작업 공간에 연결한 CLI·stdio MCP·HTTP MCP는 다섯 도구와 제어권·승인 정책을 공유한다. StoneTread의 `McpToolset`은 HTTP MCP를 사용하는 클라이언트의 한 예다. 브라우저는 특정 에이전트 프레임워크 없이도 실행할 수 있다.
+- 같은 작업 공간에 연결한 CLI·stdio MCP·HTTP MCP는 작업 공간의 도구와 제어권·승인 정책을 공유한다. StoneTread의 `McpToolset`은 HTTP MCP를 사용하는 클라이언트의 한 예다. 브라우저는 특정 에이전트 프레임워크 없이도 실행할 수 있다.
 - `act`는 여러 단계를 묶어 실행하고 결과 화면을 함께 돌려준다. 모델 호출 횟수와 전달하는 텍스트를 줄이는 것이 목적이다. [모델별 사용성 목표](browser-performance-proposal.md#모델별-사용성-목표)
 - 에이전트에게는 접근성 트리를 바탕으로 한 텍스트를 제공한다. 비밀 입력은 사람에게 맡기며, 봇 확인을 우회하거나 사용자 개인 브라우저를 제어하지 않는다.
 
@@ -117,7 +117,7 @@ Ubuntu 앱 목록은 `--show`를 전달한다. X11에서 에이전트가 처음 
 | 기본 작업 공간 | `downloads/`, `journal/`, `trace/` | `agent.sock`, `control.sock`, `native.sock` |
 | 추가 작업 공간 | `workspaces/<ID>/` 아래에 다운로드·호출 기록·추적 기록 | `ws/<ID>/` 아래에 같은 세 소켓 |
 
-실행 디렉터리는 0700, 소켓은 0600이다. `agent.sock`은 다섯 도구만 받는다. 관리·제어·CDP 소켓은 외부 에이전트에 제공하지 않는다. 같은 OS 계정에서 셸을 자유롭게 실행할 수 있으면 다른 작업 공간의 파일과 소켓에도 접근할 수 있다.
+실행 디렉터리는 0700, 소켓은 0600이다. `agent.sock`은 도구 목록 조회와 허용된 도구 호출만 받는다. 관리·제어·CDP 소켓은 외부 에이전트에 제공하지 않는다. 같은 OS 계정에서 셸을 자유롭게 실행할 수 있으면 다른 작업 공간의 파일과 소켓에도 접근할 수 있다.
 
 ### 외부 에이전트 연결
 
@@ -227,6 +227,14 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 
 `skill install`의 기본 대상은 `~/.agents/skills/budeul-browser/SKILL.md`와 `~/.claude/skills/budeul-browser/SKILL.md`다. `--target codex|claude|all`은 `install`, `status`, `uninstall`에 공통이다. 선택한 경로를 먼저 검사하고 사용자 파일과 링크를 덮어쓰지 않는다. 새 파일은 같은 디렉터리 안에서 기록을 마친 뒤 공개한다. 제거할 때도 선택한 파일의 내용이 배포본과 일치하는지 확인하고 다른 파일은 남겨 둔다.
 
+### 공개 사이트 조회 경로
+
+1. 소유자 CLI가 `nb-plugin`으로 내장 JSON 또는 서명된 규칙을 검증하고 설치한다. 읽기 전용 도구와 관리 명령은 분리한다.
+2. 데몬은 공개 검색 프로필에 이름 있는 작업 공간 한 개만 등록하고 작업 공간을 열 때 허용할 도구를 정한다. 데스크톱은 메모리 전용 Electron 세션을 사용하고 다중 작업 공간 서버는 별도 Chromium 브라우저 컨텍스트를 사용한다. 닫으면 방문자 세션을 버린다.
+3. CLI, stdio MCP와 HTTP MCP는 같은 데몬 실행 경로를 쓴다. 공개 연결에는 허가된 도구 중 현재 사용할 수 있는 항목만 노출한다. 직접 호출도 데몬이 검사한다. 일반 연결의 다섯 도구는 유지한다.
+4. `nb-driver::site`가 검색이나 상세 조회를 수행하는 동안 같은 작업 공간의 다른 조작을 대기시킨다. 출처와 접근성 트리 근거를 확인하고 후보를 작업 공간 세대와 규칙에 묶는다. 결과 필드는 `nb-api::site`가 정의한다. [사용법 및 규칙 배포](../plugins/README.md)
+5. 사이트별 판정은 `Site`를 명시적으로 분기한다. 실행기는 표시가 끝난 결과, 다시 읽을 상태, 종료할 오류를 구별한다. 재관찰 때마다 취소·권한과 대상 문서를 검사한다. 쇼핑은 새로 열린 상세 탭을 활성화하고 판매 영역이 완성될 때까지 관찰한다. 지도는 목록과 상세 프레임 전환을 별도로 확인한다.
+
 ## 3. 도구
 
 `snapshot.visual`, `act.pointer`, `act.upload`, `extract`의 `downloads`는 기존 다섯 도구에서 처리한다. 시각 응답과 파일 본문은 읽기 호출의 첨부로만 전달한다. 드라이버는 작업 공간마다 마지막 시각 캡처의 식별 정보와 지문만 보관한다. 입력 직전 이미지가 일치하고 브라우저의 hit test가 실제 조작 대상을 확인해야 한다. CLI가 지정된 로컬 파일을 읽고 쓰며 두 MCP 전송 경로는 동일한 image와 resource 블록을 반환한다. 파일 입력에는 격리된 실행 환경에서 File과 DataTransfer를 사용한다. 다운로드 ID는 작업 공간별 다운로드 디렉터리 내부의 파일만 가리킨다. 자세한 동작은 [설계 계약](design.md#421-시각-조작과-파일-전송)을 따른다.
@@ -315,7 +323,7 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 **비밀 입력란.** password, 일회용 코드, 카드 번호 입력란에는 에이전트가 쓰지 못한다(`secret_field`). 승인으로도 열리지 않는다. 값은 결과, journal, trace에 나오지 않는다. 사람이 앱이나 서버의 라이브 뷰에서 입력한다. 다중 작업 공간 서버에서는 [보안 입력](design.md#89-보안-입력)을 켜면 사용자가 대화 안의 입력 영역에서 내고, 데몬이 등록된 로그인 화면에 넣는다. CAPTCHA와 등록되지 않은 화면은 같은 영역에 그 탭만 띄워 사람이 직접 처리한다([탭 화면](design.md#탭-화면)).
 
-**서버 토큰과 권한.** agent token은 다섯 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
+**서버 토큰과 권한.** agent token은 작업 공간에서 허용한 도구만 부른다. 그것만 가진 쪽은 자기 행동을 승인하거나, 브라우저를 가져가거나, 라이브 뷰를 보거나, trace를 읽지 못한다. control token은 모든 것을 한다. live token은 한 사람의 라이브 뷰를 위한 짧은 것이다. token은 log, journal, trace 어디에도 쓰지 않는다. 컨테이너 안에서 daemon, Xvnc, openbox, Chromium은 uid 1000이고, 에이전트 대신 도는 MCP 서버와 CLI 도구 명령은 nobody(65534)라 `agent.sock`만 연다. 자식 프로세스는 `BUDEUL_BROWSER_*` 변수를 물려받지 않는다.
 
 **컨테이너의 Chromium 정책.** 관리 정책이 `file://`, `view-source:`, `chrome://`(`chrome://policy`, `chrome://sandbox` 등 넷 말고), `chrome-untrusted://`, `devtools://`를 막고, 확장 설치와 전체 화면을 막고, 알림, 위치, 카메라, 마이크를 거절하고, 비밀번호 저장과 자동 완성을 끈다. 입력을 쥔 사람이 브라우저 밖의 token 파일이나 journal에 닿지 못하게 하려는 것이다. e2e가 라이브 뷰 쪽에서 이것을 본다(사람이 주소창에 친 막힌 주소와 전체 화면). 에이전트의 `goto`는 http와 https 밖의 주소를 처음부터 거절한다(design.md §9.2).
 
@@ -437,7 +445,8 @@ budeul-browser act --approval-file /tmp/approval click e12
 | 변수 | 기본 | 뜻 |
 |---|---|---|
 | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | TCP 리스너. `/healthz`, `/readyz`, viewer 페이지 말고는 token이 있어야 한다 |
-| `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | 없음 | agent scope(다섯 도구)의 token. 값이나 파일 가운데 하나로 준다 |
+| `BUDEUL_BROWSER_PROFILE_KIND` | `regular` | 다중 작업 공간 서버에서 `public_search`로 새 공개 프로필을 연다. 데스크톱에서는 런처가 지정한다. |
+| `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | 없음 | 작업 공간의 도구 호출용 token. 값이나 파일 가운데 하나로 준다 |
 | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | 없음 | control scope(모든 것)의 token. agent token과 달라야 한다 |
 | `BUDEUL_BROWSER_RUN_DIR` | `/run/budeul-browser` | socket과 display의 쿠키 파일. daemon 사용자의 것이어야 한다 |
 | `BUDEUL_BROWSER_DATA_DIR` | `/data` | volume: `profile/`, `downloads/`, `journal/`, `trace/` |

@@ -51,6 +51,8 @@ pub(super) enum OpenError {
 
 struct Slot {
     task: Id,
+    config: Arc<Config>,
+    generation: Arc<str>,
     status: watch::Receiver<BrowserState>,
     tokens: Arc<Tokens>,
     control: Control,
@@ -95,6 +97,25 @@ impl ProfileRuntime {
 
     async fn start(&mut self, config: Config) -> Result<(), OpenError> {
         let id = config.initial_workspace().clone();
+        if config.policy.public_search && !id.is_default() {
+            let tools = config
+                .policy
+                .site_tools
+                .as_ref()
+                .ok_or(OpenError::Conflict("public workspaces require --tools"))?;
+            let store = config.plugins();
+            let current = store.clone();
+            // If the application was asleep past the index expiry, give the
+            // registry a chance to renew it before deciding whether to open.
+            let _ = tokio::task::spawn_blocking(move || current.refresh(false, None)).await;
+            for &tool in tools.names() {
+                store.pin(tool).map_err(OpenError::Conflict)?;
+            }
+        } else if config.policy.site_tools.is_some() {
+            return Err(OpenError::Conflict(
+                "site tools require a named public workspace",
+            ));
+        }
         let tokens = Arc::clone(&config.tokens);
         if let Some(key) = &tokens.agent
             && self.active.values().any(|entry| {
@@ -117,6 +138,8 @@ impl ProfileRuntime {
             runtime.state.input = Some(input.clone());
         }
         let status = runtime.state.browser.clone();
+        let config = runtime.state.config.clone();
+        let generation = runtime.state.generation.clone();
         let control = runtime.state.control.clone();
         let quit = Arc::clone(&runtime.state.workspace_quit);
         let task = self
@@ -126,6 +149,8 @@ impl ProfileRuntime {
         self.active.insert(
             id,
             Slot {
+                config,
+                generation,
                 task,
                 status,
                 tokens,
@@ -154,7 +179,7 @@ impl ProfileRuntime {
             if slot.stopping() {
                 return Err(OpenError::Closing);
             }
-            if sharing.is_some() {
+            if sharing.is_some() || request.tools.is_some() || self.base.policy.public_search {
                 return Err(OpenError::Conflict(
                     "workspace already open. Close this workspace before enabling MCP",
                 ));
@@ -162,8 +187,9 @@ impl ProfileRuntime {
             return Ok(());
         }
         registered(&self.base, &request.workspace)?;
-        self.start(self.base.workspace(&request.workspace, sharing)?)
-            .await
+        let mut config = self.base.workspace(&request.workspace, sharing)?;
+        config.policy.site_tools = request.tools;
+        self.start(config).await
     }
 
     fn list(&self) -> io::Result<Value> {
@@ -175,6 +201,14 @@ impl ProfileRuntime {
                 let mut row = metadata(spec);
                 let slot = self.active.get(&spec.id).filter(|s| !s.stopping());
                 row["open"] = json!(slot.is_some());
+                if self.base.policy.public_search {
+                    row["public_search"] = json!(true);
+                    if let Some(slot) = slot {
+                        row["generation"] = json!(slot.generation);
+                        row["tools"] = json!(slot.config.policy.site_tools);
+                        row["available_tools"] = json!(slot.config.available());
+                    }
+                }
                 row["control"] = json!(slot.map(|s| s.control.state()));
                 if let Some(port) = slot.and_then(|s| s.port) {
                     row["mcp_port"] = json!(port);
@@ -188,8 +222,16 @@ impl ProfileRuntime {
     async fn manage(&mut self, action: Action) -> Result<Value, OpenError> {
         match action {
             Action::Open(request) => {
+                let id = request.workspace.clone();
                 self.open(request).await?;
-                Ok(json!({"open":true}))
+                if self.base.policy.public_search {
+                    let slot = &self.active[&id];
+                    Ok(
+                        json!({"profile":"default","workspace":id,"open":true,"tools":slot.config.policy.site_tools,"available_tools":slot.config.available(),"generation":slot.generation}),
+                    )
+                } else {
+                    Ok(json!({"open":true}))
+                }
             }
             Action::Close(id) => {
                 if id.is_default() {
@@ -349,6 +391,7 @@ mod tests {
 
     fn open(name: &str) -> OpenWorkspace {
         OpenWorkspace {
+            tools: None,
             workspace: name.parse().unwrap(),
             mcp_port: None,
             mcp_token_file: None,

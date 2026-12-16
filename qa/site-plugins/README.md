@@ -1,0 +1,69 @@
+# 공개 검색 플러그인 검사
+
+기본 검사는 로컬 사이트와 임시 서명 키를 쓴다. [패키지 설치와 동작](../../plugins/README.md)을 참고한다. Python 3.11 이상과 uv가 필요하다. Mac에서는 설치본 검사와 동일하게 OS의 `HOME`을 유지하고 별도의 임시 프로필을 사용한다.
+
+## 실행
+
+저장소 루트에서 해당 환경의 명령을 실행한다.
+
+```sh
+cargo build --locked -p nb-daemon -p nb-cli
+uv run --isolated --with cryptography python -B qa/site-plugins/registry.py target/debug/budeul-browser
+
+# macOS arm64
+scripts/package-macos.sh target/debug target/desktop-test
+zip=target/desktop-test/budeul-browser-desktop-macos-arm64.zip
+uv run --isolated --with cryptography qa/run.sh desktop --macos-archive "$zip" --site-plugins
+
+# Podman과 서버 Chromium
+BUDEUL_BROWSER_IMAGE_TAG=site-test scripts/image.sh
+image=localhost/budeul-browser:site-test
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py --image "$image"
+```
+
+- [registry.py](registry.py)는 임시 미러에 규칙을 발행하고 서명, 버전, 기한, 권한 확대, 변조, 롤백, 회수와 루트 키 교체를 검사한다.
+- [desktop.py](desktop.py)는 CLI와 stdio·HTTP MCP로 같은 호출을 재시도한다. 같은 문서 재조회, 후보 무효화, 광고 제외, 판매자와 상세 가격, 판매자 불일치 시 가격 제외, 동시 회수와 도구 제한을 확인한다.
+- [server.py](server.py)는 외부 네트워크가 없는 컨테이너에서 두 사이트의 검색과 상세, 닫은 뒤 방문자 쿠키 초기화 및 권한 축소를 확인한다.
+- [shopping.py](shopping.py)는 두 환경에서 같은 검사를 실행한다. 화면에 보이기 전까지 가격을 표시하지 않는 팝업, 나중에 대체된 판매자, 이름이 같은 다른 상품, 광고 문구가 붙은 행과 가격 없는 상세가 대상이다. 각각 상세 요청이 정확히 한 번 도착해야 한다. 확실한 판매자·제목·상품 번호 불일치는 2초짜리 단계 제한이 끝나기 전에 반환해야 한다.
+- [fixture.py](fixture.py)는 로컬 페이지와 임시 미러를 제공한다. 로컬 실행에서만 루프백 주소를 허용한다.
+
+## 기본 도구와 비교
+
+```sh
+uv run --isolated --with cryptography qa/run.sh desktop --macos-archive "$zip" \
+  --site-plugins --benchmark 1 > target/mac-site.log
+python3 -B qa/site-plugins/benchmark.py target/mac-site.log
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
+  --image "$image" --benchmark 1 > target/server-site.log
+python3 -B qa/site-plugins/benchmark.py target/server-site.log
+```
+
+[benchmark.py](benchmark.py)는 사이트별로 검색 10건과 검색 후 상세 10건을 기본 도구와 플러그인에 각각 실행한다. `--benchmark 5`는 이 측정을 다섯 번 반복한다. 성공 수, 호출 수, 응답 문자 수, 시간 중앙값과 p95를 출력한다. 설치·시작과 팝업 정리 시간은 제외한다. 모델의 토큰과 실사이트 성공률은 측정하지 않는다.
+
+## 공개 사이트 확인
+
+[실사이트 실행 기준](../README.md#실사이트-실행)에 따라 새 비로그인 프로필에서 한 건씩 실행한다. 명시적으로 `--public`을 지정할 때만 외부 사이트에 연결한다. 로그인·사람 확인·접근 제한이 나타나면 중단한다. [등록된 사례](public_cases.py)에서 지정한 검색과 공개 상세만 다룬다. Mac의 비표시 검사는 모의 사이트 전용이다.
+
+```sh
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
+  --image "$image" --public navermap '노들섬'
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
+  --image "$image" --public navershopping '로지텍 무선 마우스'
+```
+
+쇼핑 검사는 검색에서 선택한 후보 ID, 상세 확인 방식, 상품명, 판매처와 양수인 원화 판매가를 확인한다. 상세에 가격이 없으면 가격 확인 검사는 실패한다. 등록한 브랜드 이동에서는 검색과 상세의 표시명이 달라도 된다.
+
+## Terra 6.1 비교
+
+인증된 Codex CLI와 `gpt-6.1-terra` 접근 권한이 필요하다. 모델 호출에는 사용량이 발생한다. 브라우저는 각 실행마다 외부 네트워크를 끈 새 컨테이너에서 구동한다. [실험 실행기](terra.py)는 MCP에서 확인한 도구만 모델에 전달하고, [모의 페이지](terra_pages.py)가 기록한 실제 검색과 선택을 도구 출력·최종 답변과 대조한다.
+
+```sh
+out=qa/results/site-plugins-terra
+uv run --isolated --with cryptography python -Bu qa/site-plugins/terra.py \
+  --image "$image" --mode basic --mode plugin --use-instructions --repeat 1 --out "$out"
+uv run --isolated --with cryptography python -B qa/site-plugins/terra_summary.py "$out"
+```
+
+지도와 쇼핑 각각 세 과제에 일반 프로필의 기본 도구 5개와 공개 프로필의 플러그인 도구 4개를 번갈아 제공한다. 한 과제당 한도는 도구 12회, 모델 턴 130초다. `--use-instructions`는 MCP의 초기화 안내가 [등록된 문구](../../skills/budeul-browser/mcp-public.md)와 일치할 때만 전달한다. `--mode both`를 추가하면 한 대화에서 두 연결의 도구를 함께 선택할 수 있다.
+
+[채점기](terra_summary.py)는 과제 성공과 경로 준수를 구분한다. 예를 들어 목록만으로 충분한 과제에서 정확한 후보의 상세를 더 열었다면 답이 맞아도 경로 준수에는 실패한다. 다른 후보나 광고를 열거나 판매처 불일치를 놓치면 과제에 실패한다. `paired.json`과 `trials.csv`에는 호출 수, 캐시 포함 토큰 수, 모델 턴 시간과 도구 대기 시간이 들어간다. 설치와 브라우저 시작 시간은 제외한다. 다른 이미지나 규칙을 비교하려면 새 출력 디렉터리를 사용한다.
