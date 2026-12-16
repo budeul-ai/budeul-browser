@@ -140,7 +140,7 @@ pub enum InputStage {
     Open,
 }
 
-/// What the tab showed when a sign-in request ended. Not a statement that the person is signed
+/// What the tab showed when a request that began on a registered sign-in ended. Not a statement that the person is signed
 /// in: only the page the site shows next says that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,7 +161,7 @@ pub enum HelpData {
         waited_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
-        /// Only of a sign-in request.
+        /// Only when it began on a registered sign-in.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         site: Option<SiteSeen>,
     },

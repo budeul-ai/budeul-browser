@@ -38,10 +38,10 @@ qa/secure-input/run.sh --no-build --try https://nid.naver.com/nidlogin.login
 4. 로그인 화면을 벗어나면 에이전트가 읽은 화면이 대화에 접힌 채로 나온다. 계정 정보가 보일 수 있으므로 터미널에는 남기지 않는다.
 5. 터미널에서 Ctrl-C를 누르면 컨테이너와 로그인된 프로필을 지운다.
 
-다른 사이트는 주소를 바꿔 같은 방법으로 확인한다. 쓸 수 있는 사이트는 [rules/sites.json](rules/sites.json)이 정한다. `BUDEUL_BROWSER_SECURE_INPUT_RULES`로 다른 파일을 줄 수 있다. 새 규칙은 `--look`으로 입력 없이 화면만 먼저 대조한다.
+다른 사이트는 주소를 바꿔 같은 방법으로 확인한다. 쓸 수 있는 사이트는 [rules/sites.json](rules/sites.json)이 정한다. `BUDEUL_BROWSER_SECURE_INPUT_RULES`로 다른 파일을 줄 수 있다. 새 규칙은 먼저 입력 없이 화면만 대조한다.
 
 ```sh
-cargo run -p nb-driver --example signin_probe -- --look \
+cargo run -p nb-driver --example signin_probe -- \
   --rules qa/secure-input/rules/sites.json --url https://github.com/login
 ```
 

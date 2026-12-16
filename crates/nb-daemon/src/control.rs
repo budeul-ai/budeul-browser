@@ -15,7 +15,7 @@
 //! their live token was revoked, and when their live token has expired and no connection of
 //! it is open, since nobody can type or hand back with that link any more.
 //!
-//! A sign-in request that a person has opened has the browser in a person's place
+//! A request that a person has opened in the conversation has the browser in a person's place
 //! ([`Control::begin_input`]): HUMAN then ends only when the daemon has cleared what it typed
 //! ([`Control::end_input`]), and none of the ways above ends it.
 //!
@@ -117,7 +117,8 @@ struct Detail {
     open: Option<(u64, bool)>,
     help: Option<Help>,
     helps: u64,
-    /// A sign-in request has the browser, not a person: only [`Control::end_input`] ends it.
+    /// A request opened in the conversation has the browser, and no relay of a live view: only
+    /// [`Control::end_input`] ends it.
     input: bool,
     /// Only the next browser turn may claim this time. A help answer or an
     /// interrupted call can report the hand-back before that turn begins.
@@ -330,9 +331,9 @@ impl Control {
         Ok(())
     }
 
-    /// The person opened the sign-in of help request `number`: from `HELP_REQUESTED` by that
-    /// request only. Nobody types in the browser; the daemon does, and [`Control::end_input`]
-    /// is the only way back.
+    /// The person opened help request `number` in the conversation: from `HELP_REQUESTED` by
+    /// that request only. What they do reaches the browser through the daemon, and
+    /// [`Control::end_input`] is the only way back.
     pub fn begin_input(&self, number: u64, by: &str) -> Result<(), ApiError> {
         let shared = &*self.shared;
         let mut detail = shared.lock();
@@ -342,7 +343,7 @@ impl Control {
             .is_some_and(|help| help.number == number);
         if !asked || shared.state.load(Ordering::Acquire) != HELP_REQUESTED {
             return Err(wrong_state(format!(
-                "the sign-in cannot be opened now (the state is {})",
+                "the request cannot be opened now (the state is {})",
                 self.state()
             )));
         }
@@ -351,7 +352,7 @@ impl Control {
         Ok(())
     }
 
-    /// The sign-in ended and nothing of it is left in the tab: the browser goes back to the
+    /// The request ended and nothing the daemon typed is left: the browser goes back to the
     /// agent. The next browser call is told of the time, whatever reads the request's result.
     pub fn end_input(&self, reason: ControlReason) {
         let shared = &*self.shared;
@@ -435,7 +436,8 @@ impl Control {
         let turn = self.human_turn_locked(&detail)?;
         if detail.input {
             return Err(wrong_state(
-                "a person is signing in; cancel the sign-in request to end it".to_owned(),
+                "a person uses the browser from the conversation; cancel the request to end it"
+                    .to_owned(),
             ));
         }
         if confirmed.is_some_and(|expected| turn != expected) {
@@ -793,7 +795,7 @@ impl Shared {
     /// look again while a person has it.
     fn idle_check(&self) -> Option<Instant> {
         let mut detail = self.lock();
-        // A sign-in keeps its own time: its end clears the tab first.
+        // Such a request keeps its own time: its end clears the tab first.
         if self.state.load(Ordering::Acquire) != HUMAN || detail.input {
             return None;
         }

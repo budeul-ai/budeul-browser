@@ -14,13 +14,14 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 
 const PAGE = new URL("chat.html", import.meta.url);
+const PERSON = "시험 사용자";
 
 /**
- * @param {{port: number, service: string, agent: string, control: string, person?: string,
- *   url?: string, said?: (line: {who: string, text: string}) => void}} options
+ * @param {{port: number, service: string, agent: string, control: string, url?: string,
+ *   said?: (line: {who: string, text: string}) => void}} options
  *   `url` is the login page that the chat page offers first.
  */
-export async function startHost({ port, service, agent, control, person = "시험 사용자", url: offered, said }) {
+export async function startHost({ port, service, agent, control, url: offered, said }) {
   const origin = `http://localhost:${port}`;
   const heard = [];
   const lines = [];
@@ -86,9 +87,9 @@ export async function startHost({ port, service, agent, control, person = "시�
 
   /**
    * The agent's side: open the page, ask for a person, wait, look again. Says in the chat what
-   * it does and returns how it ended. `detail` shows what the agent reads afterwards.
+   * it does and what it reads afterwards, and returns how it ended.
    */
-  async function run(url, { reason = "sign_in", detail = true } = {}) {
+  async function run(url, { reason = "sign_in" } = {}) {
     busy = true;
     tellAll();
     try {
@@ -109,7 +110,7 @@ export async function startHost({ port, service, agent, control, person = "시�
       say("agent", data ? AFTER[data.site ?? data.outcome] : `요청이 끊겼어요: ${answer.body.error?.code}`);
       if (data?.outcome === "handed_back") {
         const seen = await tool("snapshot", {});
-        if (detail) say("sees", seen.body.text);
+        say("sees", seen.body.text);
       }
       return answer.body;
     } catch (error) {
@@ -143,7 +144,7 @@ export async function startHost({ port, service, agent, control, person = "시�
       const { request_id, url } = JSON.parse(text);
       if (request.url === "/ticket") {
         const ticket = await asApp("POST", `/v1/input/requests/${encodeURIComponent(request_id)}/ticket`,
-          { user: person, parent_origin: origin });
+          { user: PERSON, parent_origin: origin });
         return answer(ticket.status, ticket.body);
       }
       if (request.url === "/cancel") {
@@ -162,8 +163,8 @@ export async function startHost({ port, service, agent, control, person = "시�
   await new Promise((done, failed) => server.once("error", failed).listen(port, "127.0.0.1", done));
   follow();
 
-  const host = {
-    origin, heard, lines, run, tool, asApp, say,
+  return {
+    origin, heard, lines, run, tool, asApp,
     close() {
       stop.abort();
       pages.forEach((page) => page.end());
@@ -171,7 +172,6 @@ export async function startHost({ port, service, agent, control, person = "시�
       server.closeAllConnections();
     },
   };
-  return host;
 }
 
 const ASK = {

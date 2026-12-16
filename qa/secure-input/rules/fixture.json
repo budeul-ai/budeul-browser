@@ -2,7 +2,6 @@
   "version": 1,
   "sites": [
     {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/plain/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
-    {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/two-buttons/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go_column"}, {"id": "go_row"}]}, "person_check": [{"id": "captcha"}]},
     {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/script/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
     {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/slow/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},
     {"name": "시험 사이트", "login": {"origin": "http://127.0.0.1:18080", "path": "/signin/picture/login", "username": [{"id": "id"}], "password": [{"id": "pw"}], "submit": [{"id": "go"}]}, "person_check": [{"id": "captcha"}]},

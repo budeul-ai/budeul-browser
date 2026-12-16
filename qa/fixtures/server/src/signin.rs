@@ -14,11 +14,11 @@ use crate::form::{self, first};
 use crate::site::{Answer, HTML, JSON, Reply, Request, TEXT};
 
 /// What the site accepts. Made up, and odd enough to be searched for in logs and traces.
-pub const NAME: &str = "moon.rabbit@example.com";
-pub const WORD: &str = "Gyesu-나무아래 7!";
-pub const CODE: &str = "482913";
+const NAME: &str = "moon.rabbit@example.com";
+const WORD: &str = "Gyesu-나무아래 7!";
+const CODE: &str = "482913";
 /// To the question of `puzzle`.
-pub const ANSWER: &str = "삼천이백";
+const ANSWER: &str = "삼천이백";
 
 /// How long `slow` takes to answer.
 const SLOW: Duration = Duration::from_secs(10);
@@ -110,6 +110,15 @@ impl Signin {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn count(&self, variant: &str, step: &'static str, right: bool, request: &Request) {
+        self.lock().log.push(Submission {
+            variant: variant.to_owned(),
+            step,
+            right,
+            method: request.method.to_string(),
+        });
+    }
+
     fn control(&self, step: &str, request: &Request) -> Reply {
         let mut state = self.lock();
         match step {
@@ -140,12 +149,7 @@ impl Signin {
         };
         let right = first(&fields, "id") == Some(NAME)
             && word.is_some_and(|word| String::from_utf16_lossy(&word) == WORD);
-        self.lock().log.push(Submission {
-            variant: variant.to_owned(),
-            step: "login",
-            right,
-            method: request.method.to_string(),
-        });
+        self.count(variant, "login", right, request);
         let next = match variant {
             "otp" | "otp-auto" | "otp-same" => "code",
             "approve" => "approve",
@@ -171,12 +175,7 @@ impl Signin {
         let fields = form::pairs(&request.body);
         let right =
             first(&fields, "answer") == Some(ANSWER) && first(&fields, "unit") == Some("원");
-        self.lock().log.push(Submission {
-            variant: variant.to_owned(),
-            step: "answer",
-            right,
-            method: request.method.to_string(),
-        });
+        self.count(variant, "answer", right, request);
         let next = if right { "home" } else { "login?error=1" };
         Answer::now(see(&format!("/signin/{variant}/{next}")))
     }
@@ -184,12 +183,7 @@ impl Signin {
     fn code(&self, variant: &str, request: &Request) -> Answer {
         let fields = form::pairs(&request.body);
         let right = first(&fields, "otp") == Some(CODE);
-        self.lock().log.push(Submission {
-            variant: variant.to_owned(),
-            step: "code",
-            right,
-            method: request.method.to_string(),
-        });
+        self.count(variant, "code", right, request);
         Answer::now(if right {
             see(&format!("/signin/{variant}/home"))
         } else {

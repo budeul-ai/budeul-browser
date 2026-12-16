@@ -1,4 +1,4 @@
-//! The sign-in requests of the profile, for the app that shows them (design §8.9): the list, a
+//! The live requests of the profile, for the app that shows them (design §8.9): the list, a
 //! ticket for one person, and an end. Control scope, on the workspace that lives with the
 //! server; what a person types goes to the input listener and never comes here.
 

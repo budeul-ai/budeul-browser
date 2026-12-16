@@ -3,7 +3,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,6 +20,17 @@ export async function until(what, look, seconds = 30) {
     if (Date.now() > late) throw new Error(`timed out waiting for ${what}`);
     await sleep(100);
   }
+}
+
+/** Where `look` finds something, once it is there twice in a row. */
+async function atRest(what, look) {
+  let before;
+  return until(`${what} to rest`, async () => {
+    const now = await look();
+    const rests = now && before && now.x === before.x && now.y === before.y;
+    before = now;
+    return rests && now;
+  });
 }
 
 export async function startPerson() {
@@ -126,17 +137,10 @@ export async function startPerson() {
       },
       /** Clicks inside the input area: a position on the page, as the hand would, once it rests. */
       async clickWithin(find) {
-        const look = async () => {
+        await clickAt(await atRest(find, async () => {
           // The frame is as high as its page, and only the page around it scrolls.
           const at = await within(middle(find, false));
           return at && onPage(at);
-        };
-        let before;
-        await clickAt(await until(`${find} to rest`, async () => {
-          const now = await look();
-          const rests = now && before && now.x === before.x && now.y === before.y;
-          before = now;
-          return rests && now;
         }));
       },
       async typeInto(id, words) {
@@ -153,21 +157,12 @@ export async function startPerson() {
       /** Clicks on the picture of the tab, at a point of the tab. */
       clickPicture: async (x, y) => clickAt(await tab.onPicture(x, y)),
       /** Where a point of the tab is on the page, once the picture rests. */
-      async onPicture(x, y) {
-        const look = async () => {
-          const at = await within(`(() => { const c = document.getElementById("picture");
-            const { x, y, width } = c.getBoundingClientRect(); const scale = width / 1280;
-            return c.checkVisibility() && c.getAttribute("aria-busy") === "false" && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
-          return at && onPage(at);
-        };
-        let before;
-        return until("the picture to rest", async () => {
-          const now = await look();
-          const rests = now && before && now.x === before.x && now.y === before.y;
-          before = now;
-          return rests && now;
-        });
-      },
+      onPicture: (x, y) => atRest("the picture", async () => {
+        const at = await within(`(() => { const c = document.getElementById("picture");
+          const { x, y, width } = c.getBoundingClientRect(); const scale = width / 1280;
+          return c.checkVisibility() && c.getAttribute("aria-busy") === "false" && { x: x + ${x} * scale, y: y + ${y} * scale }; })()`);
+        return at && onPage(at);
+      }),
       /** A finger on the picture: down at the first point, over the others, and up. */
       async finger(points, { rest = 0 } = {}) {
         const { x, y } = await tab.onPicture(...points[0]);
@@ -203,7 +198,7 @@ export async function startPerson() {
       type: (text) => here("Input.insertText", { text }),
       async picture(path) {
         const { data } = await here("Page.captureScreenshot", { format: "png" });
-        await (await import("node:fs/promises")).writeFile(path, Buffer.from(data, "base64"));
+        await writeFile(path, Buffer.from(data, "base64"));
       },
       dark: () => here("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }),
       async close() {

@@ -28,7 +28,7 @@
 //! | `BUDEUL_BROWSER_GUARD_PAYMENT`, `_PUBLISH`, `_DESTRUCTIVE`, `_ACCOUNT_CHANGE`, `_FILE_TRANSFER` | `ask` | What happens to a step of that category: `ask` a person, `allow`, or `deny` |
 //! | `BUDEUL_BROWSER_GUARD_STRICT_ORIGINS` | none | Hosts, separated by commas, on which every step that changes something asks, whatever the category says |
 //! | `BUDEUL_BROWSER_APPROVAL_TTL` | `300` | Seconds an approval token is good for, 1 to 3600 |
-//! | `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` | none | The input area for sign-ins, on a multi-workspace server: its listener, the origin people see it at, the origins of the apps that hold it, and the file of sign-in rules. All four or none |
+//! | `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` | none | The input area of the conversation, on a multi-workspace server: its listener, the origin people see it at, the origins of the apps that hold it, and the file of sign-in rules. All four or none |
 //! | `BUDEUL_BROWSER_DEV_CDP` | off | `1` serves `POST /v1/dev/cdp` (control scope): raw CDP, for development only |
 //! | `BUDEUL_BROWSER_LOG` | `info` | Log filter, such as `info,nb_cdp=debug` |
 //!

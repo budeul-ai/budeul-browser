@@ -59,7 +59,7 @@ input {
   <form id="ask">
     <label for="url">로그인할 화면의 주소</label>
     <input id="url" type="url" required autocomplete="off" spellcheck="false">
-    <button id="go" type="submit">에이전트에게 시키기</button>
+    <button type="submit">에이전트에게 시키기</button>
   </form>
 </main>
 <script type="module">
@@ -90,7 +90,7 @@ function card(request) {
   row.append(open, no);
   ask.append(make("h2", request.view ? "직접 확인해 주세요" : `${request.name} 로그인`), make("p", request.site, "site"), make("p", request.message), row);
   box.append(ask);
-  const made = { box, ask, frame: null, done: false };
+  const made = { box, ask, frame: null };
   open.addEventListener("click", async () => {
     open.disabled = true;
     const answer = await post("/ticket", { request_id: request.request_id });
@@ -117,7 +117,7 @@ function show(made, { ticket, url }) {
       frame.style.height = `${Math.min(Number(said.height) || 0, 1400)}px`;
       made.box.classList.toggle("wide", said.wide === true);
     }
-    else if (said.event === "ended") { made.done = true; removeEventListener("message", hear); }
+    else if (said.event === "ended") removeEventListener("message", hear);
   };
   addEventListener("message", hear);
   made.frame = frame;

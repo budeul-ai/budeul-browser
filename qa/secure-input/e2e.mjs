@@ -453,7 +453,7 @@ const cases = {
   async [RESTART]() {
     const { agent } = await opened("plain");
     const [{ request_id }] = await listed();
-    await promisify(execFile)("podman", ["restart", "--time", "20", container]);
+    await run("podman", ["restart", "--time", "20", container]);
     await agent;
     await until("the service", () => fetch(`${service}/readyz`).then((r) => r.ok, () => false), 60);
     const { body } = await host.tool("request_help", { request_id });

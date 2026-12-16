@@ -62,7 +62,7 @@ pub struct AppState {
     pub live: Arc<Live>,
     /// `None` when `BUDEUL_BROWSER_TRACE=0`.
     pub trace: Option<Trace>,
-    /// The profile's sign-in requests, where the daemon has an input area. Set by whoever runs
+    /// The profile's requests for a person, where the daemon has an input area. Set by whoever runs
     /// the profile's workspaces.
     pub input: Option<Inputs>,
 }
@@ -159,7 +159,7 @@ pub fn router(state: AppState) -> Router {
     } else if !state.config.multi_server() {
         router = router.merge(super::control::live_token_routes());
     }
-    // One place for the whole profile: the app that shows the sign-ins has the control token of
+    // One place for the whole profile: the app that shows the requests has the control token of
     // the workspace that lives with the server.
     if state.input.is_some() && state.config.initial_workspace().is_default() {
         router = router.merge(super::input::routes());
