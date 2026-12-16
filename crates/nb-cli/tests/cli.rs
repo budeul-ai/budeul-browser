@@ -297,6 +297,34 @@ async fn act_observe_takes_full() {
 }
 
 #[tokio::test]
+async fn request_help_asks_a_person_or_follows_an_earlier_request() {
+    for (args, sent) in [
+        (
+            vec!["request-help", "sign_in", "로그인해 주세요"],
+            json!({"reason": "sign_in", "message": "로그인해 주세요"}),
+        ),
+        (
+            vec!["request-help", "--status", "help-9c1f22ab-3"],
+            json!({"request_id": "help-9c1f22ab-3"}),
+        ),
+    ] {
+        let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
+        let run = fake.run(&args).await;
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(fake.only().body["arguments"], sent);
+    }
+    // Both, or neither, is no request.
+    for args in [
+        vec!["request-help", "--status", "help-9c1f22ab-3", "sign_in"],
+        vec!["request-help"],
+    ] {
+        let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
+        assert_eq!(fake.run(&args).await.code, 2, "{args:?}");
+        assert_eq!(fake.seen().len(), 0);
+    }
+}
+
+#[tokio::test]
 async fn act_takes_short_forms_json_words_and_stdin() {
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
     let run = fake

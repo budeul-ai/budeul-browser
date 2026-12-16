@@ -6,7 +6,7 @@
 //! `--look` it types nothing and only says whether the rule fits the page.
 //!
 //!     cargo run -p nb-driver --example signin_probe -- \
-//!       --rules qa/secure-input/rules/naver.json --url https://nid.naver.com/nidlogin.login
+//!       --rules qa/secure-input/rules/sites.json --url https://nid.naver.com/nidlogin.login
 
 use std::io::{BufRead, Write};
 use std::process::Stdio;

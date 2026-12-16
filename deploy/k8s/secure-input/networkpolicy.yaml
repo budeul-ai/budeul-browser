@@ -1,0 +1,24 @@
+# The proxy that ends TLS reaches the input area, and nothing else of the pod. Adds to the
+# policy of namespace/, which lets only the app's namespace reach the control API on 7310.
+# The labels are those of the Traefik that K3s installs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: browser-input
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: budeul-browser
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 7311

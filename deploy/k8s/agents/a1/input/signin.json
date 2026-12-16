@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "sites": [
+    {
+      "name": "Example",
+      "login": {
+        "origin": "https://login.example.com",
+        "path": "/login",
+        "username": [{ "id": "username" }],
+        "password": [{ "id": "password" }],
+        "submit": [{ "role": "button", "label": "Sign in" }]
+      }
+    }
+  ]
+}

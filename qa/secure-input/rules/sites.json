@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "sites": [
+    {
+      "name": "네이버",
+      "login": {
+        "origin": "https://nid.naver.com",
+        "path": "/nidlogin.login",
+        "username": [{ "id": "id" }],
+        "password": [{ "id": "pw" }],
+        "submit": [{ "id": "loginBtn_column" }, { "id": "loginBtn_row" }]
+      }
+    },
+    {
+      "name": "GitHub",
+      "login": {
+        "origin": "https://github.com",
+        "path": "/login",
+        "username": [{ "id": "login_field" }],
+        "password": [{ "id": "password" }],
+        "submit": [{ "name": "commit" }]
+      }
+    },
+    {
+      "name": "Instagram",
+      "login": {
+        "origin": "https://www.instagram.com",
+        "path": "/accounts/login/",
+        "username": [{ "name": "username" }, { "name": "email" }],
+        "password": [{ "name": "password" }, { "name": "pass" }],
+        "submit": [{ "role": "button", "label": "로그인" }, { "role": "button", "label": "Log in" }]
+      }
+    }
+  ]
+}

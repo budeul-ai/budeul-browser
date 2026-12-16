@@ -9,6 +9,7 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | `qa/run.sh selftest` | 로컬 채점, 브라우저 어댑터, 실행기 검사 |
 | `qa/run.sh build` | Podman 아키텍처에 맞춰 호스트에서 시험용 CLI와 fixture 서버 빌드 |
 | `qa/run.sh e2e` 또는 `scripts/e2e.sh` | 실제 Chromium 컨테이너에 대한 드라이버, 승인, 인계와 재시작 검사 |
+| [`qa/secure-input/run.sh`](secure-input/README.md) | 대화 안에서 로그인하는 카드, 입력 영역, 제출, 에이전트의 재개와 값 노출 |
 | `qa/run.sh desktop --help` | 설치된 Electron 앱의 탭과 직접 렌더링, 제어권 전환, CLI·MCP 연동 |
 | `qa/run.sh bench workspace --help` | 설치본의 이동·클릭·페이지 렌더링 시간과 외부 Chromium 호환 경로의 프레임 전송량 |
 | `qa/run.sh bench default-wait --help` | 로컬 페이지에서 행동과 첫 관찰까지의 소요 시간 |
@@ -20,6 +21,7 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 
 - [데스크톱 회귀 검사](desktop/workspace_isolation.py)는 커널이 보고한 소켓 상대 PID가 같은 프로필에서는 같고 다른 프로필에서는 다른지 확인한다. 같은 프로필의 로그인 쿠키 공유, 다른 프로필 격리, 서로의 MCP 토큰 거부, 한쪽 도움 요청·인계·팝업·닫기 중 다른 쪽의 동작을 검사한다. 아래 설치본 검사에 포함된다.
 - [서버 검사](server-workspaces/README.md)는 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`인 일회용 컨테이너에서 Chromium 프로세스와 데몬이 각각 하나인지, 별개 작업 공간으로 다운로드하는지, 승인과 재시작이 분리되는지 검사한다.
+- [대화 속 로그인 검사](secure-input/README.md)는 한 대화가 로그인하며 사이트를 기다리는 동안 같은 프로필의 다른 대화가 자기 로그인을 끝내고 이어가는지 검사한다. 실제 사이트의 로그인은 계정 주인이 같은 화면에서 직접 확인한다.
 - [StoneTread 검사](stonetread/README.md)는 실제 Runtime과 McpToolset에 두 Thread를 연결한다. 기본 검사는 프로필 하나를 공유하고, `--separate-profiles`는 두 프로필에 따로 연결한다. 모델의 결정은 스크립트로 고정한다. A의 직접 제어 중에 B가 진행되고, 반환 후 A가 새 참조로 완료하고, B의 다음 Run이 같은 작업 공간을 이어야 한다.
 
 ## 데스크톱 설치본 검사

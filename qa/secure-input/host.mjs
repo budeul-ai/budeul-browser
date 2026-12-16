@@ -14,8 +14,12 @@ import { createServer } from "node:http";
 
 const PAGE = new URL("chat.html", import.meta.url);
 
-/** @param {{port: number, service: string, agent: string, control: string, person?: string}} options */
-export async function startHost({ port, service, agent, control, person = "시험 사용자" }) {
+/**
+ * @param {{port: number, service: string, agent: string, control: string, person?: string,
+ *   url?: string, said?: (line: {who: string, text: string}) => void}} options
+ *   `url` is the login page that the chat page offers first.
+ */
+export async function startHost({ port, service, agent, control, person = "시험 사용자", url: offered, said }) {
   const origin = `http://localhost:${port}`;
   const heard = [];
   const lines = [];
@@ -42,11 +46,12 @@ export async function startHost({ port, service, agent, control, person = "시�
     { call_id: `chat-${randomUUID()}`, caller: "secure-input", arguments: args });
 
   function tell(page) {
-    page.write(`data: ${JSON.stringify({ lines, requests, busy })}\n\n`);
+    page.write(`data: ${JSON.stringify({ lines, requests, busy, url: offered })}\n\n`);
   }
   const tellAll = () => pages.forEach(tell);
   function say(who, text) {
     lines.push({ who, text });
+    said?.({ who, text });
     tellAll();
   }
 
@@ -145,7 +150,7 @@ export async function startHost({ port, service, agent, control, person = "시�
         return answer(ended.status === 204 ? 200 : ended.status, ended.body ?? {});
       }
       if (request.url === "/ask" && !busy) {
-        run(url ?? host.url);
+        run(url);
         return answer(202, {});
       }
       return answer(409, {});
@@ -157,7 +162,7 @@ export async function startHost({ port, service, agent, control, person = "시�
   follow();
 
   const host = {
-    origin, heard, lines, run, tool, asApp, say, url: undefined,
+    origin, heard, lines, run, tool, asApp, say,
     close() {
       stop.abort();
       pages.forEach((page) => page.end());

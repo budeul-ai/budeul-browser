@@ -2,8 +2,9 @@
 # Sign-ins from a chat, against a container of the local release image.
 #
 #   qa/secure-input/run.sh [--no-build] [NAME…]   the end-to-end check, on the fixture site only
-#   qa/secure-input/run.sh [--no-build] --try RULES.json URL
-#       a chat page for a person to sign in to a real site themselves, until Ctrl-C
+#   qa/secure-input/run.sh [--no-build] --try URL
+#       a chat page for a person to sign in to a real site themselves, until Ctrl-C. The sites
+#       are those of rules/sites.json; BUDEUL_BROWSER_SECURE_INPUT_RULES names another file
 #
 # Everything is on 127.0.0.1: the service on 17330, the input area on 17331 and the chat on
 # 17332 (BUDEUL_BROWSER_SECURE_INPUT_PORT gives another first port, 173xx). The container, its
@@ -27,12 +28,12 @@ while (($#)); do
   case "$1" in
     --no-build) build=0 ;;
     --try)
-      [ $# -ge 3 ] || die "--try needs a rules file and the address of a login page"
-      rules="$2" url="$3"
-      shift 2
+      [ $# -ge 2 ] || die "--try needs the address of a login page"
+      rules="${BUDEUL_BROWSER_SECURE_INPUT_RULES:-$root/qa/secure-input/rules/sites.json}" url="$2"
+      shift
       ;;
     -h | --help)
-      sed -n '2,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+      sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     -*) die "unknown option $1" ;;

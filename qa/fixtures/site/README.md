@@ -189,6 +189,12 @@ Lists the cookies the request carried. The server splits the `Cookie` header on 
 
 With no cookies: `쿠키 수: 0` and `<ul id="cookies">\n</ul>`. Names and values are HTML-escaped.
 
+### `/signin/<variant>/…`
+
+A site to sign in to, for the sign-ins that the daemon types (`qa/secure-input`, `crates/nb-driver/tests/signin.rs`). The pages are made by `qa/fixtures/server/src/signin.rs`, which names what it accepts. `GET /signin/<variant>/login` asks for a name and a password in one of the shapes real sites have, such as two buttons of which one shows (`two-buttons`), fields outside any form (`no-form`), a page drawn by script (`script`), an answer after 10 s (`slow`), a code (`otp`, `otp-auto`, `otp-same`) or an approval on a phone (`approve`). Others must be refused or must not get a value out: `get`, `implicit-get`, `framed`, `double`, `swap`, `steal`, `stubborn`. `picture` asks for a person after a wrong password. A right sign-in ends on `/signin/<variant>/home`.
+
+`GET /signin/_/log` lists every submission and whether its values were right, without the values. `POST /signin/_/reset` empties it, and `POST /signin/_/approve` is the person's phone.
+
 ### `GET /challenge?status=S`
 
 A shop page as a site behind Cloudflare answers while its check runs (a check known by how the server answered, not by the page). `S` is `403` (default), `429` or `503`; anything else is `400`. Response: status `S`, `cf-mitigated: challenge`, `text/html; charset=utf-8`, a page titled "쇼핑" with a GET form to `/echo` (text field "검색어", button "검색하기") and one paragraph. Nothing in the body says it is a check.

@@ -380,6 +380,17 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_rules_files_of_this_repository() {
+        let file = |text: &str| {
+            let sites = serde_json::from_str::<Value>(text).unwrap()["sites"].clone();
+            parse(&sites).unwrap().sites.len()
+        };
+        let real = include_str!("../../../../qa/secure-input/rules/sites.json");
+        let example = include_str!("../../../../deploy/k8s/agents/a1/input/signin.json");
+        assert_eq!((file(real), file(example)), (3, 1));
+    }
+
+    #[test]
     fn refuses_a_whole_file_for_one_wrong_entry() {
         assert!(
             problem(|site| site["login"]["origin"] = json!("http://nid.naver.com"))

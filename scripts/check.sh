@@ -11,11 +11,13 @@ taplo fmt --check
 cargo lint
 cargo test --workspace
 cargo deny check
-shellcheck -x scripts/*.sh qa/run.sh qa/server-workspaces/run.sh
+shellcheck -x scripts/*.sh qa/run.sh qa/server-workspaces/run.sh qa/secure-input/*.sh
 qa/run.sh selftest
-for script in packaging/desktop/app/*.js qa/desktop/*.js; do
+for script in packaging/desktop/app/*.js qa/desktop/*.js crates/nb-input/page/*.js \
+  crates/nb-input/vendor/*.js qa/secure-input/*.mjs; do
   node --check "$script"
 done
 node --check qa/benchmarks/fx-widget/fx_widget_observer.js
 scripts/k8s-check.sh | grep -v '^ok '
-node --test crates/nb-live/tests/viewer/*.test.mjs qa/desktop/*.test.cjs
+node --test crates/nb-live/tests/viewer/*.test.mjs crates/nb-input/tests/page/*.test.mjs \
+  qa/desktop/*.test.cjs

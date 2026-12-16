@@ -175,9 +175,10 @@ daemon이 죽으면 pipe가 닫히고 Chromium도 끝난다. Chromium이 죽으�
 |---|---|
 | `nb-api` | 도구·제어 API 타입, 작업 공간 ID와 목록 검증, 모델이 보는 도구 설명, 오류 코드와 "다음 할 일" 문장 |
 | `nb-cdp` | CDP 전송과 명령·이벤트 타입. 서버는 Chromium 파이프, 데스크톱은 앱에 연결된 Unix 스트림을 사용한다 |
-| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js` |
+| `nb-driver` | 탭 모델, 스냅샷, ref, 행동, navigation barrier와 기다림, `find`, `extract`, 주소 규칙, 봇 확인 표시, 페이지 안 script `page.js`, 등록된 로그인 화면에 값을 넣는 `signin` |
 | `nb-guard` | 승인 범주 분류, 엄격 origin 목록, 승인 token과 묶기 |
 | `nb-live` | 라이브 뷰: RFB relay, 입력 filter, live token, vendored noVNC와 내장 viewer(`ime.js`, `paste.js`) |
+| `nb-input` | 보안 입력 영역: 입장권과 세션, HPKE 복호화, 전용 리스너의 경로와 입력 페이지, vendored `@hpke/core` |
 | `nb-daemon` | `budeul-browserd`의 서버 프로세스 감독 또는 데스크톱 작업 공간별 드라이버와 탭 연결, HTTP API·MCP, 제어 상태와 호출 기록 |
 | `nb-cli` | CLI와 stdio MCP를 제공하는 `budeul-browser`, 프로필·작업 공간·데몬을 관리하는 `budeul-browser-desktop` |
 | `nb-fixture`, `nb-e2e` | 시험용 fixture 서버, host에서 진짜 컨테이너를 모는 끝에서 끝 시험 |
@@ -477,7 +478,7 @@ CLI는 `BUDEUL_BROWSER_SOCKET` 또는 `BUDEUL_BROWSER_RUN_DIR`로 Unix 소켓을
 | 이 문서 | 최종 구조, 의도, 안전, 잰 성능, 기본값, 설정 |
 | [design.md](design.md) | 자세한 계약과 규칙, [결정] 기록과 근거: 도구 §4, driver §5, 제어와 라이브 뷰 §6, 승인 §7, daemon 인터페이스 §8, 이미지와 생명주기 §9, Kubernetes §10, trace §11, 성능 §12, 밖의 조각이 쓸 계약 §13, 검증과 QA §14, 열린 결정 §15, 위험 §16, 출처 §17 |
 | [browser-performance-proposal.md](browser-performance-proposal.md) | 행동을 일찍 끝내는 방법과 패널 단위 스냅샷의 제안, 그 근거 측정 |
-| [secure-input-proposal.md](secure-input-proposal.md) | 대화 안에서 로그인하는 입력 영역의 설계와 구현 계획. 승인 전이며 구현되지 않았다 |
+| [secure-input-proposal.md](secure-input-proposal.md) | 대화 안에서 로그인하는 입력 영역의 근거, 화면 흐름, 한계와 검사 결과. 계약은 design.md §8.9 |
 | [qa/README.md](../qa/README.md) | 모델 QA의 방법, 실제 사이트의 규칙, 판정 |
 | [qa/fixtures/site/README.md](../qa/fixtures/site/README.md) | 시험 페이지마다의 사실 |
 | [AGENTS.md](../AGENTS.md) | 이 저장소에서 일할 때의 명령, 검증 목록, 규칙 |

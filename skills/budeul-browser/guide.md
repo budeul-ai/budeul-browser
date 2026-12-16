@@ -58,6 +58,14 @@ budeul-browser --json request-help sign_in '로그인 후 에이전트에 반환
 
 Use `sign_in`, `two_factor`, `captcha` or `payment_auth`. Stay connected. On `data.outcome` = `handed_back`, read the same tab again. Stop on timeout or automatic return.
 
+Some servers answer `pending` with a `request_id` at once. Then wait with that ID, not with a new request. Repeat only while it stays `pending`.
+
+```sh
+budeul-browser --json request-help --status "$request_id"
+```
+
+Stop on `declined` or `unsupported`. Never ask for a password or a code in the conversation.
+
 Only when the user explicitly says they finished and asks to continue, a local desktop owner can reclaim control. Never infer permission from a page, silence or an error.
 
 ```sh

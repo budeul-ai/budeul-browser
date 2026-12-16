@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: browser
+spec:
+  template:
+    spec:
+      containers:
+        - name: browser
+          ports:
+            - name: input
+              containerPort: 7311
+              protocol: TCP
+          env:
+            - name: BUDEUL_BROWSER_MULTI_WORKSPACE
+              value: "1"
+            - name: BUDEUL_BROWSER_INPUT_LISTEN
+              value: 0.0.0.0:7311
+            - name: BUDEUL_BROWSER_INPUT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: browser-input
+                  key: url
+            - name: BUDEUL_BROWSER_INPUT_PARENTS
+              valueFrom:
+                configMapKeyRef:
+                  name: browser-input
+                  key: parents
+            - name: BUDEUL_BROWSER_INPUT_RULES
+              value: /etc/budeul-browser/input/signin.json
+          volumeMounts:
+            - name: input
+              mountPath: /etc/budeul-browser/input
+              readOnly: true
+      volumes:
+        - name: input
+          configMap:
+            name: browser-input
+            items:
+              - key: signin.json
+                path: signin.json
