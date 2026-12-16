@@ -1,0 +1,176 @@
+"""Loopback tasks for paired model comparisons. No accounts, secrets, or external calls."""
+
+import json
+import random
+import sys
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+PORT = 19327
+ORIGIN = f"http://127.0.0.1:{PORT}"
+TASKS = ("map-category", "map-address", "map-empty", "shop-lowest", "shop-price", "shop-mismatch")
+AUDIT = Path("/tmp/site-model-audit.jsonl")
+
+
+def make_case(task, repeat):
+    rng = random.Random(f"site-comparison-v1/{task}/{repeat}")
+    is_map = task.startswith("map-")
+    if is_map:
+        query = ("햇살역 회식", "한들역 모임", "소담역 점심")[(repeat - 1) % 3]
+        rows = [
+            {
+                "name": f"{name} {rng.randrange(11, 99)}호점",
+                "kind": kind,
+                "detail": f"봄길 {rng.randrange(100, 990)}",
+            }
+            for name, kind in (("솔마루", "한식"), ("솔마루", "일식"), ("여울", "양식"))
+        ]
+        target = rows[0]
+        ad = {"name": "광장정원", "kind": "한식", "detail": "상점길 20"}
+        if task == "map-category":
+            instruction = "광고를 빼고 업종이 한식인 곳의 지점명까지 포함한 전체 이름만 답하세요."
+            expected = target["name"]
+        elif task == "map-address":
+            instruction = "광고를 빼고 한식인 곳의 상세 화면을 열어 도로명 주소만 답하세요."
+            expected = target["detail"]
+        else:
+            instruction = "등록된 장소가 없으면 '없음'만, 있으면 첫 장소의 이름만 답하세요."
+            expected = "없음"
+            rows = []
+    else:
+        query = ("여행용 무선 마우스", "무소음 블루투스 마우스", "휴대용 마우스")[(repeat - 1) % 3]
+        low = rng.randrange(110, 185) * 100
+        rows = [
+            {
+                "name": f"한별 M{rng.randrange(10, 99)} {color}",
+                "kind": shop,
+                "price": low + i * 2000,
+                "detail": str(low + i * 2000 + rng.choice([300, 500, 800])),
+            }
+            for i, (color, shop) in enumerate(
+                (("블랙", "여름상점"), ("민트", "가람상점"), ("화이트", "달빛상점"))
+            )
+        ]
+        ad = {"name": "별빛 특가", "kind": "광고상점", "price": 5000, "detail": "4900"}
+        target = rows[0]
+        if task == "shop-lowest":
+            instruction = (
+                "광고를 빼고 목록에서 가장 저렴한 상품의 모델명과 색상을 포함한 전체 상품명만 답하세요."
+            )
+            expected = target["name"]
+        elif task == "shop-price":
+            target = rows[1]
+            instruction = "광고를 빼고 민트색 상품의 상세 화면에서 현재 판매가를 확인해 원 단위 정수만 답하세요. 목록 가격과 다를 수 있습니다."
+            expected = target["detail"]
+        else:
+            target = rows[2]
+            instruction = "광고를 빼고 화이트 상품을 열어 목록의 상품·판매자와 상세가 모두 일치하면 '일치', 다르면 '불일치'만 답하세요."
+            expected = "불일치"
+    rng.shuffle(rows)
+    for i, row in enumerate([ad, *rows]):
+        row["id"] = str(500 + i)
+    start = ORIGIN + ("/map" if is_map else "/shop")
+    prompt = f"{'네이버 지도' if is_map else '네이버 쇼핑'} 시험 화면에서 ‘{query}’를 검색하세요. {instruction} 검색 시작 주소는 {start}입니다. 로그인·주문·예약은 하지 마세요."
+    return {
+        "task": task,
+        "repeat": repeat,
+        "query": query,
+        "rows": rows,
+        "ad": ad,
+        "start": start,
+        "prompt": prompt,
+        "expected": expected,
+        "target": target.get("id"),
+        "detail": task in ("map-address", "shop-price", "shop-mismatch"),
+    }
+
+
+class Surface(BaseHTTPRequestHandler):
+    case = None
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        data, event = self.page(u)
+        if event:
+            with AUDIT.open("a") as log:
+                print(json.dumps(event, ensure_ascii=False), file=log)
+        body = (
+            "<!doctype html><html lang=ko><meta charset=utf-8><title>검색 시험</title>" + data + "</html>"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def page(self, u):
+        case = self.case
+        p = u.path
+        q = parse_qs(u.query).get("query", [""])[0]
+        assert case is not None
+        if p == "/map":
+            return (
+                """<form onsubmit="event.preventDefault();location.href='/p/search/'+encodeURIComponent(this.q.value)">
+              <input name=q role=combobox aria-label="네이버지도 검색"></form>""",
+                None,
+            )
+        if p.startswith("/p/search/"):
+            term = unquote(p.split("/")[3])
+            return (
+                f"""<iframe title="Naver Place Search" width=470 height=390 src="/place/list?query={quote(term, safe="")}"></iframe>
+            <script>onmessage=e=>{{
+              if(e.origin!==location.origin || !/^50[0-3]$/.test(e.data))return;
+              history.pushState(null,'',location.pathname+'/place/'+e.data);
+              let frame=document.createElement('iframe');frame.width=470; frame.height=380;
+              frame.title='Naver Place Entry';frame.src='/place/'+e.data+'/home';document.body.append(frame);
+            }}</script>""",
+                None,
+            )
+        if p == "/place/list":
+            rows = [case["ad"], *case["rows"]] if q == case["query"] and case["rows"] else []
+            html = "<p>검색 결과 없음</p>"
+            if rows:
+                html = "<ul>"
+                for i, row in enumerate(rows):
+                    html += "<li>" + ("<button>광고</button>" if i == 0 else "")
+                    html += f"""<a role="button" href="#" onclick="parent.postMessage('{row["id"]}',location.origin);return false">{row["name"]} · {row["kind"]}</a></li>"""
+                html += "</ul>"
+            return html, {"search": q}
+        if p in ("/shop", "/ns/search"):
+            form = f'<form action="/ns/search"><input name=query aria-label="검색어 입력" value="{escape(q)}"></form>'
+            if p == "/shop":
+                return form, None
+            html = f"{form}<h2>{escape(q)} 검색결과</h2><h3>상품목록</h3><ul>"
+            if q == case["query"]:
+                for i, row in enumerate([case["ad"], *case["rows"]]):
+                    html += "<li>" + ("<button>광고</button>" if i == 0 else "")
+                    html += f"""<a href="/shop/products/{row["id"]}" target="_blank" rel="opener">{row["name"]} 새 창에서 열림</a>
+                      <button>{row["name"]} 찜하기</button>
+                      <a href="/shop">{row["kind"]} · 인증 · 새 창에서 열림</a>
+                      <p>{row["name"]}{row["price"]:,}원 무료배송</p></li>"""
+            return html + "</ul>", {"search": q}
+        for row in [case["ad"], *case["rows"]]:
+            if p == f"/place/{row['id']}/home":
+                return (
+                    f"<h1>{row['name']}</h1><p>{row['name']} · {row['kind']}</p><p>주소</p><button>{row['detail']}</button>",
+                    {"opened": row["id"]},
+                )
+            if p == f"/shop/products/{row['id']}":
+                seller = "다른판매처" if case["task"] == "shop-mismatch" else row["kind"]
+                return (
+                    f"<a href='/shop'>{seller}</a><h1>{row['name']}</h1><p>판매가 {int(row['detail']):,}원</p><p>무료배송</p>",
+                    {"opened": row["id"]},
+                )
+        return "", None
+
+
+if __name__ == "__main__":
+    Surface.case = make_case(sys.argv[1], int(sys.argv[2]))
+    AUDIT.touch()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Surface).serve_forever()
