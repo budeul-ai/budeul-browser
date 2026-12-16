@@ -4,16 +4,16 @@
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::area::{Input, Refused};
+use crate::area::{Input, Opened, Refused};
+use crate::seal::Sealed;
 
 pub(crate) const PAGE_PATH: &str = "/input/v1/";
 /// The largest body a request has: a sealed login is about 1.5 KB, and the page sends what is
@@ -55,6 +55,7 @@ pub fn router(input: Input) -> Router {
             refused(StatusCode::METHOD_NOT_ALLOWED, "not_found")
         })
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(map_response(async |response| guarded(response)))
         .with_state(input)
 }
 
@@ -72,30 +73,29 @@ fn guarded(mut response: Response) -> Response {
 }
 
 fn refused(status: StatusCode, error: &str) -> Response {
-    guarded((status, Json(json!({ "error": error }))).into_response())
+    (status, Json(json!({ "error": error }))).into_response()
 }
 
-fn answered(result: Result<Response, Refused>) -> Response {
-    match result {
-        Ok(response) => guarded(response),
-        Err(Refused::Gone) => refused(StatusCode::UNAUTHORIZED, "gone"),
-        Err(Refused::Stale) => refused(StatusCode::CONFLICT, "stale"),
-        Err(Refused::Invalid) => refused(StatusCode::BAD_REQUEST, "invalid"),
-        Err(Refused::Failed) => refused(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Gone => refused(StatusCode::UNAUTHORIZED, "gone"),
+            Self::Stale => refused(StatusCode::CONFLICT, "stale"),
+            Self::Invalid => refused(StatusCode::BAD_REQUEST, "invalid"),
+            Self::Failed => refused(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+        }
     }
 }
 
 /// The page, which only the registered apps may hold in a frame, and which loads and reaches
 /// nothing but this listener.
-async fn page(State(input): State<Input>) -> Response {
+async fn page(State(input): State<Input>) -> Result<Response, Refused> {
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
          base-uri 'none'; form-action 'none'; frame-ancestors {}",
         input.shared().parents.join(" ")
     );
-    let Ok(policy) = HeaderValue::from_str(&policy) else {
-        return refused(StatusCode::INTERNAL_SERVER_ERROR, "failed");
-    };
+    let policy = HeaderValue::from_str(&policy).map_err(|_| Refused::Failed)?;
     let headers = [
         (
             header::CONTENT_TYPE,
@@ -103,12 +103,12 @@ async fn page(State(input): State<Input>) -> Response {
         ),
         (header::CONTENT_SECURITY_POLICY, policy),
     ];
-    guarded((headers, PAGE).into_response())
+    Ok((headers, PAGE).into_response())
 }
 
 async fn file(Path(name): Path<String>) -> Response {
     match FILES.iter().find(|(file, ..)| *file == name) {
-        Some((_, kind, text)) => guarded(([(header::CONTENT_TYPE, *kind)], *text).into_response()),
+        Some((_, kind, text)) => ([(header::CONTENT_TYPE, *kind)], *text).into_response(),
         None => refused(StatusCode::NOT_FOUND, "not_found"),
     }
 }
@@ -119,14 +119,6 @@ struct OpenBody {
     ticket: String,
     /// The origin of the page that handed over the ticket, as the browser told the input page.
     parent: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SealedBody {
-    version: u32,
-    enc: String,
-    ct: String,
 }
 
 #[derive(Deserialize)]
@@ -156,58 +148,44 @@ fn credential(headers: &HeaderMap) -> Result<&str, Refused> {
         .ok_or(Refused::Gone)
 }
 
-async fn open(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let opened = match own::<OpenBody>(&input, &headers, &body) {
-        Ok(OpenBody { ticket, parent }) => input.open(&ticket, &parent).await,
-        Err(refused) => Err(refused),
-    };
-    answered(opened.map(|opened| Json(opened).into_response()))
+async fn open(
+    State(input): State<Input>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Opened>, Refused> {
+    let OpenBody { ticket, parent } = own(&input, &headers, &body)?;
+    input.open(&ticket, &parent).await.map(Json)
 }
 
 async fn state(
     State(input): State<Input>,
-    Query(looking): Query<Looking>,
+    Query(Looking { seen, active }): Query<Looking>,
     headers: HeaderMap,
-) -> Response {
-    let screen = match credential(&headers) {
-        Ok(secret) => input.state(secret, looking.seen, looking.active != 0).await,
-        Err(refused) => Err(refused),
-    };
-    answered(
-        screen.map(|screen| ([(header::CONTENT_TYPE, "application/json")], screen).into_response()),
-    )
+) -> Result<impl IntoResponse, Refused> {
+    let screen = input
+        .state(credential(&headers)?, seen, active != 0)
+        .await?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], screen))
 }
 
-impl SealedBody {
-    /// The sender's key and the message.
-    fn bytes(&self) -> Result<(Vec<u8>, Vec<u8>), Refused> {
-        let bytes = |text: &str| URL_SAFE_NO_PAD.decode(text).map_err(|_| Refused::Invalid);
-        Ok((bytes(&self.enc)?, bytes(&self.ct)?))
-    }
+async fn submit(
+    State(input): State<Input>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, Refused> {
+    let message: Sealed = own(&input, &headers, &body)?;
+    input.submit(credential(&headers)?, &message).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
-fn taken(result: Result<(), Refused>) -> Response {
-    answered(result.map(|()| StatusCode::NO_CONTENT.into_response()))
-}
-
-async fn submit(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let submitted = async {
-        let body: SealedBody = own(&input, &headers, &body)?;
-        let (sender, sealed) = body.bytes()?;
-        let secret = credential(&headers)?;
-        input.submit(secret, body.version, &sender, &sealed).await
-    };
-    taken(submitted.await)
-}
-
-async fn act(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let acted = async {
-        let body: SealedBody = own(&input, &headers, &body)?;
-        let (sender, sealed) = body.bytes()?;
-        let secret = credential(&headers)?;
-        input.act(secret, body.version, &sender, &sealed).await
-    };
-    taken(acted.await)
+async fn act(
+    State(input): State<Input>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, Refused> {
+    let message: Sealed = own(&input, &headers, &body)?;
+    input.act(credential(&headers)?, &message).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -221,45 +199,40 @@ struct Watching {
 /// the page has it.
 async fn scene(
     State(input): State<Input>,
-    Query(watching): Query<Watching>,
+    Query(Watching { seen, picture }): Query<Watching>,
     headers: HeaderMap,
-) -> Response {
-    let scene = match credential(&headers) {
-        Ok(secret) => input.scene(secret, watching.seen).await,
-        Err(refused) => Err(refused),
-    };
-    answered(scene.and_then(|scene| {
-        let about = serde_json::to_vec(&scene).map_err(|_| Refused::Failed)?;
-        let length = u32::try_from(about.len()).map_err(|_| Refused::Failed)?;
-        let mut body = length.to_be_bytes().to_vec();
-        body.extend(about);
-        if let Some(picture) = &scene.picture
-            && Some(picture.number) != watching.picture
-        {
-            body.extend_from_slice(&picture.jpeg);
-        }
-        Ok(([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response())
-    }))
+) -> Result<impl IntoResponse, Refused> {
+    let scene = input.scene(credential(&headers)?, seen).await?;
+    let about = serde_json::to_vec(&scene).map_err(|_| Refused::Failed)?;
+    let length = u32::try_from(about.len()).map_err(|_| Refused::Failed)?;
+    let new = scene.picture.filter(|now| Some(now.number) != picture);
+    let jpeg = new.as_ref().map_or(&[][..], |picture| &picture.jpeg);
+    let body = [&length.to_be_bytes()[..], &about, jpeg].concat();
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], body))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
 
-async fn done(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let given = async {
-        let Nothing {} = own(&input, &headers, &body)?;
-        input.done(credential(&headers)?).await
-    };
-    taken(given.await)
+async fn done(
+    State(input): State<Input>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, Refused> {
+    let Nothing {} = own(&input, &headers, &body)?;
+    input.done(credential(&headers)?).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
-async fn close(State(input): State<Input>, headers: HeaderMap, body: Bytes) -> Response {
-    let closed = async {
-        let Nothing {} = own(&input, &headers, &body)?;
-        input.close(credential(&headers)?).await
-    };
-    taken(closed.await)
+async fn close(
+    State(input): State<Input>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, Refused> {
+    let Nothing {} = own(&input, &headers, &body)?;
+    input.close(credential(&headers)?).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

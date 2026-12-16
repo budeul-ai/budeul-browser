@@ -1,6 +1,6 @@
 [package]
 name = "nb-input"
-description = "The input area of a sign-in: one-time tickets, encrypted submissions and the page a person types in"
+description = "The input area of the conversation: one-time tickets, encrypted input and the page a person signs in or uses the tab on"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,14 +18,14 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 # Tests seal messages too; the daemon only opens them.
 hpke = { workspace = true, features = ["getrandom"] }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt", "test-util"] }
 tower.workspace = true
 
 [lints]

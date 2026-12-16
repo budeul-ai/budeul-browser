@@ -1,43 +1,39 @@
 //! Tickets and sessions, in this process's memory only.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use nb_api::control::InputTicketResponse;
 use nb_api::view::Scene;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
-use crate::seal::{self, Key, Values};
-use crate::{Entry, Knock, Shown, Stage};
+use crate::seal::{self, Key, Sealed};
+use crate::{Knock, Sees, Shown, Stage, What};
 
 /// How long a ticket opens the input area.
-pub const TICKET_TTL: Duration = Duration::from_secs(60);
+const TICKET_TTL: Duration = Duration::from_secs(60);
 /// How long a session is remembered: longer than any request lasts once it is open.
 const SESSION_TTL: Duration = Duration::from_mins(20);
 /// How long one look at the state waits for a change.
 const STATE_WAIT: Duration = Duration::from_secs(20);
 
-/// The way to one sign-in request of the daemon.
+/// The way to one request of the daemon.
 #[derive(Clone)]
 pub struct Door {
     pub request: String,
-    /// The origin of the site's login page, for the person to read.
+    /// The origin of the site, for the person to read.
     pub site: String,
     /// What the operator calls the site.
     pub name: String,
     pub knocks: mpsc::Sender<Knock>,
-}
-
-/// A ticket just made. Its secret is here and nowhere else.
-pub struct Issued {
-    pub ticket: String,
-    pub url: String,
-    pub expires_at_ms: u64,
 }
 
 /// The input area of one daemon. Clones share it.
@@ -72,9 +68,9 @@ struct Session {
     id: String,
     door: Door,
     key: Key,
-    sees: Entry,
+    sees: Sees,
     /// The number of the last message of acts that was taken.
-    acted: Mutex<u64>,
+    acted: AtomicU64,
     ends: Instant,
 }
 
@@ -133,7 +129,12 @@ impl Input {
 
     /// A ticket that opens `door` once, for `user`, in a page of `parent`. An earlier ticket
     /// for the same request opens nothing any more.
-    pub fn issue(&self, door: Door, user: &str, parent: &str) -> Result<Issued, getrandom::Error> {
+    pub fn issue(
+        &self,
+        door: Door,
+        user: &str,
+        parent: &str,
+    ) -> Result<InputTicketResponse, getrandom::Error> {
         let secret = secret()?;
         let mut held = self.held();
         held.forget_old();
@@ -148,7 +149,7 @@ impl Input {
                 ends: Instant::now() + TICKET_TTL,
             },
         );
-        Ok(Issued {
+        Ok(InputTicketResponse {
             ticket: secret,
             url: format!("{}{}", self.shared.url, crate::http::PAGE_PATH),
             expires_at_ms: wall_ms() + millis(TICKET_TTL),
@@ -176,12 +177,14 @@ impl Input {
         let (secret, key) = (secret().map_err(failed)?, Key::new().map_err(failed)?);
         let id = public_id().map_err(failed)?;
         let (reply, answer) = oneshot::channel();
-        let knock = Knock::Open {
-            session: id.clone(),
-            user: ticket.user,
-            reply,
-        };
         let door = ticket.door;
+        let knock = Knock {
+            session: id.clone(),
+            what: What::Open {
+                user: ticket.user,
+                reply,
+            },
+        };
         door.knocks.send(knock).await.map_err(|_| Refused::Gone)?;
         let sees = answer.await.map_err(|_| Refused::Gone)?;
         let opened = Opened {
@@ -199,7 +202,7 @@ impl Input {
                 door,
                 key,
                 sees,
-                acted: Mutex::new(0),
+                acted: AtomicU64::new(0),
                 ends: Instant::now() + SESSION_TTL,
             }),
         );
@@ -215,9 +218,8 @@ impl Input {
     ) -> Result<Vec<u8>, Refused> {
         let session = self.session(secret)?;
         if active {
-            session.tell(Knock::Touch {
-                session: session.id.clone(),
-            });
+            // It may be lost: the next look says it again.
+            let _ = session.door.knocks.try_send(session.knock(What::Touch));
         }
         let mut shown = session.sees.shown.clone();
         let changed = shown.wait_for(|shown| Some(shown.version) != seen);
@@ -230,38 +232,23 @@ impl Input {
         Ok(session.screen(*shown.borrow()))
     }
 
-    /// Opens what the person typed for version `version` and hands it to the daemon.
-    pub(crate) async fn submit(
-        &self,
-        secret: &str,
-        version: u32,
-        sender: &[u8],
-        sealed: &[u8],
-    ) -> Result<(), Refused> {
+    /// Opens what the person typed and hands it to the daemon.
+    pub(crate) async fn submit(&self, secret: &str, message: &Sealed) -> Result<(), Refused> {
         let session = self.session(secret)?;
-        let shown = *session.sees.shown.borrow();
-        if shown.version != version {
-            return Err(Refused::Stale);
-        }
-        let plain = session
-            .key
-            .open(sender, sealed, &session.screen(shown))
-            .ok_or(Refused::Invalid)?;
-        let values: Values = match shown.stage {
+        let (stage, plain) = session.read(message)?;
+        let values = match stage {
             Stage::Login { .. } => seal::unpack_login(&plain),
             Stage::Code { min, max, .. } => seal::unpack_code(&plain, min, max),
             _ => return Err(Refused::Stale),
         }
         .ok_or(Refused::Invalid)?;
         let (reply, answer) = oneshot::channel();
-        let knock = Knock::Submit {
-            session: session.id.clone(),
-            version,
+        let submitted = What::Submit {
+            version: message.version,
             values,
             reply,
         };
-        let sent = session.door.knocks.send(knock).await;
-        sent.map_err(|_| Refused::Gone)?;
+        session.pass(submitted).await?;
         match answer.await {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refused::Stale),
@@ -277,13 +264,9 @@ impl Input {
         if shown.borrow_and_update().stage != Stage::View {
             return Err(Refused::Stale);
         }
-        let over = async {
-            let left = shown.wait_for(|shown| shown.stage != Stage::View).await;
-            drop(left);
-        };
         tokio::select! {
             biased;
-            () = over => return Err(Refused::Stale),
+            _ = shown.wait_for(|shown| shown.stage != Stage::View) => return Err(Refused::Stale),
             changed = scene.wait_for(|scene| Some(scene.number) != seen) => {
                 drop(changed.map_err(|_| Refused::Stale)?);
             }
@@ -295,55 +278,32 @@ impl Input {
     }
 
     /// Opens what the person did in the tab and hands it to the daemon, once and in order.
-    pub(crate) async fn act(
-        &self,
-        secret: &str,
-        version: u32,
-        sender: &[u8],
-        sealed: &[u8],
-    ) -> Result<(), Refused> {
+    pub(crate) async fn act(&self, secret: &str, message: &Sealed) -> Result<(), Refused> {
         let session = self.session(secret)?;
-        let shown = *session.sees.shown.borrow();
-        if shown.version != version || shown.stage != Stage::View {
+        let (stage, plain) = session.read(message)?;
+        if stage != Stage::View {
             return Err(Refused::Stale);
         }
-        let plain = session
-            .key
-            .open(sender, sealed, &session.screen(shown))
-            .ok_or(Refused::Invalid)?;
         let acts = seal::unpack_acts(&plain).ok_or(Refused::Invalid)?;
-        {
-            let mut last = session.acted.lock().unwrap_or_else(PoisonError::into_inner);
-            if acts.seq <= *last {
-                return Err(Refused::Stale);
-            }
-            *last = acts.seq;
+        if session.acted.fetch_max(acts.seq, Ordering::Relaxed) >= acts.seq {
+            return Err(Refused::Stale);
         }
-        session
-            .pass(Knock::Act {
-                session: session.id.clone(),
-                acts: acts.acts,
-            })
-            .await
+        session.pass(What::Act(acts.acts)).await
     }
 
     /// The person gives the tab back.
     pub(crate) async fn done(&self, secret: &str) -> Result<(), Refused> {
-        let session = self.session(secret)?;
-        let id = session.id.clone();
-        session.pass(Knock::Done { session: id }).await
+        self.session(secret)?.pass(What::Done).await
     }
 
     /// The person stops it.
     pub(crate) async fn close(&self, secret: &str) -> Result<(), Refused> {
-        let session = self.session(secret)?;
-        let id = session.id.clone();
-        session.pass(Knock::Close { session: id }).await
+        self.session(secret)?.pass(What::Close).await
     }
 
     fn session(&self, secret: &str) -> Result<Arc<Session>, Refused> {
-        let held = self.held();
-        held.sessions
+        self.held()
+            .sessions
             .get(&digest(secret))
             .filter(|session| session.ends > Instant::now())
             .cloned()
@@ -380,14 +340,26 @@ impl Session {
         serde_json::to_vec(&screen).unwrap_or_default()
     }
 
-    async fn pass(&self, knock: Knock) -> Result<(), Refused> {
-        let sent = self.door.knocks.send(knock).await;
-        sent.map_err(|_| Refused::Gone)
+    /// What a message typed for the screen as it is now says, and which screen that is.
+    fn read(&self, message: &Sealed) -> Result<(Stage, Zeroizing<Vec<u8>>), Refused> {
+        let shown = *self.sees.shown.borrow();
+        if shown.version != message.version {
+            return Err(Refused::Stale);
+        }
+        let plain = self.key.open(message, &self.screen(shown));
+        Ok((shown.stage, plain.ok_or(Refused::Invalid)?))
     }
 
-    /// Passes on what may be lost.
-    fn tell(&self, knock: Knock) {
-        let _ = self.door.knocks.try_send(knock);
+    fn knock(&self, what: What) -> Knock {
+        Knock {
+            session: self.id.clone(),
+            what,
+        }
+    }
+
+    async fn pass(&self, what: What) -> Result<(), Refused> {
+        let sent = self.door.knocks.send(self.knock(what)).await;
+        sent.map_err(|_| Refused::Gone)
     }
 }
 

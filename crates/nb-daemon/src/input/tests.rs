@@ -1,12 +1,12 @@
 use std::sync::atomic::AtomicU32;
 use std::time::Instant as StdInstant;
 
-use nb_api::Secret;
 use nb_api::control::ControlState;
 use nb_api::tools::SiteSeen;
 use nb_api::view::{Act, Scene};
-use nb_driver::signin::{Cleaned, Digits, Entered, Entry, NotSent, Screen, Seen};
-use nb_input::{Ended, Entry as Sees, Knock, Note, Shown, Stage, Values};
+use nb_api::{Credentials, Secret};
+use nb_driver::signin::{Cleaned, Digits, Entered, NotSent, Screen, Seen};
+use nb_input::{Ended, Knock, Note, Sees, Shown, Stage, What};
 use tokio::sync::oneshot;
 
 use super::clerk::Hands;
@@ -27,7 +27,6 @@ struct Fake {
     looks: Option<Screen>,
     /// What the tab shows when the person is done with it.
     now: Option<Seen>,
-    scene: watch::Sender<Scene>,
     count: Arc<Count>,
 }
 
@@ -44,7 +43,7 @@ fn read(count: &AtomicU32) -> u32 {
 }
 
 impl Hands for Fake {
-    async fn enter(&mut self, _: &Entry, cancel: &Cancel) -> Entered {
+    async fn enter(&mut self, _: &Credentials, cancel: &Cancel) -> Entered {
         self.count.enters.fetch_add(1, Ordering::Relaxed);
         tokio::select! {
             () = tokio::time::sleep(self.slow) => {
@@ -72,8 +71,9 @@ impl Hands for Fake {
         std::future::ready(self.looks)
     }
 
-    fn view(&mut self) -> Option<watch::Receiver<Scene>> {
-        Some(self.scene.subscribe())
+    fn view(&mut self, scene: watch::Sender<Scene>) -> bool {
+        scene.send_modify(|scene| scene.number = 5);
+        true
     }
 
     fn act(&mut self, _: Act) -> impl Future<Output = ()> + Send {
@@ -139,7 +139,6 @@ fn asked_with(
         cleans: Cleaned::Cleared,
         looks: None,
         now: None,
-        scene: watch::Sender::new(Scene::default()),
         count: Arc::clone(&count),
     };
     change(&mut hands);
@@ -177,8 +176,11 @@ impl Bench {
         self.app.control.state()
     }
 
-    fn knock(&self) -> mpsc::Sender<Knock> {
-        self.input.by_id(&self.id).unwrap().knocks.clone()
+    /// The person does `what` in the place `session`.
+    async fn does(&self, session: &str, what: What) {
+        let knocks = self.input.by_id(&self.id).unwrap().knocks.clone();
+        let session = session.to_owned();
+        knocks.send(Knock { session, what }).await.unwrap();
     }
 
     /// The person opens it. `None` when they are turned away.
@@ -188,24 +190,19 @@ impl Bench {
 
     async fn enter(&self, session: &str) -> Option<Sees> {
         let (reply, answer) = oneshot::channel();
-        let knock = Knock::Open {
-            session: session.to_owned(),
-            user: "김철수".to_owned(),
-            reply,
-        };
-        self.knock().send(knock).await.unwrap();
+        let user = "김철수".to_owned();
+        self.does(session, What::Open { user, reply }).await;
         answer.await.ok()
     }
 
-    async fn send(&self, session: &str, version: u32, values: Values) -> bool {
+    async fn send(&self, session: &str, version: u32, values: Credentials) -> bool {
         let (reply, answer) = oneshot::channel();
-        let knock = Knock::Submit {
-            session: session.to_owned(),
+        let submitted = What::Submit {
             version,
             values,
             reply,
         };
-        self.knock().send(knock).await.unwrap();
+        self.does(session, submitted).await;
         answer.await.unwrap()
     }
 
@@ -214,7 +211,7 @@ impl Bench {
         let now = *shown.borrow_and_update();
         let values = match now.stage {
             Stage::Login { .. } => login(),
-            Stage::Code { .. } => Values::Code(Secret::new("482913".to_owned())),
+            Stage::Code { .. } => Credentials::Code(Secret::new("482913".to_owned())),
             other => panic!("{other:?} asks for nothing"),
         };
         assert!(self.send("s1", now.version, values).await);
@@ -229,8 +226,8 @@ impl Bench {
     }
 }
 
-fn login() -> Values {
-    Values::Login {
+fn login() -> Credentials {
+    Credentials::Login {
         username: Secret::new("달토끼".to_owned()),
         password: Secret::new("나무".to_owned()),
     }
@@ -365,10 +362,7 @@ async fn the_app_ends_it() {
 async fn stopping_before_and_after_something_was_sent() {
     let bench = asked(Screen::Login, &[]);
     let mut shown = bench.open("s1").await.unwrap();
-    let close = || Knock::Close {
-        session: "s1".to_owned(),
-    };
-    bench.knock().send(close()).await.unwrap();
+    bench.does("s1", What::Close).await;
     shown
         .wait_for(|shown| shown.stage == Stage::Ended { how: Ended::Closed })
         .await
@@ -382,7 +376,7 @@ async fn stopping_before_and_after_something_was_sent() {
     let mut shown = bench.open("s1").await.unwrap();
     let version = shown.borrow().version;
     assert!(bench.send("s1", version, login()).await);
-    bench.knock().send(close()).await.unwrap();
+    bench.does("s1", What::Close).await;
     assert_eq!(next(&mut shown).await, Stage::Ended { how: Ended::Closed });
     // The site may have let them in: the agent looks, and is not told that nothing happened.
     assert_eq!(
@@ -497,10 +491,7 @@ async fn it_ends_after_five_idle_minutes_and_fifteen_in_all() {
         if minute == 7 {
             bench.open("s1").await.unwrap();
         }
-        let touch = Knock::Touch {
-            session: "s1".to_owned(),
-        };
-        bench.knock().send(touch).await.unwrap();
+        bench.does("s1", What::Touch).await;
     }
     while bench.state() == ControlState::Human {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -518,13 +509,7 @@ async fn the_last_place_it_was_opened_in_is_the_one_that_counts() {
     assert!(!bench.send("s1", before, login()).await);
     let now = second.borrow().version;
     assert!(!bench.send("s0", now, login()).await);
-    bench
-        .knock()
-        .send(Knock::Close {
-            session: "s0".to_owned(),
-        })
-        .await
-        .unwrap();
+    bench.does("s0", What::Close).await;
     assert_eq!(read(&bench.count.enters), 0);
     assert_eq!(
         bench.submit(&mut second).await,
@@ -588,10 +573,12 @@ async fn a_screen_no_rule_knows_goes_on_in_the_tab_itself() {
         assert_eq!(bench.state(), ControlState::Human);
         assert_eq!(read(&bench.count.cleans), 0, "the site may still need it");
         // Another place of the same person does nothing here.
-        bench.knock().send(press("s0")).await.unwrap();
-        bench.knock().send(press("s1")).await.unwrap();
-        bench.knock().send(done("s0")).await.unwrap();
-        bench.knock().send(done("s1")).await.unwrap();
+        for session in ["s0", "s1"] {
+            bench.does(session, press()).await;
+        }
+        for session in ["s0", "s1"] {
+            bench.does(session, What::Done).await;
+        }
         assert_eq!(
             next_after_view(&mut shown).await,
             Stage::Ended { how: Ended::Done }
@@ -608,53 +595,33 @@ async fn a_screen_no_rule_knows_goes_on_in_the_tab_itself() {
 
 #[tokio::test(start_paused = true)]
 async fn a_page_that_is_no_sign_in_is_shown_as_it_is() {
-    let scene = watch::Sender::new(Scene::default());
-    let ask = || {
-        let scene = scene.clone();
-        asked_with(None, &[], |hands| hands.scene = scene)
-    };
+    let ask = || asked(None, &[]);
     // They only looked around in it, and turned it down.
     let bench = ask();
     assert!(bench.input.list()[0].view);
     let mut sees = bench.enter("s1").await.unwrap();
     assert_eq!(next(&mut sees.shown).await, Stage::View);
-    scene.send_modify(|scene| scene.number = 5);
-    sees.scene
-        .wait_for(|scene| scene.number == 5)
-        .await
-        .unwrap();
-    let close = || Knock::Close {
-        session: "s1".to_owned(),
-    };
-    let (x, y) = (1.0, 1.0);
-    let looked = Knock::Act {
-        session: "s1".to_owned(),
-        acts: vec![
-            Act::Move { x, y },
-            Act::Wheel {
-                x,
-                y,
-                dx: 0.0,
-                dy: 90.0,
-            },
-        ],
-    };
-    bench.knock().send(looked).await.unwrap();
-    bench.knock().send(close()).await.unwrap();
+    let drawn = sees.scene.wait_for(|scene| scene.number == 5);
+    drop(drawn.await.unwrap());
+    let (x, y, dx, dy) = (1.0, 1.0, 0.0, 90.0);
+    let looked = vec![Act::Move { x, y }, Act::Wheel { x, y, dx, dy }];
+    bench.does("s1", What::Act(looked)).await;
+    bench.does("s1", What::Close).await;
     assert_eq!(
         next_after_view(&mut sees.shown).await,
         Stage::Ended { how: Ended::Closed }
     );
     let ended = bench.status().await;
     assert!(matches!(ended, Ok(HelpData::Declined { .. })), "{ended:?}");
+    assert_eq!(sees.scene.borrow().number, 0, "the last picture is gone");
 
     // Something was: the agent has to look, and no sign-in is spoken of.
-    for end in [close(), done("s1")] {
+    for end in [What::Close, What::Done] {
         let bench = ask();
         let mut shown = bench.open("s1").await.unwrap();
         assert_eq!(next(&mut shown).await, Stage::View);
-        bench.knock().send(press("s1")).await.unwrap();
-        bench.knock().send(end).await.unwrap();
+        bench.does("s1", press()).await;
+        bench.does("s1", end).await;
         next_after_view(&mut shown).await;
         assert_eq!(site_of(&bench.status().await.unwrap()), None);
         assert_eq!(bench.state(), ControlState::Agent);
@@ -674,21 +641,12 @@ async fn a_page_that_is_no_sign_in_is_shown_as_it_is() {
     assert_eq!(began.elapsed(), Duration::from_mins(5));
 }
 
-fn press(session: &str) -> Knock {
-    let (x, y) = (1.0, 1.0);
-    Knock::Act {
-        session: session.to_owned(),
-        acts: vec![
-            Act::Press { x, y, clicks: 1 },
-            Act::Release { x, y, clicks: 1 },
-        ],
-    }
-}
-
-fn done(session: &str) -> Knock {
-    Knock::Done {
-        session: session.to_owned(),
-    }
+fn press() -> What {
+    let (x, y, clicks) = (1.0, 1.0, 1);
+    What::Act(vec![
+        Act::Press { x, y, clicks },
+        Act::Release { x, y, clicks },
+    ])
 }
 
 async fn next_after_view(shown: &mut watch::Receiver<Shown>) -> Stage {

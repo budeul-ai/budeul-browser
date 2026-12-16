@@ -8,12 +8,15 @@
 //! The plaintext has one length per kind, so that its length says nothing: each value as two
 //! bytes of length and its UTF-8, then zeros.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hpke::aead::AesGcm128;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeR, Serializable};
-use nb_api::Secret;
 use nb_api::view::Act;
+use nb_api::{Credentials, Secret};
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
 const INFO: &[u8] = b"budeul-secure-input/1";
@@ -28,11 +31,23 @@ const MAX_ACTS: usize = 64;
 
 type Private = <DhP256HkdfSha256 as Kem>::PrivateKey;
 
-/// What was typed, as [`unpack_login`] and [`unpack_code`] find it.
-#[derive(Debug)]
-pub enum Values {
-    Login { username: Secret, password: Secret },
-    Code(Secret),
+/// One message as the page sends it: for which version of the screen, the sender's key and the
+/// ciphertext, both in base64.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sealed {
+    pub version: u32,
+    #[serde(deserialize_with = "base64")]
+    pub enc: Vec<u8>,
+    #[serde(deserialize_with = "base64")]
+    pub ct: Vec<u8>,
+}
+
+fn base64<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+    let text = String::deserialize(from)?;
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(serde::de::Error::custom)
 }
 
 /// The key of one session.
@@ -63,8 +78,8 @@ impl Key {
     }
 
     /// Opens one message. `None` says only that it is not one for this key and `seen`.
-    pub fn open(&self, sender: &[u8], sealed: &[u8], seen: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-        self.open_for(INFO, sender, sealed, seen)
+    pub fn open(&self, message: &Sealed, seen: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        self.open_for(INFO, &message.enc, &message.ct, seen)
     }
 
     fn open_for(
@@ -90,7 +105,7 @@ impl Key {
 
 /// What a person did in the tab, as the page sends it: JSON, then zeros up to a multiple of
 /// [`ACTS_BLOCK`]. `seq` is higher in every message of a session.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Acts {
     pub seq: u64,
@@ -106,20 +121,20 @@ pub fn unpack_acts(plain: &[u8]) -> Option<Acts> {
     (acts.acts.len() <= MAX_ACTS).then_some(acts)
 }
 
-pub fn unpack_login(plain: &[u8]) -> Option<Values> {
+pub fn unpack_login(plain: &[u8]) -> Option<Credentials> {
     let mut rest = (plain.len() == LOGIN_LEN).then_some(plain)?;
     let (username, password) = (value(&mut rest)?, value(&mut rest)?);
-    padded(rest).then(|| Values::Login { username, password })
+    padded(rest).then(|| Credentials::Login { username, password })
 }
 
 /// A code of `least` to `most` digits.
-pub fn unpack_code(plain: &[u8], least: u8, most: u8) -> Option<Values> {
+pub fn unpack_code(plain: &[u8], least: u8, most: u8) -> Option<Credentials> {
     let mut rest = (plain.len() == CODE_LEN).then_some(plain)?;
     let code = value(&mut rest)?;
     let digits = code.expose();
     let fits = (usize::from(least)..=usize::from(most)).contains(&digits.len())
         && digits.bytes().all(|b| b.is_ascii_digit());
-    (fits && padded(rest)).then_some(Values::Code(code))
+    (fits && padded(rest)).then_some(Credentials::Code(code))
 }
 
 /// The next value: not empty, and nothing a key press would do something else for.
@@ -137,7 +152,7 @@ fn padded(rest: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn hex(text: &str) -> Vec<u8> {
@@ -169,41 +184,30 @@ mod tests {
         let plain = key.open_for(&info, &hex(sender), &sealed, &seen).unwrap();
         assert_eq!(plain.as_slice(), b"Beauty is truth, truth beauty");
         // Under this protocol's own name it is not a message.
-        assert!(key.open(&hex(sender), &sealed, &seen).is_none());
+        assert!(key.open_for(INFO, &hex(sender), &sealed, &seen).is_none());
     }
 
     /// Made by `page/seal.js` with the vendored library, for the key of 32 bytes of 7.
     #[test]
     fn opens_what_the_page_sealed() {
-        use base64::Engine;
-        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let read = |text: &str| URL_SAFE_NO_PAD.decode(text).unwrap();
-        let sender = read(
-            "BI3BDPc2d3TgP2JVKo4m_9Wyuv-FMSE2vuOnraOvs7Qd6CG6BSgvK7yE68ULR7ivdExNLtOkrJaJqpJHNQFUPT0",
-        );
-        let sealed = read(
-            "JifRz5bDhVR_j6zps5v9lx-rRJrqR9s0iVYJA36ltFWUuwSsqBbv95NSnYSo2CxqKjEeMi7IZ5yW09zBbXpVSB7qtR38c2n_m54QadFQOFU",
-        );
+        let message = r#"{"version":4,
+            "enc":"BI3BDPc2d3TgP2JVKo4m_9Wyuv-FMSE2vuOnraOvs7Qd6CG6BSgvK7yE68ULR7ivdExNLtOkrJaJqpJHNQFUPT0",
+            "ct":"JifRz5bDhVR_j6zps5v9lx-rRJrqR9s0iVYJA36ltFWUuwSsqBbv95NSnYSo2CxqKjEeMi7IZ5yW09zBbXpVSB7qtR38c2n_m54QadFQOFU"}"#;
+        let message: Sealed = serde_json::from_str(message).unwrap();
         let key = Key::derived(&[7; 32]);
         let seen = r#"{"version":4,"name":"시험"}"#.as_bytes();
-        let plain = key.open(&sender, &sealed, seen).unwrap();
-        let Some(Values::Code(code)) = unpack_code(&plain, 6, 6) else {
+        let plain = key.open(&message, seen).unwrap();
+        let Some(Credentials::Code(code)) = unpack_code(&plain, 6, 6) else {
             panic!("a code");
         };
         assert_eq!(code.expose(), "482913");
-        assert!(
-            key.open(&sender, &sealed, b"{}").is_none(),
-            "another screen"
-        );
-        assert!(
-            Key::derived(&[8; 32])
-                .open(&sender, &sealed, seen)
-                .is_none(),
-            "another key"
-        );
+        assert!(key.open(&message, b"{}").is_none(), "another screen");
+        let other = Key::derived(&[8; 32]);
+        assert!(other.open(&message, seen).is_none(), "another key");
     }
 
-    fn packed(len: usize, values: &[&str]) -> Vec<u8> {
+    /// The plaintext of a submission, as `page/seal.js` packs it.
+    pub fn packed(len: usize, values: &[&str]) -> Vec<u8> {
         let mut plain = Vec::new();
         for value in values {
             plain.extend(u16::try_from(value.len()).unwrap().to_be_bytes());
@@ -239,7 +243,7 @@ mod tests {
     #[test]
     fn a_login_is_two_values_and_zeros() {
         let plain = packed(LOGIN_LEN, &["달토끼@example.com", "나무아래 7!"]);
-        let Some(Values::Login { username, password }) = unpack_login(&plain) else {
+        let Some(Credentials::Login { username, password }) = unpack_login(&plain) else {
             panic!("a login");
         };
         assert_eq!(
@@ -268,7 +272,9 @@ mod tests {
     #[test]
     fn a_code_is_as_many_digits_as_the_site_asks_for() {
         let code = |text: &str| unpack_code(&packed(CODE_LEN, &[text]), 6, 8);
-        assert!(matches!(code("482913"), Some(Values::Code(code)) if code.expose() == "482913"));
+        assert!(
+            matches!(code("482913"), Some(Credentials::Code(code)) if code.expose() == "482913")
+        );
         assert!(code("48291377").is_some());
         for bad in ["48291", "482913777", "48291a", "４８２９１３", "48 913"] {
             assert!(code(bad).is_none(), "{bad}");

@@ -3,13 +3,13 @@
 //!
 //! This crate owns the tickets, the sessions, the keys, the page and its routes. It knows
 //! nothing of tabs or of who has the browser: the daemon gives it a [`Door`] per request,
-//! through which it passes on what the person does ([`Knock`]) and learns what to show
-//! ([`Shown`]).
+//! through which it passes on what the person does ([`Knock`]) and learns what they see
+//! ([`Sees`]).
 //!
 //! ```text
 //! app --issue()--> ticket --postMessage--> page --open--> session
-//! page <--state-- Shown <--watch-- daemon        page --submit--> Knock::Submit --> daemon
-//! page <--scene-- Scene <--watch-- daemon        page ----act---> Knock::Act -----> daemon
+//! page <--state-- Shown <--watch-- daemon        page --submit--> What::Submit --> daemon
+//! page <--scene-- Scene <--watch-- daemon        page ----act---> What::Act -----> daemon
 //! ```
 //!
 //! The second line is the fields of a registered sign-in, the third the tab itself.
@@ -19,11 +19,11 @@ mod http;
 mod seal;
 mod settings;
 
-pub use area::{Door, Input, Issued};
+pub use area::{Door, Input};
 pub use http::{MAX_BODY, router};
-pub use seal::Values;
 pub use settings::{Settings, SettingsError};
 
+use nb_api::Credentials;
 use nb_api::view::{Act, Scene};
 use serde::Serialize;
 use tokio::sync::{oneshot, watch};
@@ -92,7 +92,7 @@ pub enum Ended {
 
 /// What a person who was let in sees, now and from now on.
 #[derive(Debug)]
-pub struct Entry {
+pub struct Sees {
     pub shown: watch::Receiver<Shown>,
     pub scene: watch::Receiver<Scene>,
 }
@@ -100,34 +100,29 @@ pub struct Entry {
 /// What a person does, for the daemon. `session` is who did it: the daemon listens to the last
 /// one it let in.
 #[derive(Debug)]
-pub enum Knock {
+pub struct Knock {
+    pub session: String,
+    pub what: What,
+}
+
+#[derive(Debug)]
+pub enum What {
     Open {
-        session: String,
         user: String,
         /// What to show from now on. Dropped when the person may not come in.
-        reply: oneshot::Sender<Entry>,
+        reply: oneshot::Sender<Sees>,
     },
     Submit {
-        session: String,
         version: u32,
-        values: Values,
+        values: Credentials,
         /// Whether it was taken. Taken means that `version` is over.
         reply: oneshot::Sender<bool>,
     },
     /// What the person does in the tab, in order.
-    Act {
-        session: String,
-        acts: Vec<Act>,
-    },
+    Act(Vec<Act>),
     /// The person is done with the tab.
-    Done {
-        session: String,
-    },
+    Done,
     /// The person typed something.
-    Touch {
-        session: String,
-    },
-    Close {
-        session: String,
-    },
+    Touch,
+    Close,
 }

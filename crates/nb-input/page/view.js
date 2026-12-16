@@ -1,12 +1,12 @@
 // The tab itself: draws the pictures the daemon sends and turns what the person does on them
-// into the acts of crates/nb-api/src/view.rs. Nothing here knows the network: `send` gets the
-// acts in order, and app.js encrypts them.
+// into the acts of crates/nb-api/src/view.rs. Nothing here knows the network: app.js gets the
+// acts in order and encrypts them.
 
 const utf8 = new TextEncoder();
 const BLOCK = 256;
 /** Well inside the daemon's limit for one body, once it is encrypted and in base64. */
 const MOST = 4096;
-/** What one act may carry. */
+/** The most characters in one act. */
 const TEXT = 500;
 const KEYS = new Set([
   "Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft",
@@ -191,7 +191,8 @@ export function hands({ canvas, scroller, field, act }) {
       press = null;
       picture = null;
       field.value = "";
-      canvas.width = canvas.width;
+      canvas.width = 0;
+      canvas.height = 0;
     },
   };
 }

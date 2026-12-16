@@ -1,7 +1,9 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::http::request::Builder;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use base64::Engine;
@@ -10,14 +12,16 @@ use hpke::aead::AesGcm128;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeS, Serializable};
+use nb_api::Credentials;
 use nb_api::view::{Act, Picture, Scene};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
 use tower::ServiceExt;
 
+use crate::seal::tests::packed;
 use crate::seal::{ACTS_BLOCK, CODE_LEN, LOGIN_LEN};
-use crate::{Door, Ended, Entry, Input, Knock, Note, Shown, Stage, Values, router};
+use crate::{Door, Ended, Input, Knock, Note, Sees, Shown, Stage, What, router};
 
 const OWN: &str = "https://input.example.com";
 const APP: &str = "https://chat.example.com";
@@ -78,50 +82,48 @@ impl Bench {
         origin: Option<&str>,
         body: Value,
     ) -> Response {
-        let mut request = Request::post(format!("/input/v1/{path}"));
-        if let Some(session) = session {
-            request = request.header("authorization", format!("Bearer {session}"));
-        }
+        let mut request = asked(Request::post(format!("/input/v1/{path}")), session);
         if let Some(origin) = origin {
             request = request.header("origin", origin);
         }
-        let request = request.body(Body::from(body.to_string())).unwrap();
-        self.router.clone().oneshot(request).await.unwrap()
+        self.sent(request, Body::from(body.to_string())).await
     }
 
     async fn get(&self, path: &str, session: Option<&str>) -> Response {
-        let mut request = Request::get(format!("/input/v1/{path}"));
-        if let Some(session) = session {
-            request = request.header("authorization", format!("Bearer {session}"));
-        }
-        let request = request.body(Body::empty()).unwrap();
+        let request = asked(Request::get(format!("/input/v1/{path}")), session);
+        self.sent(request, Body::empty()).await
+    }
+
+    async fn sent(&self, request: Builder, body: Body) -> Response {
+        let request = request.body(body).unwrap();
         self.router.clone().oneshot(request).await.unwrap()
+    }
+
+    /// The next thing the daemon is told, when it was told something.
+    fn told(&mut self) -> Option<What> {
+        self.knocks.try_recv().ok().map(|knock| knock.what)
     }
 
     /// Opens the area; the clerk lets the person in.
     async fn enter(&mut self) -> (String, Vec<u8>) {
         let ticket = self.ticket();
         let body = json!({"ticket": ticket, "parent": APP});
-        let sees = Entry {
+        let sees = Sees {
             shown: self.shown.subscribe(),
             scene: self.scene.subscribe(),
         };
-        let opened = {
-            let opening = self.router.clone().oneshot(
-                Request::post("/input/v1/open")
-                    .header("origin", OWN)
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            );
-            let letting = async {
-                let Some(Knock::Open { user, reply, .. }) = self.knocks.recv().await else {
-                    panic!("an open");
-                };
-                assert_eq!(user, "u1");
-                reply.send(sees).unwrap();
+        let (router, knocks) = (self.router.clone(), &mut self.knocks);
+        let opening = asked(Request::post("/input/v1/open"), None).header("origin", OWN);
+        let opening = router.oneshot(opening.body(Body::from(body.to_string())).unwrap());
+        let letting = async {
+            let Some(What::Open { user, reply }) = knocks.recv().await.map(|knock| knock.what)
+            else {
+                panic!("an open");
             };
-            tokio::join!(opening, letting).0.unwrap()
+            assert_eq!(user, "u1");
+            reply.send(sees).unwrap();
         };
+        let opened = tokio::join!(opening, letting).0.unwrap();
         assert_eq!(opened.status(), StatusCode::OK);
         let opened: Value = serde_json::from_slice(&bytes(opened).await).unwrap();
         let key = URL_SAFE_NO_PAD
@@ -137,21 +139,18 @@ impl Bench {
     }
 }
 
+fn asked(request: Builder, session: Option<&str>) -> Builder {
+    match session {
+        Some(session) => request.header("authorization", format!("Bearer {session}")),
+        None => request,
+    }
+}
+
 async fn bytes(response: Response) -> Vec<u8> {
     to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap()
         .to_vec()
-}
-
-fn packed(len: usize, values: &[&str]) -> Vec<u8> {
-    let mut plain = Vec::new();
-    for value in values {
-        plain.extend(u16::try_from(value.len()).unwrap().to_be_bytes());
-        plain.extend(value.as_bytes());
-    }
-    plain.resize(len, 0);
-    plain
 }
 
 /// What the page sends for a screen.
@@ -184,26 +183,18 @@ async fn a_login_reaches_the_daemon_once() {
         (&json!("login"), &json!("https://login.example"), &json!(3))
     );
     let message = sealed(&key, &screen, &packed(LOGIN_LEN, &["달토끼", "나무 7!"]));
-    let router = bench.router.clone();
-    let submitting = {
-        let request = Request::post("/input/v1/submit")
-            .header("origin", OWN)
-            .header("authorization", format!("Bearer {session}"))
-            .body(Body::from(message.to_string()))
-            .unwrap();
-        router.oneshot(request)
-    };
+    let (router, knocks) = (bench.router.clone(), &mut bench.knocks);
+    let submitting = asked(Request::post("/input/v1/submit"), Some(&session))
+        .header("origin", OWN)
+        .body(Body::from(message.to_string()));
+    let submitting = router.oneshot(submitting.unwrap());
     let taking = async {
-        let Some(Knock::Submit {
+        let Some(What::Submit {
             version: 1,
-            values,
+            values: Credentials::Login { username, password },
             reply,
-            ..
-        }) = bench.knocks.recv().await
+        }) = knocks.recv().await.map(|knock| knock.what)
         else {
-            panic!("a submission");
-        };
-        let Values::Login { username, password } = values else {
             panic!("a login");
         };
         assert_eq!(
@@ -233,7 +224,7 @@ async fn a_login_reaches_the_daemon_once() {
     renamed["version"] = json!(3);
     let renamed = bench.post("submit", Some(&session), renamed).await;
     assert_eq!(renamed.status(), StatusCode::BAD_REQUEST);
-    assert!(bench.knocks.try_recv().is_err());
+    assert!(bench.told().is_none());
 }
 
 #[tokio::test]
@@ -284,7 +275,7 @@ async fn only_what_was_typed_for_the_screen_is_taken() {
     }
     let refused = bench.post("submit", None, message.clone()).await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
-    assert!(bench.knocks.try_recv().is_err(), "the daemon was told");
+    assert!(bench.told().is_none(), "the daemon was told");
 }
 
 #[tokio::test(start_paused = true)]
@@ -313,7 +304,7 @@ async fn a_ticket_opens_once_for_a_minute_in_the_app_it_was_made_for() {
         let refused = bench.post("open", None, open(guess, APP)).await;
         assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
     }
-    assert!(bench.knocks.try_recv().is_err());
+    assert!(bench.told().is_none());
     // The clerk turns the person away: no session.
     let ticket = bench.ticket();
     let (refused, ()) = tokio::join!(
@@ -343,10 +334,10 @@ async fn the_state_waits_for_a_change_and_ends_with_the_request() {
     // What the person does is passed on.
     let typed = bench.get("state?active=1", Some(&second)).await;
     assert_eq!(typed.status(), StatusCode::OK);
-    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Touch { .. })));
+    assert!(matches!(bench.told(), Some(What::Touch)));
     let closed = bench.post("close", Some(&second), json!({})).await;
     assert_eq!(closed.status(), StatusCode::NO_CONTENT);
-    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Close { .. })));
+    assert!(matches!(bench.told(), Some(What::Close)));
     // The last word stays to be read after the daemon has let go.
     bench.shown.send_replace(Shown {
         version: 9,
@@ -397,7 +388,7 @@ async fn the_tab_is_shown_only_while_the_person_has_it() {
             number: 4,
             width: 1280.0,
             height: 713.0,
-            jpeg: b"a picture".as_slice().into(),
+            jpeg: Arc::new(b"a picture".to_vec()),
         }),
         ..Scene::default()
     };
@@ -444,7 +435,7 @@ async fn the_tab_is_shown_only_while_the_person_has_it() {
 async fn what_is_done_in_the_tab_arrives_once_and_in_order() {
     let mut bench = bench();
     let (session, key) = bench.enter().await;
-    let press = json!([{"do": "press", "x": 1.5, "y": 2.0}, {"do": "text", "text": "삼천이백"}]);
+    let press = json!([{"do": "press", "x": 1.5, "y": 2.0, "clicks": 1}, {"do": "text", "text": "삼천이백"}]);
     let screen = bench.screen(&session).await;
     let early = sealed(&key, &screen, &acts(1, &press));
     let refused = bench.post("act", Some(&session), early).await;
@@ -458,7 +449,7 @@ async fn what_is_done_in_the_tab_arrives_once_and_in_order() {
     let message = sealed(&key, &screen, &acts(1, &press));
     let taken = bench.post("act", Some(&session), message.clone()).await;
     assert_eq!(taken.status(), StatusCode::NO_CONTENT);
-    let Some(Knock::Act { acts: done, .. }) = bench.knocks.recv().await else {
+    let Some(What::Act(done)) = bench.told() else {
         panic!("acts");
     };
     assert!(matches!(
@@ -504,14 +495,14 @@ async fn what_is_done_in_the_tab_arrives_once_and_in_order() {
         .post_from("act", Some(&session), Some(APP), next.clone())
         .await;
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "another origin");
-    assert!(bench.knocks.try_recv().is_err(), "the daemon was told");
+    assert!(bench.told().is_none(), "the daemon was told");
     let taken = bench.post("act", Some(&session), next).await;
     assert_eq!(taken.status(), StatusCode::NO_CONTENT);
-    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Act { .. })));
+    assert!(matches!(bench.told(), Some(What::Act(_))));
 
     let done = bench.post("done", Some(&session), json!({})).await;
     assert_eq!(done.status(), StatusCode::NO_CONTENT);
-    assert!(matches!(bench.knocks.try_recv(), Ok(Knock::Done { .. })));
+    assert!(matches!(bench.told(), Some(What::Done)));
 }
 
 #[tokio::test]

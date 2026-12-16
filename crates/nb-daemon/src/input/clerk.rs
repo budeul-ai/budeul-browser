@@ -11,17 +11,18 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nb_api::Credentials;
 use nb_api::control::ControlReason;
 use nb_api::tools::{HelpData, InputStage, SiteSeen};
 use nb_api::view::{Act, Scene};
-use nb_driver::signin::{Cleaned, Entered, Entry, NotSent, Rules, Screen, Seen, Signin};
+use nb_driver::signin::{Cleaned, Entered, NotSent, Rules, Screen, Seen, Signin};
 use nb_driver::view::View;
 use nb_driver::{Cancel, Driver};
-use nb_input::{Ended, Entry as Sees, Knock, Note, Shown, Stage, Values};
-use tokio::sync::{Notify, mpsc, watch};
+use nb_input::{Ended, Knock, Note, Sees, Shown, Stage, What};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use super::{Inputs, Live, Stands, closed, millis};
+use super::{Inputs, Request, Stands, closed, millis};
 use crate::control::{Control, PendingHelp, wall_ms};
 use crate::http::AppState;
 
@@ -35,15 +36,19 @@ const TRIES: u8 = 3;
 
 /// What has the tab: the driver, or a test.
 pub(super) trait Hands: Send + 'static {
-    fn enter(&mut self, entry: &Entry, cancel: &Cancel) -> impl Future<Output = Entered> + Send;
+    fn enter(
+        &mut self,
+        given: &Credentials,
+        cancel: &Cancel,
+    ) -> impl Future<Output = Entered> + Send;
     fn approved(&mut self, cancel: &Cancel) -> impl Future<Output = Seen> + Send;
     fn clear_secret(&mut self) -> impl Future<Output = ()> + Send;
     fn clean(&mut self) -> impl Future<Output = Cleaned> + Send;
     /// Looks at the tab anew after it changed under the last try. The screen it shows, when it
     /// is still one that is registered.
     fn look(&mut self, cancel: &Cancel) -> impl Future<Output = Option<Screen>> + Send;
-    /// Shows the tab itself from now on. `None` when there is none to show.
-    fn view(&mut self) -> Option<watch::Receiver<Scene>>;
+    /// Shows the tab itself in `scene` from now on. `false` when there is none to show.
+    fn view(&mut self, scene: watch::Sender<Scene>) -> bool;
     fn act(&mut self, act: Act) -> impl Future<Output = ()> + Send;
     /// What the tab shows when a person is done with it. `None` when no sign-in is known.
     fn now(&mut self) -> impl Future<Output = Option<Seen>> + Send;
@@ -57,9 +62,9 @@ pub(super) struct Browser {
 }
 
 impl Hands for Browser {
-    async fn enter(&mut self, entry: &Entry, cancel: &Cancel) -> Entered {
+    async fn enter(&mut self, given: &Credentials, cancel: &Cancel) -> Entered {
         match &mut self.signin {
-            Some((_, signin)) => signin.enter(entry, cancel).await,
+            Some((_, signin)) => signin.enter(given, cancel).await,
             None => Entered::NotSent(NotSent::Gone),
         }
     }
@@ -92,11 +97,9 @@ impl Hands for Browser {
         Some(screen)
     }
 
-    fn view(&mut self) -> Option<watch::Receiver<Scene>> {
-        let view = self.driver.view().ok()?;
-        let scenes = view.scenes();
-        self.view = Some(view);
-        Some(scenes)
+    fn view(&mut self, scene: watch::Sender<Scene>) -> bool {
+        self.view = self.driver.view(scene).ok();
+        self.view.is_some()
     }
 
     async fn act(&mut self, act: Act) {
@@ -112,15 +115,11 @@ impl Hands for Browser {
 
 pub(super) struct Clerk<H> {
     inputs: Inputs,
-    live: Arc<Live>,
+    request: Arc<Request>,
     control: Control,
     /// Closes the workspace.
     quit: Arc<Notify>,
     hands: H,
-    /// The fields to show, or the tab itself.
-    screen: Option<Screen>,
-    /// It began on a registered sign-in.
-    registered: bool,
     door: Doorway,
     asked: Instant,
     /// Submissions the site did not take.
@@ -144,7 +143,7 @@ struct Doorway {
 
 /// What the person did, or their time did to them.
 enum Came {
-    Values(Values),
+    Values(Credentials),
     Acts(Vec<Act>),
     Done,
     Stop(Stop),
@@ -165,6 +164,13 @@ enum End {
     /// The person gave the tab back.
     Back(Option<SiteSeen>),
     Stopped(Stop),
+}
+
+/// A session outlasts its request for a while: not with the last picture of the tab.
+impl Drop for Doorway {
+    fn drop(&mut self) {
+        self.scene.send_replace(Scene::default());
+    }
 }
 
 impl Doorway {
@@ -189,59 +195,50 @@ impl Doorway {
                 () = tokio::time::sleep_until(due) => return Came::Stop(Stop::Late),
                 knock = self.knocks.recv() => knock,
             };
-            match knock {
+            let Some(Knock { session, what }) = knock else {
+                return Came::Stop(Stop::App);
+            };
+            let theirs = session == self.session;
+            let Shown {
+                version: now,
+                stage,
+            } = *self.shown.borrow();
+            match what {
                 // The same person again, perhaps on another device: their first place is over.
-                Some(Knock::Open { session, reply, .. }) => {
+                What::Open { reply, .. } => {
                     self.let_in(session, reply);
-                    let stage = self.shown.borrow().stage;
                     self.show(stage);
                 }
-                Some(Knock::Submit {
-                    session,
+                What::Submit {
                     version,
                     values,
                     reply,
-                }) => {
-                    let asks = matches!(
-                        self.shown.borrow().stage,
-                        Stage::Login { .. } | Stage::Code { .. }
-                    );
-                    let now = self.shown.borrow().version;
-                    if session == self.session && version == now && asks {
+                } => {
+                    let asks = matches!(stage, Stage::Login { .. } | Stage::Code { .. });
+                    let taken = theirs && asks && version == now;
+                    if taken {
                         self.touch();
                         self.show(Stage::Working);
-                        let _ = reply.send(true);
+                    }
+                    let _ = reply.send(taken);
+                    if taken {
                         return Came::Values(values);
                     }
-                    let _ = reply.send(false);
                 }
-                Some(Knock::Act { session, acts }) if session == self.session => {
-                    if self.shown.borrow().stage == Stage::View {
-                        self.touch();
-                        return Came::Acts(acts);
-                    }
+                _ if !theirs => {}
+                What::Act(acts) if stage == Stage::View => {
+                    self.touch();
+                    return Came::Acts(acts);
                 }
-                Some(Knock::Done { session }) if session == self.session => {
-                    if self.shown.borrow().stage == Stage::View {
-                        return Came::Done;
-                    }
-                }
-                Some(Knock::Touch { session }) if session == self.session => self.touch(),
-                Some(Knock::Close { session }) if session == self.session => {
-                    return Came::Stop(Stop::Person);
-                }
-                Some(
-                    Knock::Act { .. }
-                    | Knock::Done { .. }
-                    | Knock::Touch { .. }
-                    | Knock::Close { .. },
-                ) => {}
-                None => return Came::Stop(Stop::App),
+                What::Done if stage == Stage::View => return Came::Done,
+                What::Act(_) | What::Done => {}
+                What::Touch => self.touch(),
+                What::Close => return Came::Stop(Stop::Person),
             }
         }
     }
 
-    fn let_in(&mut self, session: String, reply: tokio::sync::oneshot::Sender<Sees>) {
+    fn let_in(&mut self, session: String, reply: oneshot::Sender<Sees>) {
         let sees = Sees {
             shown: self.shown.subscribe(),
             scene: self.scene.subscribe(),
@@ -260,11 +257,10 @@ impl Doorway {
 impl<H: Hands> Clerk<H> {
     pub fn new(
         inputs: Inputs,
-        live: Arc<Live>,
+        request: Arc<Request>,
         app: &AppState,
         hands: H,
         knocks: mpsc::Receiver<Knock>,
-        screen: Option<Screen>,
     ) -> Self {
         let now = Instant::now();
         let door = Doorway {
@@ -277,16 +273,14 @@ impl<H: Hands> Clerk<H> {
             session: String::new(),
             idle: now,
             most: now,
-            cancel: live.cancel.clone(),
+            cancel: request.cancel.clone(),
         };
         Self {
             inputs,
-            live,
+            request,
             control: app.control.clone(),
             quit: Arc::clone(&app.workspace_quit),
             hands,
-            registered: screen.is_some(),
-            screen,
             door,
             asked: now,
             failed: 0,
@@ -294,17 +288,27 @@ impl<H: Hands> Clerk<H> {
         }
     }
 
-    pub async fn run(mut self, asked: PendingHelp, limit: Duration) {
-        if let Some(user) = self.wait(asked, limit).await {
-            let end = self.serve().await;
-            self.end(end, user).await;
-        }
+    /// `screen` is the one of the registered sign-in, when the tab shows one.
+    pub async fn run(mut self, asked: PendingHelp, limit: Duration, screen: Option<Screen>) {
+        let first = screen.map_or(Stage::View, |screen| self.stage(screen, None));
+        let Some(user) = self.wait(asked, limit, first).await else {
+            return;
+        };
+        let ended = match screen {
+            Some(screen) => self.sign_in(screen).await,
+            None => None,
+        };
+        let end = match ended {
+            Some(end) => end,
+            None => self.watch().await,
+        };
+        self.end(end, user).await;
     }
 
-    /// Until somebody opens it: who. `None` when it ended without.
-    async fn wait(&mut self, asked: PendingHelp, limit: Duration) -> Option<String> {
+    /// Until somebody opens it: who. They see `first`. `None` when it ended without.
+    async fn wait(&mut self, asked: PendingHelp, limit: Duration, first: Stage) -> Option<String> {
         let number = asked.number();
-        let cancel = self.live.cancel.clone();
+        let cancel = self.request.cancel.clone();
         let helped = self.control.helped(asked, limit, &cancel);
         tokio::pin!(helped);
         loop {
@@ -315,137 +319,111 @@ impl<H: Hands> Clerk<H> {
                     // has handed it back, or the app ended it.
                     let waited_ms = millis(self.asked.elapsed());
                     let data = answer.map_or(HelpData::Declined { waited_ms }, |answer| answer.data);
-                    tracing::info!(request = self.live.id, "a request ended unopened");
-                    self.door.show(Stage::Ended { how: Ended::Expired });
-                    self.inputs.finish(&self.live, Ok(data));
+                    tracing::info!(request = self.request.id, "a request ended unopened");
+                    self.inputs.finish(&self.request, Ok(data));
                     return None;
                 }
                 knock = self.door.knocks.recv() => knock?,
             };
-            let Knock::Open {
+            let Knock {
                 session,
-                user,
-                reply,
+                what: What::Open { user, reply },
             } = knock
             else {
                 continue;
             };
             // Dropping the answer turns them away.
             if let Err(error) = self.control.begin_input(number, &user) {
-                tracing::info!(request = self.live.id, %error, "a request could not be opened");
+                tracing::info!(request = self.request.id, %error, "a request could not be opened");
                 continue;
             }
             self.door.most = Instant::now() + OPEN;
-            // The tab itself is shown once its pictures come; see `watch`.
-            if self.screen.is_some() {
-                self.show(None);
-            }
+            self.door.show(first);
             self.door.let_in(session, reply);
-            self.live.stands.send_replace(Stands {
+            self.request.stands.send_replace(Stands::Live {
                 stage: InputStage::Open,
                 expires_at_ms: wall_ms() + millis(OPEN),
-                over: false,
             });
-            self.inputs.changed(&self.live);
+            self.inputs.changed(&self.request);
             return Some(user);
         }
     }
 
-    /// Screens and submissions until it ends.
-    async fn serve(&mut self) -> End {
+    /// The fields of one screen after the other. `None` when the site goes on with something
+    /// that has none, and the tab itself is shown. What was typed stays until the end then: the
+    /// site may still need it, and the agent has the tab only after it is cleared.
+    async fn sign_in(&mut self, mut screen: Screen) -> Option<End> {
         loop {
-            let Some(screen) = self.screen else {
-                return self.watch().await;
-            };
             let seen = if screen == Screen::Approve {
                 let cancel = Cancel::new();
                 tokio::select! {
                     seen = self.hands.approved(&cancel) => seen,
-                    came = self.door.next(false) => match came {
-                        Came::Stop(stop) => return End::Stopped(stop),
-                        _ => continue,
-                    },
+                    Came::Stop(stop) = self.door.next(false) => return Some(End::Stopped(stop)),
                 }
             } else {
                 let values = match self.door.next(true).await {
                     Came::Values(values) => values,
-                    Came::Stop(stop) => return End::Stopped(stop),
+                    Came::Stop(stop) => return Some(End::Stopped(stop)),
                     Came::Acts(_) | Came::Done => continue,
                 };
-                match self.submit(values).await {
-                    Ok(Entered::Sent(seen)) => {
-                        self.sent = true;
-                        seen
+                match self.submit(&values).await {
+                    Ok(Entered::Sent(seen)) => seen,
+                    Ok(Entered::NotSent(why)) => {
+                        tracing::info!(request = self.request.id, ?why, "not sent");
+                        let note = match why {
+                            NotSent::Busy => Note::Busy,
+                            NotSent::Changed if self.hands.clean().await == Cleaned::Cleared => {
+                                match self.hands.look(&self.request.cancel).await {
+                                    Some(now) => screen = now,
+                                    None => break,
+                                }
+                                Note::Unsent
+                            }
+                            NotSent::Changed | NotSent::Gone | NotSent::Cancelled => {
+                                return Some(End::Site(SiteSeen::Unknown));
+                            }
+                        };
+                        self.door.show(self.stage(screen, Some(note)));
+                        continue;
                     }
-                    Ok(Entered::NotSent(why)) => match self.unsent(why).await {
-                        Some(end) => return end,
-                        None => continue,
-                    },
-                    Err(stop) => return End::Stopped(stop),
+                    Err(stop) => return Some(End::Stopped(stop)),
                 }
             };
-            match seen {
-                Seen::Screen(next) if next == screen => {
-                    self.failed += 1;
-                    tracing::info!(request = self.live.id, failed = self.failed, "not taken");
-                    if self.failed >= TRIES {
-                        return End::Site(SiteSeen::StillOnLoginPage);
-                    }
-                    self.hands.clear_secret().await;
-                    self.show(Some(Note::Again));
+            let next = match seen {
+                Seen::Screen(next) => next,
+                Seen::LeftLogin => return Some(End::Site(SiteSeen::LeftLoginPage)),
+                Seen::PersonCheck | Seen::Unknown => break,
+                Seen::Gone | Seen::Cancelled => return Some(End::Site(SiteSeen::Unknown)),
+            };
+            // The same screen again is a try that failed, and so is the login after a code.
+            let again = next == screen || next == Screen::Login;
+            if again {
+                self.failed += 1;
+                tracing::info!(request = self.request.id, failed = self.failed, "not taken");
+                if self.failed >= TRIES {
+                    return Some(End::Site(SiteSeen::StillOnLoginPage));
                 }
-                Seen::Screen(next) => {
-                    // Back to the login after a code or an approval is a try that failed.
-                    let back = next == Screen::Login;
-                    self.screen = Some(next);
-                    if back {
-                        self.failed += 1;
-                        if self.failed >= TRIES {
-                            return End::Site(SiteSeen::StillOnLoginPage);
-                        }
-                    }
-                    self.show(back.then_some(Note::Again));
-                }
-                Seen::LeftLogin => return End::Site(SiteSeen::LeftLoginPage),
-                // The site asks for something else. What was typed stays: the site may still
-                // need it, and the agent has the tab only after it is cleared.
-                Seen::PersonCheck | Seen::Unknown => {
-                    tracing::info!(request = self.live.id, ?seen, "showing the tab itself");
-                    self.screen = None;
-                }
-                Seen::Gone | Seen::Cancelled => return End::Site(SiteSeen::Unknown),
+                self.hands.clear_secret().await;
             }
+            screen = next;
+            self.door
+                .show(self.stage(screen, again.then_some(Note::Again)));
         }
+        self.door.show(Stage::View);
+        None
     }
 
     /// The tab itself, until the person gives it back.
     async fn watch(&mut self) -> End {
-        self.door.show(Stage::Working);
-        let Some(mut scenes) = self.hands.view() else {
+        tracing::info!(request = self.request.id, "showing the tab itself");
+        if !self.hands.view(self.door.scene.clone()) {
             return End::Site(SiteSeen::Unknown);
-        };
-        self.door
-            .scene
-            .send_replace(scenes.borrow_and_update().clone());
-        self.door.show(Stage::View);
+        }
         loop {
-            let came = tokio::select! {
-                changed = scenes.changed() => {
-                    if changed.is_err() {
-                        // The browser is gone; the workspace closes and ends the request.
-                        return End::Site(SiteSeen::Unknown);
-                    }
-                    self.door.scene.send_replace(scenes.borrow_and_update().clone());
-                    continue;
-                }
-                came = self.door.next(true) => came,
-            };
-            match came {
+            match self.door.next(true).await {
                 Came::Acts(acts) => {
                     // Looking around is not doing: they may still turn it down.
-                    self.sent |= acts.iter().any(|act| {
-                        !matches!(act, Act::Move { .. } | Act::Wheel { .. } | Act::Tab { .. })
-                    });
+                    self.sent |= !acts.iter().all(Act::looks);
                     for act in acts {
                         self.hands.act(act).await;
                     }
@@ -466,71 +444,35 @@ impl<H: Hands> Clerk<H> {
     }
 
     /// Types and submits once, while the person may still stop it.
-    async fn submit(&mut self, values: Values) -> Result<Entered, Stop> {
-        let entry = match values {
-            Values::Login { username, password } => Entry::Login { username, password },
-            Values::Code(code) => Entry::Code(code),
-        };
+    async fn submit(&mut self, values: &Credentials) -> Result<Entered, Stop> {
         let cancel = Cancel::new();
-        let entering = self.hands.enter(&entry, &cancel);
+        let entering = self.hands.enter(values, &cancel);
         tokio::pin!(entering);
         let mut stopped = None;
         let entered = loop {
             tokio::select! {
                 entered = &mut entering => break entered,
-                came = self.door.next(false), if stopped.is_none() => {
-                    if let Came::Stop(stop) = came {
-                        let _ = cancel.cancel();
-                        stopped = Some(stop);
-                    }
+                Came::Stop(stop) = self.door.next(false), if stopped.is_none() => {
+                    let _ = cancel.cancel();
+                    stopped = Some(stop);
                 }
             }
         };
-        match stopped {
-            None => Ok(entered),
-            Some(stop) => {
-                self.sent |= matches!(entered, Entered::Sent(_));
-                Err(stop)
-            }
-        }
+        self.sent |= matches!(entered, Entered::Sent(_));
+        stopped.map_or(Ok(entered), Err)
     }
 
-    /// Nothing was submitted. The person may try again when the tab still shows a screen.
-    async fn unsent(&mut self, why: NotSent) -> Option<End> {
-        tracing::info!(request = self.live.id, ?why, "not sent");
-        match why {
-            NotSent::Busy => self.show(Some(Note::Busy)),
-            NotSent::Changed => {
-                if self.hands.clean().await != Cleaned::Cleared {
-                    return Some(End::Site(SiteSeen::Unknown));
-                }
-                self.screen = self.hands.look(&self.live.cancel).await;
-                // Without a registered screen the tab itself is next; see `serve`.
-                if self.screen.is_some() {
-                    self.show(Some(Note::Unsent));
-                }
-            }
-            NotSent::Gone | NotSent::Cancelled => return Some(End::Site(SiteSeen::Unknown)),
-        }
-        None
-    }
-
-    fn show(&self, note: Option<Note>) {
-        self.door.show(self.stage(note));
-    }
-
-    fn stage(&self, note: Option<Note>) -> Stage {
+    fn stage(&self, screen: Screen, note: Option<Note>) -> Stage {
         let tries_left = TRIES.saturating_sub(self.failed);
-        match self.screen {
-            None => Stage::View,
-            Some(Screen::Login) => Stage::Login { tries_left, note },
-            Some(Screen::Code(digits)) => Stage::Code {
+        match screen {
+            Screen::Login => Stage::Login { tries_left, note },
+            Screen::Code(digits) => Stage::Code {
                 min: digits.min,
                 max: digits.max,
                 tries_left,
                 note,
             },
-            Some(Screen::Approve) => Stage::Approve,
+            Screen::Approve => Stage::Approve,
         }
     }
 
@@ -538,11 +480,11 @@ impl<H: Hands> Clerk<H> {
         self.door.show(Stage::Working);
         if self.hands.clean().await == Cleaned::Failed {
             tracing::error!(
-                request = self.live.id, workspace = %self.live.workspace,
+                request = self.request.id, workspace = %self.request.workspace,
                 "what was typed could not be cleared; closing the workspace"
             );
             self.door.show(Stage::Ended { how: Ended::Failed });
-            self.inputs.finish(&self.live, Err(closed()));
+            self.inputs.finish(&self.request, Err(closed()));
             self.quit.notify_one();
             return;
         }
@@ -577,7 +519,7 @@ impl<H: Hands> Clerk<H> {
             // The site may have taken what was sent before they stopped.
             End::Stopped(_) if self.sent => (
                 Ended::Closed,
-                handed_back(by, self.registered.then_some(SiteSeen::Unknown)),
+                handed_back(by, (!self.request.view).then_some(SiteSeen::Unknown)),
                 ControlReason::Release,
             ),
             End::Stopped(Stop::Person) => (
@@ -591,10 +533,10 @@ impl<H: Hands> Clerk<H> {
                 ControlReason::HelpWithdrawn,
             ),
         };
-        tracing::info!(request = self.live.id, ?how, "a request ended");
+        tracing::info!(request = self.request.id, ?how, "a request ended");
         // The agent has the browser before it can read that it has.
         self.control.end_input(reason);
-        self.inputs.finish(&self.live, Ok(data));
+        self.inputs.finish(&self.request, Ok(data));
         self.door.show(Stage::Ended { how });
     }
 }

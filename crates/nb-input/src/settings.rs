@@ -34,25 +34,21 @@ impl Settings {
     /// `None` when none is: there is no input area.
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, SettingsError> {
         let wrong = |variable, problem: String| SettingsError { variable, problem };
-        let [listen, url, parents, rules] =
-            [LISTEN, URL, PARENTS, RULES].map(|name| (name, get(name)));
-        let (listen, url, parents, rules) = match (listen.1, url.1, parents.1, rules.1) {
-            (None, None, None, None) => return Ok(None),
-            (Some(listen), Some(url), Some(parents), Some(rules)) => (listen, url, parents, rules),
-            (listen, url, parents, _) => {
-                let missing = match (listen, url, parents) {
-                    (None, ..) => LISTEN,
-                    (_, None, _) => URL,
-                    (_, _, None) => PARENTS,
-                    _ => RULES,
-                };
-                return Err(wrong(
-                    missing,
-                    "is missing: the input area needs all four BUDEUL_BROWSER_INPUT_ settings"
-                        .to_owned(),
-                ));
-            }
+        if [LISTEN, URL, PARENTS, RULES]
+            .iter()
+            .all(|name| get(name).is_none())
+        {
+            return Ok(None);
+        }
+        let need = |name| {
+            get(name).ok_or_else(|| {
+                let all =
+                    "is missing: the input area needs all four BUDEUL_BROWSER_INPUT_ settings";
+                wrong(name, all.to_owned())
+            })
         };
+        let (listen, url) = (need(LISTEN)?, need(URL)?);
+        let (parents, rules) = (need(PARENTS)?, need(RULES)?);
         let listen = listen.trim().parse().map_err(|_| {
             wrong(
                 LISTEN,

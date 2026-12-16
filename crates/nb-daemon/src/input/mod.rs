@@ -25,7 +25,7 @@ use nb_api::control::{DaemonEvent, InputRequest, InputTicketResponse};
 use nb_api::tools::{HelpData, HelpReason, InputStage};
 use nb_api::workspace::{Catalog, WorkspaceId};
 use nb_api::{ApiError, ErrorCode, ToolName};
-use nb_driver::signin::{Limits, MAX_RULES_BYTES, Rules, Screen, Signin};
+use nb_driver::signin::{Limits, Rules, Screen, Signin};
 use nb_driver::{Cancel, Driver};
 use nb_guard::GuardConfig;
 use nb_input::{Door, Input};
@@ -40,10 +40,10 @@ use crate::http::AppState;
 /// How long one question about a request waits for something to change: well inside the 30 s an
 /// MCP client waits by default.
 const STATUS_WAIT: Duration = Duration::from_secs(20);
-/// How many ended requests a workspace remembers.
-const REMEMBERED: usize = 32;
+/// How many ended requests of the profile are remembered, for agents that ask late.
+const REMEMBERED: usize = 256;
 
-/// The sign-in requests of one profile. Clones share them.
+/// The requests of one profile. Clones share them.
 #[derive(Clone)]
 pub struct Inputs {
     shared: Arc<Shared>,
@@ -59,21 +59,21 @@ struct Shared {
     /// This start of the daemon, in every id.
     boot: String,
     numbers: AtomicU64,
-    desks: Mutex<BTreeMap<WorkspaceId, Desk>>,
+    held: Mutex<Held>,
     /// Where the app listens: the events of the workspace that lives with the server.
     tell: Mutex<Option<Events>>,
 }
 
 #[derive(Default)]
-struct Desk {
-    live: Option<Arc<Live>>,
-    ended: VecDeque<(String, Result<HelpData, ApiError>)>,
-    /// Held while a request begins, so that two calls at once make one.
-    beginning: Arc<tokio::sync::Mutex<()>>,
+struct Held {
+    /// One at most of every workspace.
+    live: BTreeMap<WorkspaceId, Arc<Request>>,
+    ended: VecDeque<Arc<Request>>,
+    /// Locked while a request of the workspace begins, so that two calls at once make one.
+    beginning: BTreeMap<WorkspaceId, Arc<tokio::sync::Mutex<()>>>,
 }
 
-/// One request that has not ended.
-struct Live {
+struct Request {
     id: String,
     workspace: WorkspaceId,
     reason: HelpReason,
@@ -91,20 +91,25 @@ struct Live {
     task: Mutex<Option<AbortHandle>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stands {
-    stage: InputStage,
-    expires_at_ms: u64,
-    /// It has ended, and the desk says how.
-    over: bool,
+#[derive(Debug, Clone, PartialEq)]
+enum Stands {
+    Live {
+        stage: InputStage,
+        expires_at_ms: u64,
+    },
+    Ended(Result<HelpData, ApiError>),
 }
 
-impl Live {
-    fn pending(&self) -> HelpData {
-        HelpData::Pending {
-            request_id: self.id.clone(),
-            stage: self.stands.borrow().stage,
-            site: self.site.clone(),
+impl Request {
+    /// What the agent is told of it now.
+    fn answer(&self) -> Result<HelpData, ApiError> {
+        match &*self.stands.borrow() {
+            Stands::Live { stage, .. } => Ok(HelpData::Pending {
+                request_id: self.id.clone(),
+                stage: *stage,
+                site: self.site.clone(),
+            }),
+            Stands::Ended(how) => how.clone(),
         }
     }
 }
@@ -112,12 +117,6 @@ impl Live {
 /// The operator's sign-in rules as they are now.
 pub fn read_rules(path: &Path, loopback: bool, guard: &GuardConfig) -> Result<Rules, String> {
     let shown = path.display();
-    let size = std::fs::metadata(path)
-        .map_err(|error| format!("cannot read {shown}: {error}"))?
-        .len();
-    if usize::try_from(size).unwrap_or(usize::MAX) > MAX_RULES_BYTES {
-        return Err(format!("{shown} is over {MAX_RULES_BYTES} bytes"));
-    }
     let text =
         std::fs::read_to_string(path).map_err(|error| format!("cannot read {shown}: {error}"))?;
     let strict = |host: &str| guard.is_strict_host(host);
@@ -141,7 +140,7 @@ impl Inputs {
                 data: config.profile_roots().0.to_owned(),
                 boot: format!("{:08x}", u32::from_be_bytes(boot)),
                 numbers: AtomicU64::new(0),
-                desks: Mutex::default(),
+                held: Mutex::default(),
                 tell: Mutex::default(),
             }),
         })
@@ -167,15 +166,13 @@ impl Inputs {
         cancel: &Cancel,
     ) -> Result<HelpData, ApiError> {
         let workspace = app.config.initial_workspace();
-        let beginning = Arc::clone(
-            &lock(&self.shared.desks)
-                .entry(workspace.clone())
-                .or_default()
-                .beginning,
-        );
+        let beginning = {
+            let mut held = lock(&self.shared.held);
+            Arc::clone(held.beginning.entry(workspace.clone()).or_default())
+        };
         let _one = beginning.lock().await;
         if let Some(live) = self.live(workspace) {
-            return Ok(live.pending());
+            return live.answer();
         }
         app.control.admit(ToolName::RequestHelp)?;
         let signin = match reason {
@@ -234,7 +231,7 @@ impl Inputs {
         let number = shared.numbers.fetch_add(1, Ordering::Relaxed) + 1;
         let (knocks, door) = mpsc::channel(8);
         let limit = app.config.help_timeout;
-        let live = Arc::new(Live {
+        let request = Arc::new(Request {
             id: format!("help-{}-{number}", shared.boot),
             workspace: app.config.initial_workspace().clone(),
             reason,
@@ -242,10 +239,9 @@ impl Inputs {
             site,
             name,
             view: screen.is_none(),
-            stands: watch::Sender::new(Stands {
+            stands: watch::Sender::new(Stands::Live {
                 stage: InputStage::Waiting,
                 expires_at_ms: wall_ms().saturating_add(millis(limit)),
-                over: false,
             }),
             user: Mutex::default(),
             knocks,
@@ -253,19 +249,18 @@ impl Inputs {
             task: Mutex::default(),
         });
         tracing::info!(
-            request = live.id, workspace = %live.workspace, site = live.site, view = live.view,
-            "a person is asked for"
+            request = request.id, workspace = %request.workspace, site = request.site,
+            view = request.view, "a person is asked for"
         );
-        let pending = live.pending();
-        lock(&shared.desks)
-            .entry(live.workspace.clone())
-            .or_default()
-            .live = Some(Arc::clone(&live));
-        let clerk = clerk::Clerk::new(self.clone(), Arc::clone(&live), app, hands, door, screen);
-        let task = tokio::spawn(clerk.run(asked, limit));
-        *lock(&live.task) = Some(task.abort_handle());
-        self.changed(&live);
-        Ok(pending)
+        let pending = request.answer();
+        let workspace = request.workspace.clone();
+        let live = Arc::clone(&request);
+        lock(&shared.held).live.insert(workspace, live);
+        let clerk = clerk::Clerk::new(self.clone(), Arc::clone(&request), app, hands, door);
+        let task = tokio::spawn(clerk.run(asked, limit, screen));
+        *lock(&request.task) = Some(task.abort_handle());
+        self.changed(&request);
+        pending
     }
 
     /// How a request of `workspace` stands: at once when it has ended, or else when it changes
@@ -283,14 +278,21 @@ impl Inputs {
                  new request if the person is still needed",
             ));
         }
-        let live = match self.found(workspace, id) {
-            Some(Ok(live)) => live,
-            Some(Err(ended)) => return ended,
-            None => return Err(unknown(id)),
+        let request = {
+            let held = lock(&self.shared.held);
+            let mut all = held.live.values().chain(&held.ended);
+            all.find(|request| request.id == id && request.workspace == *workspace)
+                .cloned()
         };
-        let mut stands = live.stands.subscribe();
-        let first = *stands.borrow_and_update();
-        let changed = stands.wait_for(|now| now.over || now.stage != first.stage);
+        let request = request.ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!("this workspace has no request {id}, or forgot it since"),
+            )
+        })?;
+        let mut stands = request.stands.subscribe();
+        let first = stands.borrow_and_update().clone();
+        let changed = stands.wait_for(|now| matches!(now, Stands::Ended(_)) || *now != first);
         tokio::select! {
             _ = tokio::time::timeout(STATUS_WAIT, changed) => {}
             () = cancel.cancelled() => {
@@ -298,40 +300,42 @@ impl Inputs {
                 return Err(cancel.stopped().unwrap_or_else(lost));
             }
         }
-        match self.found(workspace, id) {
-            Some(Ok(live)) => Ok(live.pending()),
-            Some(Err(ended)) => ended,
-            None => Err(unknown(id)),
-        }
+        request.answer()
     }
 
     /// Every request that lives, for the app.
     pub fn list(&self) -> Vec<InputRequest> {
+        let live: Vec<_> = lock(&self.shared.held).live.values().cloned().collect();
+        if live.is_empty() {
+            return Vec::new();
+        }
         let catalog = Catalog::read(&self.shared.data).unwrap_or_else(|error| {
             tracing::warn!(%error, "cannot read the workspaces' conversations");
             Catalog::default()
         });
-        lock(&self.shared.desks)
-            .values()
-            .filter_map(|desk| desk.live.as_ref())
-            .map(|live| {
-                let stands = *live.stands.borrow();
-                InputRequest {
-                    request_id: live.id.clone(),
-                    workspace: live.workspace.clone(),
-                    thread_id: catalog
-                        .get(&live.workspace)
-                        .and_then(|spec| spec.thread_id.clone()),
-                    reason: live.reason,
-                    message: live.message.clone(),
-                    site: live.site.clone(),
-                    name: live.name.clone(),
-                    view: live.view,
-                    stage: stands.stage,
-                    expires_at_ms: stands.expires_at_ms,
-                }
+        let listed = live.into_iter().filter_map(|request| {
+            let Stands::Live {
+                stage,
+                expires_at_ms,
+            } = *request.stands.borrow()
+            else {
+                return None;
+            };
+            let spec = catalog.get(&request.workspace);
+            Some(InputRequest {
+                request_id: request.id.clone(),
+                workspace: request.workspace.clone(),
+                thread_id: spec.and_then(|spec| spec.thread_id.clone()),
+                reason: request.reason,
+                message: request.message.clone(),
+                site: request.site.clone(),
+                name: request.name.clone(),
+                view: request.view,
+                stage,
+                expires_at_ms,
             })
-            .collect()
+        });
+        listed.collect()
     }
 
     /// A ticket for `user` to open the request from a page of `parent`. The first user a
@@ -363,16 +367,8 @@ impl Inputs {
             name: live.name.clone(),
             knocks: live.knocks.clone(),
         };
-        let issued = self
-            .shared
-            .area
-            .issue(door, user, parent)
-            .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))?;
-        Ok(InputTicketResponse {
-            ticket: issued.ticket,
-            url: issued.url,
-            expires_at_ms: issued.expires_at_ms,
-        })
+        let issued = self.shared.area.issue(door, user, parent);
+        issued.map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
     }
 
     /// The app ends a request. What was typed is cleared first, so it may still be listed for
@@ -385,70 +381,53 @@ impl Inputs {
 
     /// The workspace closes, and its tabs with it: its request ends here.
     pub fn leave(&self, workspace: &WorkspaceId) {
-        let Some(live) = self.live(workspace) else {
-            return;
-        };
-        if let Some(task) = lock(&live.task).take() {
-            task.abort();
+        if let Some(live) = self.live(workspace) {
+            if let Some(task) = lock(&live.task).take() {
+                task.abort();
+            }
+            self.finish(&live, Err(closed()));
         }
-        self.finish(&live, Err(closed()));
+        lock(&self.shared.held).beginning.remove(workspace);
     }
 
-    fn live(&self, workspace: &WorkspaceId) -> Option<Arc<Live>> {
-        lock(&self.shared.desks).get(workspace)?.live.clone()
+    fn live(&self, workspace: &WorkspaceId) -> Option<Arc<Request>> {
+        lock(&self.shared.held).live.get(workspace).cloned()
     }
 
-    fn by_id(&self, id: &str) -> Result<Arc<Live>, ApiError> {
-        lock(&self.shared.desks)
-            .values()
-            .filter_map(|desk| desk.live.as_ref())
-            .find(|live| live.id == id)
-            .cloned()
-            .ok_or_else(|| {
-                ApiError::new(
-                    ErrorCode::NotFound,
-                    "no request of this id is open; it has ended or never was",
-                )
-            })
+    fn by_id(&self, id: &str) -> Result<Arc<Request>, ApiError> {
+        let held = lock(&self.shared.held);
+        let found = held.live.values().find(|live| live.id == id);
+        found.cloned().ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                "no request of this id is open; it has ended or never was",
+            )
+        })
     }
 
-    /// The live request of `id`, or how it ended.
-    fn found(
-        &self,
-        workspace: &WorkspaceId,
-        id: &str,
-    ) -> Option<Result<Arc<Live>, Result<HelpData, ApiError>>> {
-        let desks = lock(&self.shared.desks);
-        let desk = desks.get(workspace)?;
-        if let Some(live) = desk.live.as_ref().filter(|live| live.id == id) {
-            return Some(Ok(Arc::clone(live)));
-        }
-        let ended = desk.ended.iter().find(|(ended, _)| ended == id)?;
-        Some(Err(ended.1.clone()))
-    }
-
-    /// `live` is over, unless it was already.
-    fn finish(&self, live: &Arc<Live>, how: Result<HelpData, ApiError>) {
+    /// `request` is over, unless it was already.
+    fn finish(&self, request: &Arc<Request>, how: Result<HelpData, ApiError>) {
         {
-            let mut desks = lock(&self.shared.desks);
-            let desk = desks.entry(live.workspace.clone()).or_default();
-            if desk.live.take_if(|open| open.id == live.id).is_none() {
+            let mut held = lock(&self.shared.held);
+            let live = held.live.get(&request.workspace);
+            if live.is_none_or(|live| live.id != request.id) {
                 return;
             }
-            desk.ended.push_back((live.id.clone(), how));
-            if desk.ended.len() > REMEMBERED {
-                desk.ended.pop_front();
+            held.live.remove(&request.workspace);
+            request.stands.send_replace(Stands::Ended(how));
+            held.ended.push_back(Arc::clone(request));
+            if held.ended.len() > REMEMBERED {
+                held.ended.pop_front();
             }
         }
-        live.stands.send_modify(|stands| stands.over = true);
-        self.changed(live);
+        self.changed(request);
     }
 
-    fn changed(&self, live: &Live) {
+    fn changed(&self, request: &Request) {
         if let Some(events) = &*lock(&self.shared.tell) {
             events.publish(DaemonEvent::InputChanged {
-                request_id: live.id.clone(),
-                workspace: live.workspace.clone(),
+                request_id: request.id.clone(),
+                workspace: request.workspace.clone(),
                 at_ms: wall_ms(),
             });
         }
@@ -470,13 +449,6 @@ fn active_site(driver: &Driver) -> Result<(String, String), ApiError> {
         .map_or("", |(_, host)| host)
         .to_owned();
     Ok((site, name))
-}
-
-fn unknown(id: &str) -> ApiError {
-    ApiError::new(
-        ErrorCode::NotFound,
-        format!("this workspace has no request {id}, or forgot it since"),
-    )
 }
 
 /// What became of a request whose workspace closed.
