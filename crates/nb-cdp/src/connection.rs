@@ -418,7 +418,8 @@ impl Shared {
     }
 
     /// A message over the limit was read past. An answer is told to its caller as lost; an
-    /// event is lost with a warning.
+    /// event is lost with a warning. The log gets the size only: the start of the message may
+    /// hold page data.
     fn skipped(&self, head: &[u8], bytes: usize) {
         // Chromium writes the id of an answer first.
         let id = head
@@ -430,12 +431,11 @@ impl Shared {
             .and_then(|digits| std::str::from_utf8(digits).ok())
             .and_then(|digits| digits.parse::<u64>().ok());
         let waiter = id.and_then(|id| lock(&self.pending).waiting.remove(&id));
-        let start = String::from_utf8_lossy(&head[..head.len().min(80)]).into_owned();
         if let Some(waiter) = waiter {
-            tracing::warn!(bytes, start, "dropped an answer over the size limit");
+            tracing::warn!(bytes, "dropped an answer over the size limit");
             let _ = waiter.answer.send(Answer::TooLarge);
         } else {
-            tracing::warn!(bytes, start, "dropped a message over the size limit");
+            tracing::warn!(bytes, "dropped a message over the size limit");
         }
     }
 
@@ -1016,6 +1016,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reply.json(), br#"{"n":1}"#);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_message_leaves_no_page_data_in_the_log() {
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                lock(&self.0).extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let log = Log::default();
+        let writer = log.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let small = CdpOptions {
+            max_message_bytes: 64 * 1024,
+            ..options()
+        };
+        let (cdp, browser) = FakeBrowser::connect(&small);
+        let mut events = cdp.subscribe(None);
+        let secret = "s3cret".repeat(20_000);
+        browser.answer("a", Answer::Result(json!(secret)));
+        cdp.call_raw(None, "a", &json!({})).await.unwrap_err();
+        browser.emit(None, "b", json!(secret));
+        browser.emit(None, "Target.targetDestroyed", json!({}));
+        events.next().await.unwrap();
+        let log = String::from_utf8(lock(&log.0).clone()).unwrap();
+        assert_eq!(log.matches("over the size limit").count(), 2, "{log}");
+        assert!(!log.contains("s3c"), "{log}");
     }
 
     #[tokio::test]
