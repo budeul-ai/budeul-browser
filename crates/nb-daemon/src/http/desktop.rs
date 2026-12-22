@@ -731,6 +731,36 @@ mod native_tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_screenshot_never_shows_a_person_who_came_and_left_meanwhile() {
+        let scratch = Scratch::new();
+        let state = state(&scratch, true, false);
+        let browser = attach(&state).await;
+        let capture = "Page.captureScreenshot";
+        let picture = || Answer::Result(json!({"data":"YWJj"}));
+        browser.answer(capture, picture());
+        let show = || get(&state, Listener::ControlSocket, "/v1/screenshot");
+        assert_eq!(show().await.status(), StatusCode::OK);
+        let control = state.control.clone();
+        browser.respond(capture, move |_| {
+            control.take(None, None).unwrap();
+            control.release(Releaser::Scope(None), None).unwrap();
+            (vec![], picture())
+        });
+        let refused = show().await;
+        assert_eq!(state.control.state(), ControlState::Agent);
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        assert_eq!(value(refused).await["error"]["code"], "human_in_control");
+        // A pause shows nobody's typing.
+        let control = state.control.clone();
+        browser.respond(capture, move |_| {
+            control.pause(None).unwrap();
+            control.resume(None).unwrap();
+            (vec![], Answer::Result(json!({"data":"YWJj"})))
+        });
+        assert_eq!(show().await.status(), StatusCode::OK);
+    }
+
     fn open_second_tab(browser: &FakeBrowser) {
         browser.answer_after("Target.createTarget",vec![
             FakeEvent::new(None, "Target.attachedToTarget", json!({
