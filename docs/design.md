@@ -1156,7 +1156,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 - control scope는 모든 것을 한다.
 - **[결정]** agent scope만 가진 것은 자기 행동을 승인하거나, 제어를 가져가거나, 라이브 뷰를 보거나, trace를 읽을 수 없다. 이유: 페이지의 글을 읽는 쪽이 자기 행동을 승인할 수 있으면 승인이 무의미하다. 라이브 뷰와 trace에는 사람이 친 값이나 화면이 담길 수 있다.
 - **[결정, 2026-12-04]** 셋째로 live token이 있다(§6.4). 한 사람의 라이브 뷰를 위한 것이고, `GET /v1/live`, `GET /v1/live/state`, 그리고 `controller`면 `take`와 `release` 둘만 연다. 다른 경로에서는 401이다. `agent.sock`에서는 live token이 통하지 않는다. agent scope로 control이나 live 경로를 부르면 403이다(e2e `control::` 경우가 경로마다 본다).
-- 쿠키 속성, 네트워크 정보와 탭 상태를 읽는 권한은 [진단 자료 접근 계약](diagnostics-access.md)에서 따로 제안한다. 아직 구현하지 않았다.
+- 에이전트가 네트워크 요청, 콘솔의 오류, 쿠키의 속성을 `extract`로 읽는 것은 소유자가 control scope로 작업 공간마다 허용한 동안만 된다. [진단 자료 접근 계약](diagnostics-access.md)에서 정했고 아직 구현하지 않았다.
 
 ### 8.4 소켓, 포트, token
 
