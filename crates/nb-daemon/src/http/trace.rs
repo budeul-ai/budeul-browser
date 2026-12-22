@@ -100,30 +100,36 @@ async fn screenshot(State(app): State<AppState>, uri: Uri) -> Response {
         Ok(tab) => tab,
         Err(error) => return refused(error),
     };
-    let taken = {
+    let (before, taken) = {
         let _viewport = app.viewport.read().await;
-        if let Err(error) = shown_to_others(&app) {
+        let before = app.control.people().takes;
+        if let Err(error) = shown_to_others(&app, before) {
             return refused(error);
         }
-        app.driver.screenshot(tab, SCREENSHOT_QUALITY).await
+        let taken = app.driver.screenshot(tab, SCREENSHOT_QUALITY).await;
+        (before, taken)
     };
-    // A person who took the browser while the picture was made is not shown either.
-    let jpeg = shown_to_others(&app).and(taken).and_then(|picture| {
-        jpeg_of(&picture).ok_or_else(|| {
-            ApiError::new(ErrorCode::Internal, "the browser's picture was not base64")
-        })
-    });
+    // A person who took the browser while the picture was made is not shown either, even if
+    // they have handed it back by now.
+    let jpeg = shown_to_others(&app, before)
+        .and(taken)
+        .and_then(|picture| {
+            jpeg_of(&picture).ok_or_else(|| {
+                ApiError::new(ErrorCode::Internal, "the browser's picture was not base64")
+            })
+        });
     match jpeg {
         Ok(jpeg) => found(Ok(Some(jpeg)), JPEG, ""),
         Err(error) => refused(error),
     }
 }
 
-fn shown_to_others(app: &AppState) -> Result<(), ApiError> {
-    if app.control.state() == ControlState::Human {
+/// `before` is how often people had taken the browser when the picture was asked for.
+fn shown_to_others(app: &AppState, before: u32) -> Result<(), ApiError> {
+    if app.control.state() == ControlState::Human || app.control.people().takes != before {
         return Err(ApiError::new(
             ErrorCode::HumanInControl,
-            "a person has the browser, and no picture of the screen is given out meanwhile",
+            "a person has the browser or had it meanwhile, and no picture of that time is given out",
         ));
     }
     Ok(())

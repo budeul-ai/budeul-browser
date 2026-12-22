@@ -170,7 +170,7 @@ fn configure_browser(command: &mut Command, chromium: Option<&str>) -> bool {
 }
 
 // Every invocation makes a fresh decision. A desktop launched from a shell or
-// another profile must never inherit an HTTP listener or server credentials.
+// another profile must never inherit an HTTP listener, server credentials or raw CDP.
 fn configure_mcp(command: &mut Command, mcp: Option<(NonZeroU16, &Path)>) {
     const PORT: &str = "BUDEUL_BROWSER_DESKTOP_MCP_PORT";
     const FILE: &str = "BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE";
@@ -183,6 +183,7 @@ fn configure_mcp(command: &mut Command, mcp: Option<(NonZeroU16, &Path)>) {
         "BUDEUL_BROWSER_AGENT_TOKEN_FILE",
         "BUDEUL_BROWSER_CONTROL_TOKEN",
         "BUDEUL_BROWSER_CONTROL_TOKEN_FILE",
+        "BUDEUL_BROWSER_DEV_CDP",
     ] {
         command.env_remove(key);
     }
@@ -407,6 +408,7 @@ mod tests {
         command.env("BUDEUL_BROWSER_LISTEN", "0.0.0.0:12345");
         command.env("BUDEUL_BROWSER_MULTI_WORKSPACE", "1");
         command.env("BUDEUL_BROWSER_CONTROL_TOKEN", "server-control-token");
+        command.env("BUDEUL_BROWSER_DEV_CDP", "1");
         configure_mcp(
             &mut command,
             Some((NonZeroU16::new(7310).unwrap(), Path::new("/private/key"))),
