@@ -291,6 +291,9 @@
       const name = fieldName(control);
       if (!edited && secret(control)) {
         values.push({ name, value: '', secret: true, filled: String(control.value || '') !== '' });
+      } else if (type === 'hidden') {
+        // Keep the submitted value for review and rechecking, out of the tool result.
+        values.push({ name, value: whole(control.value), hidden: true });
       } else if (type === 'checkbox' || type === 'radio') {
         values.push({ name, value: control.checked ? 'on' : '' });
       } else if (tag === 'select') {

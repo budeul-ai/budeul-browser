@@ -1084,7 +1084,8 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
   - `reason`은 맞은 규칙을 말한다(`"결제하기" in the target's name (rule payment/final-ko)`).
   - `context`는 대상 둘레의 글이고, 대화상자면 그 메시지다.
 - 글 줄: `[approval] a143911029903735 waits for a person: payment · button "결제하기" · page "주문/결제 - budeul 마켓" · http://127.0.0.1:18080 · because "결제하기" in the target's name (rule payment/final-ko)`. 둘레의 글이 있으면 `because` 앞에 ` · around it "…"`가 온다. popup이면 "opened by …", 프레임이면 "in a frame of …"를 말한다.
-- 같은 사실이 단계의 `data.steps[].approval`, `approval_needed` 이벤트의 `facts`, preflight의 단계마다, `GET /v1/approvals`에 실린다. `deny`로 멈춘 단계도 같은 사실을 싣고 approval id와 이벤트가 없다.
+- **승인 정보의 공개 범위.** 사람이 확인하는 `approval_needed` 이벤트와 `GET /v1/approvals`, control 권한의 preflight는 양식이 보내려는 `input[type=hidden]`의 값도 표시한다. 금액이나 받는 사람이 이 칸에만 있을 수 있다. 비밀번호와 일회용 코드 등 비밀 입력란은 여전히 원문을 수집하지 않는다.
+- 에이전트의 `data.steps[].approval`과 표시 문장, 행동 기록에는 숨은 칸의 값을 `<hidden>`으로 바꾼다. 승인한 값과 비교할 때는 원래 값을 쓴다. 승인 대기 중 금액이 바뀌면 `page_changed`로 멈춘다. `deny`로 멈춘 단계는 approval id와 이벤트가 없다.
 - **지금 화면.** 미리보기는 아직 call id로 두지 않는다. 지금 있는 것은 `GET /v1/screenshot[?tab=tN]`(control scope)이다. 지금 화면을 JPEG(quality 80)로 준다. 엄격 origin에서도 답한다. 사람이 청하는 것이고 저장하지 않기 때문이다. 사람이 쥔 동안은 409로 거절한다. 찍는 동안 사람이 가져갔다가 돌려준 때도 같다. trace는 엄격 origin의 그림을 찍지 않는다(§11).
 
 ## 8. daemon 인터페이스
@@ -1117,7 +1118,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | `GET /v1/tools/_catalog` | 일반 프로필은 `null`, 공개 프로필은 사용 가능한 사이트 도구 이름 배열 | agent 또는 control |
 | `POST /v1/tools/{tool}` | 일반 도구 5개 또는 허용된 공개 검색·상세 도구(§4.10) | agent 또는 control |
 | `POST /mcp` | 허용된 도구의 Streamable HTTP 연결(§8.8), TCP에서만 제공 | agent 또는 control bearer |
-| `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간 | control |
+| `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간. 사람이 직접 조작하거나 조회 도중 제어를 가져가면 모든 탭 주소의 쿼리와 프래그먼트를 뺀다. 반환 후 새로 조회하면 전체 주소를 보낸다. | control |
 | `POST /v1/control/take` | 사람이 제어를 가져간다(§6.1, §6.4) | control 또는 `controller` live token |
 | `POST /v1/control/release` | 제어를 돌려준다 | control 또는 쥔 `controller` live token |
 | `POST /v1/control/pause` | 에이전트를 멈춘다 | control |
@@ -1434,6 +1435,7 @@ deploy/k8s/
 **[결정, 2026-12-04]** 만든 것(`crates/nb-daemon/src/trace.rs`).
 
 - **기록.** 차례를 얻은 `act`마다 `TraceRecord {call_id, caller?, started_at_ms, elapsed_ms, url_before, url_after, steps, error?, snapshot_id?, screenshots, screenshots_skipped}` 한 줄이다. `steps`는 결과의 것이다(글은 줄이고 비밀은 `<hidden>`, §4.3). 차례 전에 거절된 호출(사람이 쥐었거나 멈춤)은 남기지 않는다.
+- **주소와 승인 정보.** 새 기록을 쓰기 전에 앞뒤 주소, 단계별 이동 주소, 이동 결과와 승인 정보의 주소에서 첫 `?` 또는 `#`부터 끝까지 지운다. 오류에 포함된 주소도 같은 방식으로 가린다. 양식의 숨은 값은 §7.6의 에이전트 표시 규칙을 따른다. 이 처리는 이전 기록을 다시 쓰지 않는다. 같은 호출의 응답을 재생하는 journal은 도구가 반환한 주소를 유지한다.
 - **줄의 크기.** 페이지나 호출한 쪽이 고른 글은 2,048바이트에서 자르고, 줄이 64 KiB를 넘으면 256바이트로 다시 자른다. 줄도 그림처럼 크기 한도에 든다. 확인(Chromium): 270 KB 주소로 간 `goto`의 기록이 6,512바이트, 20,000자 `fill`이 473바이트였다.
 - **그림.** `before.jpg`(차례를 얻을 때)와 `after.jpg`(끝날 때)이고, 탭의 viewport를 JPEG quality 50으로 찍는다. form fixture에서 각각 약 29 KB다. "앞" 그림은 150 ms까지 기다린다. `Page.captureScreenshot`은 비동기라 기다리지 않으면 `fill`의 앞 그림에 이미 채운 입력란이 찍혔다. 사이에 아무것도 돌지 않았으면 "앞" 그림은 앞 호출의 "뒤" 그림을 바이트 그대로 다시 쓴다(확인: 28,879바이트). 같은 탭과 화면에서 직전 캡처가 진행 중이면 150 ms 한도 안에서 그 결과를 공유한다. 대기가 끝나도 이전 호출의 캡처는 취소하지 않는다. 화면이 바뀌었거나 이전 캡처가 실패했다면 새로 요청한다.
 - **그림을 찍지 않는 때.** 기록의 `screenshots_skipped`가 이유를 말한다.

@@ -235,6 +235,8 @@ pub enum Value<'a> {
     /// The text, the label of the chosen option, or for a box or radio `on` when it is checked
     /// and an empty text when it is not.
     Text(&'a str),
+    /// An input of type hidden. Bind its full value and show it only to the reviewer.
+    Hidden(&'a str),
     /// A secret field (password, one-time code, card number or security code): only whether
     /// it holds something. Its text never comes here.
     Secret { filled: bool },

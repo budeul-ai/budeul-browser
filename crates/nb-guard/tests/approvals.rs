@@ -896,6 +896,7 @@ fn an_approval_covers_the_values_the_form_sends() {
     let value = |name: &str, value: &str, secret| FactsValue {
         name: name.to_owned(),
         value: value.to_owned(),
+        hidden: false,
         secret,
     };
     assert_eq!(

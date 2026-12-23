@@ -15,8 +15,8 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::stream;
 use nb_api::control::{
-    ControlRequest, DaemonEvent, LiveRole, LiveTokenId, LiveTokenRequest, LiveTokenResponse,
-    MAX_LABEL_CHARS, MAX_NOTE_CHARS, StateResponse,
+    ControlRequest, ControlState, DaemonEvent, LiveRole, LiveTokenId, LiveTokenRequest,
+    LiveTokenResponse, MAX_LABEL_CHARS, MAX_NOTE_CHARS, StateResponse, TabSummary,
 };
 use nb_api::{ApiError, ErrorCode, ErrorResponse};
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 
 use super::access::LiveCaller;
 use super::routes::AppState;
-use crate::control::{Link, Releaser, wall_ms};
+use crate::control::{Control, Link, Releaser, View, wall_ms};
 use crate::events;
 
 /// How often an event stream with nothing to say sends a comment, so that the client and
@@ -67,8 +67,31 @@ pub fn refused(error: ApiError) -> Response {
     (status, Json(ErrorResponse::from(error))).into_response()
 }
 
+/// A person can take and return control while the driver is copying the tabs.
+fn state_tabs(
+    control: &Control,
+    read: impl FnOnce() -> Vec<TabSummary>,
+) -> (View, Vec<TabSummary>) {
+    let before = control.people().takes;
+    let view = control.view();
+    let mut tabs = read();
+    if view.control == ControlState::Human
+        || control.state() == ControlState::Human
+        || control.people().takes != before
+    {
+        for tab in &mut tabs {
+            // A tab without a page title can show the address as its title.
+            if tab.title == tab.url {
+                crate::trace::strip_url_suffix(&mut tab.title);
+            }
+            crate::trace::strip_url_suffix(&mut tab.url);
+        }
+    }
+    (view, tabs)
+}
+
 fn current(app: &AppState) -> StateResponse {
-    let view = app.control.view();
+    let (view, tabs) = state_tabs(&app.control, || app.driver.tabs());
     StateResponse {
         generation: app
             .config
@@ -84,7 +107,7 @@ fn current(app: &AppState) -> StateResponse {
         help: view.help,
         browser: app.browser.borrow().status,
         mcp_port: app.config.mcp_port(),
-        tabs: app.driver.tabs(),
+        tabs,
         last_human: view.last_human,
     }
 }
@@ -397,4 +420,49 @@ fn written(event: &DaemonEvent) -> Bytes {
     }
     out.extend_from_slice(b"\n\n");
     Bytes::from(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nb_api::TabId;
+
+    #[test]
+    fn state_masks_all_tab_urls_during_handoff_and_recovers_after_release() {
+        let control = Control::new(None, events::Events::default(), None);
+        let tabs = || {
+            vec![
+                TabSummary {
+                    id: TabId(1),
+                    url: "https://a.example/return?x=test#rest".into(),
+                    title: "A".into(),
+                    active: true,
+                },
+                TabSummary {
+                    id: TabId(2),
+                    url: "https://b.example/한글#other?code=test".into(),
+                    title: "https://b.example/한글#other?code=test".into(),
+                    active: false,
+                },
+            ]
+        };
+        assert_eq!(state_tabs(&control, tabs).1, tabs());
+        control.take(None, None).unwrap();
+        let (view, masked) = state_tabs(&control, tabs);
+        assert_eq!(view.control, ControlState::Human);
+        assert_eq!(masked[0].url, "https://a.example/return");
+        assert_eq!(masked[1].url, "https://b.example/한글");
+        assert_eq!(masked[0].title, "A");
+        assert_eq!(masked[1].title, masked[1].url);
+        control.release(Releaser::Scope(None), None).unwrap();
+        assert_eq!(state_tabs(&control, tabs).1, tabs());
+        let (_, interrupted) = state_tabs(&control, || {
+            control.take(None, None).unwrap();
+            let result = tabs();
+            control.release(Releaser::Scope(None), None).unwrap();
+            result
+        });
+        assert_eq!(interrupted, masked);
+        assert_eq!(state_tabs(&control, tabs).1, tabs());
+    }
 }

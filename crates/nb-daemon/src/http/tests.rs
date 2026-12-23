@@ -516,6 +516,72 @@ async fn a_retried_request_for_help_joins_the_one_that_waits() {
     assert_eq!(daemon.app.control.state(), ControlState::Agent);
 }
 
+#[tokio::test]
+async fn hidden_values_are_bound_and_shown_only_to_the_reviewer() {
+    use nb_api::ErrorCode;
+    use nb_api::control::DaemonEvent;
+    use nb_driver::Policy;
+
+    let daemon = Daemon::new();
+    let app = &daemon.app;
+    let rules =
+        crate::rules::Rules::new(app.control.clone(), app.guard.clone(), app.events.clone());
+    let mut heard = app.events.listen();
+    let mut site = crate::rules::tests::pay("review-hidden");
+    // Two fields with the same name can have different visibility. This is the
+    // format produced by the page reader, in document order.
+    site.form.as_mut().unwrap().values = serde_json::from_value(json!([
+        {"name":"amount","value":"visible-label"},
+        {"name":"amount","value":"424242","hidden":true},
+        {"name":"reference","value":"hidden-test-value","hidden":true},
+        {"name":"private","value":"","secret":true,"filled":true}
+    ]))
+    .unwrap();
+    let denied = rules.before_step(&site).unwrap_err();
+    let shown = denied.facts.unwrap();
+    let id = shown.facts.approval_id.unwrap();
+    let agent = serde_json::to_value(&shown).unwrap();
+    assert_eq!(agent["form"]["values"][0]["value"], "visible-label");
+    for i in [1, 2, 3] {
+        assert_eq!(agent["form"]["values"][i]["value"], "<hidden>");
+    }
+    for value in ["424242", "hidden-test-value"] {
+        assert!(!shown.to_string().contains(value));
+        assert!(!agent.to_string().contains(value));
+    }
+    let received = heard.try_recv().unwrap();
+    let DaemonEvent::ApprovalNeeded { facts, .. } = received.as_ref() else {
+        panic!("expected an approval");
+    };
+    let (status, waiting) = daemon.plane("GET", "/v1/approvals", &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let reviewer = &waiting["approvals"][0]["facts"];
+    assert_eq!(*reviewer, json!(facts));
+    assert_eq!(reviewer["form"]["values"][1]["value"], "424242");
+    assert_eq!(reviewer["form"]["values"][2]["value"], "hidden-test-value");
+    assert_eq!(reviewer["form"]["values"][3]["value"], "<hidden>");
+
+    let issued = app
+        .guard
+        .approve(id, "reviewer", None, Instant::now())
+        .unwrap();
+    site.approval = Some(issued.token);
+    let mut changed = site.clone();
+    changed.form.as_mut().unwrap().values[1].value = "424243".to_owned();
+    let rejected = rules.before_step(&changed).unwrap_err();
+    assert_eq!(rejected.error.code, ErrorCode::PageChanged);
+    let update = rejected.facts.unwrap();
+    assert!(!update.to_string().contains("424243"));
+    assert!(!json!(update).to_string().contains("424243"));
+    // Changing a visible field to hidden must not reuse the old visible facts.
+    let mut moved = site.clone();
+    moved.form.as_mut().unwrap().values[0].hidden = true;
+    let refused = rules.before_step(&moved).unwrap_err();
+    assert_eq!(refused.error.code, ErrorCode::PageChanged);
+    assert!(!refused.facts.unwrap().to_string().contains("visible-label"));
+    assert!(rules.before_step(&site).is_ok());
+}
+
 /// `GET /v1/approvals` lists what waits, with the facts a person is shown; an approved id
 /// that was not used can be approved again; who approved is a label; an approval asked
 /// while too many were is 429 `busy`.
