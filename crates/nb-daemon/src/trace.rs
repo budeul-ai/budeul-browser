@@ -342,13 +342,27 @@ async fn picture(taken: Option<Picture>) -> Option<Vec<u8>> {
     jpeg
 }
 
-/// Cuts every text in `value` that is longer than `max` bytes, at a character, and marks
-/// the cut.
+/// The address visible in a trace or a tab during handoff. A partial or relative
+/// address still needs the same treatment, even when it cannot be parsed as a URL.
+pub(crate) fn strip_url_suffix(text: &mut String) {
+    if let Some(at) = text.find(['?', '#']) {
+        text.truncate(at);
+    }
+}
+
+/// Remove address suffixes from the serialized copy before applying the size limit.
+/// Step commands and navigation receipts both use `url`. Diagnostics may quote relative
+/// addresses, so remove the remainder from their first delimiter as well.
 fn cut_texts(value: &mut serde_json::Value, max: usize) {
     match value {
-        serde_json::Value::String(text) if text.len() > max => {
-            text.truncate(text.floor_char_boundary(max));
-            text.push('…');
+        serde_json::Value::String(text) => {
+            if text.contains("://") {
+                strip_url_suffix(text);
+            }
+            if text.len() > max {
+                text.truncate(text.floor_char_boundary(max));
+                text.push('…');
+            }
         }
         serde_json::Value::Array(items) => {
             for item in items {
@@ -356,7 +370,15 @@ fn cut_texts(value: &mut serde_json::Value, max: usize) {
             }
         }
         serde_json::Value::Object(fields) => {
-            for (_, field) in fields.iter_mut() {
+            for (key, field) in fields.iter_mut() {
+                if let serde_json::Value::String(text) = field
+                    && matches!(
+                        key.as_str(),
+                        "url" | "url_before" | "url_after" | "action" | "href" | "message"
+                    )
+                {
+                    strip_url_suffix(text);
+                }
                 cut_texts(field, max);
             }
         }
@@ -787,6 +809,82 @@ mod tests {
         assert!(store.hours().values().sum::<u64>() < 4096);
     }
 
+    #[test]
+    fn trace_removes_address_suffixes_without_changing_the_result() {
+        use crate::{control::Control, events::Events, rules::Rules};
+        use nb_driver::Policy;
+        use nb_guard::{Guard, GuardConfig};
+        let events = Events::default();
+        let control = Control::new(None, events.clone(), None);
+        let rules = Rules::new(
+            control,
+            Arc::new(Guard::new(GuardConfig::default()).unwrap()),
+            events,
+        );
+        let mut site = crate::rules::tests::pay("trace-form");
+        site.facts.url = "https://a.example/order?private=page".to_owned();
+        site.target.as_mut().unwrap().href = Some("https://a.example/link#private-link".to_owned());
+        let form = site.form.as_mut().unwrap();
+        form.action = "https://a.example/post?private=target".to_owned();
+        form.values[0].value = "private-hidden".to_owned();
+        form.values[0].hidden = true;
+        let approval = rules.before_step(&site).unwrap_err().facts.unwrap();
+        let mut original = record("trace-form", 490_000 * MS_PER_HOUR);
+        original.url_before = "https://a.example/한글?private=before#test".into();
+        original.url_after = "https://a.example/done#private-after".into();
+        original.steps = serde_json::from_value(json!([
+            {
+                "step":{"do":"goto","url":"https://a.example/start?private=step"},
+                "status":"ok",
+                "receipts":[{
+                    "type":"navigation","url":"https://a.example/next#private-nav",
+                    "within_document":false
+                }]
+            },
+            {
+                "step":{"do":"tab","op":"new","url":"https://a.example/more#private-tab"},
+                "status":"failed",
+                "error":{"code":"timeout","message":"goto https://a.example/more?private=error failed"},
+                "approval":approval
+            }
+        ])).unwrap();
+        original.error = Some(ApiError::new(
+            ErrorCode::Timeout,
+            "could not open /next#private",
+        ));
+        let line = line_of(&original).unwrap();
+        let stored: TraceRecord = serde_json::from_slice(&line).unwrap();
+        assert!(!String::from_utf8(line).unwrap().contains("private"));
+        assert_eq!(stored.url_before, "https://a.example/한글");
+        assert_eq!(stored.url_after, "https://a.example/done");
+        assert_eq!(
+            json!(stored.steps[0])["step"]["url"],
+            "https://a.example/start"
+        );
+        assert_eq!(
+            json!(stored.steps[0])["receipts"][0]["url"],
+            "https://a.example/next"
+        );
+        assert_eq!(
+            json!(stored.steps[1])["step"]["url"],
+            "https://a.example/more"
+        );
+        let shown = stored.steps[1].approval.as_ref().unwrap();
+        assert_eq!(shown.facts.url, "https://a.example/order");
+        assert_eq!(shown.bound.href.as_deref(), Some("https://a.example/link"));
+        let sent = shown.bound.form.as_ref().unwrap();
+        assert_eq!(sent.action.as_deref(), Some("https://a.example/post"));
+        assert_eq!(sent.values[0].value, "<hidden>");
+        assert_eq!(
+            json!(original.steps[0])["step"]["url"],
+            "https://a.example/start?private=step"
+        );
+        assert_eq!(
+            json!(original.steps[1])["approval"]["form"]["action"],
+            "https://a.example/post?private=target"
+        );
+    }
+
     /// A record is one bounded line. A page can make its address two megabytes long, and a
     /// caller can send a megabyte as its name; neither is written out.
     #[test]
@@ -795,15 +893,16 @@ mod tests {
         let mut store = Store::new(scratch.0.clone());
         let mut long = record("long", 490_000 * MS_PER_HOUR);
         long.url_before = format!("https://a.example/?q={}", "가".repeat(1_000_000));
-        long.url_after = long.url_before.clone();
+        long.url_after = format!("https://a.example/{}?end=value", "가".repeat(1_000_000));
         long.caller = Some("c".repeat(1_000_000));
         long.error = Some(ApiError::new(ErrorCode::Timeout, "x".repeat(500_000)));
         store.put(long, None, None).unwrap();
         let line = store.find(&id("long"), None).unwrap().unwrap();
         assert!(line.len() < 4 * (TEXT_BYTES + 100), "{} bytes", line.len());
         let read: TraceRecord = serde_json::from_slice(&line).unwrap();
-        assert!(read.url_before.starts_with("https://a.example/?q=가가"));
-        assert!(read.url_before.ends_with('…') && read.url_before.len() <= TEXT_BYTES + 3);
+        assert_eq!(read.url_before, "https://a.example/");
+        assert!(read.url_after.starts_with("https://a.example/가가"));
+        assert!(read.url_after.ends_with('…') && read.url_after.len() <= TEXT_BYTES + 3);
         assert_eq!(read.caller.unwrap().len(), TEXT_BYTES + 3);
         assert_eq!(read.error.unwrap().code, ErrorCode::Timeout);
         // And a record with many long texts is cut once more.

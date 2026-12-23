@@ -105,7 +105,8 @@ impl Policy for Rules {
                 };
                 Err(self.ask(
                     site,
-                    asked(&facts, Some(approval_id)),
+                    &facts,
+                    approval_id,
                     ApiError::new(ErrorCode::ApprovalRequired, message),
                 ))
             }
@@ -129,7 +130,8 @@ impl Policy for Rules {
                 );
                 Err(self.ask(
                     site,
-                    asked(&facts, Some(approval_id)),
+                    &facts,
+                    approval_id,
                     ApiError::new(ErrorCode::PageChanged, message),
                 ))
             }
@@ -183,18 +185,32 @@ impl Policy for Rules {
 impl Rules {
     /// A person is asked about the step: the event for whoever shows it to them, and the
     /// refusal the step ends with.
-    fn ask(&self, site: &StepSite, facts: GuardedStep, error: ApiError) -> Refused {
-        let facts = Box::new(facts);
+    fn ask(
+        &self,
+        site: &StepSite,
+        facts: &Facts,
+        approval_id: ApprovalId,
+        error: ApiError,
+    ) -> Refused {
+        let id = Some(approval_id);
         self.events.publish(DaemonEvent::ApprovalNeeded {
             call_id: site.call.clone(),
-            facts: facts.clone(),
+            facts: Box::new(asked(facts, id)),
             at_ms: wall_ms(),
         });
+        // The driver renders both text and structured data from this copy. It is also
+        // the only copy supplied to the journal and the trace.
         Refused {
             error,
-            facts: Some(facts),
+            facts: Some(Box::new(present(facts, id, Audience::Agent))),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Audience {
+    Reviewer,
+    Agent,
 }
 
 /// What a person is shown of a step the guard asks about: the guard's facts under the id the
@@ -203,6 +219,10 @@ impl Rules {
 /// the facts shown). For a dialog the target is the element whose step opened it, and
 /// `context` is what the dialog says.
 pub fn asked(facts: &Facts, approval_id: Option<ApprovalId>) -> GuardedStep {
+    present(facts, approval_id, Audience::Reviewer)
+}
+
+fn present(facts: &Facts, approval_id: Option<ApprovalId>, audience: Audience) -> GuardedStep {
     let target = facts.target.as_ref();
     let around = target.and_then(|target| target.context.clone());
     let dialog = facts.dialog.as_ref().map(|dialog| dialog.message.clone());
@@ -228,7 +248,11 @@ pub fn asked(facts: &Facts, approval_id: Option<ApprovalId>) -> GuardedStep {
                     .iter()
                     .map(|field| ValueFacts {
                         name: field.name.clone(),
-                        value: field.value.clone(),
+                        value: if audience == Audience::Agent && field.hidden {
+                            nb_guard::HIDDEN.to_owned()
+                        } else {
+                            field.value.clone()
+                        },
                         secret: field.secret,
                     })
                     .collect(),
@@ -342,6 +366,8 @@ pub fn judge<T>(site: &StepSite, with: impl FnOnce(&Site<'_>) -> T) -> T {
                 Value::Secret {
                     filled: field.filled,
                 }
+            } else if field.hidden {
+                Value::Hidden(&field.value)
             } else {
                 Value::Text(&field.value)
             },

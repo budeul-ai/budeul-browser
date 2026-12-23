@@ -87,18 +87,21 @@ pub struct FactsValue {
     pub name: String,
     /// The value, cut; for a secret field [`HIDDEN`] when it holds something, else empty.
     pub value: String,
+    /// Only the approving person can see the contents of a hidden input.
+    pub hidden: bool,
     pub secret: bool,
 }
 
 impl FactsValue {
     fn of(field: &FieldValue<'_>) -> Self {
         let (value, secret) = match field.value {
-            Value::Text(text) => (shown(text, VALUE_CHARS), false),
+            Value::Text(text) | Value::Hidden(text) => (shown(text, VALUE_CHARS), false),
             Value::Secret { filled } => ((if filled { HIDDEN } else { "" }).to_owned(), true),
         };
         FactsValue {
             name: shown(field.name, NAME_CHARS),
             value,
+            hidden: matches!(field.value, Value::Hidden(_)),
             secret,
         }
     }

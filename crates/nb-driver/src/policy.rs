@@ -205,6 +205,8 @@ pub struct ValueSite {
     /// The text; for a select the label of the chosen option; `on` or nothing for a box.
     /// Empty for a field that takes a secret: its text never leaves the page.
     pub value: String,
+    /// A hidden input may hold an amount or recipient. Only the reviewer sees its value.
+    pub hidden: bool,
     /// The field takes a secret; `filled` says whether it holds something.
     pub secret: bool,
     pub filled: bool,

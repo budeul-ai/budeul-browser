@@ -202,10 +202,13 @@ impl Fingerprint {
 /// What a form sends, as one hash: every value that is not secret with its field's name, in
 /// order, and the number of secret fields that hold something (their text never comes here).
 fn sent(values: &[FieldValue<'_>], keys: &Keys) -> u128 {
-    let open: Vec<(&str, &str)> = values
+    // The pending approval also stores the original visibility of each value.
+    // A change between visible and hidden must never reuse that approval.
+    let open: Vec<_> = values
         .iter()
         .filter_map(|field| match field.value {
-            Value::Text(text) => Some((field.name, text)),
+            Value::Text(text) => Some((field.name, text, false)),
+            Value::Hidden(text) => Some((field.name, text, true)),
             Value::Secret { .. } => None,
         })
         .collect();
