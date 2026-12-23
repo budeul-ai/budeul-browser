@@ -73,12 +73,10 @@ fn state_tabs(
     read: impl FnOnce() -> Vec<TabSummary>,
 ) -> (View, Vec<TabSummary>) {
     let before = control.people().takes;
-    let view = control.view();
+    let human_before = control.state() == ControlState::Human;
     let mut tabs = read();
-    if view.control == ControlState::Human
-        || control.state() == ControlState::Human
-        || control.people().takes != before
-    {
+    let view = control.view();
+    if human_before || view.control == ControlState::Human || control.people().takes != before {
         for tab in &mut tabs {
             // A tab without a page title can show the address as its title.
             if tab.title == tab.url {
@@ -426,6 +424,35 @@ fn written(event: &DaemonEvent) -> Bytes {
 mod tests {
     use super::*;
     use nb_api::TabId;
+
+    #[test]
+    fn handoff_during_tab_read_returns_the_latest_holder_and_history() {
+        let control = Control::new(None, events::Events::default(), None);
+        let tabs = || {
+            vec![TabSummary {
+                id: TabId(1),
+                url: "https://example.org/report?view=full".into(),
+                title: "Report".into(),
+                active: true,
+            }]
+        };
+        let (taken, first) = state_tabs(&control, || {
+            control.take(Some("reviewer"), None).unwrap();
+            tabs()
+        });
+        assert_eq!(taken.control, ControlState::Human);
+        assert_eq!(taken.holder.as_deref(), Some("reviewer"));
+        assert_eq!(first[0].url, "https://example.org/report");
+        let (released, second) = state_tabs(&control, || {
+            control.release(Releaser::Scope(None), None).unwrap();
+            tabs()
+        });
+        assert_eq!(released.control, ControlState::Agent);
+        assert_eq!(released.holder, None);
+        assert_eq!(released.last_human.unwrap().by.as_deref(), Some("reviewer"));
+        assert_eq!(second, first);
+        assert_eq!(state_tabs(&control, tabs).1, tabs());
+    }
 
     #[test]
     fn state_masks_all_tab_urls_during_handoff_and_recovers_after_release() {

@@ -1118,7 +1118,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 | `GET /v1/tools/_catalog` | 일반 프로필은 `null`, 공개 프로필은 사용 가능한 사이트 도구 이름 배열 | agent 또는 control |
 | `POST /v1/tools/{tool}` | 일반 도구 5개 또는 허용된 공개 검색·상세 도구(§4.10) | agent 또는 control |
 | `POST /mcp` | 허용된 도구의 Streamable HTTP 연결(§8.8), TCP에서만 제공 | agent 또는 control bearer |
-| `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간. 사람이 직접 조작하거나 조회 도중 제어를 가져가면 모든 탭 주소의 쿼리와 프래그먼트를 뺀다. 반환 후 새로 조회하면 전체 주소를 보낸다. | control |
+| `GET /v1/state` | `{control, since_ms, holder, holder_live_token, help, browser, tabs, last_human}`: 제어 상태, 도움 요청, 탭, 사람이 제어한 마지막 구간. 탭 목록을 읽은 직후의 제어 상태와 마지막 제어 구간을 함께 보낸다. 사람이 직접 조작하거나 조회 도중 제어를 가져가면 모든 탭 주소의 쿼리와 프래그먼트를 뺀다. 반환 후 새로 조회하면 전체 주소를 보낸다. | control |
 | `POST /v1/control/take` | 사람이 제어를 가져간다(§6.1, §6.4) | control 또는 `controller` live token |
 | `POST /v1/control/release` | 제어를 돌려준다 | control 또는 쥔 `controller` live token |
 | `POST /v1/control/pause` | 에이전트를 멈춘다 | control |
