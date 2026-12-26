@@ -135,7 +135,7 @@ pub enum Command {
     Act(Act),
     /// Find elements by text or role, including inside frames.
     Find(Find),
-    /// Read text, links, a table or a form's fields without acting.
+    /// Read page content, downloads or tab diagnostics.
     Extract(Extract),
     /// Ask a person for help and wait for control to return.
     ///

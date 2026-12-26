@@ -17,8 +17,16 @@ pub enum DiagnosticOp {
 }
 
 impl DiagnosticOp {
+    pub const NAMES: &[&str] = &[
+        Self::Start.as_str(),
+        Self::StartVerbose.as_str(),
+        Self::Clear.as_str(),
+        Self::Stop.as_str(),
+        Self::ReloadNoCache.as_str(),
+    ];
+
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::StartVerbose => "start_verbose",

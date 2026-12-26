@@ -53,7 +53,7 @@ Run up to 20 steps, stopping on failure. Open a page with {\"do\":\"goto\",\"url
 Use current refs or a unique exact role and accessible name, even offscreen. For duplicates inspect candidates. \
 Batch known safe steps. Example: {\"steps\":[{\"do\":\"select\",\"ref\":\"e3\",\"option\":\"Blue\"},{\"do\":\"fill\",\"ref\":\"e4\",\"text\":\"hello\"}]}. \
 Upload uses flat filename and content_base64. Debug with {\"do\":\"diagnostics\",\"op\":\"start\"} or op clear, stop, reload_no_cache. \
-Cookie edit: {\"do\":\"cookie\",\"op\":\"set\",\"origin\":\"https://example.org\",\"name\":\"theme\",\"value\":\"dark\"}. For delete omit value. Shared across this profile. \
+Cookies affect the whole profile. Set: {\"do\":\"cookie\",\"op\":\"set\",\"origin\":\"https://example.org\",\"name\":\"theme\",\"value\":\"dark\"}. Delete: {\"do\":\"cookie\",\"op\":\"delete\",\"origin\":\"https://example.org\",\"name\":\"theme\"}. \
 Pointer requires the latest visual snapshot_id and CSS pixels. Check popup ids in events. \
 Use until for a known result. On \"no change seen yet\" or \"still busy\" wait or inspect, never repeat a submitted action. \
 Only retry a busy error if nothing ran. Verify consequential actions first. Stop on approval_required for human approval. \
@@ -256,7 +256,7 @@ fn step_schemas() -> Vec<Value> {
         step(
             "diagnostics",
             "Tab recording, 1h. start_verbose also includes logs.",
-            &json!({"op":{"enum":["start","start_verbose","clear","stop","reload_no_cache"]}}),
+            &json!({"op":{"enum":crate::tools::DiagnosticOp::NAMES}}),
             &["op"],
         ),
         cookie_step(),
@@ -290,7 +290,7 @@ fn targeted_step(verb: &str, description: &str, fields: &Value, required: &[&str
 fn cookie_step() -> Value {
     let mut spec = step(
         "cookie",
-        "Confirm intent. Edit one current-site cookie. No credentials.",
+        "Confirm intent. No credentials. set requires value. delete forbids value.",
         &json!({
             "origin":{"type":"string"}, "name":{"type":"string","minLength":1,"maxLength":256},
             "op":{"enum":["set","delete"]},"value":{"type":"string","maxLength":4096},
