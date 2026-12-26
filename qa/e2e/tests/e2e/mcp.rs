@@ -846,7 +846,13 @@ async fn diagnostics_mcp_edits_one_cookie_without_disclosing_its_value() {
         (10, "Day view", "day-fixture"),
     ] {
         let result=diagnostic_call(&mut m,1+i,ToolName::Act,json!({"steps":[{"do":"cookie","op":"set","origin":nb_e2e::ORIGIN_A,"name":"lab_theme","value":value,"same_site":"Lax","max_age_s":900}]})).await;
-        assert!(!result.contains(value), "{result}");
+        assert!(
+            result.contains("scope only")
+                && result.contains("what=cookies, cookie_name and origin")
+                && !result.contains("lab_theme")
+                && !result.contains(value),
+            "{result}"
+        );
         let cookies =
             diagnostic_call(&mut m, 2 + i, ToolName::Extract, json!({"what":"cookies"})).await;
         assert!(
@@ -857,14 +863,26 @@ async fn diagnostics_mcp_edits_one_cookie_without_disclosing_its_value() {
                 && !cookies.contains(value),
             "{cookies}"
         );
-        let visible = diagnostic_call(&mut m, 3 + i, ToolName::Act, check.clone()).await;
+        let read = diagnostic_call(
+            &mut m,
+            3 + i,
+            ToolName::Extract,
+            json!({"what":"cookies","cookie_name":"lab_theme","origin":nb_e2e::ORIGIN_A}),
+        )
+        .await;
+        assert!(
+            read.contains(&format!("preference value=\"{value}\"")),
+            "{read}"
+        );
+        let visible = diagnostic_call(&mut m, 4 + i, ToolName::Act, check.clone()).await;
         assert!(visible.contains(expected), "{visible}");
     }
     let mut remove = json!({"steps":[{"do":"cookie","op":"delete","origin":nb_e2e::ORIGIN_B,"name":"lab_theme"}]});
     let wrong = m.call(21, ToolName::Act, &remove).await;
     assert!(text(&wrong).contains("denied_by_policy"), "{wrong}");
     remove["steps"][0]["origin"] = json!(nb_e2e::ORIGIN_A);
-    diagnostic_call(&mut m, 22, ToolName::Act, remove).await;
+    let deleted = diagnostic_call(&mut m, 22, ToolName::Act, remove).await;
+    assert!(!deleted.contains("scope only"), "{deleted}");
     let gone = diagnostic_call(&mut m, 23, ToolName::Act, check).await;
     assert!(gone.contains("No preference"), "{gone}");
     let cookies = diagnostic_call(&mut m, 24, ToolName::Extract, json!({"what":"cookies"})).await;

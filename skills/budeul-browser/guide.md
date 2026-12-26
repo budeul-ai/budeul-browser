@@ -72,7 +72,9 @@ budeul-browser extract console
 budeul-browser act diagnostics stop
 ```
 
-Cookie edits can sign out every workspace sharing the profile. Confirm intent, exact origin, domain and path. Inspect attributes with `extract cookies` and verify changes on the page. Never send credentials or session values. See `act --help` for syntax.
+Cookie edits can sign out every workspace sharing the profile. Confirm intent, exact origin, domain and path. Never send credentials or session values. See `act --help` for syntax.
+
+A successful set checks the cookie's scope only. If asked to verify a public preference directly, read it before the next action with `budeul-browser extract cookies --cookie-name theme --origin https://demo.example` using its actual name and origin. Verify the page effect separately.
 
 ## Connection recovery
 

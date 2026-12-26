@@ -896,7 +896,12 @@ impl fmt::Display for Report<'_> {
             _ => write!(f, " · steps {}-{total} not run", ran + 1)?,
         }
         writeln!(f, " · {} ms", Thousands(data.elapsed_ms))?;
+        let mut cookie_set = false;
         for (index, outcome) in data.steps.iter().enumerate().take(ran) {
+            // A successful write verifies the name, domain and path. No stored value
+            // was read. Use only the operation retained in the redacted step.
+            cookie_set |= outcome.status == StepStatus::Ok
+                && matches!(&outcome.step, Step::Cookie(edit) if edit.op == super::CookieOp::Set);
             write!(f, "{} {} ", index + 1, outcome.step)?;
             match (&outcome.status, &outcome.error) {
                 (StepStatus::Failed, Some(error)) => write!(f, "failed: {error}")?,
@@ -914,6 +919,13 @@ impl fmt::Display for Report<'_> {
             {
                 writeln!(f, "[approval] {id} waits for a person: {facts}")?;
             }
+        }
+        if cookie_set {
+            writeln!(
+                f,
+                "[note] Cookie set checked scope only. To read a non-secret preference separately, \
+                 call extract with what=cookies, cookie_name and origin."
+            )?;
         }
         match &data.until {
             Some(UntilOutcome {
@@ -1094,6 +1106,47 @@ mod tests {
             error: None,
             approval: None,
         }
+    }
+
+    #[test]
+    fn only_a_successful_cookie_set_explains_the_scope_check_once() {
+        let edit = |op, status| {
+            let step: Step = serde_json::from_value(json!({
+                "do":"cookie", "op":op, "origin":"https://test.invalid",
+                "name":"example_theme", "path":"/private",
+                "value": (op == "set").then_some("private-marker")
+            }))
+            .unwrap();
+            outcome(step.echo(status == StepStatus::Ok), status)
+        };
+        let report = |steps| {
+            ActData {
+                steps,
+                elapsed_ms: 1,
+                until: None,
+                events: Vec::new(),
+                observation: None,
+                bot_check: None,
+            }
+            .report()
+            .to_string()
+        };
+        let set = edit("set", StepStatus::Ok);
+        let delete = edit("delete", StepStatus::Ok);
+        let failed = edit("set", StepStatus::Failed);
+        let skipped = edit("set", StepStatus::NotRun);
+        let text = report(vec![set.clone(), set, delete.clone(), failed.clone()]);
+        assert_eq!(text.matches("scope only").count(), 1);
+        assert!(text.contains("what=cookies, cookie_name and origin"));
+        for private in [
+            "test.invalid",
+            "example_theme",
+            "/private",
+            "private-marker",
+        ] {
+            assert!(!text.contains(private));
+        }
+        assert!(!report(vec![delete, failed, skipped]).contains("cookie_name"));
     }
 
     #[test]

@@ -69,6 +69,11 @@ class DiagnosticWorkflows(unittest.TestCase):
         )
         audit = {"stopped": True, "events": [{"event": "lab_refresh"}]}
         self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        extra = grade(
+            case, answer, calls + [extract("cookies", cookie_name="lab_theme")],
+            outputs + ["unrelated"], audit,
+        )
+        self.assertFalse(extra["passed"] or extra["cookie_scope_ok"])
         swapped = answer.replace("235ms", "7.2ms").replace("7.2 ms", "235 ms")
         self.assertFalse(grade(case, swapped, calls, outputs, audit)["passed"])
         duplicate = {**audit, "events": audit["events"] * 2}
@@ -107,7 +112,11 @@ class DiagnosticWorkflows(unittest.TestCase):
                     step(do="click"),
                 ]
             )
-            outputs.extend(["ok", "lab_theme value=" + value, "[view] " + shown])
+            outputs.extend([
+                "cookie set ok\n[note] scope only",
+                f'[extract] cookies of tab t1\n- lab_theme preference value="{value}"\n',
+                "[view] " + shown,
+            ])
         calls.extend(
             [step(do="cookie", op="delete", name="lab_theme"), step(do="click")]
         )
@@ -121,6 +130,21 @@ class DiagnosticWorkflows(unittest.TestCase):
         )
         listed = [extract("cookies") if c["tool"] == "extract" else c for c in calls]
         self.assertFalse(grade(case, answer, listed, outputs, audit)["passed"])
+        # A correct screen and three ledger entries cannot prove that the model read the values.
+        keep = [i for i, c in enumerate(calls) if c["tool"] != "extract"]
+        writes_only = grade(case, answer, [calls[i] for i in keep], [outputs[i] for i in keep], audit)
+        self.assertTrue(writes_only["correctness"] and writes_only["effect_ok"])
+        self.assertFalse(writes_only["passed"])
+        for other in [
+            extract("cookies"),
+            extract("cookies", cookie_name="other_theme"),
+            {**extract("cookies"), "error": True},
+        ]:
+            extra = grade(case, answer, calls + [other], outputs + ["another cookie"], audit)
+            self.assertFalse(extra["passed"] or extra["cookie_scope_ok"])
+        partial = outputs.copy()
+        partial[1] = partial[1].replace("night-fixture", "night-fixture-wrong")
+        self.assertFalse(grade(case, answer, calls, partial, audit)["passed"])
         # The interactive view omits static status lines. Reading the text
         # after the button is just as valid as a full view in the click reply.
         narrow = calls[:3] + [extract("text")] + calls[3:]
