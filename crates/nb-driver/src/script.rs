@@ -1,5 +1,4 @@
-//! The page scripts for a person who uses the tab from the conversation, apart from the
-//! agent's own (`page.js`).
+//! Fixed, isolated page helpers for human input and tab diagnostics.
 
 use nb_cdp::protocol::page::CreateIsolatedWorld;
 use nb_cdp::protocol::runtime::{CallArgument, CallFunctionOn, Evaluated};
@@ -11,6 +10,8 @@ use serde_json::{Value, json};
 pub(crate) struct Script {
     pub world: &'static str,
     pub source: &'static str,
+    /// Only helpers that explicitly return a Promise should opt into this.
+    pub await_promise: bool,
 }
 
 impl Script {
@@ -37,7 +38,7 @@ impl Script {
                 CallArgument::Value(arguments),
             ],
             return_by_value: true,
-            await_promise: false,
+            await_promise: self.await_promise,
             object_group: None,
         };
         cdp.call(Some(session), &call).await

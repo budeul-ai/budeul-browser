@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use nb_api::ApiError;
 use serde::Deserialize;
 
 use super::{Page, moved, redact, unavailable};
 use crate::script::Script;
+
+const RECENT_ACTIVITY: Duration = Duration::from_millis(300);
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -84,6 +87,7 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
     let script = Script {
         world: "budeul-timing",
         source: include_str!("timings.js"),
+        await_promise: true,
     };
     let reply = script
         .call(
@@ -91,7 +95,7 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
             &page.session,
             &page.frame,
             "performance",
-            serde_json::Value::Null,
+            serde_json::json!(page.activity.elapsed() < RECENT_ACTIVITY),
         )
         .await
         .map_err(|_| unavailable())?;

@@ -38,6 +38,7 @@ use crate::{Cancel, Driver, Inner, address};
 const SCRIPT: Script = Script {
     world: "budeul-browser-signin",
     source: include_str!("../signin.js"),
+    await_promise: false,
 };
 
 /// How long a call of the agent that is still running may take to end.

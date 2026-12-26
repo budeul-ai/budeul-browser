@@ -39,6 +39,7 @@ use crate::{Driver, Inner, address, cdp_error};
 const SCRIPT: Script = Script {
     world: "budeul-view",
     source: include_str!("view.js"),
+    await_promise: false,
 };
 const QUALITY: u8 = 60;
 /// A picture is acknowledged this long after it came, and no new one comes until then: a page

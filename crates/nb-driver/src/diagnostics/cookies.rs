@@ -122,6 +122,7 @@ async fn preference(page: &Page, name: &str, jar: &[Cookie]) -> Result<String, A
     let script = crate::script::Script {
         world: "budeul-preference",
         source: include_str!("preference.js"),
+        await_promise: false,
     };
     let reply = script
         .call(

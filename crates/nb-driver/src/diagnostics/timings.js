@@ -1,4 +1,24 @@
-function diagnosticTimings() {
+async function diagnosticTimings(_name, recentlyActive) {
+  const frameType = 'long-animation-frame';
+  const supported = globalThis.PerformanceObserver?.supportedEntryTypes?.includes(frameType);
+  // A status update (or even a subsequent rAF) can precede the compositor's
+  // timing report. Listen for the actual entry, only during this read.
+  if (recentlyActive && supported && document.visibilityState === 'visible') {
+    await new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve();
+      };
+      const observer = new PerformanceObserver(done);
+      const timer = setTimeout(done, 120);
+      try {
+        observer.observe({type: frameType});
+      } catch {
+        done();
+      }
+    });
+  }
   const nav = performance.getEntriesByType('navigation')[0];
   const duration = (begin, end) => begin >= 0 && end >= begin && end > 0 ? end - begin : null;
   const resources = performance.getEntriesByType('resource');
@@ -7,9 +27,8 @@ function diagnosticTimings() {
   // Read the document's existing buffer. Do not attach an observer to
   // every page, inspect page objects or turn on browser-wide tracing.
   const stalls = () => {
-    const type = 'long-animation-frame';
-    if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes(type)) return null;
-    const frames = performance.getEntriesByType(type);
+    if (!supported) return null;
+    const frames = performance.getEntriesByType(frameType);
     const rows = frames.sort((a, b) =>
       b.blockingDuration - a.blockingDuration || b.duration - a.duration
     ).slice(0, 5).map(frame => {

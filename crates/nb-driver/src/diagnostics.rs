@@ -79,6 +79,7 @@ fn web(tab: &Tab) -> Result<Url, ApiError> {
 struct Page {
     tab: TabId,
     doc: u64,
+    activity: Instant,
     session: SessionId,
     frame: Arc<str>,
     url: Url,
@@ -93,6 +94,7 @@ impl Page {
         Ok(Self {
             tab: id,
             doc: tab.main_frame().ok_or_else(moved)?.doc,
+            activity: tab.activity.max(tab.read_activity),
             session: tab.session.clone(),
             frame: tab.main.clone(),
             url,
