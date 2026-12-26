@@ -1,4 +1,5 @@
 """Exercise a desktop profile's opt-in loopback MCP endpoint as an independent client."""
+import base64
 import contextlib
 import errno
 import http.client
@@ -16,6 +17,16 @@ from urllib.parse import urlsplit
 
 HOST = "127.0.0.1"
 VERSION = "2025-11-25"
+
+
+def check_brand(info):
+    assert info["name"] == "budeul-browser" and info["title"] == "budeul Browser"
+    [icon] = info["icons"]
+    assert icon["mimeType"] == "image/png" and icon["sizes"] == ["32x32"]
+    prefix = "data:image/png;base64,"
+    assert icon["src"].startswith(prefix)
+    source = Path(__file__).resolve().parents[2] / "packaging/desktop/icon-32.png"
+    assert base64.b64decode(icon["src"][len(prefix):], validate=True) == source.read_bytes()
 
 
 def mcp_snapshot(cli, env, profile, workspace=None):
@@ -39,6 +50,8 @@ def mcp_snapshot(cli, env, profile, workspace=None):
                         raise RuntimeError("the stdio MCP server did not respond")
                     reply = json.loads(proc.stdout.readline())
                     assert reply["id"] == message["id"]
+                    if message["method"] == "initialize":
+                        check_brand(reply["result"]["serverInfo"])
             proc.stdin.close()
             assert proc.wait(timeout=10) == 0
             return reply["result"]
@@ -140,6 +153,7 @@ def connect_mcp(port, token, origin, *, other_token=None):
         exchange({}, 404, path=path)
     result = exchange(init)
     assert result["protocolVersion"] == VERSION
+    check_brand(result["serverInfo"])
     exchange({"jsonrpc": "2.0", "method": "notifications/initialized"}, 202)
     listed = exchange({"jsonrpc": "2.0", "id": "list", "method": "tools/list", "params": {}})
     assert sorted(tool["name"] for tool in listed["tools"]) == ["act", "extract", "find", "request_help", "snapshot"]

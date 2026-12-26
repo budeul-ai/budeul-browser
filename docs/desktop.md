@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser home" width="36" height="36"></a>
+
 # Desktop guide
 
 [Overview](../README.md) · [CLI and MCP](agent-guide.md) · [Build from source](#build-from-source)
@@ -100,6 +102,14 @@ Quit the app before replacing it. Desktop data lives in `~/Library/Application S
 The default workspace keeps its existing paths. Other workspaces store records under `profiles/<profile>/workspaces/<workspace>/`. The Electron app uses `native-profile/` and leaves older Chromium data in `profile/`. You may need to sign in again after switching engines.
 
 ## Build from source
+
+The [Browser icon](../packaging/desktop/icon.svg) uses the budeul willow leaf as a compass needle. The desktop shell and Ubuntu launcher use this SVG directly. The macOS build generates all Dock and Finder icon sizes from it. After editing the SVG, refresh the small PNG for MCP clients and Linux windows on macOS before building the Rust binaries.
+
+```sh
+sips -s format png -Z 32 packaging/desktop/icon.svg --out packaging/desktop/icon-32.png
+```
+
+For the [repository preview](images/social-preview.png), capture [the preview page](images/social-preview.html) at 1280×640 CSS pixels with a scale factor of 1.
 
 Use the [pinned Rust toolchain](../rust-toolchain.toml), Python 3, and curl. The [packaging scripts](../scripts/electron.sh) verify Electron downloads and cache them in `target/desktop-cache`. Set `BUDEUL_BROWSER_ELECTRON_CACHE` to change the cache directory.
 

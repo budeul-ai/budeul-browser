@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser 홈" width="36" height="36"></a>
+
 # budeul-browser 설계
 
 이 문서는 budeul-browser 구현의 계약이고 자세한 참조다(2026-12-04). 도구의 계약, 규칙, 그리고 [결정] 표시로 남긴 결정과 그 이유를 담는다. 구현은 이 문서와 대조하고, 계약을 바꿔야 하면 이 문서를 먼저 고친다. 최종 구조, 의도, 안전, 잰 성능을 짧게 본 그림은 [아키텍처](architecture.md)에 있다. 만든 과정(계획, 단계별 노트, 검토와 고친 기록, 잰 값 전체, 결정이 나온 경위)은 [과정 문서](process/README.md)에 있다.
@@ -967,6 +969,7 @@ RFB를 쓰는 이유:
 
 **[결정, 2026-12-04]** viewer 페이지:
 
+- 라이브 뷰의 머리글과 탭 아이콘은 앱과 같은 [버들잎 나침반](../packaging/desktop/icon.svg)을 쓴다. `/live/icon.svg`는 데몬에 포함된 정적 파일이다.
 - `GET /live/`가 페이지, `GET /live/{file}`이 그 script, style, noVNC다. token은 주소의 fragment(`/live/#token=...`)로 받는다. fragment는 서버로 가지 않는다. 페이지는 읽자마자 주소에서 지운다. 페이지는 `GET /v1/live/state`(live token을 bearer로)로 상태를 읽어 머리 줄에 보인다.
 - 응답에는 엄격한 CSP와 referrer policy, ETag(304)가 붙는다. vendored noVNC는 sha256 test가 지킨다. nb-live를 넣어 daemon이 842,200바이트 커졌고 그 가운데 noVNC가 607,276바이트다.
 - 페이지에는 "Take control"과 "Hand back" 버튼이 있다. 키는 noVNC의 canvas가 아니라 숨은 text area(`#ime`)로 받는다. 입력기와 붙여넣기는 아래 두 항목이다.
@@ -1285,6 +1288,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
 
+- **표시 이름과 아이콘.** stdio와 HTTP 모두 서버 식별자 `budeul-browser`를 유지한다. 2025-11-25의 `initialize`와 2026-07-28의 `server/discover`는 `serverInfo`에 표시 이름 `budeul Browser`와 32×32 PNG 데이터 URI를 포함한다. 이전 판의 초기화 응답과 도구 목록·호출 응답에는 아이콘을 넣지 않는다.
 - **지금.** `budeul-browser mcp`가 작업 공간에서 허용된 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
 - **[결정, 2026-12-04]** 첫 블록은 daemon의 `text`이며 요청한 경우에만 이미지나 파일 블록을 뒤에 붙인다.  `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.
 - **[결정, 2026-12-04]** stdin이 끝나면 client가 떠난 것으로 본다. 도는 호출을 답하지 않고 취소하고(연결을 닫는다) 곧바로 끝난다. `notifications/cancelled`도 그 호출의 연결을 닫아 취소한다. 아직 도는 id로 온 `tools/call`은 -32600으로 거절한다.
@@ -1296,6 +1300,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 **[결정, 2026-12-16]** 다중 작업 공간 서버(§3.4.1)에는 라이브 뷰가 없으므로, 사용자는 대화 안의 입력 영역에서 로그인하고 에이전트의 도움 요청을 처리한다. 등록된 로그인 화면이면 입력창을, 그 밖에는 [탭 화면](#탭-화면)을 본다. 아래는 먼저 입력창의 계약이다. 값은 사용자 기기에서 암호화되어 daemon에서만 풀리고, daemon이 등록된 로그인 화면에 넣어 한 번 제출한다. 근거, 화면 흐름과 한계는 [최종 설계](secure-input-proposal.md)에 있다. 여기에는 계약만 둔다.
 
+- **입력 영역 표시.** 머리글에 브라우저 로고를 문서의 일부로 넣는다. 대상 사이트의 주소를 별도로 표시하고 로고를 받기 위한 외부 요청을 보내지 않는다.
 - **설정.** `BUDEUL_BROWSER_INPUT_LISTEN`, `_URL`, `_PARENTS`, `_RULES` 넷을 모두 주면 켜진다. 일부만 있거나 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`이 아니면 daemon은 시작하지 않는다.
 - **규칙.** 어느 사이트에 무엇을 넣을지는 운영자의 규칙 파일이 정한다. 코드에는 사이트별 처리가 없다. 규칙은 `login`(아이디, 비밀번호, 제출 버튼)과 선택 항목 `code`(숫자 코드), `approve`(휴대폰 승인 대기), `person_check`(사람 확인 화면의 표시)로 된다. `code`와 `approve`가 로그인과 같은 주소에 나오는 사이트는 `shows`에 그 화면에만 보이는 요소를 적는다. 요소는 `id`, `name` 또는 `role`과 `label`로 가리킨다. 출처와 경로가 정확히 같고, 후보 가운데 보이는 요소가 하나일 때만 쓴다. 엄격 목록(§7.2)의 host는 거절한다. daemon은 시작할 때 파일을 검사하고 요청마다 다시 읽는다.
 - **control 경로.** 기본 작업 공간의 리스너에서 프로필 전체의 요청을 다룬다. `GET /v1/input/requests`는 `{requests: [{request_id, workspace, thread_id, reason, message, site, name, view, stage, expires_at_ms}]}`다. `view`가 참이면 처음부터 탭 화면인 요청이다. `ticket`은 `{user, parent_origin}`을 받아 `{ticket, url, expires_at_ms}`를 준다. 첫 `user`가 그 요청에 고정되고 다른 `user`는 403이다. `user`는 결과의 `by`로 에이전트에게 보이므로 host는 보여도 되는 이름을 쓴다. `parent_origin`은 설정에 있는 출처여야 한다. `cancel`은 열린 요청이면 값을 비운 뒤 끝낸다.

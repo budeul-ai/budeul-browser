@@ -74,6 +74,10 @@
     key('Escape')
   }
   async function exercise() {
+    const logos = document.querySelectorAll('.brand img')
+    check(logos.length === 2, 'missing start or overview icon')
+    await Promise.all([...logos].map(img => img.decode()))
+    check([...logos].every(img => img.getAttribute('src') === 'icon.svg' && img.naturalWidth > 0), 'brand icon')
     tabSearch()
     const web = { tabs: [{ id: 't1', active: true, document: 1, title: 'Example', url: 'https://example.invalid/' }] }
     const local = row('default', 'default', web)

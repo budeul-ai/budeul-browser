@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser home" width="36" height="36"></a>
+
 # Linux server
 
 [Overview](../README.md) · [Agent tools](agent-guide.md#browser-tools) · [Desktop app](desktop.md)

@@ -9,6 +9,7 @@
 //!   batches, which this server does not take (a client asking for it is offered `2025-11-25`).
 
 use crate::{ToolName, tool_specs};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -173,6 +174,17 @@ fn server_info() -> Value {
     json!({"name": "budeul-browser", "version": env!("CARGO_PKG_VERSION")})
 }
 
+/// Attach display metadata only during discovery, never on each tool result.
+fn brand(info: &mut Value) {
+    let icon = include_bytes!("../../../packaging/desktop/icon-32.png");
+    info["title"] = json!("budeul Browser");
+    info["icons"] = json!([{
+        "src": format!("data:image/png;base64,{}", STANDARD.encode(icon)),
+        "mimeType": "image/png",
+        "sizes": ["32x32"]
+    }]);
+}
+
 fn capabilities() -> Value {
     json!({"tools": {}})
 }
@@ -185,19 +197,25 @@ fn initialize(params: Option<&Value>, versions: &[&str]) -> Value {
     let version = requested
         .filter(|version| versions.contains(version))
         .unwrap_or(LEGACY_VERSIONS[0]);
+    let mut info = server_info();
+    if version == "2025-11-25" {
+        brand(&mut info);
+    }
     json!({
         "protocolVersion": version,
         "capabilities": capabilities(),
-        "serverInfo": server_info()
+        "serverInfo": info
     })
 }
 
 /// `server/discover`, answered in the modern form whatever the request's era.
 fn discover() -> Value {
-    Era::Modern.cacheable(json!({
+    let mut result = Era::Modern.cacheable(json!({
         "supportedVersions": MODERN_VERSIONS,
         "capabilities": capabilities()
-    }))
+    }));
+    brand(&mut result[META][SERVER_INFO]);
+    result
 }
 
 /// `tools/list`: the five tools as `nb_api` describes them, in its order, under their bare names.
@@ -411,6 +429,35 @@ mod tests {
         assert_eq!(site_call_id(ToolName::NavermapSearch, None), Ok(None));
         let bad = json!({"_meta": {"ai.budeul.browser/callId":false}});
         assert!(site_call_id(ToolName::NavershoppingDetail, Some(&bad)).is_err());
+    }
+
+    #[test]
+    fn discovery_shares_one_local_icon_across_transports_and_catalogs() {
+        let info = &initialize(None, LEGACY_VERSIONS)["serverInfo"];
+        assert_eq!(info["name"], "budeul-browser");
+        assert_eq!(info["title"], "budeul Browser");
+        assert_eq!(info, &discover()[META][SERVER_INFO]);
+        let site = site_handshake(discover(), &[ToolName::NavermapSearch]);
+        assert_eq!(info, &site[META][SERVER_INFO]);
+
+        let icon = &info["icons"][0];
+        assert_eq!(icon["mimeType"], "image/png");
+        assert_eq!(icon["sizes"], json!(["32x32"]));
+        let data = icon["src"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("data:image/png;base64,")
+            .unwrap();
+        let png = STANDARD.decode(data).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[16..24], &[0, 0, 0, 32, 0, 0, 0, 32]);
+
+        for result in [
+            tools_list(Era::Modern),
+            tool_result(Era::Modern, "ok", false),
+        ] {
+            assert_eq!(result[META][SERVER_INFO], server_info());
+        }
     }
 
     #[test]

@@ -243,6 +243,11 @@ async fn a_modern_client_discovers_and_calls_with_meta() {
             "params": {"_meta": modern_meta()}}),
         )
         .await;
+    let info = &discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"];
+    assert_eq!(info["name"], "budeul-browser");
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(info["title"], "budeul Browser");
+    assert_eq!(info["icons"][0]["mimeType"], "image/png");
     assert_eq!(
         discover["result"],
         json!({
@@ -251,9 +256,7 @@ async fn a_modern_client_discovers_and_calls_with_meta() {
             "capabilities": {"tools": {}},
             "ttlMs": 3_600_000,
             "cacheScope": "public",
-            "_meta": {"io.modelcontextprotocol/serverInfo": {
-                "name": "budeul-browser", "version": env!("CARGO_PKG_VERSION")
-            }}
+            "_meta": {"io.modelcontextprotocol/serverInfo": info}
         })
     );
     let list = client

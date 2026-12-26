@@ -46,7 +46,7 @@ install_electron_app() {
   }
   mkdir -p "$dest"
   cp -R "$assets/app/." "$dest/"
-  install -m644 "$assets/ko.json" "$assets/icon.svg" "$dest/"
+  install -m644 "$assets/ko.json" "$assets/icon.svg" "$assets/icon-32.png" "$dest/"
 }
 
 # Apply Electron's documented v1 fuses to the staged copy before signing.
