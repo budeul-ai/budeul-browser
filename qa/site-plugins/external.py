@@ -378,9 +378,19 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
     term = "김예시 A+B & 100%"
     result = search(term, "--call-id", "company-test")
     assert result["items"] == [{"order_id": "ORD-77", "customer": term, "status": "배송 준비"}], result
-    # A folded table row must never carry the sign-in submit hint.
-    page = cli(*scope, "snapshot")["text"]
-    assert "ORD-77" in page and "request_help" not in page
+    # The ordinary snapshot includes the synthetic column intentionally
+    # omitted by the plugin. A folded row must not trigger a login hint.
+    ordinary = subprocess.run(
+        [binary, "--json", *scope, "snapshot"],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=75,
+        check=True,
+    )
+    assert SESSION not in ordinary.stdout + ordinary.stderr and token not in ordinary.stdout + ordinary.stderr
+    page = json.loads(ordinary.stdout)["text"]
+    assert "ORD-77" in page and CANARY in page and "request_help" not in page
     replay = {
         "name": SEARCH,
         "arguments": {"query": term},
