@@ -542,3 +542,294 @@ async fn media_approval_cannot_be_reused_for_another_file() {
     assert!(!result.raw.to_string().contains("dGVzdA=="));
     s.sees("선택한 파일 없음").await;
 }
+
+async fn diagnostic_call(mcp: &mut Mcp, id: u64, tool: ToolName, args: Value) -> String {
+    let result = mcp.call(id, tool, &args).await;
+    assert_eq!(result["isError"], false, "{result}");
+    text(&result).to_owned()
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    let extract = ToolName::Extract;
+    let act = ToolName::Act;
+    let denied = m.call(1, extract, &json!({"what":"requests"})).await;
+    assert!(text(&denied).contains("wrong_state"), "{denied}");
+    let result=diagnostic_call(&mut m,2,act,json!({"steps":[{"do":"diagnostics","op":"start"},{"do":"click","role":"button","name":"Refresh inventory"}]})).await;
+    assert!(result.contains("Inventory ready"), "{result}");
+    let requests = diagnostic_call(&mut m, 3, extract, json!({"what":"requests"})).await;
+    for s in [
+        "HTTP 404",
+        "HTTP 302",
+        "from=#",
+        "total=",
+        "/api/delayed",
+        "HTTP 200",
+        "wait=",
+        "headers=",
+        "download=",
+        "0 in flight",
+    ] {
+        assert!(requests.contains(s), "missing {s}: {requests}");
+    }
+    for secret in [
+        "query-marker-private",
+        "fragment-marker-private",
+        "secret-marker-private",
+        "?ms=",
+    ] {
+        assert!(!requests.contains(secret), "{requests}");
+    }
+    let log = diagnostic_call(&mut m, 4, extract, json!({"what":"console"})).await;
+    for s in [
+        "Refreshing inventory",
+        "Fixture issue",
+        "Fixture exception",
+        "ms exception ·",
+        "[sensitive message omitted]",
+    ] {
+        assert!(log.contains(s), "{log}");
+    }
+    assert!(
+        !log.contains("do-not-return")
+            && !log.contains("Document initialized")
+            && !log.contains("Verbose progress"),
+        "{log}"
+    );
+    let timings = diagnostic_call(&mut m, 5, extract, json!({"what":"performance"})).await;
+    assert!(
+        timings.contains("ttfb=")
+            && timings.contains("/api/delayed")
+            && !timings.contains("query-marker-private"),
+        "{timings}"
+    );
+    diagnostic_call(
+        &mut m,
+        6,
+        act,
+        json!({"steps":[{"do":"diagnostics","op":"clear"}]}),
+    )
+    .await;
+    let cleared = diagnostic_call(&mut m, 7, extract, json!({"what":"requests"})).await;
+    assert!(cleared.contains("0 requests"), "{cleared}");
+    diagnostic_call(
+        &mut m,
+        8,
+        act,
+        json!({"steps":[{"do":"diagnostics","op":"reload_no_cache"}]}),
+    )
+    .await;
+    let refreshed = diagnostic_call(&mut m, 9, extract, json!({"what":"requests"})).await;
+    assert!(refreshed.contains("diagnostics.html"), "{refreshed}");
+    let new_log = diagnostic_call(&mut m, 10, extract, json!({"what":"console"})).await;
+    assert!(
+        new_log.contains("Document initialized") && !new_log.contains("Refreshing inventory"),
+        "{new_log}"
+    );
+    diagnostic_call(
+        &mut m,
+        11,
+        act,
+        json!({"steps":[{"do":"diagnostics","op":"stop"}]}),
+    )
+    .await;
+    let stopped = m.call(12, extract, &json!({"what":"console"})).await;
+    assert!(text(&stopped).contains("wrong_state"), "{stopped}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_verbose_adds_progress_without_exposing_credentials() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    diagnostic_call(
+        &mut m,
+        1,
+        ToolName::Act,
+        json!({"steps":[
+            {"do":"diagnostics","op":"start_verbose"},
+            {"do":"click","role":"button","name":"Refresh inventory"}
+        ]}),
+    )
+    .await;
+    let verbose = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"console"})).await;
+    assert!(
+        verbose.contains("Verbose progress") && !verbose.contains("do-not-return"),
+        "{verbose}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_expose_render_blocking_after_a_slow_update_without_recording() {
+    let _s = Session::open("/nav/render-stall.html").await;
+    let mut m = Mcp::start().await;
+    let view = diagnostic_call(
+        &mut m,
+        1,
+        ToolName::Act,
+        json!({"steps":[{"do":"click","role":"button","name":"Update chart"}],
+               "until":{"text":"Chart updated"}}),
+    )
+    .await;
+    assert!(view.contains("Chart updated"), "{view}");
+    let data = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"performance"})).await;
+    assert!(!data.contains("query-marker-private"), "{data}");
+    assert!(
+        data.lines().any(|line| {
+            line.starts_with("- frame +")
+                && line.contains("/nav/render-work.js")
+                && line.contains("longest_script=")
+                && line
+                    .split_once("blocking=")
+                    .and_then(|(_, tail)| tail.split_once("ms"))
+                    .and_then(|(value, _)| value.parse::<f64>().ok())
+                    .is_some_and(|ms| ms > 30.0)
+        }),
+        "{data}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_mcp_edits_one_cookie_without_disclosing_its_value() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    let check = json!({"steps":[{"do":"click","role":"button","name":"Check preference"}]});
+    for (i, expected, value) in [
+        (0, "Night view", "night-fixture"),
+        (10, "Day view", "day-fixture"),
+    ] {
+        let result=diagnostic_call(&mut m,1+i,ToolName::Act,json!({"steps":[{"do":"cookie","op":"set","origin":nb_e2e::ORIGIN_A,"name":"lab_theme","value":value,"same_site":"Lax","max_age_s":900}]})).await;
+        assert!(!result.contains(value), "{result}");
+        let cookies =
+            diagnostic_call(&mut m, 2 + i, ToolName::Extract, json!({"what":"cookies"})).await;
+        assert!(
+            cookies.contains("lab_theme")
+                && cookies.contains("sameSite=Lax")
+                && cookies.contains("values omitted")
+                && cookies.contains("cookie_name")
+                && !cookies.contains(value),
+            "{cookies}"
+        );
+        let visible = diagnostic_call(&mut m, 3 + i, ToolName::Act, check.clone()).await;
+        assert!(visible.contains(expected), "{visible}");
+    }
+    let mut remove = json!({"steps":[{"do":"cookie","op":"delete","origin":nb_e2e::ORIGIN_B,"name":"lab_theme"}]});
+    let wrong = m.call(21, ToolName::Act, &remove).await;
+    assert!(text(&wrong).contains("denied_by_policy"), "{wrong}");
+    remove["steps"][0]["origin"] = json!(nb_e2e::ORIGIN_A);
+    diagnostic_call(&mut m, 22, ToolName::Act, remove).await;
+    let gone = diagnostic_call(&mut m, 23, ToolName::Act, check).await;
+    assert!(gone.contains("No preference"), "{gone}");
+    let cookies = diagnostic_call(&mut m, 24, ToolName::Extract, json!({"what":"cookies"})).await;
+    assert!(!cookies.contains("lab_theme"), "{cookies}");
+    let missing = diagnostic_call(
+        &mut m,
+        25,
+        ToolName::Extract,
+        json!({"what":"cookies","cookie_name":"lab_theme","origin":nb_e2e::ORIGIN_A}),
+    )
+    .await;
+    assert!(missing.contains("no matching cookie"), "{missing}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_stop_at_handoff_tab_and_origin_boundaries() {
+    let s = Session::open("/nav/diagnostics.html").await;
+    let start = json!([{"do":"diagnostics","op":"start"}]);
+    let read = json!({"what":"requests"});
+    s.run(start.clone()).await;
+    s.run(json!([{"do":"tab","op":"new","url":nb_e2e::a("/index.html")}]))
+        .await;
+    s.extract(read.clone())
+        .await
+        .failed(nb_api::ErrorCode::WrongState);
+    s.run(json!([{"do":"tab","op":"focus","id":s.tab()}])).await;
+    assert!(s.extract(read.clone()).await.is_ok());
+    nb_e2e::control::take("reader").await;
+    s.extract(read.clone())
+        .await
+        .failed(nb_api::ErrorCode::HumanInControl);
+    nb_e2e::control::release("reader", None).await;
+    s.extract(read.clone())
+        .await
+        .failed(nb_api::ErrorCode::WrongState);
+    s.run(start).await;
+    s.goto(&nb_e2e::b("/index.html")).await;
+    s.extract(read).await.failed(nb_api::ErrorCode::WrongState);
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_reads_one_public_preference_but_never_a_hidden_cookie() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    for (i, name, secret) in [
+        (0, "lab_language", false),
+        (10, "lab_theme", true),
+        (20, "auth_session", false),
+    ] {
+        let value = if secret { "opaque-marker" } else { "ko-KR" };
+        let edit = json!({"steps":[{"do":"cookie","op":"set","origin":nb_e2e::ORIGIN_A,"name":name,"value":value,"http_only":secret,"path":"/"}]});
+        let set = diagnostic_call(&mut m, i + 1, ToolName::Act, edit).await;
+        assert!(!set.contains(value), "{set}");
+        let args = json!({"what":"cookies","origin":nb_e2e::ORIGIN_A,"cookie_name":name});
+        let pref = m.call(i + 2, ToolName::Extract, &args).await;
+        if i == 0 {
+            assert_eq!(pref["isError"], false, "{pref}");
+            assert!(text(&pref).contains(value), "{pref}");
+        } else {
+            assert_eq!(pref["isError"], true, "{pref}");
+            assert!(!text(&pref).contains(value), "{pref}");
+        }
+        let mut wrong = args;
+        wrong["origin"] = json!(nb_e2e::ORIGIN_B);
+        assert!(text(&m.call(i + 3, ToolName::Extract, &wrong).await).contains("denied_by_policy"));
+        let remove = json!({"steps":[{"do":"cookie","op":"delete","origin":nb_e2e::ORIGIN_A,"name":name,"path":"/"}]});
+        diagnostic_call(&mut m, i + 4, ToolName::Act, remove).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_rejects_an_ambiguous_cookie_and_preserves_its_sibling() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    let set = |path| json!({"do":"cookie","op":"set","origin":nb_e2e::ORIGIN_A,"name":"lab_overlap","path":path,"value":"opaque-marker","http_only":true});
+    diagnostic_call(
+        &mut m,
+        1,
+        ToolName::Act,
+        json!({"steps":[set("/"),set("/nav")]}),
+    )
+    .await;
+    let mut change =
+        json!({"do":"cookie","op":"delete","origin":nb_e2e::ORIGIN_A,"name":"lab_overlap"});
+    let ambiguous = m.call(2, ToolName::Act, &json!({"steps":[change]})).await;
+    assert!(text(&ambiguous).contains("multiple cookies"), "{ambiguous}");
+    let mut downgrade = set("/nav");
+    downgrade["http_only"] = json!(false);
+    let denied = m
+        .call(3, ToolName::Act, &json!({"steps":[downgrade]}))
+        .await;
+    assert!(
+        text(&denied).contains("denied_by_policy") && !text(&denied).contains("opaque-marker"),
+        "{denied}"
+    );
+    change["path"] = json!("/nav");
+    diagnostic_call(&mut m, 4, ToolName::Act, json!({"steps":[change]})).await;
+    let current = diagnostic_call(&mut m, 5, ToolName::Extract, json!({"what":"cookies"})).await;
+    assert_eq!(current.matches("lab_overlap").count(), 1, "{current}");
+    assert!(
+        current.contains("lab_overlap domain=127.0.0.1 path=/ "),
+        "{}",
+        current
+    );
+    change["path"] = json!("/");
+    diagnostic_call(&mut m, 6, ToolName::Act, json!({"steps":[change]})).await;
+}

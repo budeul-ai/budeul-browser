@@ -552,6 +552,8 @@ fn action_of(step: &Step) -> Action {
         | Step::Back {}
         | Step::Forward {}
         | Step::Reload {}
+        | Step::Diagnostics { .. }
+        | Step::Cookie(_)
         | Step::Tab { .. }
         // Not asked about: they change nothing.
         | Step::Hover { .. }
@@ -874,10 +876,15 @@ impl Run<'_> {
                 let tab = self.page()?;
                 self.history(tab, number, step, true).await
             }
-            Step::Reload {} => {
+            Step::Reload {}
+            | Step::Diagnostics {
+                op: nb_api::tools::DiagnosticOp::ReloadNoCache,
+            } => {
                 let tab = self.page()?;
                 self.reload(tab, number, step).await
             }
+            Step::Diagnostics { op } => self.recording(self.current()?, number, step, *op),
+            Step::Cookie(edit) => self.edit_cookie(self.page()?, number, step, edit).await,
             Step::Wait { .. } => self.wait_step(self.page()?, step).await,
         }
     }

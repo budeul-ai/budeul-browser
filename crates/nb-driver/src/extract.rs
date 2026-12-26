@@ -373,7 +373,11 @@ pub(crate) fn content(
 ) -> String {
     let range = range.start.min(tree.nodes.len())..range.end.min(tree.nodes.len());
     match what {
-        ExtractWhat::Downloads => unreachable!("workspace files are read separately"),
+        ExtractWhat::Downloads
+        | ExtractWhat::Requests
+        | ExtractWhat::Console
+        | ExtractWhat::Cookies
+        | ExtractWhat::Performance => unreachable!("not outline content"),
         ExtractWhat::Text => text_of(tree, range),
         ExtractWhat::Links => links_of(tree, range, issue),
         ExtractWhat::Table => tables_of(tree, range, issue),
@@ -443,6 +447,9 @@ impl Inner {
         cancel: &Cancel,
     ) -> Result<(ExtractData, String), ApiError> {
         let _turn = self.enter(ToolName::Extract, cancel).await?;
+        if args.what.diagnostic() {
+            return self.diagnostic_read(args, cancel).await;
+        }
         let tab = self.ready_tab(args.tab, cancel).await?;
         let (capture, root) = self.readable_in(tab, args.scope, cancel).await?;
         let tree = &capture.tree;

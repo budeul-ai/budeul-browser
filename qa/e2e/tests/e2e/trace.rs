@@ -251,3 +251,21 @@ async fn an_event_stream_outlives_the_limits_on_idle_and_half_sent_requests() {
     assert!(matches!(taken, DaemonEvent::ControlChanged { .. }));
     drop(half);
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostic_cookie_values_are_absent_from_trace_and_replay() {
+    let s = Session::open("/nav/diagnostics.html").await;
+    let id = call_id();
+    let cookie = "demo-private-cookie-content";
+    let set = json!({"steps":[{"do":"cookie","op":"set","name":"trace_pref","path":"/","origin":nb_e2e::ORIGIN_A,"value":cookie}],"observe":"none"});
+    let written: Reply<ActData> = s.call_as(id.clone(), ToolName::Act, set.clone()).await;
+    assert!(written.is_ok() && !written.raw.to_string().contains(cookie));
+    let trace = control::trace(&id).await.unwrap();
+    assert!(!serde_json::to_string(&trace).unwrap().contains(cookie));
+    s.run(json!([{"do":"cookie","op":"delete","name":"trace_pref","path":"/","origin":nb_e2e::ORIGIN_A}])).await;
+    let replay: Reply<ActData> = s.call_as(id, ToolName::Act, set).await;
+    assert!(replay.is_ok() && !replay.raw.to_string().contains(cookie));
+    let list = s.extract(json!({"what":"cookies"})).await;
+    assert!(list.is_ok() && !list.text().contains("trace_pref"));
+}

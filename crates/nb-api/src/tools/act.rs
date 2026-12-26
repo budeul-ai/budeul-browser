@@ -134,6 +134,10 @@ impl fmt::Display for ElementTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
+    Diagnostics {
+        op: super::DiagnosticOp,
+    },
+    Cookie(Box<super::CookieEdit>),
     Pointer {
         snapshot_id: crate::SnapshotId,
         x: u32,
@@ -454,6 +458,7 @@ impl Step {
             if sent { cut(text) } else { HIDDEN.to_owned() }
         };
         match self {
+            Step::Cookie(edit) => Step::Cookie(Box::new(edit.echo())),
             Step::Upload {
                 target, filename, ..
             } => Step::Upload {
@@ -491,6 +496,7 @@ impl Step {
 
     fn check(&self) -> Result<(), ApiError> {
         match self {
+            Step::Cookie(edit) => edit.validate(),
             Step::Upload {
                 filename,
                 content_base64,
@@ -599,6 +605,11 @@ impl fmt::Display for Step {
             Step::Back {} => f.write_str("back"),
             Step::Forward {} => f.write_str("forward"),
             Step::Reload {} => f.write_str("reload"),
+            Step::Diagnostics { op } => write!(f, "diagnostics {}", op.as_str()),
+            Step::Cookie(edit) => f.write_str(match edit.op {
+                super::CookieOp::Set => "cookie set",
+                super::CookieOp::Delete => "cookie delete",
+            }),
             Step::Wait {
                 role: Some(role),
                 name: Some(name),

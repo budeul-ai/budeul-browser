@@ -119,6 +119,23 @@ test('reducing motion tells the host to finish immediately without playing an ef
   assert.deepEqual(view.ready.map(request => request.id), [5, 6])
 })
 
+test('diagnostics use localized operation labels even when a cookie is changed', () => {
+  const { assistantCue } = require('../../packaging/desktop/app/assistant')
+  const labels = require('../../packaging/desktop/ko.json')
+  for (const [kind, label] of [
+    ['extract.cookies', '쿠키 확인'], ['extract.console', '콘솔 메시지 확인'],
+    ['extract.requests', '네트워크 요청 확인'], ['extract.performance', '페이지 성능 분석'],
+    ['act.cookie.set', '쿠키 설정'], ['act.cookie.delete', '쿠키 삭제'],
+    ['act.diagnostics.start', '진단 기록 시작'], ['act.diagnostics.stop', '진단 기록 중지'],
+    ['act.diagnostics.start_verbose', '상세 기록 시작'], ['act.diagnostics.clear', '진단 기록 지우기'],
+    ['act.diagnostics.reload_no_cache', '캐시 없이 새로고침']
+  ]) {
+    assert.equal(assistantCue(kind, false, labels).label, label)
+    assert.equal(assistantCue(kind, false, {}).tool, kind)
+    assert.equal(assistantCue(kind + '.private', false, labels).label, undefined)
+  }
+})
+
 test('activity labels never echo unknown text, interfere with a reveal or survive takeover', async () => {
   const { assistantCue } = require('../../packaging/desktop/app/assistant')
   const labels = require('../../packaging/desktop/ko.json')

@@ -145,7 +145,13 @@ class CLI:
             return len(cmd) > 1 and cmd[1] in ("tools", "run", "--help") and "-" not in cmd
         if cmd[0] == "skill":
             return cmd == ["skill"]
-        if cmd[0] == "act" and any(token in " ".join(cmd) for token in ("upload", "file://", "--approval")):
+        if cmd[0] == "extract" and any(
+            item in ("requests", "console", "cookies", "performance", "downloads") for item in cmd
+        ):
+            return False
+        if cmd[0] == "act" and any(
+            token in " ".join(cmd) for token in ("upload", "file://", "--approval", "diagnostics", "cookie")
+        ):
             return False
         return cmd[0] in (
             "snapshot",

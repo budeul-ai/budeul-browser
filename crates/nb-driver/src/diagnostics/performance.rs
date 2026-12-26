@@ -1,0 +1,169 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use nb_api::ApiError;
+use serde::Deserialize;
+
+use super::{Page, moved, redact, unavailable};
+use crate::script::Script;
+
+const RECENT_ACTIVITY: Duration = Duration::from_millis(300);
+
+#[derive(Deserialize)]
+struct Snapshot {
+    origin: String,
+    state: String,
+    elements: u32,
+    count: usize,
+    metrics: BTreeMap<String, Option<f64>>,
+    slowest: Vec<Resource>,
+    stalls: Option<Stalls>,
+}
+#[derive(Deserialize)]
+struct Resource {
+    name: String,
+    duration: f64,
+    wait: Option<f64>,
+    transfer: u64,
+    initiator: String,
+}
+
+#[derive(Deserialize)]
+struct Stalls {
+    count: usize,
+    rows: Vec<SlowFrame>,
+}
+
+#[derive(Deserialize)]
+struct SlowFrame {
+    start: f64,
+    total: f64,
+    blocking: f64,
+    render: Option<f64>,
+    script: Option<LongScript>,
+}
+
+#[derive(Deserialize)]
+struct LongScript {
+    url: String,
+    duration: f64,
+    forced: Option<f64>,
+}
+
+fn write_stalls(out: &mut String, stalls: Option<&Stalls>, origin: &str) {
+    let Some(stalls) = stalls else {
+        out.push_str("- long animation frames unavailable\n");
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "- {} long animation frames buffered · highest blocking first · document clock",
+        stalls.count,
+    );
+    for frame in stalls.rows.iter().take(5) {
+        let _ = write!(
+            out,
+            "- frame +{:.1}ms total={:.1}ms blocking={:.1}ms",
+            frame.start, frame.total, frame.blocking
+        );
+        if let Some(render) = frame.render {
+            let _ = write!(out, " render={render:.1}ms");
+        }
+        if let Some(script) = &frame.script {
+            let _ = write!(out, " longest_script={:.1}ms", script.duration);
+            if let Some(forced) = script.forced {
+                let _ = write!(out, " forced_layout={forced:.1}ms");
+            }
+            if !script.url.is_empty() {
+                let _ = write!(out, " {}", redact::address(&script.url, origin));
+            }
+        }
+        out.push('\n');
+    }
+}
+
+pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
+    let script = Script {
+        world: "budeul-timing",
+        source: include_str!("timings.js"),
+        await_promise: true,
+    };
+    let reply = script
+        .call(
+            &page.cdp,
+            &page.session,
+            &page.frame,
+            "performance",
+            serde_json::json!(page.activity.elapsed() < RECENT_ACTIVITY),
+        )
+        .await
+        .map_err(|_| unavailable())?;
+    if reply.exception_details.is_some() {
+        return Err(unavailable());
+    }
+    let raw = reply.result.value.ok_or_else(unavailable)?;
+    let data: Snapshot = serde_json::from_str(raw.get()).map_err(|_| unavailable())?;
+    if data.origin != page.url.origin().ascii_serialization() {
+        return Err(moved());
+    }
+    let mut out = format!(
+        "- {} · {} · {} elements · {} resource timings available\n- navigation",
+        data.origin,
+        redact::line(&data.state, 16),
+        data.elements,
+        data.count
+    );
+    for (label, ms) in data.metrics {
+        if let Some(ms) = ms {
+            let _ = write!(out, " {label}={ms:.1}ms");
+        }
+    }
+    out.push('\n');
+    write_stalls(&mut out, data.stalls.as_ref(), &data.origin);
+    out.push_str("- slowest resources · unavailable fields omitted\n");
+    for r in data.slowest {
+        let _ = write!(
+            out,
+            "- {:.1}ms · {} · {}",
+            r.duration,
+            redact::line(&r.initiator, 32),
+            redact::address(&r.name, &data.origin)
+        );
+        if let Some(ms) = r.wait {
+            let _ = write!(out, " wait={ms:.1}ms");
+        }
+        if r.transfer > 0 {
+            let _ = write!(out, " {}B", r.transfer);
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_timings_distinguish_missing_data_and_scrub_script_urls() {
+        let mut text = String::new();
+        let origin = "https://app.example";
+        write_stalls(&mut text, None, origin);
+        assert_eq!(text, "- long animation frames unavailable\n");
+        text.clear();
+        let data: Stalls = serde_json::from_value(serde_json::json!({
+            "count":2, "rows":[
+                {"start":100.0, "total":120.0, "blocking":70.0,
+                 "script":{"url":"https://app.example/calc.js?q=private","duration":112.0}},
+                {"start":280.0, "total":80.0, "blocking":10.0,
+                 "script":{"url":"https://cdn.example/private.js","duration":40.0}}
+            ]
+        }))
+        .unwrap();
+        write_stalls(&mut text, Some(&data), origin);
+        assert!(text.contains("blocking=70.0ms longest_script=112.0ms"));
+        assert!(text.contains("/calc.js"));
+        assert!(!text.contains("private") && !text.contains("forced_layout"));
+    }
+}

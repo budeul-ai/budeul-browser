@@ -98,6 +98,8 @@ pub struct Config {
     pub dev_cdp: bool,
     pub allow_loopback: bool,
     intranet: nb_driver::Intranet,
+    /// Shared by all workspaces backed by this profile's cookie jar.
+    pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     pub tab_limit: usize,
     pub step_timeout: Duration,
     pub batch_timeout: Duration,
@@ -355,11 +357,9 @@ impl Config {
         let dev_cdp = switch(&get, "BUDEUL_BROWSER_DEV_CDP", false)?;
         let intranet_key = "BUDEUL_BROWSER_INTRANET_ORIGINS";
         let intranet = get(intranet_key)
-            .map(|v| {
-                v.parse::<nb_driver::Intranet>()
-                    .map_err(|error| ConfigError::new(intranet_key, error))
-            })
-            .transpose()?
+            .map(|value| value.parse::<nb_driver::Intranet>())
+            .transpose()
+            .map_err(|error| ConfigError::new(intranet_key, error))?
             .unwrap_or_default();
         let allow_loopback = switch(&get, "BUDEUL_BROWSER_ALLOW_LOOPBACK", false)?;
         // The setting this one replaced also opened private ranges, through which a container
@@ -428,6 +428,7 @@ impl Config {
             dev_cdp,
             allow_loopback,
             intranet,
+            cookie_edits: Arc::default(),
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
             step_timeout: Duration::from_secs(step_timeout),
             batch_timeout: Duration::from_secs(batch_timeout),
@@ -652,6 +653,7 @@ impl Config {
             dev_cdp: self.dev_cdp,
             allow_loopback: self.allow_loopback,
             intranet: self.intranet.clone(),
+            cookie_edits: Arc::clone(&self.cookie_edits),
             tab_limit: self.tab_limit,
             step_timeout: self.step_timeout,
             batch_timeout: self.batch_timeout,
@@ -1098,6 +1100,8 @@ mod tests {
         );
         assert!(second.tokens.control.is_none());
         assert_eq!(first.guard, second.guard);
+        assert!(Arc::ptr_eq(&first.cookie_edits, &second.cookie_edits));
+        assert!(Arc::ptr_eq(&template.cookie_edits, &second.cookie_edits));
         assert_eq!(second.tab_limit, 31);
         assert!(!second.trace);
         drop(first);

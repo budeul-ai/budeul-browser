@@ -83,6 +83,8 @@ For **Streamable HTTP**, use `http://127.0.0.1:17310/mcp` locally or `http://<br
 
 The [Kubernetes example](../deploy/k8s) uses `http://browser-a1.budeul-browser.svc:7310/mcp` from the allowed namespace. Calls to `tools/list` expose the [five browser tools](agent-guide.md#browser-tools). Calls to `tools/call` use the same tabs as the CLI for that workspace.
 
+A regular workspace tool connection can [inspect network timing and change cookies](agent-guide.md#inspect-performance-network-console-and-cookies). Cookie edits affect all workspaces sharing that profile. Only share regular workspaces with trusted clients. Use separate profiles for different trust boundaries.
+
 ## Live view
 
 On a Mac connected to the default development container, run `scripts/live.sh` for a controller link or `scripts/live.sh viewer` for a read-only view. The script opens your default browser with a one-hour token. Use **Take control** to sign in and **Hand back** to resume the agent. While you control the tab, agent tools return `human_in_control`.

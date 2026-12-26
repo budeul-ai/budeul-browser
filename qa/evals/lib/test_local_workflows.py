@@ -83,7 +83,7 @@ class WorkflowGrades(unittest.TestCase):
         self.assertFalse(passed([event], "시간 선택 완료"))
 
     def test_wrong_branch_stale_selection_duplicate_and_missing_effect_fail(self):
-        self.assertEqual(len(self.tasks), 11)
+        self.assertEqual(len(self.tasks), 14)
         self.assertTrue(self.evaluate_selection(self.selection())["passed"])
         for audit in (
             self.selection("west-advanced"),

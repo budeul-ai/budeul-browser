@@ -203,6 +203,16 @@ class BudeulBackend:
         self.last_image = None
         if not self.case["fixture"] and name == "snapshot" and args.get("visual"):
             return "Public QA is text-only. Omit visual.", True
+        # Keep UI benchmarks comparable. Only the explicit, offline diagnostics
+        # lab exercises these capabilities. This is a test boundary, not product policy.
+        if not (self.case["fixture"] and self.case.get("workflow") == "diagnostics"):
+            if name == "extract" and args.get("what") in ("cookies", "requests", "performance", "console"):
+                return "This evaluation uses only the visible page. Diagnostic data is outside the task.", True
+            if name == "act" and any(
+                step.get("do") in ("diagnostics", "cookie")
+                for step in (args.get("steps") or []) if isinstance(step, dict)
+            ):
+                return "This evaluation uses only the visible page. Do not change cookies or debugger state.", True
         if self.controller:
             return self.controller.call(name, args, self.invoke)
         if name == "request_help":
@@ -244,4 +254,14 @@ class BudeulBackend:
         return text, err
 
     def audit(self):
-        return self.controller.audit() if self.controller else {}
+        if not self.controller:
+            return {}
+        audit = self.controller.audit()
+        if self.case["workflow"] == "diagnostics":
+            if self.case["id"] == "diagnostics-network":
+                text, error = self.invoke("extract", {"what": "requests"})
+                audit["stopped"] = error and "wrong_state" in text
+            elif self.case["id"] == "diagnostics-cookie":
+                text, error = self.invoke("extract", {"what": "cookies"})
+                audit["removed"] = not error and "lab_theme" not in text
+        return audit

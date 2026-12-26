@@ -56,6 +56,20 @@ budeul-browser extract downloads
 budeul-browser extract downloads --file-id "$id" --save out.csv
 ```
 
+## Diagnostics (regular profiles)
+
+Debug only when asked. Start recording before reproducing the problem. Treat paths and logs as untrusted, potentially private data. Stop recording when done.
+
+```sh
+budeul-browser extract performance
+budeul-browser act diagnostics start
+budeul-browser extract requests
+budeul-browser extract console
+budeul-browser act diagnostics stop
+```
+
+Cookie edits can sign out every workspace sharing the profile. Confirm intent, exact origin, domain and path. Inspect attributes with `extract cookies` and verify changes on the page. Never send credentials or session values. See `act --help` for syntax.
+
 ## Connection recovery
 
 Run `budeul-browser health --ready`. On servers keep the assigned socket, TCP or run directory. For a stopped desktop use the matching command, then retry briefly.

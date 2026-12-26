@@ -57,6 +57,9 @@ def has_fact(fact, text):
 
 
 def judge(case, answer, calls, outputs, audit):
+    if case["workflow"] == "diagnostics":
+        from diagnostic_workflows import grade
+        return grade(case, answer, calls, outputs, audit)
     events = audit["events"]
     control = audit["controller"]
     actions = [event["event"] for event in events]

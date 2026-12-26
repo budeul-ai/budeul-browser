@@ -189,15 +189,23 @@ class Browser:
                 if not isinstance(step, dict):
                     return self.reject(name, "잘못된 단계입니다.")
                 if (
-                    step.get("do") in ("upload", "pointer", "dialog")
+                    step.get("do") in ("upload", "pointer", "dialog", "diagnostics", "cookie")
                     or step.get("do") == "tab"
                     and step.get("op") != "focus"
                     or "url" in step
                     and step["url"] != self.case["start"]
                 ):
-                    return self.reject(name, "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요.")
-        if name == "extract" and args.get("what") == "downloads":
-            return self.reject(name, "이 과제에는 파일이 없습니다.")
+                    return self.reject(
+                        name, "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요."
+                    )
+        if name == "extract" and args.get("what") in (
+            "downloads",
+            "requests",
+            "performance",
+            "console",
+            "cookies",
+        ):
+            return self.reject(name, "이 과제에서는 공개 화면의 내용만 확인하세요.")
         result = self.by_tool[name].wire.rpc("tools/call", {"name": name, "arguments": args}, mcp=True)
         text, images = qa.result_text(result["content"])
         if images:

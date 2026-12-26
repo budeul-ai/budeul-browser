@@ -35,6 +35,7 @@ pub(crate) fn puts_into_page(step: &Step) -> bool {
         step,
         Step::Pointer { .. }
             | Step::Upload { .. }
+            | Step::Cookie(_)
             | Step::Click { .. }
             | Step::Fill { .. }
             | Step::Type { .. }
@@ -250,7 +251,15 @@ impl Run<'_> {
         let session = self.top_session(tab)?;
         let begun = self.inner.begin(tab);
         match self
-            .page_call(tab, self.cdp.call(Some(&session), &Reload {}))
+            .page_call(
+                tab,
+                self.cdp.call(
+                    Some(&session),
+                    &Reload {
+                        ignore_cache: matches!(step, Step::Diagnostics { .. }),
+                    },
+                ),
+            )
             .await
         {
             Ok(_) | Err(Halt::Dialog) => {}

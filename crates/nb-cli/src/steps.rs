@@ -38,6 +38,10 @@ pub const FORMS: &[(&str, &str)] = &[
     ("forward", "forward"),
     ("reload", "reload"),
     (
+        "diagnostics",
+        "diagnostics start|start_verbose|clear|stop|reload_no_cache",
+    ),
+    (
         "wait",
         "wait MS  or  wait text TEXT  or  wait gone REF  or  wait --role ROLE --name NAME",
     ),
@@ -66,8 +70,8 @@ pub fn arguments(
             let values = words
                 .iter()
                 .map(|word| {
-                    serde_json::from_str(word)
-                        .map_err(|error| format!("`{word}` is not JSON: {error}"))
+                    // Malformed input can contain cookie values and form data.
+                    serde_json::from_str(word).map_err(|error| format!("step is not JSON: {error}"))
                 })
                 .collect::<Result<Vec<Value>, _>>()?;
             from_json(values)
@@ -197,6 +201,9 @@ fn short(words: &[String]) -> Result<Value, String> {
         ["uncheck", target] => json!({"do": "check", "ref": target, "checked": false}),
         ["scroll", rest @ ..] => scroll(rest)?,
         [verb @ ("back" | "forward" | "reload")] => json!({"do": verb}),
+        ["diagnostics", op] if nb_api::tools::DiagnosticOp::NAMES.contains(op) => {
+            json!({"do": "diagnostics", "op": op})
+        }
         ["wait", "text", text] => json!({"do": "wait", "text": text}),
         ["wait", "gone", target] => json!({"do": "wait", "gone": target}),
         ["wait", ms] => json!({"do": "wait", "ms": number::<u64>(ms)?}),
@@ -361,6 +368,14 @@ mod tests {
             (vec!["back"], json!({"do": "back"})),
             (vec!["forward"], json!({"do": "forward"})),
             (vec!["reload"], json!({"do": "reload"})),
+            (
+                vec!["diagnostics", "start"],
+                json!({"do": "diagnostics","op":"start"}),
+            ),
+            (
+                vec!["diagnostics", "reload_no_cache"],
+                json!({"do": "diagnostics","op":"reload_no_cache"}),
+            ),
             (vec!["wait", "500"], json!({"do": "wait", "ms": 500})),
             (
                 vec!["wait", "text", "결과 3건"],
@@ -414,6 +429,10 @@ mod tests {
             (vec!["wait", "soon"], "`soon` is not a whole number"),
             (vec!["tab", "split"], "usage: act tab new [URL]"),
             (
+                vec!["diagnostics", "whatever"],
+                "usage: act diagnostics start",
+            ),
+            (
                 vec!["fly", "e1"],
                 "`fly` is not a step; the steps are goto, click",
             ),
@@ -453,6 +472,9 @@ mod tests {
         }
         let error = arguments(&words(&["{nope"]), &mut std::io::empty(), true).unwrap_err();
         assert!(error.contains("is not JSON"), "{error}");
+        let private = r#"[{"do":"cookie","value":"private-marker""#;
+        let error = arguments(&words(&[private]), &mut std::io::empty(), true).unwrap_err();
+        assert!(!error.contains("private-marker"));
         let error =
             arguments(&words(&[r#"{"url":"x"}"#]), &mut std::io::empty(), true).unwrap_err();
         assert!(error.contains("\"do\""), "{error}");
