@@ -60,10 +60,18 @@ impl Latency {
         {
             return None;
         }
+        // URLPattern treats a colon as a parameter delimiter, including
+        // inside brackets. Keep the scheme and port separators untouched.
+        let url_pattern = if ipv6 {
+            let literal = host.replace(':', r"\:");
+            format!("{}/*", origin.replacen(host, &literal, 1))
+        } else {
+            format!("{origin}/*")
+        };
         Some(Self {
             offline: false,
             matched_network_conditions: vec![Rule {
-                url_pattern: format!("{origin}/*"),
+                url_pattern,
                 latency,
                 download_throughput: -1,
                 upload_throughput: -1,

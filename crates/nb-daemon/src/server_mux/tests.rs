@@ -618,7 +618,11 @@ fn only_a_single_literal_origin_latency_rule_or_reset_can_reach_a_renderer() {
         "downloadThroughput":-1,"uploadThroughput":-1
     }]);
     assert!(scoped_latency(&args));
-    for pattern in ["https://a.example/*", "http://[::1]:3210/*"] {
+    for pattern in [
+        "https://a.example/*",
+        r"http://[\:\:1]:3210/*",
+        r"https://[2001\:db8\:\:7]/*",
+    ] {
         args["matchedNetworkConditions"][0]["urlPattern"] = json!(pattern);
         assert!(scoped_latency(&args));
     }
@@ -628,6 +632,10 @@ fn only_a_single_literal_origin_latency_rule_or_reset_can_reach_a_renderer() {
         "file:///tmp/*",
         "http://*/x",
         "https://*.example/*",
+        "http://[::1]:3210/*",
+        r"http://[\:\:1]\:3210/*",
+        r"http://[2001\:db8\:*]/*",
+        r"https\://example.org/*",
         "https://a:port/*",
         "https://x.example/secret/*",
         "http://(name)/*",

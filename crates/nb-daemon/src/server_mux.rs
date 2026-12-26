@@ -612,7 +612,9 @@ fn scoped_latency(params: &Value) -> bool {
         if !(1..=nb_api::tools::DiagnosticOp::MAX_LATENCY_MS).contains(&ms) {
             return false;
         }
-        let Some(rule) = Latency::for_origin(origin, ms) else {
+        // Rebuild and compare the entire command. Only the canonical
+        // spelling of a literal IPv6 host will round-trip.
+        let Some(rule) = Latency::for_origin(&origin.replace(r"\:", ":"), ms) else {
             return false;
         };
         rule
