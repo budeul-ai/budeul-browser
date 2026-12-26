@@ -345,6 +345,7 @@ async function start() {
     width: 1180, height: 832, minWidth: 780, minHeight: 520,
     title: 'budeul Browser — Workspaces', show: false, autoHideMenuBar: !mac,
     backgroundColor: '#f4f8f6',
+    ...(!mac && { icon: path.join(assets, 'icon-32.png') }),
     webPreferences: { ...pagePreferences, preload: path.join(__dirname, 'preload.js') }
   })
   profiles = new Profiles({ key, update, report, capture, prepareFrame })

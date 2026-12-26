@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>budeul Browser · repository preview</title>
+<style>
+  body {
+    margin: 0;
+    width: 1280px;
+    height: 640px;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    color: #f1fff8;
+    background:
+      radial-gradient(ellipse at 50% 0, #13523f99, transparent 65%),
+      linear-gradient(120deg, #0b1919, #0b1115 72%);
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(#79e5be42 1px, transparent 1.5px) center / 28px 28px;
+    mask-image: linear-gradient(90deg, black, transparent 36% 64%, black);
+  }
+  img { filter: drop-shadow(0 14px 24px #03100e66) }
+  h1 { margin: 26px 0 12px; font-size: 106px; font-weight: 680; letter-spacing: -.016em }
+  span { color: #79e5be; font-weight: 540; letter-spacing: .005em }
+  p { margin: 0; color: #cadbd6; font-size: 38px; font-weight: 420 }
+</style>
+<img src="../../packaging/desktop/icon.svg" width="170" height="170" alt="">
+<h1>budeul <span>Browser</span></h1>
+<p>Share a Chromium tab with your AI agent</p>
+</html>

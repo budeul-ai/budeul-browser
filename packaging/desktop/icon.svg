@@ -1,9 +1,23 @@
-<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
   <title>budeul Browser</title>
-  <rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="#fff" stroke="#dfe3e9"/>
-  <g transform="translate(3.4 3.4) scale(1.05)">
-    <rect x="3.9" y="5.6" width="4" height="12.8" rx="1.3" fill="#034a2e"/>
-    <rect x="16.1" y="5.6" width="4" height="12.8" rx="1.3" fill="#034a2e"/>
-    <path d="M5.4 2.9l9.5 7.2 3.7 11-9.5-7.2z" fill="#03c75a"/>
-  </g>
+  <defs>
+    <linearGradient id="browser-tile" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".62" stop-color="#f6fff9"/>
+      <stop offset="1" stop-color="#dff6eb"/>
+    </linearGradient>
+    <linearGradient id="browser-ring" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#10573f"/>
+      <stop offset=".62" stop-color="#07382e"/>
+      <stop offset="1" stop-color="#04281f"/>
+    </linearGradient>
+    <linearGradient id="browser-leaf" x1=".25" y1="1" x2=".75" y2="0">
+      <stop stop-color="#03c75a"/>
+      <stop offset="1" stop-color="#69f9a7"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="33" fill="url(#browser-tile)" stroke="#0e553f" stroke-opacity=".12" stroke-width="2"/>
+  <path d="M58 24.5A40 40 0 0 0 34 90.5M70 103.5A40 40 0 0 0 94 37.5" fill="none" stroke="url(#browser-ring)" stroke-width="12" stroke-linecap="round"/>
+  <path d="M80 19 74 70 48 109 54 58Z" fill="url(#browser-leaf)"/>
+  <path d="M80 19 64 64 48 109 54 58Z" fill="#03c75a"/>
 </svg>

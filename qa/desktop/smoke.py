@@ -194,6 +194,8 @@ def installed_test(args, root, origin):
         with (binaries.parent / "Info.plist").open("rb") as stream:
             info = plistlib.load(stream)
         assert info["CFBundleName"] == info["CFBundleDisplayName"] == "budeul Browser"
+        icon = binaries.parent / "Resources" / info["CFBundleIconFile"]
+        assert icon.read_bytes().startswith(b"icns")
         assert {"en", "ko"} <= set(info["CFBundleLocalizations"])
         assert info["CFBundleDevelopmentRegion"] in info["CFBundleLocalizations"]
         with (binaries.parent / "Resources" / "app" / "ko.json").open(encoding="utf-8") as stream:
@@ -421,6 +423,12 @@ def installed_test(args, root, origin):
         personal.request("/v1/desktop/frame", expected=404)
         assert personal.read()["mcp_port"] is None
         assets = binaries.parent / "Resources/app" if MAC else binaries / "runtime/resources/app"
+        source = Path(__file__).resolve().parents[2] / "packaging/desktop"
+        for filename in ("icon.svg", "icon-32.png"):
+            assert (assets / filename).read_bytes() == (source / filename).read_bytes()
+        if not MAC:
+            launcher = Path("/usr/share/icons/hicolor/scalable/apps/budeul-browser.svg")
+            assert launcher.read_bytes() == (assets / "icon.svg").read_bytes()
         Fixture.overview = overview_files(assets)
         call(None, "act", "goto", origin + "/overview/index.html")
         title = wait(overview_result, "the packaged overview renderer", seconds=15)

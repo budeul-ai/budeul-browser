@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser 홈" width="36" height="36"></a>
+
 # 네이버 지도와 쇼핑 공개 검색
 
 [지도](navermap.json)와 [쇼핑](navershopping.json) 플러그인은 비로그인 브라우저에서 검색하고, 결과에서 고른 장소나 상품의 상세 정보를 확인한다. 사이트별 표기와 경로는 JSON에 둔다. Rust 실행기가 단계 순서, 대상 검증과 출력 형식을 관리한다. [허용하는 규칙](../crates/nb-plugin/src/rules.rs) · [도구 스키마](../crates/nb-api/src/site.rs) · [검증 방법](../qa/site-plugins/README.md)
