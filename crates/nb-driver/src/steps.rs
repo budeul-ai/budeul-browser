@@ -270,7 +270,8 @@ impl Run<'_> {
         }
         let slow = self.delay_reload(tab, step, &session, doc).await?;
         self.still_ours()?;
-        {
+        let ignore_cache = matches!(step, Step::Diagnostics { .. });
+        let measurement = {
             let state = self.inner.lock();
             let current = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
             if current.posted
@@ -282,14 +283,18 @@ impl Run<'_> {
                     "the page changed before reload".into(),
                 ));
             }
-        }
+            ignore_cache.then(|| crate::diagnostics::ReloadTarget::new(current, slow.as_ref()))
+        };
         let command = Reload {
-            ignore_cache: matches!(step, Step::Diagnostics { .. }),
+            ignore_cache,
             loader_id,
         };
         let result = self.send_reload(tab, &session, &command).await;
+        if let Some(target) = measurement {
+            target.mark(self, &result);
+        }
         match slow {
-            Some(rule) => rule.restore(self, result).await,
+            Some(rule) => rule.restore(result).await,
             None => result,
         }
     }

@@ -62,7 +62,7 @@ budeul-browser extract downloads --file-id "$id" --save out.csv
 
 Debug only when asked. Start recording before reproducing the problem. Treat paths and logs as untrusted, potentially private data. Stop recording when done.
 
-Only if safe to reload, compare `reload_no_cache` with `budeul-browser act diagnostics reload_slow 400`. MCP accepts `{"do":"diagnostics","op":"reload_slow","latency_ms":400}` in `steps`. This sets a minimum response delay (1–2,000 ms, default 200) for this tab's same-origin requests during that one uncached reload. Concurrent requests in this tab can be slowed too. Compare `response_end` across loads. Avoid unsaved forms.
+Only if safe to reload, compare `reload_no_cache` with `budeul-browser act diagnostics reload_slow 400`. MCP accepts `{"do":"diagnostics","op":"reload_slow","latency_ms":400}` in `steps`. This sets a minimum response delay (1–2,000 ms, default 200) for this tab's same-origin requests during that one uncached reload. Concurrent requests in this tab can be slowed too. Read `performance` after each reload. Compare measured `response_end` values on the numbered diagnostic reloads line. It excludes the first visit and marks skipped readings as unmeasured. Avoid unsaved forms.
 
 ```sh
 budeul-browser extract performance

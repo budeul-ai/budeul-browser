@@ -2,7 +2,7 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use nb_api::tools::{DiagnosticOp, Receipt, Step};
+use nb_api::tools::{DiagnosticOp, Step};
 use nb_api::{ErrorCode, TabId};
 use nb_cdp::SessionId;
 use nb_cdp::protocol::network::Latency;
@@ -21,7 +21,7 @@ pub(super) fn write_note(text: &mut String, latency: Option<u16>) {
 
 pub(crate) struct SlowReload {
     page: Page,
-    ms: u16,
+    pub(super) ms: u16,
     armed: bool,
 }
 
@@ -40,25 +40,7 @@ impl Drop for SlowReload {
 }
 
 impl SlowReload {
-    // Chrome versions account for this delay in different timing phases.
-    // Mark a committed document before awaiting the reset. A failed reload
-    // or a later navigation while resetting must not label another document.
-    fn mark_load(&self, run: &Run<'_>, result: &Stepped) {
-        let Ok(receipts) = result else { return };
-        let mut state = run.inner.lock();
-        if !run.cancel.is_cancelled()
-            && let Some(tab) = state.tabs.get_mut(&self.page.tab)
-            && tab.session == self.page.session
-            && tab.main_frame().is_some_and(|f| f.doc != self.page.doc)
-            && receipts.iter().any(|r| matches!(r, Receipt::Navigation {url, within_document:false} if url == tab.url()))
-            && crate::origin(tab.url()) == self.page.url.origin().ascii_serialization()
-        {
-            tab.simulated_latency_ms = Some(self.ms);
-        }
-    }
-
-    pub(crate) async fn restore(mut self, run: &Run<'_>, result: Stepped) -> Stepped {
-        self.mark_load(run, &result);
+    pub(crate) async fn restore(mut self, result: Stepped) -> Stepped {
         let clear = Latency::default();
         let reply = self.page.cdp.call(Some(&self.page.session), &clear);
         if matches!(tokio::time::timeout(Duration::from_secs(1), reply).await,

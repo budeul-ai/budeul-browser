@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use super::{Page, moved, redact, unavailable};
 use crate::script::Script;
+use crate::{Cancel, Inner};
 
 const RECENT_ACTIVITY: Duration = Duration::from_millis(300);
 
@@ -122,7 +123,7 @@ fn write_navigation(
     }
 }
 
-pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
+pub(super) async fn read(page: &Page, inner: &Inner, cancel: &Cancel) -> Result<String, ApiError> {
     let script = Script {
         world: "budeul-timing",
         source: include_str!("timings.js"),
@@ -154,6 +155,14 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
         data.count
     );
     write_navigation(&mut out, data.navigation.as_deref(), &data.metrics);
+    if data.navigation.as_deref() == Some("reload") {
+        page.with_tab(inner, cancel, |tab| {
+            if let Some(series) = &mut tab.reloads {
+                let measured = data.metrics.get("response_end").copied().flatten();
+                series.write_measurement(&mut out, measured);
+            }
+        })?;
+    }
     super::latency::write_note(&mut out, page.simulated_latency_ms);
     write_stalls(&mut out, data.stalls.as_ref(), &data.origin);
     out.push_str("- slowest resources · unavailable fields omitted\n");

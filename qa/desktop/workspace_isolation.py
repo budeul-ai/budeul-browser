@@ -209,10 +209,16 @@ def start_diagnostics(origin, a, b, peer=None):
 
 def check_slow_reload(origin, a, b):
     """Use the document's own timing. Command time includes observation and IPC."""
-    def response_end(call, simulated=False):
+    def response_end(call, simulated=False, previous=None):
         text = call("extract", {"what": "performance"})
         assert ("simulated 800ms" in text) == simulated, text
-        return float(re.search(r"\bresponse_end=([\d.]+)ms", text)[1])
+        value = float(re.search(r"\bresponse_end=([\d.]+)ms", text)[1])
+        rows = [f"#1 slow {previous:.1f}ms"] if previous is not None else []
+        kind = "slow" if simulated else "normal"
+        rows.append(f"#{len(rows)+1} {kind} {value:.1f}ms")
+        expected = "- diagnostic reloads · measured response_end · " + " · ".join(rows)
+        assert expected in text.splitlines(), text
+        return value
 
     slow = {"steps": [{"do": "diagnostics", "op": "reload_slow", "latency_ms": 800}]}
     plain = {"steps": [{"do": "diagnostics", "op": "reload_no_cache"}]}
@@ -230,7 +236,8 @@ def check_slow_reload(origin, a, b):
         assert "800ms minimum" in reply.result()
     during, sibling = response_end(a, simulated=True), response_end(b)
     a("act", plain)
-    after = response_end(a)
+    after = response_end(a, previous=during)
+    assert response_end(b) == sibling
     print(f"Slow reload response end in ms, target {during}, sibling {sibling}, restored {after}", flush=True)
     assert during >= 750 and max(sibling, after) < 750
     assert "wrong_state" in a("extract", {"what": "requests"}, denied=True)
