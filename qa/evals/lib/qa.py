@@ -110,6 +110,48 @@ def image_id(podman: str, image: str) -> str:
     return run([podman, "image", "inspect", "--format", "{{.Id}}", image]).stdout.strip()
 
 
+def loopback_fixture(stack):
+    """One ephemeral local site and private audit per desktop trial."""
+    def stop_fixture(server):
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+        server.stdout.close()
+
+    repo = Path(REPO)
+    folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+    ledger = folder / "events.jsonl"
+    run(["cargo", "build", "--quiet", "--locked", "-p", "nb-fixture"], cwd=repo)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target"))
+    if not target.is_absolute():
+        target = repo / target
+    env = {"BUDEUL_FIXTURE_WORKFLOW_AUDIT": str(ledger)}
+    server = subprocess.Popen(
+        [
+            str(target / "debug/budeul-browser-fixture"),
+            "--root",
+            str(repo / "qa/fixtures/site"),
+            "--port-a",
+            "0",
+            "--port-b",
+            "0",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        env=env,
+    )
+    stack.callback(stop_fixture, server)
+    ready = server.stdout.readline()
+    match = re.search(r"ORIGIN_A (http://127\.0\.0\.1:\d+) and", ready)
+    if not match:
+        raise RuntimeError("Local fixture did not report an isolated origin")
+    return match[1], ledger
+
+
 def install_fixture(podman: str, container: str, target: str) -> None:
     """Copies the fixture server and the test pages in and starts it as nobody (as scripts/fixture.sh)."""
     binary = os.path.join(QA_TARGET_DIR, target, "release", "budeul-browser-fixture")

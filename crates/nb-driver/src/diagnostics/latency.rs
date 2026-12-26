@@ -14,7 +14,7 @@ pub(super) fn write_note(text: &mut String, latency: Option<u16>) {
     if let Some(ms) = latency {
         let _ = writeln!(
             text,
-            "- current document used a simulated {ms}ms minimum latency · compare response_end, delay may appear in wait or download"
+            "- simulated {ms}ms minimum latency configured for this reload · check response_end, delay may appear in wait or download"
         );
     }
 }

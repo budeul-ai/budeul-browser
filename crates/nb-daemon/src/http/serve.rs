@@ -27,12 +27,14 @@
 //! answered: from then on it is not one of the listener's connections, and the live view's own
 //! limits bound it (`nb_live::LiveLimits`).
 
+mod output;
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -53,7 +55,7 @@ use socket2::{SockRef, TcpKeepalive};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
-use tokio::task::{self, AbortHandle, JoinError, JoinSet};
+use tokio::task::{self, JoinError, JoinSet};
 
 use super::routes::refusal;
 
@@ -164,14 +166,11 @@ pub async fn serve<L: Accept>(
         };
         // At the cap, the oldest connection outside a request makes room; when every one is in
         // a request, this one waits until a request ends.
-        let mut evicted = false;
         let permit = loop {
             if let Ok(permit) = Arc::clone(&room).try_acquire_owned() {
                 break Some(permit);
             }
-            if !evicted {
-                evicted = open.evict();
-            }
+            open.retire_idle();
             tokio::select! {
                 Ok(permit) = Arc::clone(&room).acquire_owned() => break Some(permit),
                 () = open.left.notified() => {}
@@ -180,13 +179,13 @@ pub async fn serve<L: Accept>(
             }
         };
         let Some(permit) = permit else { break };
-        let busy = Arc::new(AtomicUsize::new(0));
+        let activity = Arc::new(Activity::default());
         let inside = InRequest {
-            busy: Arc::clone(&busy),
+            activity: Arc::clone(&activity),
             left: Arc::clone(&open.left),
         };
         let served = connection(io, app.clone(), limits, shutdown.clone(), permit, inside);
-        open.add(served, busy);
+        open.add(served, activity);
     }
     drop(listener);
     while open.tasks.join_next().await.is_some() {}
@@ -197,25 +196,29 @@ pub async fn serve<L: Accept>(
 struct Open {
     tasks: JoinSet<()>,
     order: VecDeque<Connection>,
-    /// Told when a connection leaves a request, so that a listener at its cap looks again for
-    /// one to close.
+    /// Wake the listener when a connection becomes idle or a selected idle
+    /// connection turns out to be processing an already delivered request.
     left: Arc<Notify>,
 }
 
 struct Connection {
     id: task::Id,
-    task: AbortHandle,
-    /// How many requests the connection is in: 0 or 1 (HTTP/1.1 serves one at a time).
-    busy: Arc<AtomicUsize>,
+    activity: Arc<Activity>,
+}
+
+#[derive(Default)]
+struct Activity {
+    requests: AtomicUsize,
+    flushing: AtomicBool,
+    retire: Notify,
 }
 
 impl Open {
-    fn add(&mut self, served: impl Future<Output = ()> + Send + 'static, busy: Arc<AtomicUsize>) {
+    fn add(&mut self, served: impl Future<Output = ()> + Send + 'static, activity: Arc<Activity>) {
         let task = self.tasks.spawn(served);
         self.order.push_back(Connection {
             id: task.id(),
-            task,
-            busy,
+            activity,
         });
     }
 
@@ -227,19 +230,16 @@ impl Open {
         self.order.retain(|connection| connection.id != id);
     }
 
-    /// Closes the oldest connection that is not in a request. Whether there was one.
-    fn evict(&mut self) -> bool {
-        let idle = self
+    /// A connection about to run its first poll can already have a complete
+    /// request waiting. Ask the oldest idle task to drain itself. Repeated
+    /// notifications while it is closing must not retire another idle task.
+    fn retire_idle(&self) {
+        if let Some(connection) = self
             .order
             .iter()
-            .position(|connection| connection.busy.load(Ordering::Acquire) == 0);
-        match idle.and_then(|at| self.order.remove(at)) {
-            Some(connection) => {
-                connection.task.abort();
-                tracing::debug!("closed the oldest idle connection to make room for a new one");
-                true
-            }
-            None => false,
+            .find(|c| c.activity.requests.load(Ordering::Acquire) == 0)
+        {
+            connection.activity.retire.notify_one();
         }
     }
 }
@@ -247,13 +247,13 @@ impl Open {
 /// Marks a connection as in a request while a request is handled.
 #[derive(Clone)]
 struct InRequest {
-    busy: Arc<AtomicUsize>,
+    activity: Arc<Activity>,
     left: Arc<Notify>,
 }
 
 impl InRequest {
     fn enter(&self) -> Inside {
-        self.busy.fetch_add(1, Ordering::AcqRel);
+        self.activity.requests.fetch_add(1, Ordering::AcqRel);
         Inside(self.clone())
     }
 }
@@ -263,7 +263,7 @@ struct Inside(InRequest);
 
 impl Drop for Inside {
     fn drop(&mut self) {
-        self.0.busy.fetch_sub(1, Ordering::AcqRel);
+        self.0.activity.requests.fetch_sub(1, Ordering::AcqRel);
         self.0.left.notify_one();
     }
 }
@@ -309,6 +309,7 @@ async fn connection<I>(
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let app = TowerToHyperService::new(app);
+    let status = inside.clone();
     let service = service_fn(move |request: hyper::Request<Incoming>| {
         let entered = inside.enter();
         let response = app.call(request);
@@ -327,15 +328,41 @@ async fn connection<I>(
         .max_buf_size(MAX_HEAD);
     // With upgrades, for the live view's WebSocket: an upgraded connection ends here and
     // goes on in the live view's own task, under the live view's own limits.
+    let output = output::Tracked::new(io, Arc::clone(&status.activity));
     let served = builder
-        .serve_connection(TokioIo::new(io), service)
+        .serve_connection(TokioIo::new(output), service)
         .with_upgrades();
     tokio::pin!(served);
-    let result = tokio::select! {
-        result = served.as_mut() => result,
-        () = stopping(&mut shutdown) => {
-            served.as_mut().graceful_shutdown();
-            served.await
+    let result = loop {
+        tokio::select! {
+            // Let Hyper process a buffered request before an idle check,
+            // even if this task has not run since the connection opened.
+            biased;
+            result = served.as_mut() => break result,
+            () = stopping(&mut shutdown) => {
+                served.as_mut().graceful_shutdown();
+                break served.await;
+            }
+            () = status.activity.retire.notified() => {
+                if status.activity.requests.load(Ordering::Acquire) != 0 {
+                    // The request was admitted after the listener checked.
+                    // Wake it to find a different idle connection.
+                    status.left.notify_one();
+                    continue;
+                }
+                if !status.activity.flushing.load(Ordering::Relaxed) {
+                    return;
+                }
+                // The body has reached Hyper but some bytes still need the
+                // socket. Under pressure a stalled reader gets a bounded drain.
+                let _writing = status.enter();
+                status.left.notify_one();
+                served.as_mut().graceful_shutdown();
+                let Ok(done) = tokio::time::timeout(limits.body, served.as_mut()).await else {
+                    return;
+                };
+                break done;
+            }
         }
     };
     if let Err(error) = result {
@@ -488,6 +515,125 @@ mod tests {
 
     const GET: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n";
     const HALF_HEAD: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: x\r\n";
+
+    /// Accept a whole backlog in the same poll, before spawned connection
+    /// tasks get their first chance to read. No packets or wall clock race.
+    struct Queued(std::sync::Mutex<VecDeque<tokio::io::DuplexStream>>);
+
+    impl Accept for Queued {
+        type Io = tokio::io::DuplexStream;
+
+        async fn accept(&self) -> io::Result<Self::Io> {
+            let next = self.0.lock().unwrap().pop_front();
+            match next {
+                Some(io) => Ok(io),
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    const COMPLETE: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+
+    async fn buffered(request: &[u8]) -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
+        let (mut client, server) = tokio::io::duplex(128);
+        client.write_all(request).await.unwrap();
+        (client, server)
+    }
+
+    async fn complete_response(mut client: tokio::io::DuplexStream) -> Vec<u8> {
+        let mut received = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut received))
+            .await
+            .expect("the buffered request was stalled")
+            .unwrap();
+        assert!(
+            received.starts_with(b"HTTP/1.1 200"),
+            "{}",
+            String::from_utf8_lossy(&received)
+        );
+        received
+    }
+
+    #[tokio::test]
+    async fn at_capacity_a_buffered_request_and_its_pending_write_survive_eviction() {
+        let (first, one) = buffered(COMPLETE).await;
+        let (last, two) = buffered(COMPLETE).await;
+        let queued = Queued(std::sync::Mutex::new(VecDeque::from([one, two])));
+        let app = Router::new().route("/healthz", get(|| async { "z".repeat(1024) }));
+        let (stop, shutdown) = watch::channel(false);
+        let task = tokio::spawn(serve(
+            queued,
+            app,
+            Limits {
+                connections: 1,
+                ..SHORT
+            },
+            shutdown,
+        ));
+        tokio::task::yield_now().await;
+        for client in [first, last] {
+            assert!(complete_response(client).await.ends_with(&[b'z'; 1024]));
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_reader_at_capacity_gets_only_a_bounded_drain() {
+        let (_not_reading, one) = buffered(COMPLETE).await;
+        let (last, two) = buffered(COMPLETE).await;
+        let queued = Queued(std::sync::Mutex::new(VecDeque::from([one, two])));
+        let app = Router::new().route("/healthz", get(|| async { "z".repeat(1024) }));
+        let (stop, shutdown) = watch::channel(false);
+        let began = tokio::time::Instant::now();
+        let task = tokio::spawn(serve(
+            queued,
+            app,
+            Limits {
+                connections: 1,
+                head: Duration::from_secs(30),
+                ..SHORT
+            },
+            shutdown,
+        ));
+        assert!(complete_response(last).await.ends_with(&[b'z'; 1024]));
+        assert!(began.elapsed() >= SHORT.body && began.elapsed() < Duration::from_secs(1));
+        stop.send(true).unwrap();
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_admitted_request_does_not_hold_a_waiter_behind_an_idle_connection() {
+        let (first, one) =
+            buffered(b"GET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+        let (_idle, two) = buffered(HALF_HEAD).await;
+        let (last, three) = buffered(COMPLETE).await;
+        let queued = Queued(std::sync::Mutex::new(VecDeque::from([one, two, three])));
+        let gate = Arc::new(Notify::new());
+        let hold = Arc::clone(&gate);
+        let app = app().route(
+            "/slow",
+            get(move || async move {
+                hold.notified().await;
+                "done"
+            }),
+        );
+        let (stop, shutdown) = watch::channel(false);
+        let task = tokio::spawn(serve(
+            queued,
+            app,
+            Limits {
+                head: Duration::from_secs(30),
+                ..SHORT
+            },
+            shutdown,
+        ));
+        assert!(complete_response(last).await.ends_with(b"ok"));
+        gate.notify_one();
+        assert!(complete_response(first).await.ends_with(b"done"));
+        stop.send(true).unwrap();
+        task.await.unwrap();
+    }
 
     #[tokio::test]
     async fn a_head_that_never_ends_and_an_idle_connection_are_closed_in_time() {

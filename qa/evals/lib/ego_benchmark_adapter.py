@@ -1,10 +1,8 @@
 """Model QA adapter for the installed ego Page API. The model supplies data, never Node code."""
 
-import tempfile
 import qa
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import uuid
@@ -126,49 +124,11 @@ class Backend:
         self.task = task
         self.versions = {"browser": "ego lite", "space": "agent-owned", "guide": GUIDE_VERSION}
         if task.get("fixture"):
-            repo = Path(qa.REPO)
-            folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-            self.ledger = folder / "events.jsonl"
-            qa.run(["cargo", "build", "--quiet", "--locked", "-p", "nb-fixture"], cwd=repo)
-            target = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target"))
-            if not target.is_absolute():
-                target = repo / target
-            env = {"BUDEUL_FIXTURE_WORKFLOW_AUDIT": str(self.ledger)}
-            server = subprocess.Popen(
-                [
-                    str(target / "debug/budeul-browser-fixture"),
-                    "--root",
-                    str(repo / "qa/fixtures/site"),
-                    "--port-a",
-                    "0",
-                    "--port-b",
-                    "0",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                env=env,
-            )
-            stack.callback(self.stop_fixture, server)
-            ready = server.stdout.readline()
-            match = re.search(r"ORIGIN_A (http://127\.0\.0\.1:\d+) and", ready)
-            if not match:
-                raise RuntimeError("Local fixture did not report an isolated origin")
-            self.origin = match[1]
+            self.origin, self.ledger = qa.loopback_fixture(stack)
             self.versions["fixture_origin"] = "per-run loopback server"
         # Use only this benchmark's managed tab; never enumerate another space.
         self.reset()
         stack.callback(self.reset)
-
-    @staticmethod
-    def stop_fixture(server):
-        server.terminate()
-        try:
-            server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait()
-        server.stdout.close()
 
     def reset(self):
         if control_lost:

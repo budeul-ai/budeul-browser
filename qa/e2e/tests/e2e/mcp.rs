@@ -558,8 +558,38 @@ fn metric_ms(text: &str, field: &str) -> f64 {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_ipv6_slow_reload_uses_the_literal_loopback_address_and_port() {
+    // The fixture's secondary listener supports IPv4-only systems as well.
+    // Only skip when it explicitly reported an absent IPv6 listener.
+    let v4_only = crate::exec(
+        Some(AGENT_USER),
+        &[
+            "grep",
+            "-q",
+            "^budeul-browser-fixture: ORIGIN_B only on 127.0.0.1:",
+            "/tmp/budeul-browser-fixture.log",
+        ],
+    )
+    .await;
+    if v4_only.status.success() {
+        eprintln!("no IPv6 loopback listener in the test container");
+        return;
+    }
+    assert_eq!(v4_only.status.code(), Some(1), "{v4_only:?}");
+    let url = nb_e2e::b("/nav/diagnostics.html").replace("localhost", "[::1]");
+    assert!(url.contains("[::1]"));
+    check_slow_reload(&url).await;
+    eprintln!("IPv6 latency and reset verified on {url}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn diagnostics_slow_reload_applies_to_one_step_and_restores_normal_requests() {
-    let _s = Session::open("/nav/diagnostics.html").await;
+    check_slow_reload("/nav/diagnostics.html").await;
+}
+
+async fn check_slow_reload(url: &str) {
+    let _s = Session::open(url).await;
     let mut m = Mcp::start().await;
     let slow = diagnostic_call(
         &mut m,

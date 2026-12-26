@@ -158,7 +158,16 @@ class BudeulBackend:
         ):
             raise RuntimeError("Browser image or fresh profile check failed")
         self.versions["image_id"] = pinned
-        self.wire = JsonLines(browser.mcp_command())
+        self.podman = options.podman
+        self.connect(stack, JsonLines(browser.mcp_command()), case)
+        self.load_headroom = getattr(options, "public_headroom", None)
+        if case["fixture"]:
+            from local_workflows import LocalController
+
+            self.controller = LocalController(case, self.container, options.podman)
+
+    def connect(self, stack, wire, case):
+        self.wire = wire
         stack.callback(self.wire.close)
         self.wire.rpc(
             "initialize",
@@ -173,7 +182,6 @@ class BudeulBackend:
         self.tools = self.wire.rpc("tools/list", {}, mcp=True)["tools"]
         if {t["name"] for t in self.tools} != TOOLS:
             raise RuntimeError("Unexpected browser tool inventory")
-        self.podman = options.podman
         self.case = case
         self.refs = {}
         self.focused = False
@@ -181,11 +189,7 @@ class BudeulBackend:
         self.controller = None
         self.scope_error = None
         self.navigation_log = []
-        self.load_headroom = getattr(options, "public_headroom", None)
-        if case["fixture"]:
-            from local_workflows import LocalController
-
-            self.controller = LocalController(case, self.container, options.podman)
+        self.load_headroom = None
 
     def invoke(self, name, args):
         result = self.wire.rpc("tools/call", {"name": name, "arguments": args}, mcp=True)
@@ -203,6 +207,8 @@ class BudeulBackend:
         self.last_image = None
         if not self.case["fixture"] and name == "snapshot" and args.get("visual"):
             return "Public QA is text-only. Omit visual.", True
+        if name == "act" and not isinstance(args.get("steps", []), list):
+            return "Expected an array of steps.", True
         # Keep UI benchmarks comparable. Only the explicit, offline diagnostics
         # lab exercises these capabilities. This is a test boundary, not product policy.
         if not (self.case["fixture"] and self.case.get("workflow") == "diagnostics"):

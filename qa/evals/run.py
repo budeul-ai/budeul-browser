@@ -189,7 +189,7 @@ def persist(out, row, trace):
         os.fsync(f.fileno())
 
 
-def run_one(options, case, model, backend_name, repeat, guide):
+def run_one(options, case, model, backend_name, repeat, guide, *, make_budeul=BudeulBackend):
     rid = uuid.uuid4().hex
     row = {
         "run_id": rid,
@@ -216,7 +216,7 @@ def run_one(options, case, model, backend_name, repeat, guide):
         with ExitStack() as stack:
             signal.alarm(150)
             if backend_name == "budeul":
-                browser = BudeulBackend(stack, options, case, rid)
+                browser = make_budeul(stack, options, case, rid)
                 developer = DEVELOPER
             else:
                 from ego_native_benchmark_adapter import open_backend
