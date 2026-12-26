@@ -8,7 +8,6 @@ import contextlib
 import json
 import os
 import plistlib
-import re
 import subprocess
 import sys
 import tempfile
