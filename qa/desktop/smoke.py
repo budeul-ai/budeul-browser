@@ -41,6 +41,11 @@ def overview_files(assets):
     return {"overview/" + name: value for name, value in files.items()}
 
 
+class FixtureServer(ThreadingHTTPServer):
+    # Chromium can fetch the scripts, styles and icon in one parallel burst.
+    request_queue_size = 32
+
+
 class Fixture(BaseHTTPRequestHandler):
     overview = {}
     personal = threading.Event()
@@ -67,7 +72,8 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_response(200)
         if path in self.overview:
             mime, data = self.overview[path]
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
@@ -644,7 +650,7 @@ if __name__ == "__main__":
     if not MAC and not args.private_bus:
         os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__,
                                       "--private-bus", *sys.argv[1:]])
-    with tempfile.TemporaryDirectory(prefix="budeul-desktop-qa-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv:
+    with tempfile.TemporaryDirectory(prefix="budeul-desktop-qa-") as tmp, FixtureServer(("127.0.0.1", 0), Fixture) as srv:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             installed_test(args, Path(tmp), f"http://127.0.0.1:{srv.server_port}")

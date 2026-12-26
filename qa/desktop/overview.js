@@ -76,7 +76,10 @@
   async function exercise() {
     const logos = document.querySelectorAll('.brand img')
     check(logos.length === 2, 'missing start or overview icon')
-    check([...logos].every(img => img.complete && img.getAttribute('src') === 'icon.svg' && img.naturalWidth > 0), 'brand icon')
+    for (const img of logos) {
+      check(img.complete && img.getAttribute('src') === 'icon.svg' && img.naturalWidth > 0,
+        'brand icon failed to load in ' + img.closest('main').id)
+    }
     tabSearch()
     const web = { tabs: [{ id: 't1', active: true, document: 1, title: 'Example', url: 'https://example.invalid/' }] }
     const local = row('default', 'default', web)
