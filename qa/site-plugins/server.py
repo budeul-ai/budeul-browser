@@ -52,7 +52,16 @@ def inside(public, bench, kind, update):
             scope = [] if public else ["--approve-scope", fixture_digest("/opt/qa/registry", package)]
             cli("plugin", "install", package + "@latest", *scope)
         if kind == "regular":
-            automatic_conversations(cli, before)
+            if bench:
+                from benchmark import measure
+
+                ws = cli(*WS, "workspace", "ensure", "--thread-id", "bench")["workspace"]
+                opened = cli(*WS, "workspace", "open", ws)
+                assert opened["available_tools"] == SITE_TOOLS.split(",")
+                target = (*WS, "--workspace", ws)
+                measure(lambda *a: cli(*target, *a), f"http://{HOST}:{FIXTURE_PORT}", "site", bench)
+            else:
+                automatic_conversations(cli, before)
             return
         if update:
             name = public[0]
@@ -392,4 +401,6 @@ if __name__ == "__main__":
             host(args.image, None, args.benchmark, "generic")
         if not args.public and not args.benchmark:
             host(args.image, None, 0, "regular")
-        host(args.image, args.public, args.benchmark, "site", args.rule_update)
+        host(
+            args.image, args.public, args.benchmark, "regular" if args.benchmark else "site", args.rule_update
+        )

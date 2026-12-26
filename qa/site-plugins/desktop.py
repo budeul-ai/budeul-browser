@@ -137,8 +137,13 @@ def exercise(app, root, mirror, public, rounds=0):
 
         app.desktop("create", "account", "--agent-instance-id", "a")
         app.desktop("open", "account")
-        measure(lambda *a: run("--profile", "account", *a), mirror.origin, "generic", rounds)
-        measure(lambda *a: run(*scope, *a), mirror.origin, "site", rounds)
+        regular = ("--profile", "account")
+        auto = run(*regular, "workspace", "ensure", "--thread-id", "bench")["workspace"]
+        run(*regular, "workspace", "open", auto)
+        target = (*regular, "--workspace", auto)
+        assert [t["name"] for t in run(*target, "plugin", "tools")["tools"]] == TOOLS.split(",")
+        measure(lambda *a: run(*regular, *a), mirror.origin, "generic", rounds)
+        measure(lambda *a: run(*target, *a), mirror.origin, "site", rounds)
         return
     run(*scope, "snapshot", ok=False)
     run(*scope, "act", "goto", "about:blank", ok=False)

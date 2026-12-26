@@ -57,7 +57,7 @@ uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
 python3 -B qa/site-plugins/benchmark.py target/server-site.log
 ```
 
-[benchmark.py](benchmark.py)는 사이트별로 검색 10건과 검색 후 상세 10건을 기본 도구와 `plugin run`에 각각 실행한다. `--benchmark 5`는 이 측정을 다섯 번 반복한다. 성공 수, 호출 수, 응답 문자 수, 시간 중앙값과 p95를 출력한다. 설치·시작과 팝업 정리 시간은 제외한다. 모델의 토큰과 실사이트 성공률은 측정하지 않는다.
+[benchmark.py](benchmark.py)는 사이트별로 검색 10건과 검색 후 상세 10건을 기본 도구와 일반 프로필의 새 대화에서 자동 활성화한 `plugin run`에 각각 실행한다. `--benchmark 5`는 이 측정을 다섯 번 반복한다. 성공 수, 호출 수, 응답 문자 수, 시간 중앙값과 p95를 출력한다. 설치·시작과 팝업 정리 시간은 제외한다. 모델의 토큰과 실사이트 성공률은 측정하지 않는다.
 
 ## 공개 사이트 확인
 
