@@ -981,45 +981,8 @@ mod tests {
     /// stays open, and what comes after is read.
     #[tokio::test]
     async fn drops_an_answer_over_the_limit_and_carries_on() {
-        let small = CdpOptions {
-            max_message_bytes: 64 * 1024,
-            ..options()
-        };
-        let (cdp, browser) = FakeBrowser::connect(&small);
-        let mut events = cdp.subscribe(None);
-        browser.answer(
-            "DOMSnapshot.captureSnapshot",
-            Answer::Result(json!({"text": "x".repeat(300_000)})),
-        );
-        let error = cdp
-            .call_raw(None, "DOMSnapshot.captureSnapshot", &json!({}))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&error, CdpError::TooLarge { method, max: 65_536 } if method == "DOMSnapshot.captureSnapshot"),
-            "{error}"
-        );
-        // An event over the limit is lost; the one behind it arrives.
-        browser.emit(
-            None,
-            "Runtime.consoleAPICalled",
-            json!({"args": "a".repeat(200_000)}),
-        );
-        browser.emit(None, "Target.targetDestroyed", json!({}));
-        assert_eq!(
-            events.next().await.unwrap().method(),
-            "Target.targetDestroyed"
-        );
-        browser.answer("Test.after", Answer::Echo);
-        let reply = cdp
-            .call_raw(None, "Test.after", &json!({"n": 1}))
-            .await
-            .unwrap();
-        assert_eq!(reply.json(), br#"{"n":1}"#);
-    }
-
-    #[tokio::test]
-    async fn a_dropped_message_leaves_no_page_data_in_the_log() {
+        // Exercise both warning callsites under one subscriber. Concurrent
+        // first registration without a subscriber can lose a warning.
         #[derive(Clone, Default)]
         struct Log(Arc<Mutex<Vec<u8>>>);
         impl std::io::Write for Log {
@@ -1045,15 +1008,51 @@ mod tests {
         };
         let (cdp, browser) = FakeBrowser::connect(&small);
         let mut events = cdp.subscribe(None);
-        let secret = "s3cret".repeat(20_000);
-        browser.answer("a", Answer::Result(json!(secret)));
-        cdp.call_raw(None, "a", &json!({})).await.unwrap_err();
-        browser.emit(None, "b", json!(secret));
+        browser.answer(
+            "DOMSnapshot.captureSnapshot",
+            Answer::Result(json!({"text": "s3cret".repeat(50_000)})),
+        );
+        let error = cdp
+            .call_raw(None, "DOMSnapshot.captureSnapshot", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, CdpError::TooLarge { method, max: 65_536 } if method == "DOMSnapshot.captureSnapshot"),
+            "{error}"
+        );
+        // An event over the limit is lost; the one behind it arrives.
+        browser.emit(
+            None,
+            "Runtime.consoleAPICalled",
+            json!({"args": "private-event".repeat(20_000)}),
+        );
         browser.emit(None, "Target.targetDestroyed", json!({}));
-        events.next().await.unwrap();
+        assert_eq!(
+            events.next().await.unwrap().method(),
+            "Target.targetDestroyed"
+        );
+        browser.answer("Test.after", Answer::Echo);
+        let reply = cdp
+            .call_raw(None, "Test.after", &json!({"n": 1}))
+            .await
+            .unwrap();
+        assert_eq!(reply.json(), br#"{"n":1}"#);
+
         let log = String::from_utf8(lock(&log.0).clone()).unwrap();
-        assert_eq!(log.matches("over the size limit").count(), 2, "{log}");
-        assert!(!log.contains("s3c"), "{log}");
+        assert_eq!(
+            log.matches("dropped an answer over the size limit").count(),
+            1,
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("dropped a message over the size limit").count(),
+            1,
+            "{log}"
+        );
+        assert!(
+            !log.contains("s3c") && !log.contains("private-event"),
+            "{log}"
+        );
     }
 
     #[tokio::test]
