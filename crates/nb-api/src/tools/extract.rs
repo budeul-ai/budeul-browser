@@ -11,6 +11,11 @@ use crate::{ApiError, Ref, TabId};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExtractArgs {
+    /// A named site preference is separate from the attribute-only list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,9 +41,21 @@ pub enum ExtractWhat {
     /// Fields with their current values; secret values are hidden.
     Form,
     Downloads,
+    Performance,
+    Requests,
+    Console,
+    Cookies,
 }
 
 impl ExtractWhat {
+    #[must_use]
+    pub fn diagnostic(self) -> bool {
+        matches!(
+            self,
+            Self::Performance | Self::Requests | Self::Console | Self::Cookies
+        )
+    }
+
     /// The word a call says: `text`, `links`, `table` or `form`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -48,6 +65,10 @@ impl ExtractWhat {
             ExtractWhat::Table => "table",
             ExtractWhat::Form => "form",
             ExtractWhat::Downloads => "downloads",
+            ExtractWhat::Performance => "performance",
+            ExtractWhat::Requests => "requests",
+            ExtractWhat::Console => "console",
+            ExtractWhat::Cookies => "cookies",
         }
     }
 }
@@ -57,6 +78,21 @@ impl Arguments for ExtractArgs {
     type Data = ExtractData;
 
     fn check(&self) -> Result<(), ApiError> {
+        if (self.cookie_name.is_some() || self.origin.is_some())
+            && (self.what != ExtractWhat::Cookies
+                || self
+                    .cookie_name
+                    .as_ref()
+                    .is_none_or(|n| n.is_empty() || n.len() > 256)
+                || self
+                    .origin
+                    .as_ref()
+                    .is_none_or(|o| o.is_empty() || o.len() > 512))
+        {
+            return Err(ApiError::invalid_argument(
+                "use cookie_name and origin together only with cookies",
+            ));
+        }
         if self.what == ExtractWhat::Downloads {
             if self.scope.is_some()
                 || self.tab.is_some()
@@ -74,6 +110,11 @@ impl Arguments for ExtractArgs {
             }
         } else if self.file_id.is_some() {
             return Err(ApiError::invalid_argument("file_id requires downloads"));
+        }
+        if self.what.diagnostic() && self.scope.is_some() {
+            return Err(ApiError::invalid_argument(
+                "diagnostics are tab-scoped; omit ref",
+            ));
         }
         check_max_chars(self.max_chars)
     }

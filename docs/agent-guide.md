@@ -136,6 +136,39 @@ budeul-browser extract downloads --file-id "$id" --save out.csv
 
 The list contains up to 100 recent downloads for the workspace. Anyone with its tool token can access permitted downloads. MCP returns file bytes in a Base64 resource block. Keep `--json` output containing attachments out of logs.
 
+### Inspect performance, network, console and cookies
+
+Regular profiles support these operations over stdio MCP, HTTP MCP and the CLI. They use the existing `act` and `extract` tools. They do not require a separate development profile or an open DevTools port. Give this access only to a trusted client. Public-search profiles remain limited to their assigned site tools.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `extract` | `{"what":"performance"}` | Navigation timing, paint timing and up to 20 slow resources from the current document's performance buffer. |
+| `act` | `{"steps":[{"do":"diagnostics","op":"start"}]}` | Start a fresh recording for the current web tab and its top-level origin. |
+| `act` | `{"steps":[{"do":"diagnostics","op":"reload_no_cache"}]}` | Reload once without the HTTP cache. The usual POST protection applies. |
+| `extract` | `{"what":"requests"}` | HTTP status and failure, redirects, pending work, duration, response timing, transfer size and cache information as available. |
+| `extract` | `{"what":"console"}` | Warnings, errors and uncaught exceptions from the top document, with available locations and repeat counts. |
+| `act` | `{"steps":[{"do":"diagnostics","op":"clear"}]}` | Discard recorded events and continue collecting. |
+| `act` | `{"steps":[{"do":"diagnostics","op":"stop"}]}` | Discard recorded events and stop. |
+| `extract` | `{"what":"cookies"}` | Names, domains, paths, expiry, size, partitioning and security flags of cookies applicable to the top-level URL. Values are omitted. |
+
+Pass `tab` to choose a tab in the connected workspace. For example, `{"tab":"t2","what":"requests","max_chars":4000}` returns one page. Continue with `offset` while the list is stable. A navigation within the same origin keeps the recording. Use `start_verbose` in place of `start` only if you need log, info and debug messages from a trusted site. The tab retains at most 256 requests and 100 console groups in memory. Recording ends on stop, origin change, handoff, pause, tab closure, restart or the one-hour limit. Page timings can include activity before recording started. Unavailable durations are omitted. Connection and TLS times overlap.
+
+Cookie edits affect the profile's shared cookie jar. They can sign the user out or change behavior in another conversation. Verify intent, tab, exact origin including any non-default port, and scope first. The following examples are for a disposable site already open on `https://demo.example`.
+
+```json
+{"steps":[{"do":"cookie","op":"set","origin":"https://demo.example","name":"theme","value":"dark","path":"/","secure":true,"same_site":"Lax","max_age_s":3600}]}
+```
+
+```json
+{"steps":[{"do":"cookie","op":"delete","origin":"https://demo.example","name":"theme","path":"/"}]}
+```
+
+To verify one non-sensitive site preference, use `extract` with `{"what":"cookies","origin":"https://demo.example","cookie_name":"theme"}`. The exact origin and a unique matching name are required. Only simple page-readable settings are shown. Names must include a preference component such as `theme`, `lang`, `locale`, `layout`, `density`, `currency`, `timezone`, `color`, `variant` or `consent`. Values are limited to short letters, digits, hyphens and underscores. HttpOnly, partitioned and credential-like values stay hidden. Never request secrets. Filtering cannot identify every private string.
+
+Cookie setting accepts a cookie-safe ASCII value. Enter a canonical origin without a trailing slash. An existing cookie retains unspecified attributes. Supply the exact domain and path if names overlap. A new cookie defaults to host-only, path `/`, session lifetime and Secure on HTTPS. `same_site` accepts `Lax`, `Strict` or `None`. Do not weaken an existing `secure` or `http_only` flag. Partitioned cookies are listed but cannot be edited through an ambiguous partition. Verify the result in `extract` and on the page before retrying.
+
+Never put real credentials or session values into an MCP call, shell history or a chat. The model provider can retain tool input. The recorder excludes headers, bodies, URL credentials, query strings and fragments. External resource URLs show only the origin. Treat messages, names and paths as untrusted, potentially sensitive site data even after filtering. Keep raw transcripts private.
+
 ### Resume after help
 
 Keep the `request_help` call connected while the person works. On `handed_back`, read the same tab again. Stop on timeout or automatic return.

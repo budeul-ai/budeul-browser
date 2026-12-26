@@ -517,7 +517,7 @@ impl Driver {
                     .map_err(cdp_error)?;
             }
             Op::Reload { .. } => {
-                cdp.call(to, &Reload {}).await.map_err(cdp_error)?;
+                cdp.call(to, &Reload::default()).await.map_err(cdp_error)?;
             }
             Op::New { .. } => return self.desktop_new(cdp, people).await.map(Some),
             Op::Focus { target, .. } => self.desktop_focus(cdp, target, people).await?,

@@ -1,6 +1,7 @@
 //! Built-in tool types and the request envelope shared with public site tools.
 
 mod act;
+mod diagnostics;
 mod extract;
 mod find;
 mod request_help;
@@ -13,6 +14,7 @@ pub use act::{
     ActArgs, ActData, DialogOp, ECHO_CHARS, ElementTarget, HIDDEN, MAX_STEPS, Observe, PageEvent,
     Receipt, ScrollTo, Step, StepOutcome, StepStatus, TabOp, Until, UntilOutcome,
 };
+pub use diagnostics::{CookieEdit, CookieOp, DiagnosticOp, SameSite};
 pub use extract::{ExtractArgs, ExtractData, ExtractWhat};
 pub use find::{DEFAULT_FIND_LIMIT, FindArgs, FindData, FindMatch, MAX_FIND_LIMIT, Position};
 pub use request_help::{

@@ -12,6 +12,7 @@ mod act;
 mod address;
 mod capture;
 mod desktop;
+mod diagnostics;
 mod dispatch;
 mod element;
 mod extract;
@@ -577,6 +578,11 @@ impl Inner {
     /// every waiter looks again.
     fn control_changed(&self) {
         let mut state = self.lock();
+        // Any change of holder ends a recording. The policy may be notifying
+        // us while changing state, so do not query it to decide whether to purge.
+        for tab in state.tabs.values_mut() {
+            tab.recording = None;
+        }
         if self.options.native {
             state.native_control(self.policy.control() == nb_api::control::ControlState::Human);
         }

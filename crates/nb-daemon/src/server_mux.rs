@@ -385,7 +385,12 @@ impl Hub {
             }
         }
         if let Some(session) = cmd.session_id {
-            if !self.map.has_session(owner, session) || !session_method(method) {
+            if !self.map.has_session(owner, session)
+                || !(session_method(method)
+                    || (!self.visitor
+                        && is_cookie_method(method)
+                        && scoped_cookie_command(method, &parse(cmd.params)?)))
+            {
                 return self.refuse(call);
             }
         } else {
@@ -575,6 +580,57 @@ fn parse(raw: Option<&serde_json::value::RawValue>) -> io::Result<Value> {
     raw.map_or(Ok(Value::Null), |s| {
         serde_json::from_str(s.get()).map_err(io::Error::from)
     })
+}
+
+// Only the driver, after binding a tool call to a page, may send these
+// commands. Never allow browser-wide queries, empty URLs or bulk deletion.
+fn is_cookie_method(method: &str) -> bool {
+    matches!(
+        method,
+        "Network.getCookies" | "Network.setCookie" | "Network.deleteCookies"
+    )
+}
+
+fn scoped_cookie_command(method: &str, params: &Value) -> bool {
+    let single_web_url = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            let origin = nb_driver::origin(s);
+            (origin.starts_with("http://") || origin.starts_with("https://"))
+                && s.strip_prefix(&origin)
+                    .is_some_and(|path| path.starts_with('/'))
+                && !s.contains(['?', '#'])
+                && !s.chars().any(char::is_control)
+        })
+    };
+    let Some(fields) = params.as_object() else {
+        return false;
+    };
+    if method == "Network.getCookies" {
+        return fields.len() == 1
+            && params["urls"]
+                .as_array()
+                .is_some_and(|list| list.len() == 1 && single_web_url(&list[0]));
+    }
+    if !is_cookie_method(method)
+        || !single_web_url(&params["url"])
+        || params["name"].as_str().is_none_or(str::is_empty)
+        || !params["path"].as_str().is_some_and(|v| v.starts_with('/'))
+    {
+        return false;
+    }
+    let common = ["name", "domain", "url", "path"];
+    if method == "Network.deleteCookies" {
+        return params["domain"].as_str().is_some_and(|s| !s.is_empty())
+            && fields.keys().all(|s| common.contains(&s.as_str()));
+    }
+    params["value"].is_string()
+        && fields.keys().all(|s| {
+            common.contains(&s.as_str())
+                || matches!(
+                    s.as_str(),
+                    "value" | "secure" | "httpOnly" | "sameSite" | "expires"
+                )
+        })
 }
 
 /// These are the only renderer-scoped command families sent by nb-driver.
