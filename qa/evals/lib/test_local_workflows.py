@@ -172,6 +172,44 @@ class WorkflowGrades(unittest.TestCase):
                 self.assertFalse(v["first_action_read_grounded"])
                 self.assertEqual(v["first_evidence_call"], 2)
 
+    def test_until_timeout_requires_a_real_step_and_later_verified_receipt(self):
+        event = {
+            "event": "inquiry", "receipt": self.receipt,
+            "fields": [["topic", "대여"], ["message", "토요일에 도록을 빌릴 수 있나요?"]],
+        }
+        proof = f"[view]\n문의 접수 완료\n주제: 대여\n토요일에 도록을 빌릴 수 있나요?\n접수 번호: {self.receipt}"
+        clicked = {
+            "tool": "act", "error": True,
+            "args": {"steps": [{"do": "click", "ref": "e5"}], "until": {"text": "접수"}},
+        }
+        timeout = (
+            "[act] 1 of 1 steps ok · 21,006 ms\n1 click e5 ok -> still busy after 9 s\n"
+            "[until] failed: timeout: tab t1 got no answer\n[view] tab t1"
+        )
+
+        def score(text=timeout, events=(event,), view=proof, call=clicked):
+            return judge(
+                self.tasks["submit-inquiry-long"], proof,
+                [call, {"tool": "snapshot", "args": {"tab": "t1"}}],
+                [text, view], {"events": list(events), "controller": []},
+            )
+
+        self.assertTrue(score()["passed"])
+        self.assertEqual(score()["trigger_call"], 1)
+        self.assertFalse(score()["first_action_read_grounded"])
+        for denied in (
+            timeout.replace("1 of 1 steps ok", "stopped at step 1 of 1"),
+            timeout.replace("click e5 ok", "click e5 failed"),
+            timeout.replace("click", "fill"),
+            timeout.replace("timeout:", "cancelled:"),
+            "[view]\n" + timeout,
+        ):
+            self.assertFalse(score(denied)["passed"])
+        self.assertFalse(score(events=[])["passed"])
+        self.assertFalse(score(events=[event, event])["passed"])
+        self.assertFalse(score(view="")["passed"])
+        self.assertFalse(score(call={**clicked, "args": {"steps": clicked["args"]["steps"]}})["passed"])
+
     def test_a_denied_attempt_cannot_claim_a_subsequent_effect(self):
         case = self.tasks["approval-denied"]
         conclusion = "[담당자 결정] 이 시험 결제를 거절했습니다."
