@@ -1,5 +1,6 @@
 {
   "id": "diagnostics",
+  "fixture_revision": 2,
   "path": "/nav/diagnostics.html",
   "supported_backends": ["budeul"],
   "variants": [

@@ -160,12 +160,41 @@ fn read_page(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
         .map_or_else(Reply::not_found, page_for))
 }
 
+/// Store only a closed set of fixture states. Neither the cookie header
+/// nor an arbitrary value received from the browser belongs in the ledger.
+fn diagnostic_state(req: &Request) -> &'static str {
+    let mut values = req
+        .cookie
+        .as_deref()
+        .unwrap_or("")
+        .split(';')
+        .filter_map(|part| part.trim().strip_prefix("lab_theme="));
+    match (values.next(), values.next()) {
+        (None, None) => "lab_none",
+        (Some("night-fixture"), None) => "lab_night",
+        (Some("day-fixture"), None) => "lab_day",
+        _ => "lab_unexpected",
+    }
+}
+
 fn handle(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
     if event == "receipt" || event == "member" {
         return read_page(path, req, event);
     }
     if req.method != Method::POST {
         return Ok(Reply::method_not_allowed());
+    }
+    if matches!(event, "lab_refresh" | "lab_check") {
+        if !req.body.is_empty() {
+            return Ok(Reply::bad_request());
+        }
+        let observed = if event == "lab_check" {
+            diagnostic_state(req)
+        } else {
+            event
+        };
+        append(path, observed, vec![])?;
+        return Ok(Reply::empty(StatusCode::NO_CONTENT));
     }
     let fields = pairs(&req.body);
     let expected: &[&str] = match event {
@@ -255,6 +284,8 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
         "/workflows/owner-session" => "owner_session",
         "/workflows/member" => "member",
         "/workflows/receipt" => "receipt",
+        "/workflows/diagnostic-refresh" => "lab_refresh",
+        "/workflows/diagnostic-check" => "lab_check",
         _ => return None,
     };
     Some(Answer::now(handle(path, req, event).unwrap_or_else(|_| {
@@ -297,6 +328,41 @@ mod tests {
         let mut req = request(Method::POST, url);
         req.body = bytes::Bytes::from_static(fields);
         req
+    }
+
+    #[test]
+    fn diagnostics_count_actual_probes_and_never_persist_cookie_values() {
+        let ledger = Journal::fresh();
+        let refresh = post("/workflows/diagnostic-refresh", b"");
+        for _ in 0..2 {
+            assert_eq!(ledger.reply(&refresh).status, StatusCode::NO_CONTENT);
+        }
+        for header in [
+            "other=private-marker; lab_theme=night-fixture",
+            "lab_theme=day-fixture",
+            "lab_theme=private-marker",
+            "lab_theme=day-fixture; lab_theme=day-fixture",
+            "other=private-marker",
+        ] {
+            let mut req = post("/workflows/diagnostic-check", b"");
+            req.cookie = Some(header.into());
+            assert_eq!(ledger.reply(&req).status, StatusCode::NO_CONTENT);
+        }
+        let rows = entries(&ledger.0).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.event.as_str()).collect::<Vec<_>>(),
+            [
+                "lab_refresh",
+                "lab_refresh",
+                "lab_night",
+                "lab_day",
+                "lab_unexpected",
+                "lab_unexpected",
+                "lab_none"
+            ]
+        );
+        let raw = fs::read_to_string(&ledger.0).unwrap();
+        assert!(!raw.contains("private-marker") && !raw.contains("-fixture"));
     }
 
     #[test]

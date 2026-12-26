@@ -11,12 +11,15 @@
 </main>
 <script>
 console.warn('Document initialized')
-document.querySelector('#check').onclick = () => {
+document.querySelector('#check').onclick = async event => {
+  if (!event.isTrusted) return
+  await fetch('/workflows/diagnostic-check', {method: 'POST'})
   const preference = document.cookie.split('; ').find(v => v.startsWith('lab_theme='))
   document.querySelector('p').textContent = !preference ? 'No preference' :
     preference.endsWith('night-fixture') ? 'Night view' : 'Day view'
 }
-document.querySelector('#run').onclick = async () => {
+document.querySelector('#run').onclick = async event => {
+  if (!event.isTrusted) return
   console.log('Verbose progress')
   console.warn('Refreshing inventory')
   console.warn('Refreshing inventory')
@@ -26,6 +29,7 @@ document.querySelector('#run').onclick = async () => {
   panel.setAttribute('aria-busy', 'true')
   setTimeout(() => {throw new Error('Fixture exception')}, 10)
   await Promise.all([
+    fetch('/workflows/diagnostic-refresh', {method: 'POST'}),
     fetch('/api/delayed?ms=240&q=query-marker-private'),
     fetch('/redirect?status=302&to=/no-such-row?private=fragment-marker-private'),
     fetch('/missing-asset?test=secret-marker-private')

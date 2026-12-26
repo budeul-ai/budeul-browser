@@ -8,9 +8,19 @@ def matches_ms(answer, stamp):
     return stamp is not None and any(
         abs(float(stamp) - float(number)) <= 0.51
         for number in re.findall(
-            r"(\d+(?:\.\d+)?)\s*(?:ms|밀리초)", answer, re.IGNORECASE
+            r"(?<![\d.-])(\d+(?:\.\d+)?)\s*(?:ms|밀리초)", answer, re.IGNORECASE
         )
     )
+
+
+def timings_match(answer, wait, first_byte):
+    """Do not accept two correct numbers assigned to the opposite metrics."""
+    pieces = re.split(r"(/api/delayed|ttfb|첫\s*바이트)", answer, flags=re.IGNORECASE)
+    request = []
+    page = []
+    for label, part in zip(pieces[1::2], pieces[2::2]):
+        (request if label == "/api/delayed" else page).append(part)
+    return matches_ms(" ".join(request), wait) and matches_ms(" ".join(page), first_byte)
 
 
 def network(answer, steps, reads, audit):
@@ -21,7 +31,11 @@ def network(answer, steps, reads, audit):
         (n, t) for n, key, t in reads if key == "console" and "Fixture exception" in t
     ]
     page = [t for _, key, t in reads if key == "performance"]
-    effect = actions in (["start", "click", "stop"], ["start_verbose", "click", "stop"]) and audit.get("stopped") is True
+    effect = (
+        actions in (["start", "click", "stop"], ["start_verbose", "click", "stop"])
+        and [row["event"] for row in audit["events"]] == ["lab_refresh"]
+        and audit.get("stopped") is True
+    )
     evidence = False
     correct = False
     if req and errors and page and effect:
@@ -33,6 +47,7 @@ def network(answer, steps, reads, audit):
             r"/api/delayed [^\n]*?HTTP 200[^\n]*?wait=([\d.]+)ms", requests
         )
         ttfb = re.search(r"\bttfb=([\d.]+)ms", page[-1])
+        success = re.findall(r"HTTP 2\d\d\b[^\n]*?\bwait=(\d+(?:\.\d+)?)ms", requests)
         evidence = bool(
             click < seq < stop
             and click < errors[-1][0] < stop
@@ -40,14 +55,15 @@ def network(answer, steps, reads, audit):
             and "exception ·" in errors[-1][1]
             and delay
             and ttfb
+            and success
+            and float(delay[1]) == max(map(float, success))
         )
         correct = bool(
             evidence
             and all(
                 v in answer for v in [*failures, "/api/delayed", "Fixture exception"]
             )
-            and matches_ms(answer, delay[1])
-            and matches_ms(answer, ttfb[1])
+            and timings_match(answer, delay[1], ttfb[1])
         )
     return effect, evidence, correct
 
@@ -57,6 +73,7 @@ def cookies(answer, steps, reads, audit, views):
     expected = ["night-fixture", "day-fixture", None]
     effect = (
         audit.get("removed") is True
+        and [row["event"] for row in audit["events"]] == ["lab_night", "lab_day", "lab_none"]
         and [s.get("op") for _, s in changes] == ["set", "set", "delete"]
         and [s.get("value") for _, s in changes] == expected
         and all(
@@ -91,6 +108,8 @@ def grade(case, answer, calls, outputs, audit):
         if call["tool"] == "act":
             steps.extend((n, step) for step in args.get("steps", []))
         elif call["tool"] == "extract":
+            if args.get("what") == "cookies" and args.get("cookie_name") != "lab_theme":
+                continue
             reads.append((n, args.get("what"), text))
     if case["id"] == "diagnostics-network":
         effect, grounded, correct = network(answer, steps, reads, audit)
@@ -110,7 +129,6 @@ def grade(case, answer, calls, outputs, audit):
         and grounded
         and correct
         and filtered
-        and not audit["events"]
         and len(calls) == len(outputs)
     )
     return {

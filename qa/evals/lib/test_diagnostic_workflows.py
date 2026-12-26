@@ -29,16 +29,22 @@ class DiagnosticWorkflows(unittest.TestCase):
         outputs = [
             "ok",
             "ready",
-            "- /api/delayed HTTP 200 wait=234.5ms\n- /no-such-row HTTP 404\n- /missing-asset HTTP 404",
+            "- /api/delayed HTTP 200 wait=234.5ms\n- /no-such-row HTTP 404\n- /missing-asset HTTP 404\n- /refresh HTTP 204 wait=2.1ms",
             "- exception · Error: Fixture exception",
             "- ttfb=7.2ms",
             "ok",
         ]
         answer = (
-            "/missing-asset /no-such-row /api/delayed 235ms Fixture exception 7.2 ms"
+            "/missing-asset /no-such-row /api/delayed 235ms Fixture exception TTFB 7.2 ms"
         )
-        audit = {"stopped": True, "events": []}
+        audit = {"stopped": True, "events": [{"event": "lab_refresh"}]}
         self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        swapped = answer.replace("235ms", "7.2ms").replace("7.2 ms", "235 ms")
+        self.assertFalse(grade(case, swapped, calls, outputs, audit)["passed"])
+        duplicate = {**audit, "events": audit["events"] * 2}
+        self.assertFalse(grade(case, answer, calls, outputs, duplicate)["passed"])
+        slower = [t.replace("wait=2.1ms", "wait=540.1ms") for t in outputs]
+        self.assertFalse(grade(case, answer, calls, slower, audit)["passed"])
         self.assertFalse(
             grade(case, answer.replace("235", "36"), calls, outputs, audit)["passed"]
         )
@@ -77,8 +83,14 @@ class DiagnosticWorkflows(unittest.TestCase):
         )
         outputs.extend(["ok", "[view] No preference"])
         answer = "Night view, Day view, No preference"
-        audit = {"removed": True, "events": []}
+        events = [{"event": name} for name in ("lab_night", "lab_day", "lab_none")]
+        audit = {"removed": True, "events": events}
         self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        self.assertFalse(
+            grade(case, answer, calls, outputs, {**audit, "events": events[1:]})["passed"]
+        )
+        listed = [extract("cookies") if c["tool"] == "extract" else c for c in calls]
+        self.assertFalse(grade(case, answer, listed, outputs, audit)["passed"])
         self.assertFalse(
             grade(case, answer, calls, outputs, {**audit, "removed": False})["passed"]
         )
