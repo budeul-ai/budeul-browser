@@ -871,3 +871,7 @@ These depend on Chromium or on choices the design leaves to the implementation. 
 - **Viewport mode and clipping.** Whether items clipped by an inner scroll container (`outline/scroll.html`) count as inside the viewport is not stated in §4.2.
 - **Error codes that need no page.** `unknown_ref`, `blocked_url`, `tab_limit`, `human_in_control`, `paused`, `browser_restarted`, `internal`, the call journal and approval tokens are daemon behaviour; any page here works as a backdrop. `timeout` and `cancelled` can use `/slow` with a large `ms`.
 - **Real sites.** Naver and Kakao input fields, login flows and payment origins (§16) are not reproducible offline; these pages imitate their patterns only.
+
+### Interactive feedback
+
+`outline/feedback.html` checks a short visible result, an out-of-view qualifier, a frame, extra visible text, and the individual line, total text and row limits. The button cases check focus, a neighboring statement, a separate unrelated paragraph and a synthetic password field. The selection and confirmation test uses `real/reservation-times.html?confirm` with an independent local receipt.

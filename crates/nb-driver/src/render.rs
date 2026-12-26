@@ -29,6 +29,8 @@ use crate::layout::{NO_NODE, Rect};
 use crate::roles::Kind;
 use crate::tree::{Node, Place, Tree, flag};
 
+mod feedback;
+
 /// Names, values and hints are cut at this many characters.
 pub(crate) const NAME_CHARS: usize = 200;
 /// A row or a list item that gives context in `interactive` mode says this much of its text.
@@ -313,7 +315,10 @@ pub(crate) fn write_picked(
     let mut marked = vec![false; nodes.len()];
     let mut tables = Vec::new();
     let mut heading: Option<usize> = None;
+    let mut focus = None;
+    let mut contains_secret = false;
     for (index, node) in nodes.iter().enumerate() {
+        contains_secret |= node.has(flag::SECRET);
         if pick == Pick::Interactive && node.role == "table" {
             tables.push(index);
         }
@@ -322,6 +327,9 @@ pub(crate) fn write_picked(
         }
         if !pick.wants(node) {
             continue;
+        }
+        if node.has(flag::FOCUSED) && node.kind.is(Kind::BUTTON) && node.place == Place::InView {
+            focus = Some(index);
         }
         marked[index] = true;
         let mut at = parent_of(node);
@@ -334,6 +342,13 @@ pub(crate) fn write_picked(
         }
         if let Some(heading) = heading.take() {
             marked[heading] = true;
+        }
+    }
+    if pick == Pick::Interactive && !contains_secret {
+        if let Some(index) = focus {
+            feedback::following(nodes, start, index, &mut marked);
+        } else if nodes.len() <= 32 && !marked.contains(&true) {
+            feedback::read_only(nodes, start, &mut marked);
         }
     }
     // Ancestor row summaries must see all marked descendants, including

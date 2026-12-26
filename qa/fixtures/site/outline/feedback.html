@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Display checks</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>Processing summary</h1>
+  <p id="answer">Request acknowledged</p>
+</main>
+<script>
+const main = document.querySelector('main')
+const answer = document.querySelector('#answer')
+const mode = location.search.slice(1)
+function line(text) {
+  const node = document.createElement('p')
+  node.textContent = text
+  main.appendChild(node)
+  return node
+}
+if (mode === 'overflow') {
+  for (let i = 0; i < 4; i++) line('Additional entry ' + i)
+} else if (mode === 'budget') {
+  for (let i = 0; i < 3; i++) line('한'.repeat(110))
+} else if (mode === 'oversize') {
+  line('가'.repeat(121))
+} else if (mode === 'hidden') {
+  line('Never display this').hidden = true
+} else if (mode === 'below') {
+  line('Important condition').style.marginTop = '5000px'
+} else if (mode === 'unstructured') {
+  main.append('But the request was not accepted')
+} else if (mode === 'frame') {
+  const embedded = document.createElement('iframe')
+  embedded.srcdoc = '<p>Another frame</p>'
+  main.append(embedded)
+} else if (mode.startsWith('button')) {
+  const button = document.createElement('button')
+  button.textContent = 'Recheck'
+  button.onclick = () => {
+    answer.textContent = mode === 'button-long' ? 'Copy '.repeat(30) : 'Ready to review'
+  }
+  answer.before(button)
+  line('Unrelated condition')
+  if (mode === 'button-secret') {
+    const input = document.createElement('input')
+    input.type = 'password'
+    input.setAttribute('aria-label', 'Restricted input')
+    input.value = 'synthetic-hidden-must-never-appear'
+    main.append(input)
+  }
+  if (mode === 'button-below') answer.style.marginTop = '5000px'
+}
+</script>
