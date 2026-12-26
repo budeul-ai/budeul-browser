@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from fixture import Mirror, official_dir, sign
+from fixture import Mirror, fixture_digest, official_dir, sign
 
 
 def publisher(binary, root):
@@ -78,7 +78,7 @@ def publisher(binary, root):
     assert cli("registry", "--source", directory, "--root", first)["root_version"] == 1
     for site in ["navermap", "navershopping"]:
         assert cli("install", site + "@latest")["plugins"][0]["search"] == "enabled"
-    erp = cli("install", "acme-erp", "--approve-scope")["plugins"][0]
+    erp = cli("install", "acme-erp", "--approve-scope", fixture_digest(directory, "acme-erp"))["plugins"][0]
     assert erp["tools"] == ["acme_erp_search_orders", "acme_erp_get_order"]
     assert erp["permissions"]["session"] == "authenticated"
     packed = (directory / (erp["sha256"] + ".json")).read_bytes()
@@ -123,9 +123,9 @@ def test(binary, root):
     registry(True)
     registry(False)
     cmd("install", "navermap@latest", ok=False)
-    cmd("install", "navermap@latest", "--approve-scope")
+    cmd("install", "navermap@latest", "--approve-scope", fixture_digest(mirror.root, "navermap"))
     assert describe()["version"] == "1.1.0"
-    cmd("install", "navershopping@latest", "--approve-scope")
+    cmd("install", "navershopping@latest", "--approve-scope", fixture_digest(mirror.root, "navershopping"))
     print("PASS signature verification, trust-once and scope expansion", flush=True)
     tamper()
     cmd("refresh", ok=False)

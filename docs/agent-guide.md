@@ -66,6 +66,7 @@ An owner can [install packages from Git](../plugins/README.md) for a company sit
 budeul-browser plugin install git+ssh://git@git.example.com/platform/tools.git --package erp --ref v1.0.0
 ws=$(budeul-browser --profile company workspace ensure --thread-id orders-7)
 budeul-browser --profile company workspace open "$ws" --plugins acme-erp
+budeul-browser --profile company --workspace "$ws" plugin tools
 budeul-browser --profile company --workspace "$ws" --json plugin run acme_erp_search_orders --args '{"query":"Kim"}'
 budeul-browser --profile company --workspace "$ws" mcp
 ```

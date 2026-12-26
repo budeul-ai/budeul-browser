@@ -72,7 +72,7 @@ impl Page {
     ) -> Result<Self> {
         let tree = &capture.tree;
         if tree.check().is_some() {
-            return Err(Failure("blocked"));
+            return Err(Failure("page_check"));
         }
         if tree.asks_for_a_secret()
             || tree.nodes.iter().any(|n| {

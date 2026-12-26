@@ -97,11 +97,8 @@ impl ProfileRuntime {
 
     async fn start(&mut self, mut config: Config) -> Result<(), OpenError> {
         let id = config.initial_workspace().clone();
-        if config.policy.site_tools.is_some() {
-            let store = config.plugins();
-            // Renew expired signed metadata before deciding whether to open.
-            let _ = tokio::task::spawn_blocking(move || store.refresh(false, None)).await;
-        }
+        // The request handler already attempted renewal outside this queue.
+        // Re-read the catalog at the point the workspace actually opens.
         config.grant_plugins().map_err(OpenError::Conflict)?;
         let tokens = Arc::clone(&config.tokens);
         if let Some(key) = &tokens.agent
@@ -293,7 +290,19 @@ impl ProfileRuntime {
                     let Some(Command{action,reply})=command else {return Ok(())};
                     if !reply.is_closed() {
                         let quit=matches!(action,Action::Quit);
-                        let _=reply.send(self.manage(action).await);
+                        let opening=match &action {
+                            Action::Open(request) if !self.active.contains_key(&request.workspace) => Some(request.workspace.clone()),
+                            _=>None,
+                        };
+                        let outcome=self.manage(action).await;
+                        if let Err(Ok(_))=reply.send(outcome)
+                            && let Some(id)=opening
+                            && let Some(slot)=self.active.get_mut(&id) {
+                            // The owner went away while binding listeners. Never
+                            // leave a new grant behind or close a pre-existing one.
+                            slot.closing=true;
+                            slot.quit.notify_one();
+                        }
                         if quit { return Ok(()); }
                     }
                 }
@@ -327,6 +336,7 @@ pub(super) async fn run(
         tx,
         profile.shutdown.subscribe(),
         config.multi_server(),
+        config.plugins(),
     )?;
     let mut area = JoinSet::new();
     if let (Some(input), Some(settings)) = (&profile.input, &config.input) {
@@ -384,6 +394,7 @@ mod tests {
 
     fn open(name: &str) -> OpenWorkspace {
         OpenWorkspace {
+            plugins: Vec::new(),
             tools: None,
             workspace: name.parse().unwrap(),
             mcp_port: None,

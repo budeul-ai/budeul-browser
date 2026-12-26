@@ -14,7 +14,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from fixture import Mirror, official_dir
+from fixture import Mirror, fixture_digest, official_dir
 from terra_pages import ORIGIN, TASKS, make_case
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +42,9 @@ def timeout(*_):
 
 
 class Connection:
-    """A fresh profile whose only model-facing channel is its actual stdio MCP server."""
+    """A fresh profile with a scoped CLI or an actual stdio MCP connection."""
 
-    def __init__(self, stack, image, case, plugin):
+    def __init__(self, stack, image, case, plugin, *, cli_only=False):
         name = self.name = "budeul-browser-qa-terra-" + uuid.uuid4().hex[:16]
         opts = [
             "--network",
@@ -93,6 +93,9 @@ class Connection:
             if plugin:
                 stamp = int(command("date", "+%s").stdout)
                 Mirror(folder / "registry", ORIGIN, clock=lambda: stamp)
+                approved = {
+                    name: fixture_digest(folder / "registry", name) for name in ("navermap", "navershopping")
+                }
             qa.run(["podman", "cp", str(folder), name + ":/opt/"])
         qa.run(["podman", "exec", "--user", "root", name, "chmod", "-R", "a+rX", "/opt/experiment"])
         qa.run(
@@ -126,8 +129,11 @@ class Connection:
                 "/opt/experiment/registry/1.root.json",
             )
             for package in ("navermap", "navershopping"):
-                owner("plugin", "install", package + "@latest", "--approve-scope")
+                owner("plugin", "install", package + "@latest", "--approve-scope", approved[package])
         ws = owner(*MANAGER, "workspace", "ensure", "--thread-id", "paired-model-test")["workspace"]
+        if cli_only:
+            self.workspace = ws
+            return
         owner(*MANAGER, "workspace", "open", ws, *(["--tools", ",".join(SITE)] if plugin else []))
         target = [*MANAGER, "--workspace", ws]
         # The named socket belongs to the launcher. The model gets only the

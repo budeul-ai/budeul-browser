@@ -8,7 +8,7 @@
 
 ## 사내 Git 저장소에서 설치
 
-소유자 계정으로 아래 명령 중 하나를 실행한다. Git 저장소 루트에 패키지 하나만 있으면 `--package`를 생략한다. 비공개 저장소에는 현재 계정의 SSH 에이전트나 HTTPS 자격 도우미를 사용한다. Git URL에 비밀번호와 토큰을 넣지 않는다.
+소유자 계정으로 아래 명령 중 하나를 실행한다. 이름만 쓰면 공식 Git 저장소 또는 등록한 미러에서 찾는다. 로컬 폴더에는 `./erp`처럼 상대 경로나 절대 경로를 사용한다. `plugin check`와 `plugin pack`은 로컬 파일만 읽는다. Git 저장소 루트에 패키지 하나만 있으면 `--package`를 생략한다. 비공개 저장소에는 현재 계정의 SSH 에이전트나 HTTPS 자격 도우미를 사용한다. Git URL에 비밀번호와 토큰을 넣지 않는다.
 
 ```sh
 # 사내 배포본
@@ -36,6 +36,8 @@ budeul-browser plugin install github:budeul-ai/budeul-browser-plugins/examples/e
 budeul-browser plugin inspect acme-erp
 ws=$(budeul-browser --profile company workspace ensure --thread-id orders-7)
 budeul-browser --profile company workspace open "$ws" --plugins acme-erp
+budeul-browser --profile company --workspace "$ws" plugin tools
+budeul-browser --profile company --workspace "$ws" plugin tools acme_erp_search_orders
 budeul-browser --profile company --workspace "$ws" --json plugin run acme_erp_search_orders \
   --args '{"query":"김예시"}'
 budeul-browser --profile company --workspace "$ws" plugin run acme-erp get_order \
@@ -43,8 +45,9 @@ budeul-browser --profile company --workspace "$ws" plugin run acme-erp get_order
 budeul-browser --profile company --workspace "$ws" mcp
 ```
 
-- `--plugins acme-erp,acme-hr`로 패키지의 현재 도구를 선택하거나 `--tools acme_erp_search_orders`로 일부만 선택한다. 두 옵션을 함께 쓰지 않는다. 일반 프로필에는 기본 다섯 도구가 유지된다. 로그인 환경이나 신뢰 범위가 다르면 별도 프로필을 사용한다.
+- `--plugins acme-erp,acme-hr`로 서명 목록 확인 후 패키지의 활성 도구를 선택하거나 `--tools acme_erp_search_orders`로 일부만 선택한다. 두 옵션을 함께 쓰지 않는다. `--plugins`에서 선택한 패키지마다 활성 도구가 하나 이상 필요하다. `--tools`로 지정한 도구는 모두 사용 가능해야 한다. 일반 프로필에는 기본 다섯 도구가 유지된다. 로그인 환경이나 신뢰 범위가 다르면 별도 프로필을 사용한다.
 - [HTTP MCP](../docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm)를 공유하려면 `workspace open`에 `--mcp-port`와 `--mcp-token-file`을 함께 지정한다. stdio와 HTTP 모두 `tools/list`에서 같은 도구와 입력 스키마를 제공한다. 현재 작업 공간에 허용한 도구만 호출할 수 있다. 플러그인 관리 명령은 모델에 제공하지 않는다.
+- `plugin tools`는 현재 연결의 활성 플러그인 도구만 나열한다. 이름을 붙이면 입력 스키마를 보여 준다. `--json`은 MCP와 같은 명세를 돌려준다. 소유자용 `plugin list`는 설치 단위의 목록이다.
 - CLI는 `--args -`로 표준 입력의 JSON 객체를 받을 수 있다. 암호, 인증번호, 결제 정보, 쿠키와 토큰은 인자로 전달하지 않는다. 로그인이나 승인이 필요할 때는 실행을 멈추고 사용자에게 맡긴다. 재시도는 같은 논리 호출에 한해 기존 `--call-id` 또는 MCP `params._meta["ai.budeul.browser/callId"]`를 사용한다.
 - [다중 작업 공간 서버](../docs/server.md)는 일반 프로필 모드로 시작하고 서버 안에서 `--profile company`를 `--run-dir /run/budeul-browser`로 바꾼다. 사설 IP를 쓰는 사이트는 데몬 시작 전에 운영자가 `BUDEUL_BROWSER_INTRANET_ORIGINS=https://erp.company.internal`처럼 정확한 HTTPS 출처를 지정한다. 해당 작업 공간에 허용한 로그인 플러그인의 선언과 겹치는 출처만 허용한다. 이 예외는 작업 공간을 닫을 때까지 기본 도구에도 적용된다. 배포의 방화벽·NetworkPolicy와 TLS 신뢰 설정을 별도로 확인한다.
 - 중지나 삭제 즉시 도구를 숨기고 진행 중인 결과 반환을 막는다. 삭제 후 재설치한 패키지와 새로 추가한 도구는 작업 공간을 닫고 권한을 다시 지정해 연다.
@@ -146,6 +149,7 @@ CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 
 - `ok`와 `partial`은 광고를 제외한 현재 화면의 관찰 범위에 한정된다. `null`은 확인하지 못한 값이다. `empty`는 등록된 결과 없음 표시를 확인한 경우에만 반환한다. 기본 패키지의 `empty_labels`는 비어 있다.
 - 60초 이내에 같은 검색어로 다시 조회하면 동일한 문서와 검색어, 행을 확인한 뒤 `verified_same_document`로 새 후보를 발급할 수 있다. 전송 오류로 **같은 호출**을 재시도할 때는 기존 CLI `--call-id` 또는 MCP `params._meta["ai.budeul.browser/callId"]`를 그대로 사용한다.
 - `ambiguous`, `stale_result`, `detail_mismatch`는 대상을 확정할 수 없다는 뜻이다. 다른 후보를 임의로 선택하지 않는다. `blocked`, `needs_user` 또는 `origin_denied`가 나오면 중단한다. 공개 검색에는 로그인, 예약, 장바구니, 주문, 결제 동작이 없다.
+- `blocked`는 실행기가 중단을 결정한 상태다. `reason`이 `page_check`면 화면이나 응답에서 접근 제한 또는 사람 확인 신호를 감지했다. `dialog`, `file_chooser`, `download`는 각각 대화상자, 파일 선택창, 다운로드가 발생했다는 뜻이다. 이 신호로 계정이나 IP의 차단 여부를 특정할 수 없다. 원문과 로그인 정보는 반환하지 않는다.
 - `layout_changed` 또는 `unverified_query`이면 `plugin_version`과 `update`를 확인한다. `plugin_disabled`, `plugin_revoked`, `index_stale`은 소유자가 설치 상태와 서명된 색인을 확인해야 한다.
 
 ### 쇼핑 상세의 확인 기준
@@ -170,8 +174,9 @@ budeul-browser plugin update navermap
 
 - 운영자가 사이트 변경을 확인하면 `plugin disable navermap`으로 먼저 중지할 수 있다. 로컬 중지는 외부 색인을 받는 중에도 가능하다. 한쪽 플러그인의 상태는 다른 쪽에 영향을 주지 않는다.
 - 실행 중 정상 업데이트가 발생하면 현재 호출은 기존 지문으로 끝낸다. 새 호출은 활성 버전의 규칙을 사용한다. 버전을 되돌려 같은 지문이 활성화되어도 이전 후보는 다시 검색해 선택해야 한다. 회수·중지는 고정보다 우선한다.
-- 범위를 넓히는 변경은 새 출처·경로·브랜드 이동 규칙, 광고 제외 완화 또는 빈 결과 판정 추가 등을 검토한 뒤 관리자가 해당 명령에 `--approve-scope`를 붙여 승인한다. 일반 플러그인의 도구·입력·동작 변경에도 검토가 필요하다. 서명 미러에서 처음 설치하는 미등록 지문도 검토한다.
-- `plugin rollback navermap`은 직전 검증 버전으로 전환한다. 현재 색인과 회수 목록은 유지한다. 표시된 이유를 확인한 뒤 `plugin enable navermap`으로 중지를 해제한다. 원격 중지는 서명된 새 색인에서 먼저 해제해야 한다. 회수된 지문은 다시 활성화할 수 없다.
+- 권한 확대를 발견하면 현재와 제안된 출처·동작·도구, 변경된 도구 이름, 버전, Git 커밋과 패키지 SHA-256을 표시하고 중단한다. 해당 커밋의 규칙까지 검토한 뒤 소유자가 같은 명령에 `--approve-scope <SHA256>`을 추가한다. 검토한 지문과 내려받은 파일이 다르면 중단한다. 이전처럼 옵션 이름만 주어 승인할 수 없다. 서명 미러에서 처음 설치하는 미등록 지문도 검토한다.
+- `plugin list`와 `plugin inspect`의 JSON에서 `tools`는 정의된 전체 도구, `available_tools`는 활성 도구, `tool_status`는 각 도구의 현재 상태다. 일부만 중지되면 `status`가 `partial`이다. 검색·상세 규칙에서 검색을 중지하면 해당 상세도 중지된다. 일반 워크플로의 도구는 이름과 무관하게 독립적이다.
+- `plugin rollback navermap`은 직전 검증 버전으로 전환한다. 현재 색인과 회수 목록은 유지한다. 표시된 이유를 확인한 뒤 `plugin enable navermap`으로 중지를 해제한다. 원격에서 계속 중지 중인 도구는 `enable` 후에도 비활성 상태를 유지한다. 회수된 지문은 다시 활성화할 수 없다.
 
 - `plugin uninstall acme-erp`는 설치를 제거하고 해당 설치에 묶인 권한을 폐기한다. 이미 한 업무를 취소하거나 로그인 상태를 지우지 않는다.
 

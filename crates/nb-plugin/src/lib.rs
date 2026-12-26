@@ -7,7 +7,10 @@ mod source;
 pub mod workflow;
 
 pub use manifest::{Invocation, Manifest};
-use nb_api::{ToolName, site::Site};
+use nb_api::{
+    ToolName,
+    site::{Site, SiteTools},
+};
 use registry::Registry;
 use rules::version;
 pub use rules::{BrandRoute, Detail, Package, Search, checked_url};
@@ -88,6 +91,8 @@ struct Installed {
     highest: [u32; 3],
     disabled: bool,
     stopped: BTreeSet<String>,
+    #[serde(default)]
+    stopped_at: BTreeMap<String, u64>,
     epoch: u64,
     #[serde(default)]
     revision: u64,
@@ -187,9 +192,32 @@ pub struct Pinned {
     pub installation: String,
     pin: Pin,
     pub digest: String,
-    pub epoch: u64,
+    epoch: u64,
+    stopped_at: BTreeMap<String, u64>,
     pub revision: u64,
 }
+impl Pinned {
+    /// A local package stop invalidates every tool. A signed stop carries
+    /// the monotonic index serial of this tool or its search prerequisite.
+    #[must_use]
+    pub fn epoch_for(&self, tool: ToolName) -> (u64, u64) {
+        (
+            self.epoch,
+            stop_serial(&self.manifest, tool, &self.stopped_at),
+        )
+    }
+}
+
+fn stop_serial(manifest: &Manifest, tool: ToolName, stops: &BTreeMap<String, u64>) -> u64 {
+    let serial = |t: ToolName| stops.get(t.as_str()).copied().unwrap_or_default();
+    let direct = serial(tool);
+    if matches!(manifest, Manifest::Search(_)) && tool.detail() {
+        direct.max(serial(manifest.id().action(false)))
+    } else {
+        direct
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
@@ -309,18 +337,33 @@ impl Store {
         c.installed = self.catalog()?.installed;
         if let Some(index) = c.registry.as_ref().and_then(|r| r.index.as_ref()) {
             for (site, item) in &mut c.installed {
-                let before = item.stopped.len();
                 for tool in item.active.exports(*site) {
-                    if index.disabled.contains(tool.as_str()) {
-                        item.stopped.insert(tool.as_str().to_owned());
+                    let name = tool.as_str();
+                    if index.disabled.contains(name) && item.stopped.insert(name.to_owned()) {
+                        item.stopped_at.insert(name.to_owned(), index.serial);
                     }
-                }
-                if before != item.stopped.len() {
-                    item.epoch += 1;
                 }
             }
         }
         self.save(c)
+    }
+    /// A package from a local directory or an independent Git provider is
+    /// usable without access to an unrelated signed mirror.
+    pub fn refresh_for(&self, tools: &[ToolName], layout: Option<Site>) -> io::Result<()> {
+        let catalog = self.catalog()?;
+        if catalog
+            .registry
+            .as_ref()
+            .is_some_and(|reg| reg.due(now(), layout))
+            && catalog.installed.iter().any(|(id, item)| {
+                item.active.uses_registry(*id)
+                    && tools.iter().any(|t| item.active.provides(*id, *t))
+            })
+        {
+            drop(catalog);
+            self.refresh(false, layout)?;
+        }
+        Ok(())
     }
     /// Refresh only metadata. No executable or rule file is downloaded here.
     pub fn refresh(&self, force: bool, layout: Option<Site>) -> io::Result<()> {
@@ -372,7 +415,7 @@ impl Store {
         input: &str,
         subdir: Option<&str>,
         revision: Option<&str>,
-        approve_scope: bool,
+        approve_scope: Option<&str>,
     ) -> io::Result<Value> {
         let name = input.strip_suffix("@latest").unwrap_or(input);
         if let Ok(id) = name.parse::<Site>() {
@@ -393,7 +436,7 @@ impl Store {
         &self,
         source: Source,
         expected: Option<Site>,
-        approve_scope: bool,
+        approve_scope: Option<&str>,
     ) -> io::Result<Value> {
         let (id, artifact) = Artifact::from_source(source, self.loopback)?;
         if expected.is_some_and(|e| e != id) {
@@ -434,7 +477,7 @@ impl Store {
         catalog: &mut Catalog,
         id: Site,
         op: Operation,
-        approve_scope: bool,
+        approve_scope: Option<&str>,
         artifact: Artifact,
     ) -> io::Result<Value> {
         let previous = catalog.installed.get(&id).and_then(|i| i.previous.clone());
@@ -461,16 +504,69 @@ impl Store {
         Ok(json!({"id":id,"uninstalled":true}))
     }
 
-    pub fn tools(&self, id: Site) -> io::Result<Vec<ToolName>> {
-        let c = self.catalog()?;
-        let item = c
-            .installed
-            .get(&id)
-            .ok_or_else(|| invalid("plugin not installed"))?;
-        Ok(self.object(id, &item.active)?.names())
+    /// Expand package grants only after the metadata refresh. An explicit
+    /// tool grant is kept intact and must pass the daemon's strict check.
+    pub fn prepare_tools(
+        &self,
+        ids: &[Site],
+        explicit: Option<&SiteTools>,
+    ) -> io::Result<Option<SiteTools>> {
+        if ids.is_empty() {
+            if let Some(tools) = explicit {
+                let _ = self.refresh_for(tools.names(), None);
+            }
+            return Ok(explicit.cloned());
+        }
+        if explicit.is_some()
+            || ids.len() > 64
+            || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+        {
+            return Err(invalid(
+                "select distinct packages or explicit tools, not both",
+            ));
+        }
+        let before = self.catalog()?;
+        if ids.iter().any(|id| {
+            before
+                .installed
+                .get(id)
+                .is_some_and(|item| item.active.uses_registry(*id))
+        }) {
+            let _ = self.refresh(false, None);
+        }
+        let current = self.catalog()?;
+        let mut selected = Vec::new();
+        for id in ids {
+            let item = current
+                .installed
+                .get(id)
+                .ok_or_else(|| invalid("plugin not installed"))?;
+            if before.installed.get(id).is_none_or(|old| {
+                old.installation != item.installation || old.active.sha256 != item.active.sha256
+            }) {
+                return Err(invalid(
+                    "plugin changed during workspace open; review and reopen",
+                ));
+            }
+            let manifest = self.object(*id, &item.active)?;
+            let start = selected.len();
+            for tool in manifest.names() {
+                match Self::authorize(&current, &manifest, &item.active, tool) {
+                    Ok(()) => selected.push(tool),
+                    Err("plugin_disabled") => (),
+                    Err(reason) => return Err(invalid(reason)),
+                }
+            }
+            if selected.len() == start {
+                return Err(invalid("no enabled plugin tools"));
+            }
+        }
+        SiteTools::try_from(selected)
+            .map(Some)
+            .map_err(|error| invalid(&error))
     }
 
-    pub fn apply(&self, id: Site, op: Operation, approve_scope: bool) -> io::Result<Value> {
+    pub fn apply(&self, id: Site, op: Operation, approve_scope: Option<&str>) -> io::Result<Value> {
         if matches!(op, Operation::Disable) {
             let _writer = self.lock("catalog.lock")?;
             let mut c = self.catalog()?;
@@ -561,12 +657,61 @@ impl Store {
         Ok(artifact)
     }
 
+    /// Approval is a comparison with immutable package bytes, never a
+    /// blanket permission to take whatever a moving branch returns next.
+    fn review_scope(
+        &self,
+        old: Option<&Installed>,
+        next: &Pin,
+        proposed: &Manifest,
+        approval: Option<&str>,
+    ) -> io::Result<()> {
+        if let Some(expected) = approval {
+            if expected != next.sha256 {
+                return Err(invalid(
+                    "the package differs from the approved SHA-256; review again without --approve-scope",
+                ));
+            }
+            return Ok(());
+        }
+        let id = proposed.id();
+        let prior = if let Some(item) = old {
+            if item.active.sha256 == next.sha256 {
+                return Ok(());
+            }
+            let active = self.object(id, &item.active)?;
+            if !proposed.expands(&active) {
+                return Ok(());
+            }
+            Some(active)
+        } else {
+            if !next.uses_registry(id) || official::trusted(id, &next.sha256) {
+                return Ok(());
+            }
+            None
+        };
+        let describe = |manifest: &Manifest| {
+            json!({
+                "version":manifest.version(),"permissions":manifest.scope(),"tools":manifest.names()
+            })
+        };
+        let review = json!({
+            "id":id,"current":prior.as_ref().map(describe),"proposed":describe(proposed),
+            "commit":next.commit,"sha256":next.sha256,
+            "changed_tools":proposed.changed_tools(prior.as_ref()),
+        });
+        Err(invalid(&format!(
+            "review plugin scope {review} and retry only after inspection with --approve-scope {}",
+            next.sha256
+        )))
+    }
+
     fn activate(
         &self,
         c: &mut Catalog,
         id: Site,
         op: Operation,
-        approve_scope: bool,
+        approve_scope: Option<&str>,
         downloaded: Artifact,
     ) -> io::Result<()> {
         let old = c.installed.get(&id);
@@ -576,11 +721,13 @@ impl Store {
         let Artifact { pin: next, bytes } = downloaded;
         if let Some(reg) = &c.registry {
             verify_registry(reg, id, &next).map_err(invalid)?;
-            if reg.index.as_ref().is_some_and(|index| {
-                next.exports(id)
-                    .iter()
-                    .any(|s| index.disabled.contains(s.as_str()))
-            }) {
+            if !matches!(op, Operation::Enable)
+                && reg.index.as_ref().is_some_and(|index| {
+                    next.exports(id)
+                        .iter()
+                        .any(|s| index.disabled.contains(s.as_str()))
+                })
+            {
                 return Err(invalid("package has remotely disabled actions"));
             }
         }
@@ -609,24 +756,26 @@ impl Store {
         let v = version(p.version())?;
         if let Some(item) = old {
             item.check_update(id, &next, v, op)?;
-            if item.active.sha256 != next.sha256
-                && !approve_scope
-                && p.expands(&self.object(id, &item.active)?)
-            {
-                return Err(invalid("scope expansion requires --approve-scope"));
-            }
-        } else if next.uses_registry(id) && !official::trusted(id, &next.sha256) && !approve_scope {
-            return Err(invalid(
-                "unrecognized initial scope requires --approve-scope",
-            ));
         }
+        self.review_scope(old, &next, &p, approve_scope)?;
         if let Some(bytes) = bytes {
             atomic(&self.dir, &self.dir.join(&next.sha256), &bytes)?;
         }
         if let Some(item) = c.installed.get_mut(&id) {
             if matches!(op, Operation::Enable) {
+                if let Some(index) = c.registry.as_ref().and_then(|r| r.index.as_ref()) {
+                    let names = next.exports(id);
+                    if names.iter().all(|t| index.disabled.contains(t.as_str()))
+                        || matches!(p, Manifest::Search(_))
+                            && index.disabled.contains(id.action(false).as_str())
+                    {
+                        return Err(invalid("all package actions are remotely disabled"));
+                    }
+                    item.stopped.retain(|name| index.disabled.contains(name));
+                } else {
+                    item.stopped.clear();
+                }
                 item.disabled = false;
-                item.stopped.clear();
             }
             if next.sha256 == item.active.sha256 {
                 item.active = next;
@@ -647,6 +796,7 @@ impl Store {
                     highest: v,
                     disabled: false,
                     stopped: BTreeSet::new(),
+                    stopped_at: BTreeMap::new(),
                     epoch: 0,
                     revision: 0,
                     installation: nb_api::new_call_id("install")
@@ -676,22 +826,36 @@ impl Store {
                 continue;
             }
             let manifest = self.object(*site, &entry.active).ok();
-            let state = |tool| {
-                if manifest.is_none() {
-                    return "plugin_revoked";
-                }
-                Self::authorize(c, *site, &entry.active, tool)
-                    .err()
-                    .unwrap_or("enabled")
-            };
             let active = &entry.active;
             let names = active.exports(*site);
+            let state = |tool| {
+                manifest.as_ref().map_or("plugin_revoked", |m| {
+                    Self::authorize(c, m, active, tool)
+                        .err()
+                        .unwrap_or("enabled")
+                })
+            };
+            let by_tool = names
+                .iter()
+                .map(|t| (t.as_str(), state(*t)))
+                .collect::<BTreeMap<_, _>>();
+            let enabled = names
+                .iter()
+                .filter(|t| by_tool[t.as_str()] == "enabled")
+                .collect::<Vec<_>>();
+            let status = if enabled.is_empty() {
+                state(names[0])
+            } else if enabled.len() == names.len() {
+                "enabled"
+            } else {
+                "partial"
+            };
             let mut info = json!({
                 "id":site, "version":active.version, "sha256":active.sha256,
                 "previous":entry.previous.as_ref().map(|p|&p.version),
                 "source":active.source, "commit":active.commit,
                 "official":active.source.as_ref().is_some_and(|v|v.official_for(*site)),
-                "tools":names, "status":state(names[0]),
+                "tools":names, "status":status, "tool_status":by_tool,"available_tools":enabled,
                 "permissions":manifest.as_ref().map(Manifest::scope),
                 "update":update_status(c,*site,active),
                 "latest":reg.and_then(|r|r.latest(*site,true)).map(|r|&r.version),
@@ -718,11 +882,26 @@ impl Store {
             "expires":reg.and_then(|r|r.index.as_ref()).map(|i|i.expires)
         }))
     }
-    fn authorize(c: &Catalog, site: Site, pin: &Pin, tool: ToolName) -> Result<(), &'static str> {
+    fn authorize(
+        c: &Catalog,
+        manifest: &Manifest,
+        pin: &Pin,
+        tool: ToolName,
+    ) -> Result<(), &'static str> {
+        let site = manifest.id();
         let entry = c.installed.get(&site).ok_or("plugin_disabled")?;
+        let stopped = |name: &ToolName| {
+            entry.stopped.contains(name.as_str())
+                || c.registry
+                    .as_ref()
+                    .and_then(|r| r.index.as_ref())
+                    .is_some_and(|idx| idx.disabled.contains(name.as_str()))
+        };
         if entry.disabled
-            || entry.stopped.contains(tool.as_str())
-            || tool == site.action(true) && entry.stopped.contains(site.action(false).as_str())
+            || stopped(&tool)
+            || matches!(manifest, Manifest::Search(_))
+                && tool.detail()
+                && stopped(&site.action(false))
         {
             return Err("plugin_disabled");
         }
@@ -743,7 +922,6 @@ impl Store {
         if providers.next().is_some() {
             return Err("forbidden");
         }
-        Self::authorize(catalog, id, &item.active, tool)?;
         Ok((id, item))
     }
 
@@ -757,6 +935,7 @@ impl Store {
             installation: item.installation.clone(),
             digest: item.active.sha256.clone(),
             epoch: item.epoch,
+            stopped_at: item.stopped_at.clone(),
             revision: item.revision,
         })
     }
@@ -764,7 +943,9 @@ impl Store {
     pub fn pin(&self, tool: ToolName) -> Result<Pinned, &'static str> {
         let catalog = self.catalog().map_err(|_| "plugin_disabled")?;
         let (id, item) = Self::provider(&catalog, tool)?;
-        self.load(id, item)
+        let held = self.load(id, item)?;
+        Self::authorize(&catalog, &held.manifest, &held.pin, tool)?;
+        Ok(held)
     }
 
     /// One coherent catalog per discovery request. Verify each distinct
@@ -777,16 +958,15 @@ impl Store {
         let catalog = self.catalog().ok();
         let mut objects = BTreeMap::new();
         tools.iter().copied().map(move |tool| {
-            let pin = catalog
-                .as_ref()
-                .ok_or("plugin_disabled")
-                .and_then(|c| Self::provider(c, tool))
-                .and_then(|(id, item)| {
-                    objects
-                        .entry(id)
-                        .or_insert_with(|| self.load(id, item).map(Arc::new))
-                        .clone()
-                });
+            let pin = catalog.as_ref().ok_or("plugin_disabled").and_then(|c| {
+                let (id, item) = Self::provider(c, tool)?;
+                let held = objects
+                    .entry(id)
+                    .or_insert_with(|| self.load(id, item).map(Arc::new))
+                    .clone()?;
+                Self::authorize(c, &held.manifest, &held.pin, tool)?;
+                Ok(held)
+            });
             (tool, pin)
         })
     }
@@ -797,13 +977,14 @@ impl Store {
             return Err("forbidden");
         }
         let c = self.catalog().map_err(|_| "index_stale")?;
-        if c.installed
-            .get(&site)
-            .is_none_or(|i| i.epoch != held.epoch || i.installation != held.installation)
-        {
+        if c.installed.get(&site).is_none_or(|i| {
+            i.installation != held.installation
+                || (i.epoch, stop_serial(&held.manifest, tool, &i.stopped_at))
+                    != held.epoch_for(tool)
+        }) {
             return Err("plugin_disabled");
         }
-        Self::authorize(&c, site, &held.pin, tool)
+        Self::authorize(&c, &held.manifest, &held.pin, tool)
     }
 
     #[must_use]

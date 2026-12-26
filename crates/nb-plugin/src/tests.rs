@@ -23,7 +23,7 @@ fn local(temp: &Temp, store: &Store, bytes: &[u8]) -> Site {
     let file = temp.0.join("plugin.json");
     fs::write(&file, bytes).expect("create plugin");
     store
-        .install(file.to_str().expect("utf8"), None, None, false)
+        .install(file.to_str().expect("utf8"), None, None, None)
         .expect("install");
     Manifest::parse(bytes, false).expect("manifest").id()
 }
@@ -62,7 +62,7 @@ fn disable_does_not_wait_for_download_or_revive_old_pins() {
     let (notify, wait) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            store.apply(id, Operation::Disable, false).expect("stop");
+            store.apply(id, Operation::Disable, None).expect("stop");
             notify.send(()).expect("signal");
         });
         let stopped = wait.recv_timeout(std::time::Duration::from_secs(3));
@@ -70,7 +70,7 @@ fn disable_does_not_wait_for_download_or_revive_old_pins() {
         stopped.expect("stop must not block");
     });
     assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
-    store.apply(id, Operation::Enable, false).expect("enable");
+    store.apply(id, Operation::Enable, None).expect("enable");
     assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
     assert!(store.pin(action).is_ok());
 }
@@ -220,14 +220,28 @@ fn changes_require_review_and_reinstall_does_not_inherit_grants() {
     packet["permissions"]["actions"] = json!(["navigate", "read", "click"]);
     let path = temp.0.join("plugin.json");
     fs::write(&path, packet.to_string()).expect("scope");
-    assert!(store.apply(id, Operation::Update, true).is_err());
+    assert!(
+        store
+            .apply(
+                id,
+                Operation::Update,
+                Some(&digest(packet.to_string().as_bytes()))
+            )
+            .is_err()
+    );
     packet["version"] = json!("1.1.0");
     fs::write(&path, packet.to_string()).expect("new version");
-    assert!(store.apply(id, Operation::Update, false).is_err());
-    store.apply(id, Operation::Update, true).expect("approved");
+    assert!(store.apply(id, Operation::Update, None).is_err());
+    store
+        .apply(
+            id,
+            Operation::Update,
+            Some(&digest(packet.to_string().as_bytes())),
+        )
+        .expect("approved");
     assert!(store.recheck(tool, &first).is_ok());
     store
-        .apply(id, Operation::Rollback, false)
+        .apply(id, Operation::Rollback, None)
         .expect("rollback");
     assert_ne!(store.pin(tool).expect("pin").revision, first.revision);
     store.uninstall(id).expect("uninstall");
@@ -245,14 +259,19 @@ fn discovery_pins_each_manifest_once_without_a_cross_request_cache() {
     let temp = Temp::new();
     let store = Store::new(temp.0.join("plugins"), false);
     let id = local(&temp, &store, PLACES);
-    let tools = store.tools(id).expect("exports");
+    let tools = store
+        .prepare_tools(&[id], None)
+        .expect("selection")
+        .expect("tools")
+        .names()
+        .to_vec();
     let pins = store
         .resolve(&tools)
         .map(|(_, pin)| pin.expect("permitted"))
         .collect::<Vec<_>>();
     assert_eq!(pins.len(), 2);
     assert!(Arc::ptr_eq(&pins[0], &pins[1]));
-    store.apply(id, Operation::Disable, false).expect("stop");
+    store.apply(id, Operation::Disable, None).expect("stop");
     assert!(
         store
             .resolve(&tools)
@@ -272,7 +291,7 @@ fn equivalent_names_cannot_capture_another_plugins_grant() {
     fs::write(&file, packet.to_string()).expect("other");
     assert!(
         store
-            .install(file.to_str().expect("utf8"), None, None, true)
+            .install(file.to_str().expect("utf8"), None, None, None)
             .is_err()
     );
 }
@@ -307,7 +326,7 @@ fn packing_is_repeatable_and_never_overwrites_a_file() {
     );
     fs::remove_file(temp.0.join("actions/test.json")).expect("go offline");
     let report = store
-        .install(path.to_str().expect("path"), None, None, false)
+        .install(path.to_str().expect("path"), None, None, None)
         .expect("offline install");
     assert_eq!(report["plugins"][0]["sha256"], info["sha256"]);
 }
@@ -382,7 +401,7 @@ fn uninstall_only_removes_its_own_unmodified_objects() {
     for number in [1, 2] {
         packet["version"] = json!(format!("1.0.{number}"));
         fs::write(temp.0.join("plugin.json"), packet.to_string()).expect("updated source");
-        store.apply(id, Operation::Update, false).expect("update");
+        store.apply(id, Operation::Update, None).expect("update");
     }
     let current = store.dir.join(store.pin(tool).expect("current").digest);
     let previous = store.dir.join(
@@ -406,4 +425,62 @@ fn uninstall_only_removes_its_own_unmodified_objects() {
     );
     assert!(!first.exists() && !previous.exists());
     assert!(store.pin(tool).is_err());
+}
+
+#[test]
+fn stopping_a_workflow_tool_keeps_unrelated_actions_available() {
+    let temp = Temp::new();
+    let store = Store::new(temp.0.join("plugins"), false);
+    let mut packet = workflow();
+    let mut second = packet["tools"][0].clone();
+    packet["tools"][0]["name"] = json!("search");
+    second["name"] = json!("detail");
+    packet["tools"].as_array_mut().expect("tools").push(second);
+    let id = local(&temp, &store, packet.to_string().as_bytes());
+    let search = id.action(false);
+    let detail = id.action(true);
+    for (stopped, other) in [(search, detail), (detail, search)] {
+        let mut catalog = store.catalog().expect("catalog");
+        catalog.installed.get_mut(&id).expect("item").stopped =
+            BTreeSet::from([stopped.as_str().to_owned()]);
+        store.save(&catalog).expect("save");
+        let entry = &store.describe(Some(id)).expect("describe")["plugins"][0];
+        assert_eq!(entry["status"], "partial");
+        assert_eq!(entry["tool_status"][stopped.as_str()], "plugin_disabled");
+        assert_eq!(entry["tool_status"][other.as_str()], "enabled");
+        assert_eq!(entry["available_tools"], json!([other]));
+        assert_eq!(
+            store
+                .prepare_tools(&[id], None)
+                .expect("grant")
+                .expect("tools")
+                .names(),
+            [other]
+        );
+        assert!(store.pin(other).is_ok());
+        assert_eq!(store.pin(stopped).expect_err("stopped"), "plugin_disabled");
+    }
+}
+
+#[test]
+fn stopping_search_in_a_paired_binding_also_stops_its_detail() {
+    let temp = Temp::new();
+    let store = Store::new(temp.0.join("plugins"), false);
+    let id = local(&temp, &store, PLACES);
+    let mut catalog = store.catalog().expect("catalog");
+    catalog
+        .installed
+        .get_mut(&id)
+        .expect("item")
+        .stopped
+        .insert(id.action(false).as_str().to_owned());
+    store.save(&catalog).expect("save");
+    assert_eq!(
+        store.pin(id.action(true)).expect_err("dependent"),
+        "plugin_disabled"
+    );
+    assert!(store.prepare_tools(&[id], None).is_err());
+    let entry = &store.describe(Some(id)).expect("describe")["plugins"][0];
+    assert_eq!(entry["status"], "plugin_disabled");
+    assert_eq!(entry["available_tools"], json!([]));
 }

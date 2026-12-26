@@ -83,6 +83,18 @@ impl Manifest {
         }
     }
 
+    pub(crate) fn changed_tools(&self, prior: Option<&Self>) -> Vec<ToolName> {
+        if let (Self::Workflow(new), Some(Self::Workflow(old))) = (self, prior) {
+            return new
+                .tools
+                .iter()
+                .filter(|t| !old.tools.contains(t))
+                .filter_map(|t| new.id.tool(&t.name).ok())
+                .collect();
+        }
+        self.names()
+    }
+
     pub(crate) fn expands(&self, prior: &Self) -> bool {
         match (self, prior) {
             (Self::Search(p), Self::Search(old)) => p.expands(old),

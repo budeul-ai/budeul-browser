@@ -259,10 +259,17 @@ impl Target {
                 "plugins require a named workspace; public profiles require explicit tools".into(),
             );
         }
+        // Also support direct calls to this owner helper. No profile lease
+        // or startup lock may be held while waiting for a signed mirror.
+        if let Some(selection) = &tools {
+            let store = nb_plugin::Store::new(profiles::data_root()?.join("plugins"), false);
+            let _ = store.refresh_for(selection.names(), None);
+        }
         let check_workspace = workspace.clone();
         session::open(
             &profile,
             &OpenWorkspace {
+                plugins: Vec::new(),
                 tools: tools.clone(),
                 workspace,
                 mcp_port,

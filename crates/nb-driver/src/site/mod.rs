@@ -31,7 +31,7 @@ impl From<ApiError> for Failure {
             ErrorCode::Obscured => "obscured",
             ErrorCode::NotVisible => "not_visible",
             ErrorCode::Disabled => "disabled",
-            ErrorCode::BotCheck => "blocked",
+            ErrorCode::BotCheck => "page_check",
             ErrorCode::SecretField => "needs_user",
             ErrorCode::BlockedUrl => "origin_denied",
             ErrorCode::ApprovalRequired | ErrorCode::DeniedByPolicy | ErrorCode::Forbidden => {
@@ -74,7 +74,7 @@ struct Previous {
     tab: TabId,
     query: String,
     digest: String,
-    epoch: u64,
+    epoch: (u64, u64),
     revision: u64,
     evidence: Proof,
     candidates: BTreeMap<String, Row>,
@@ -347,16 +347,16 @@ impl Flow<'_> {
         }
         let data = response.data.ok_or(Failure("unavailable"))?;
         if data.bot_check.is_some() {
-            return Err(Failure("blocked"));
+            return Err(Failure("page_check"));
         }
         let mut popups = Vec::new();
         for event in data.events {
             match event {
                 PageEvent::Popup { tab, .. } => popups.push(tab),
                 PageEvent::Blocked { .. } => return Err(Failure("origin_denied")),
-                PageEvent::Download { .. } | PageEvent::FileChooser | PageEvent::Dialog { .. } => {
-                    return Err(Failure("blocked"));
-                }
+                PageEvent::Download { .. } => return Err(Failure("download")),
+                PageEvent::FileChooser => return Err(Failure("file_chooser")),
+                PageEvent::Dialog { .. } => return Err(Failure("dialog")),
                 PageEvent::TabClosed { .. } => (),
             }
         }
@@ -520,7 +520,7 @@ impl Flow<'_> {
                 query: args.query,
                 tab,
                 digest: self.request.pin.digest.clone(),
-                epoch: self.request.pin.epoch,
+                epoch: self.request.pin.epoch_for(p.id.action(false)),
                 revision: self.request.pin.revision,
                 evidence: listing.proof,
                 candidates,
@@ -531,7 +531,11 @@ impl Flow<'_> {
     }
     fn same(&self, previous: &Previous) -> bool {
         previous.digest == self.request.pin.digest
-            && previous.epoch == self.request.pin.epoch
+            && previous.epoch
+                == self
+                    .request
+                    .pin
+                    .epoch_for(self.request.pin.manifest.id().action(false))
             && previous.revision == self.request.pin.revision
     }
 

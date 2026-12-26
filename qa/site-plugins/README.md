@@ -18,6 +18,7 @@ cargo build --locked -p nb-daemon -p nb-cli
 python3 -B "$BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR/check.py" target/debug/budeul-browser
 cargo test --locked -p nb-cli --test plugins
 uv run --isolated --with cryptography python -B qa/site-plugins/registry.py target/debug/budeul-browser
+uv run --isolated --with cryptography python -B qa/site-plugins/manager.py target/debug/budeul-browser
 
 # macOS arm64
 scripts/package-macos.sh target/debug target/desktop-test
@@ -38,8 +39,9 @@ qa/site-plugins/intranet/run.sh "$image"
 - [설치 수명 주기](../../crates/nb-cli/tests/plugins.rs)는 임시 HOME에서 실제 Git 커밋과 CLI로 루트 패키지 설치, 브랜치 갱신, 태그 지정, 미커밋 파일 제외, 권한 확대 거절과 승인, 롤백, 제거 후 재설치를 검증한다.
 - [external.py](external.py)는 공식 ERP 예제의 주소를 로컬 모의 서버로 바꾸고 독립 Git 저장소에 넣는다. 태그와 하위 경로로 설치한 뒤 저장소를 치운다. 로그인 중단, 기존 HttpOnly 세션, CLI·stdio·HTTP MCP에서 동일 호출 재시도, 작업 공간별 권한, 결과 열과 화면 검증, 승인 정책, 다른 출처의 링크와 양식 차단, 중지와 재설치 후 권한을 검사한다. `--rounds N`으로 CLI 검색과 HTTP 상세를 N번씩 검증하고 중앙값과 p95를 출력한다. Ubuntu 설치본은 격리한 그래픽 세션에서 `python3 -Bu qa/site-plugins/external.py --bin-dir /usr/lib/budeul-browser`를 사용한다.
 - [intranet/run.sh](intranet/run.sh)는 로컬 이미지를 기반으로 테스트용 OpenSSH 서버와 NSS 도구만 추가한 임시 이미지를 만든다. 빌드 시 Debian 패키지 저장소 접근이 필요하다. Podman 내부 전용 네트워크에서 임시 키와 TLS 인증서를 생성한다. 호스트로 포트를 열거나 키를 복사하지 않는다. 키 없는 설치 거절, SSH로만 접근 가능한 Git 저장소 설치, 허용한 작업 공간의 사설 HTTPS 조회와 다른 포트·작업 공간 거절을 확인한다. 종료 시 테스트용 컨테이너·볼륨·네트워크·이미지를 제거한다.
+- [manager.py](manager.py)는 설치본을 교체하지 않고 임시 프로필에서 데몬과 소유자 CLI를 실행한다. 갱신 잠금을 점유한 채 첫 데스크톱 실행과 기존 관리 소켓의 열기 요청을 취소한다. 그동안 다른 작업 공간이 열리고 취소한 요청이 뒤늦게 도구를 부여하지 않는지 검사한다. 갱신 직후 패키지 자동 선택, 명시한 도구의 거절과 부분 복구도 확인한다.
 - [registry.py](registry.py)는 임시 미러에 규칙을 발행하고 서명, 버전, 기한, 권한 확대, 변조, 롤백, 회수와 루트 키 교체를 검사한다.
-- [desktop.py](desktop.py)는 CLI와 stdio·HTTP MCP로 같은 호출을 재시도한다. 같은 문서 재조회, 후보 무효화, 광고 제외, 판매자와 상세 가격, 판매자 불일치 시 가격 제외, 동시 회수와 도구 제한을 확인한다.
+- [desktop.py](desktop.py)는 CLI와 stdio·HTTP MCP로 같은 호출을 재시도한다. 같은 문서 재조회, 후보 무효화, 광고 제외, 판매자와 상세 가격, 판매자 불일치 시 가격 제외, 동시 회수와 도구 제한을 확인한다. 상세 도구만 중지하면서 이미 진행 중인 검색과 같은 호출 ID의 재시도 결과가 보존되는지도 확인한다.
 - [server.py](server.py)는 외부 네트워크가 없는 컨테이너에서 두 사이트의 검색과 상세, 닫은 뒤 방문자 쿠키 초기화 및 권한 축소를 확인한다.
 - [shopping.py](shopping.py)는 두 환경에서 같은 검사를 실행한다. 화면에 보이기 전까지 가격을 표시하지 않는 팝업, 나중에 대체된 판매자, 이름이 같은 다른 상품, 광고 문구가 붙은 행과 가격 없는 상세가 대상이다. 각각 상세 요청이 정확히 한 번 도착해야 한다. 확실한 판매자·제목·상품 번호 불일치는 2초짜리 단계 제한이 끝나기 전에 반환해야 한다.
 - [fixture.py](fixture.py)는 로컬 페이지와 임시 미러를 제공한다. 로컬 실행에서만 루프백 주소를 허용한다.
@@ -70,7 +72,20 @@ uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
 
 쇼핑 검사는 검색에서 선택한 후보 ID, 상세 확인 방식, 상품명, 판매처와 양수인 원화 판매가를 확인한다. 상세에 가격이 없으면 가격 확인 검사는 실패한다. 등록한 브랜드 이동에서는 검색과 상세의 표시명이 달라도 된다.
 
-## Terra 6.1 비교
+## Terra 6.1 스킬 단독 검사
+
+인증된 Codex CLI와 `gpt-6.1-terra` 접근 권한이 필요하며 모델 사용량이 발생한다. [실행기](skill_terra.py)는 과제마다 빈 폴더, 새 임시 스레드와 별도 컨테이너를 만든다. 브라우저는 외부 네트워크에 연결하지 않는다. 설치·권한 부여는 실행기가 맡는다. 모델에는 임시 HOME에 설치한 [SKILL.md](../../skills/budeul-browser/SKILL.md), 사용자 요청, 인자 배열로 명령 하나를 실행하는 도구만 제공한다. 이전 대화, 저장소 지침, 모델용 과제 힌트, 도구 이름 목록과 MCP 연결은 제공하지 않는다. CLI 내장 가이드는 모델이 직접 읽어야 한다.
+
+```sh
+uv run --isolated --with cryptography python -Bu qa/site-plugins/skill_terra.py \
+  --image "$image" --repeat 2 --out qa/results/skill-terra
+```
+
+- 회차마다 지도·쇼핑 6건, 플러그인 없는 기본 브라우저 2건, 접근 제한 1건, 임의 이름의 사내 주문 도구 2건을 검사한다. `--case erp-limited`처럼 한 과제만 지정할 수도 있다.
+- 첫 명령이 `budeul-browser skill`인지, 플러그인 과제에서 `plugin tools`로 직접 탐색했는지 확인한다. 모의 서버의 실제 검색·상세 요청과 CLI 출력, 최종 답을 대조한다. 광고·다른 항목 열기, 검색 반복, 허용 범위 밖의 명령, 모델 대체와 답변 형식 오류는 실패로 처리한다.
+- 출력 디렉터리는 매번 새로 지정한다. 과제별 JSON은 모델, 스레드 식별자의 해시, 이미지와 가이드 지문, 명령·응답, 요청 기록 및 판정을 담는다. `tools_first`와 `command_errors`로 도구 탐색 순서와 실행 중 오류도 확인한다. 접근 제한이나 불일치로 올바르게 멈춘 명령도 오류 수에 들어갈 수 있다.
+
+## Terra 6.1 MCP 비교
 
 인증된 Codex CLI와 `gpt-6.1-terra` 접근 권한이 필요하다. 모델 호출에는 사용량이 발생한다. 브라우저는 각 실행마다 외부 네트워크를 끈 새 컨테이너에서 구동한다. [실험 실행기](terra.py)는 MCP에서 확인한 도구만 모델에 전달하고, [모의 페이지](terra_pages.py)가 기록한 실제 검색과 선택을 도구 출력·최종 답변과 대조한다.
 

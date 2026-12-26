@@ -130,15 +130,44 @@ fn root_install_update_rollback_and_uninstall_follow_the_selected_git_ref() {
         second
     );
     home.publish("1.0.1", "Different bytes", false);
-    home.cli(&["update", "team-portal", "--approve-scope"], false);
-    let latest = home.publish("1.1.0", "More origins", true);
-    home.cli(&["update", "team-portal"], false);
+    let same_version = home.json(&["check", "./plugin.json"]);
+    home.cli(
+        &[
+            "update",
+            "team-portal",
+            "--approve-scope",
+            same_version["sha256"].as_str().expect("digest"),
+        ],
+        false,
+    );
+    let reviewed = home.publish("1.1.0", "More origins", true);
+    let candidate = home.json(&["check", "./plugin.json"]);
+    let hash = candidate["sha256"].as_str().expect("digest");
+    let refusal = home.cli(&["update", "team-portal"], false);
+    let message = String::from_utf8(refusal.stderr).expect("review");
+    for text in [
+        reviewed.as_str(),
+        hash,
+        "https://other.example",
+        "current",
+        "proposed",
+    ] {
+        assert!(message.contains(text), "{message}");
+    }
+    // The branch moved between review and approval. Even if this candidate
+    // needs no expansion, the old approval cannot authorize different bytes.
+    home.publish("1.2.0", "Changed after review", false);
+    home.cli(&["update", "team-portal", "--approve-scope", hash], false);
+    let latest = home.publish("1.3.0", "New scope", true);
+    home.cli(&["update", "team-portal", "--approve-scope", hash], false);
+    let current = home.json(&["check", "./plugin.json"]);
+    let approved = current["sha256"].as_str().expect("digest");
     assert_eq!(
         home.json(&["inspect", "team-portal"])["plugins"][0]["commit"],
         second
     );
     assert_eq!(
-        home.json(&["update", "team-portal", "--approve-scope"])["plugins"][0]["commit"],
+        home.json(&["update", "team-portal", "--approve-scope", approved])["plugins"][0]["commit"],
         latest
     );
     assert_eq!(

@@ -63,7 +63,7 @@ class Fixture(BaseHTTPRequestHandler):
             if query == "empty":
                 return "<p>검색 결과 없음</p>"
             if query == "blocked":
-                return "<p>접근이 차단되었습니다</p>"
+                return "<p>접속이 일시적으로 제한되었습니다</p>"
             row = """<li><a href="#" role="button" onclick="parent.postMessage('open',location.origin);return false">모의 식당 · 한식</a></li>"""
             if query == "twins":
                 row += row
@@ -162,6 +162,14 @@ def packages():
         name: (official_dir() / name / "plugin.json").read_bytes()
         for name in ("navermap", "navershopping")
     }
+
+
+def fixture_digest(directory, package):
+    """Read only the known package in the disposable, locally generated test mirror."""
+    index = json.loads(json.loads((Path(directory) / "index.json").read_text())["payload"])
+    matches = [item["sha256"] for item in index["releases"] if item["id"] == package]
+    assert len(matches) == 1
+    return matches[0]
 
 
 class Mirror:

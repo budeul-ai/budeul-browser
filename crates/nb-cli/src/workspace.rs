@@ -58,19 +58,17 @@ pub(crate) async fn manage(global: &Global, mut op: Op) -> Result<Exit, Failure>
             "--mcp-token-file needs an absolute path on the daemon host",
         ));
     }
-    if let Op::Open { plugins, tools, .. } = &mut op
-        && !plugins.is_empty()
+    // On desktop perform slow mirror I/O before launching a profile or
+    // acquiring a launcher lock. On the server the owner socket resolves
+    // package IDs against its own catalog after the refresh.
+    if global.run_dir.is_none()
+        && let Op::Open { plugins, tools, .. } = &mut op
+        && (!plugins.is_empty() || tools.is_some())
     {
         let store = crate::plugin::store(global)?;
-        let mut names = Vec::new();
-        for id in plugins {
-            names.extend(
-                store
-                    .tools(*id)
-                    .map_err(|e| Failure::usage(e.to_string()))?,
-            );
-        }
-        *tools = Some(names.try_into().map_err(Failure::usage)?);
+        *tools = store
+            .prepare_tools(plugins, tools.as_ref())
+            .map_err(|e| Failure::usage(e.to_string()))?;
     }
     let mut result = if let Some(root) = &global.run_dir {
         timeout(Duration::from_secs(40), server(root, &op))
@@ -270,9 +268,10 @@ async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
             tools,
             mcp_port,
             mcp_token_file,
-            ..
+            plugins,
         } => {
             let req = OpenWorkspace {
+                plugins: plugins.clone(),
                 tools: tools.clone(),
                 workspace: id.clone(),
                 mcp_port: *mcp_port,

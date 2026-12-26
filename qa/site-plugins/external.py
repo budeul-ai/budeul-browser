@@ -356,6 +356,10 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
     assert tools == stdio("tools/list", {})["tools"]
     assert [t["name"] for t in tools] == [*NATIVE, SEARCH, DETAIL]
     assert tools[-2:] == item["specs"]
+    assert cli(*scope, "plugin", "tools")["tools"] == tools[-2:]
+    assert cli(*limited, "plugin", "tools")["tools"] == [tools[-2]]
+    assert cli(*limited, "plugin", "tools", SEARCH) == tools[-2]
+    cli(*limited, "plugin", "tools", DETAIL, ok=False)
     assert [t["name"] for t in stdio("tools/list", {}, limited)["tools"]] == [*NATIVE, SEARCH]
     private = http_rpc("tools/list", {}, True)
     assert private["ttlMs"] == 0 and private["cacheScope"] == "private"
@@ -441,12 +445,14 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
             Orders.release.set()
         assert pending.result(timeout=15) == {"status": "plugin_disabled"}
     assert len(http_rpc("tools/list", {})["tools"]) == 5
+    assert cli(*scope, "plugin", "tools")["tools"] == []
     cli("plugin", "enable", "acme-erp")
     assert detail("ORD-77")["status"] == "ok"
     cli("plugin", "uninstall", "acme-erp")
     moved.rename(repo)
     cli(*install)
     assert len(http_rpc("tools/list", {})["tools"]) == 5
+    assert cli(*scope, "plugin", "tools")["tools"] == []
     assert http_rpc("tools/call", args)["isError"]
     cli(*manage, "close", ws)
     cli(*manage, "open", ws, "--plugins", "acme-erp")

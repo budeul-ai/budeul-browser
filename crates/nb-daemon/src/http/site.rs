@@ -31,6 +31,9 @@ fn error(status: &str, pin: &Pinned, store: &Store) -> Value {
         "layout_changed" | "unverified_query" => {
             json!({"status":status,"plugin_version":pin.manifest.version(),"update":store.update_status(pin)})
         }
+        "page_check" | "dialog" | "file_chooser" | "download" => {
+            json!({"status":"blocked","reason":status})
+        }
         "needs_user" => json!({"status":status,"reason":"sign_in"}),
         "obscured" | "disabled" | "not_visible" => {
             json!({"status":"not_interactable","reason":status})
@@ -48,7 +51,7 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
     let store = app.config.plugins();
     let check = store.clone();
     // The last verified index remains usable only until its signed expiration.
-    let _ = tokio::task::spawn_blocking(move || check.refresh(false, None)).await;
+    let _ = tokio::task::spawn_blocking(move || check.refresh_for(&[tool], None)).await;
     let pin = match store.pin(tool) {
         Ok(pin) => pin,
         Err(status) => return stop(status),
@@ -69,7 +72,7 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
         &args,
         &pin.installation,
         &pin.digest,
-        pin.epoch,
+        pin.epoch_for(tool),
         pin.revision,
         &app.generation,
     )) else {
@@ -135,7 +138,8 @@ async fn execute(
                     let copy = store.clone();
                     let site = pin.manifest.id();
                     let _ =
-                        tokio::task::spawn_blocking(move || copy.refresh(false, Some(site))).await;
+                        tokio::task::spawn_blocking(move || copy.refresh_for(&[tool], Some(site)))
+                            .await;
                 }
                 if e.0 == "unexpected_session" {
                     app.workspace_quit.notify_one();

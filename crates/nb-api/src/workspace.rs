@@ -313,6 +313,8 @@ impl Catalog {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenWorkspace {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<crate::site::Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<crate::site::SiteTools>,
     pub workspace: WorkspaceId,

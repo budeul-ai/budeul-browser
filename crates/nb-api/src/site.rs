@@ -271,16 +271,19 @@ fn output_schema(site: Binding, detail: bool, id: &Value) -> Value {
         )
     };
     let error = record(
-        json!({"status":{"enum":["ambiguous","stale_result","detail_mismatch","blocked","origin_denied","forbidden","plugin_disabled","plugin_revoked","index_stale","call_conflict","outcome_unknown","result_expired","cancelled","unavailable"]}}),
+        json!({"status":{"enum":["ambiguous","stale_result","detail_mismatch","origin_denied","forbidden","plugin_disabled","plugin_revoked","index_stale","call_conflict","outcome_unknown","result_expired","cancelled","unavailable"]}}),
     );
     let changes = record(
         json!({"status":{"enum":["layout_changed","unverified_query"]},"plugin_version":{"type":"string"},"update":{"enum":["available","current","unknown","requires_app","approval_required"]}}),
     );
     let login = record(json!({"status":{"const":"needs_user"},"reason":{"const":"sign_in"}}));
+    let blocked = record(
+        json!({"status":{"const":"blocked"},"reason":{"enum":["page_check","dialog","file_chooser","download"]}}),
+    );
     let stopped = record(
         json!({"status":{"const":"not_interactable"},"reason":{"enum":["obscured","not_visible","disabled"]}}),
     );
-    json!({"type":"object","oneOf":[ok,error,changes,login,stopped]})
+    json!({"type":"object","oneOf":[ok,error,changes,login,stopped,blocked]})
 }
 
 #[must_use]
@@ -370,6 +373,10 @@ mod tests {
                 assert!(Input::parse(binding, tool, &args).is_ok());
                 assert!(output.is_valid(&json!({"status":"needs_user","reason":"sign_in"})));
                 assert!(!output.is_valid(&json!({"status":"blocked","items":[]})));
+                assert!(output.is_valid(&json!({"status":"blocked","reason":"page_check"})));
+                assert!(
+                    !output.is_valid(&json!({"status":"blocked","reason":"arbitrary page text"}))
+                );
                 for bad in [
                     json!({"item_id":"other"}),
                     json!({"query":" "}),

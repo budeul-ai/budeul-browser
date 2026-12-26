@@ -533,9 +533,12 @@ pub enum PluginCommand {
         /// Git ref, branch, tag or full commit (default HEAD).
         #[arg(long = "ref")]
         revision: Option<String>,
-        #[arg(long)]
-        approve_scope: bool,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
+    /// Show granted plugin tools in this workspace. Give a name to read its input schema.
+    Tools { name: Option<String> },
     /// Call a qualified plugin tool with a JSON object in the selected workspace.
     Run {
         /// MCP tool name, e.g. `acme_erp_search_orders`, or a plugin ID followed by ACTION.
@@ -552,14 +555,16 @@ pub enum PluginCommand {
     /// Refresh from the installed Git ref, directory or signed registry.
     Update {
         site: nb_api::site::Site,
-        #[arg(long)]
-        approve_scope: bool,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
     /// Restore the previous compatible, unrevoked release.
     Rollback {
         site: nb_api::site::Site,
-        #[arg(long)]
-        approve_scope: bool,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
     /// Stop a plugin immediately on this installation.
     Disable { site: nb_api::site::Site },

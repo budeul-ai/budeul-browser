@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use nb_api::ErrorCode;
 use nb_api::workspace::{OpenWorkspace, WorkspaceId, WorkspaceSpec};
 use serde::Deserialize;
@@ -42,13 +42,14 @@ pub(crate) fn start(
     tx: Sender,
     shutdown: watch::Receiver<bool>,
     server: bool,
+    plugins: nb_plugin::Store,
 ) -> io::Result<(Servers, SocketFile)> {
     let (socket, file) = native::bind(root.join("manager.sock"))?;
     let limits = serve::Limits {
         max_body: 8192,
         ..serve::LIMITS
     };
-    let app = Router::new().route("/v1/workspaces/open", post(open));
+    let app = Router::new().route("/v1/workspaces/open", post(open).layer(Extension(plugins)));
     let app = if server {
         app.route("/v1/workspaces", get(list))
             .route("/v1/workspaces/create", post(create))
@@ -73,7 +74,31 @@ fn closing() -> Response {
     )
 }
 
-async fn open(State(tx): State<Sender>, Json(request): Json<OpenWorkspace>) -> Response {
+async fn open(
+    State(tx): State<Sender>,
+    Extension(store): Extension<nb_plugin::Store>,
+    Json(mut request): Json<OpenWorkspace>,
+) -> Response {
+    // A slow mirror cannot hold the profile actor. Disconnecting drops this
+    // handler before it can enqueue an open. The blocking task only refreshes
+    // metadata and never owns a workspace or a grant.
+    if request.tools.is_some() || !request.plugins.is_empty() {
+        let ids = std::mem::take(&mut request.plugins);
+        let explicit = request.tools.take();
+        let result =
+            tokio::task::spawn_blocking(move || store.prepare_tools(&ids, explicit.as_ref())).await;
+        request.tools = match result {
+            Ok(Ok(selected)) => selected,
+            Ok(Err(error)) => {
+                return routes::refusal(
+                    StatusCode::CONFLICT,
+                    ErrorCode::WrongState,
+                    error.to_string(),
+                );
+            }
+            Err(_) => return closing(),
+        };
+    }
     dispatch(tx, Action::Open(request)).await
 }
 

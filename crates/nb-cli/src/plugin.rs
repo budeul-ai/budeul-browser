@@ -90,7 +90,17 @@ fn packages(reply: &Value, installed: bool) -> String {
             item["source"]["kind"].as_str().unwrap_or("registry")
         };
         lines.push(format!("{id}@{version}  {state}  {origin}  {session}"));
-        lines.push(format!("  Tools    {}", PageText(&list(&item["tools"]))));
+        lines.push(format!(
+            "  Tools    {}",
+            PageText(&list(&item["available_tools"]))
+        ));
+        if let Some(states) = item["tool_status"].as_object() {
+            for (name, status) in states {
+                if let Some(reason) = status.as_str().filter(|v| *v != "enabled") {
+                    lines.push(format!("  {name}  {reason}"));
+                }
+            }
+        }
         if installed {
             let domains = list(&item["permissions"]["origins"]);
             lines.push(format!("  Origins  {}", PageText(&domains)));
@@ -115,8 +125,53 @@ fn packages(reply: &Value, installed: bool) -> String {
     }
 }
 
+/// Use the agent transport and exactly the same filtered catalog as stdio MCP.
+/// Never read the owner's package store from a tool-only connection.
+async fn granted(global: &Global, name: Option<&str>) -> Result<Exit, Failure> {
+    use nb_cli::mcp::Daemon;
+    let endpoint = crate::endpoint(global, crate::Socket::Agent)?;
+    let tools = endpoint
+        .catalog()
+        .await
+        .map_err(Failure::unreachable)?
+        .map_or_else(Vec::new, |c| c.tools);
+    if let Some(name) = name {
+        let selected = tools
+            .iter()
+            .find(|spec| spec["name"] == name)
+            .ok_or_else(|| {
+                Failure(
+                    Exit::ToolFailed,
+                    "plugin tool unavailable in this workspace".into(),
+                )
+            })?;
+        if global.json {
+            print(&selected.to_string())?;
+        } else {
+            print(
+                &serde_json::to_string_pretty(&selected["inputSchema"])
+                    .map_err(|e| Failure::unreachable(e.to_string()))?,
+            )?;
+        }
+    } else if global.json {
+        print(&json!({"tools":tools}).to_string())?;
+    } else if tools.is_empty() {
+        print("No plugin tools available in this workspace")?;
+    } else {
+        for spec in tools {
+            let name = spec["name"].as_str().unwrap_or_default();
+            let description = spec["description"].as_str().unwrap_or_default();
+            print(&format!("{}  {}", PageText(name), PageText(description)))?;
+        }
+    }
+    Ok(Exit::Ok)
+}
+
 pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Exit, Failure> {
     use PluginCommand as C;
+    if let C::Tools { name } = command {
+        return granted(global, name.as_deref()).await;
+    }
     if let C::Run {
         name,
         action,
@@ -153,7 +208,7 @@ pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Ex
     );
     let installed = matches!(command, C::Install { .. });
     let reply = match command {
-        C::Run { .. } => unreachable!("handled above"),
+        C::Run { .. } | C::Tools { .. } => unreachable!("handled above"),
         C::Install {
             source,
             package,
@@ -163,19 +218,19 @@ pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Ex
             &source,
             package.as_deref(),
             revision.as_deref(),
-            approve_scope,
+            approve_scope.as_deref(),
         ),
         C::Uninstall { site } => store.uninstall(site),
         C::Update {
             site,
             approve_scope,
-        } => store.apply(site, Operation::Update, approve_scope),
+        } => store.apply(site, Operation::Update, approve_scope.as_deref()),
         C::Rollback {
             site,
             approve_scope,
-        } => store.apply(site, Operation::Rollback, approve_scope),
-        C::Enable { site } => store.apply(site, Operation::Enable, false),
-        C::Disable { site } => store.apply(site, Operation::Disable, false),
+        } => store.apply(site, Operation::Rollback, approve_scope.as_deref()),
+        C::Enable { site } => store.apply(site, Operation::Enable, None),
+        C::Disable { site } => store.apply(site, Operation::Disable, None),
         C::Describe { site } => store.describe(Some(site)),
         C::List => store.describe(None),
         C::Refresh => store

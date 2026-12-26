@@ -10,7 +10,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from fixture import Fixture, Mirror
+from fixture import Fixture, Mirror, fixture_digest
 from public_cases import CASES, check_detail, limit, selected
 
 BIN = "budeul-browser"
@@ -46,14 +46,17 @@ def inside(public, bench, kind, update):
                 "plugin", "registry", "--source", "/opt/qa/registry", "--root", "/opt/qa/registry/1.root.json"
             )
         for package in ("navermap", "navershopping"):
-            cli("plugin", "install", package + "@latest", *(["--approve-scope"] if not public else []))
+            scope = [] if public else ["--approve-scope", fixture_digest("/opt/qa/registry", package)]
+            cli("plugin", "install", package + "@latest", *scope)
         if update:
             name = public[0]
             prior = cli("plugin", "describe", name)["plugins"][0]["version"]
             cli(
                 "plugin", "registry", "--source", "/opt/qa/registry", "--root", "/opt/qa/registry/1.root.json"
             )
-            active = cli("plugin", "update", name, "--approve-scope")["plugins"][0]["version"]
+            active = cli(
+                "plugin", "update", name, "--approve-scope", fixture_digest("/opt/qa/registry", name)
+            )["plugins"][0]["version"]
             print("signed rule update", name, prior, "→", active, flush=True)
         cli("snapshot", ok=False)
         ws = cli(*WS, "workspace", "ensure", "--thread-id", "thread-qa")["workspace"]
@@ -79,6 +82,7 @@ def inside(public, bench, kind, update):
                 site,
                 q,
                 data["status"],
+                data.get("reason"),
                 data.get("verified_by"),
                 len(data.get("items", [])),
                 data.get("ads_skipped"),
