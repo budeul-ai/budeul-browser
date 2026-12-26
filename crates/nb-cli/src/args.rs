@@ -185,7 +185,7 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum SkillCommand {
-    /// Install SKILL.md without overwriting custom files or modifying shell or MCP settings.
+    /// Install or update the bundled SKILL.md. Preserve custom files, links, shell and MCP settings.
     Install(SkillOptions),
     /// Check selected installations without writing files. Exits 1 if any are missing or differ.
     Status(SkillOptions),

@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
-use nix::fcntl::{AtFlags, OFlag, openat};
+use nix::fcntl::{AtFlags, OFlag, openat, renameat};
 use nix::sys::stat::{Mode, fstat, fstatat, mkdirat};
 use nix::unistd::{AccessFlags, Uid, UnlinkatFlags, faccessat, linkat, unlinkat};
 use serde::Serialize;
@@ -20,6 +20,9 @@ use crate::{Exit, Failure, print};
 const NAME: &str = "budeul-browser";
 const FILE: &str = "SKILL.md";
 const SKILL: &[u8] = include_bytes!("../../../skills/budeul-browser/SKILL.md");
+// These two releases shipped exactly the same launcher. Never infer a
+// managed file from a name, version string, byte count or front matter.
+const PREVIOUS: &[u8] = include_bytes!("../compat/skill-v0.1.txt");
 const GUIDE: &str = include_str!("../../../skills/budeul-browser/guide.md");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -28,6 +31,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Status {
     Missing,
     Installed,
+    Outdated,
     Conflict,
 }
 
@@ -113,6 +117,7 @@ fn report(reports: &[Report], desired: Option<Status>, global: &Global) -> Resul
         for r in reports {
             let label = match r.status {
                 Status::Conflict => "conflict (preserved)",
+                Status::Outdated => "outdated (run budeul-browser skill install)",
                 Status::Installed if r.changed => "installed",
                 Status::Installed if desired.is_none() => "installed",
                 Status::Installed => "already installed",
@@ -123,7 +128,7 @@ fn report(reports: &[Report], desired: Option<Status>, global: &Global) -> Resul
                 let tone = match r.status {
                     Status::Installed => output::GOOD,
                     Status::Missing if r.changed => DIM,
-                    Status::Missing => output::WARN,
+                    Status::Missing | Status::Outdated => output::WARN,
                     Status::Conflict => output::BAD,
                 };
                 let path = r.path.to_string_lossy();
@@ -236,11 +241,11 @@ fn visit(
         return Ok((status, false));
     }
     match (status, desired) {
-        (Status::Missing, Some(Status::Installed)) => {
-            install(&dir)?;
+        (Status::Missing | Status::Outdated, Some(Status::Installed)) => {
+            install(&dir, status)?;
             Ok((Status::Installed, true))
         }
-        (Status::Installed, Some(Status::Missing)) => {
+        (Status::Installed | Status::Outdated, Some(Status::Missing)) => {
             unlinkat(&dir, FILE, UnlinkatFlags::NoRemoveDir)?;
             match unlinkat(&parent, NAME, UnlinkatFlags::RemoveDir) {
                 Ok(()) | Err(Errno::ENOTEMPTY | Errno::EEXIST) => {}
@@ -268,7 +273,7 @@ fn inspect(dir: &File) -> io::Result<Status> {
     if !meta.is_file()
         || meta.uid() != Uid::effective().as_raw()
         || meta.nlink() != 1
-        || meta.len() != SKILL.len() as u64
+        || (meta.len() != SKILL.len() as u64 && meta.len() != PREVIOUS.len() as u64)
     {
         return Ok(Status::Conflict);
     }
@@ -276,18 +281,19 @@ fn inspect(dir: &File) -> io::Result<Status> {
     (&mut file).take(meta.len() + 1).read_to_end(&mut bytes)?;
     let opened = fstat(&file)?;
     let current = fstatat(dir, FILE, AtFlags::AT_SYMLINK_NOFOLLOW)?;
-    Ok(
-        if bytes == SKILL && current.st_ino == opened.st_ino && current.st_dev == opened.st_dev {
-            Status::Installed
-        } else {
-            Status::Conflict
-        },
-    )
+    if current.st_ino != opened.st_ino || current.st_dev != opened.st_dev || opened.st_nlink != 1 {
+        return Ok(Status::Conflict);
+    }
+    Ok(if bytes == SKILL {
+        Status::Installed
+    } else if bytes == PREVIOUS {
+        Status::Outdated
+    } else {
+        Status::Conflict
+    })
 }
 
-// Publish a complete file without replacing anything that appeared since
-// inspection. Only the temporary entry created by this invocation is removed.
-fn install(dir: &File) -> io::Result<()> {
+fn install(dir: &File, prior: Status) -> io::Result<()> {
     let id = nb_api::new_call_id("skill").map_err(io::Error::other)?;
     let temp = format!(".{}.tmp", id.as_str());
     let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC;
@@ -300,9 +306,21 @@ fn install(dir: &File) -> io::Result<()> {
     let result = (|| -> io::Result<()> {
         file.write_all(SKILL)?;
         file.sync_all()?;
-        linkat(dir, temp.as_str(), dir, FILE, AtFlags::empty())?;
+        if prior == Status::Outdated {
+            // The home lock serializes CLI writers. Recheck after staging
+            // so edits made while the new file was syncing are preserved.
+            if inspect(dir)? != Status::Outdated {
+                return Err(io::Error::other("skill changed while preparing the update"));
+            }
+            renameat(dir, temp.as_str(), dir, FILE)?;
+        } else {
+            // A new installation must never replace an existing path.
+            linkat(dir, temp.as_str(), dir, FILE, AtFlags::empty())?;
+        }
         Ok(())
     })();
-    unlinkat(dir, temp.as_str(), UnlinkatFlags::NoRemoveDir)?;
+    if prior != Status::Outdated || result.is_err() {
+        unlinkat(dir, temp.as_str(), UnlinkatFlags::NoRemoveDir)?;
+    }
     result
 }
