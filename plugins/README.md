@@ -28,7 +28,7 @@ budeul-browser plugin install ./internal/erp
 budeul-browser plugin install github:budeul-ai/budeul-browser-plugins/examples/erp
 ```
 
-예제는 `https://erp.example.com`을 사용한다. 사내 주소와 화면 요소 이름을 바꿔 자신의 저장소에 배포한다. 같은 ID를 다른 저장소로 전환하려면 기존 패키지를 먼저 제거한다. 플러그인을 설치해도 어떤 작업 공간에도 자동으로 도구가 추가되지 않는다.
+예제는 `https://erp.example.com`을 사용한다. 사내 주소와 화면 요소 이름을 바꿔 자신의 저장소에 배포한다. 같은 ID를 다른 저장소로 전환하려면 기존 패키지를 먼저 제거한다. 설치하면 다음 대화부터 활성 도구가 자동으로 보인다. 실행 중이던 대화의 권한은 늘어나지 않는다.
 
 ### 일반 프로필의 CLI와 MCP
 
@@ -37,7 +37,7 @@ budeul-browser plugin install github:budeul-ai/budeul-browser-plugins/examples/e
 ```sh
 budeul-browser plugin inspect acme-erp
 ws=$(budeul-browser --profile company workspace ensure --thread-id orders-7)
-budeul-browser --profile company workspace open "$ws" --plugins acme-erp
+budeul-browser --profile company workspace open "$ws"
 budeul-browser --profile company --workspace "$ws" plugin tools
 budeul-browser --profile company --workspace "$ws" plugin tools acme_erp_search_orders
 budeul-browser --profile company --workspace "$ws" --json plugin run acme_erp_search_orders \
@@ -47,7 +47,7 @@ budeul-browser --profile company --workspace "$ws" plugin run acme-erp get_order
 budeul-browser --profile company --workspace "$ws" mcp
 ```
 
-- `--plugins acme-erp,acme-hr`로 서명 목록 확인 후 패키지의 활성 도구를 선택하거나 `--tools acme_erp_search_orders`로 일부만 선택한다. 두 옵션을 함께 쓰지 않는다. `--plugins`에서 선택한 패키지마다 활성 도구가 하나 이상 필요하다. `--tools`로 지정한 도구는 모두 사용 가능해야 한다. 일반 프로필에는 기본 다섯 도구가 유지된다. 로그인 환경이나 신뢰 범위가 다르면 별도 프로필을 사용한다.
+- 일반 프로필의 새 대화는 기본 다섯 도구와 설치한 활성 도구를 함께 사용한다. 범위를 줄일 때만 `--plugins acme-erp,acme-hr` 또는 `--tools acme_erp_search_orders`를 붙인다. `--tools none`은 플러그인을 제외한다. 계정이 다르면 프로필을 분리한다.
 - [HTTP MCP](../docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm)를 공유하려면 `workspace open`에 `--mcp-port`와 `--mcp-token-file`을 함께 지정한다. stdio와 HTTP 모두 `tools/list`에서 같은 도구와 입력 스키마를 제공한다. 현재 작업 공간에 허용한 도구만 호출할 수 있다. 플러그인 관리 명령은 모델에 제공하지 않는다.
 - `plugin tools`는 현재 연결의 활성 플러그인 도구만 나열한다. 이름을 붙이면 입력 스키마를 보여 준다. `--json`은 MCP와 같은 명세를 돌려준다. 소유자용 `plugin list`는 설치 단위의 목록이다.
 - CLI는 `--args -`로 표준 입력의 JSON 객체를 받을 수 있다. 암호, 인증번호, 결제 정보, 쿠키와 토큰은 인자로 전달하지 않는다. 로그인이나 승인이 필요할 때는 실행을 멈추고 사용자에게 맡긴다. 재시도는 같은 논리 호출에 한해 기존 `--call-id` 또는 MCP `params._meta["ai.budeul.browser/callId"]`를 사용한다.
@@ -98,7 +98,7 @@ internal/erp/
 
 | 항목 | 규칙 |
 | --- | --- |
-| `session` | 로그인된 일반 프로필은 `authenticated`, 방문자 전용은 `public` |
+| `session` | 일반 프로필이 필요한 작업은 `authenticated`, 비로그인 상태에서도 가능한 작업은 `public` |
 | `inputSchema` | 문자열·정수·불리언 속성 최대 16개. 필수값, 기본값, 열거형 및 길이·범위 검사 |
 | `goto` | 고정 HTTPS 주소. 쿼리 값은 별도 객체에서 URL 인코딩한다. |
 | `fill`, `select` | 고유한 역할과 접근성 이름으로 대상 한 개를 찾는다. 값은 상수 또는 `${query}` 같은 전체 변수다. |
@@ -110,30 +110,34 @@ internal/erp/
 
 ## 공식 네이버 지도와 쇼핑 공개 검색
 
-[지도](https://github.com/budeul-ai/budeul-browser-plugins/blob/main/navermap/plugin.json)와 [쇼핑](https://github.com/budeul-ai/budeul-browser-plugins/blob/main/navershopping/plugin.json) 플러그인은 비로그인 브라우저에서 검색하고, 결과에서 고른 장소나 상품의 상세 정보를 확인한다. 사이트별 표기와 경로는 JSON에 둔다. Rust 실행기가 단계 순서, 대상 검증과 출력 형식을 관리한다. [허용하는 규칙](../crates/nb-plugin/src/rules.rs) · [도구 스키마](../crates/nb-api/src/site.rs) · [검증 방법](../qa/site-plugins/README.md)
-
-### 첫 검색
-
-이 변경이 포함된 앱과 CLI를 함께 사용한다. 데스크톱 앱을 실행한 뒤 같은 OS 계정으로 진행한다. 아래 예시는 macOS 기준이며 Ubuntu에서는 `bin=/usr/lib/budeul-browser`를 사용한다.
+지도와 쇼핑도 같은 방식으로 설치한다. 새 대화에서 기존 프로필의 로그인 상태를 사용하며, 도구가 연 탭과 검색 결과는 해당 대화에 속한다.
 
 ```sh
-bin="/Applications/Budeul Browser.app/Contents/MacOS"
-bb="$bin/budeul-browser"
-"$bb" plugin install navermap@latest
-"$bb" plugin install navershopping@latest
-"$bin/budeul-browser-desktop" create public-x --public-search
-ws=$("$bb" --profile public-x workspace ensure --thread-id app:thread-x)
-"$bb" --profile public-x --json workspace open "$ws" \
-  --plugins navermap,navershopping
-"$bb" --profile public-x --workspace "$ws" --json plugin run navermap_search \
-  --args '{"query":"정자역 회식","limit":3}'
+budeul-browser plugin install navermap
+budeul-browser plugin install navershopping
+ws=$(budeul-browser workspace ensure --thread-id map-demo)
+budeul-browser workspace open "$ws"
+budeul-browser --workspace "$ws" plugin tools
+budeul-browser --workspace "$ws" --json navermap search '정자역 회식' --limit 3
 ```
 
-공개 프로필은 대화 한 개에만 사용한다. `create`는 최초 한 번만 실행하고 같은 대화에는 같은 `--thread-id`를 쓴다. `ensure`는 작업 공간을 등록하고 ID를 출력한다. `open`으로 열 때 필요한 도구만 지정한다. 예를 들어 지도 목록만 필요하면 `--tools navermap_search`를 쓴다. 상세를 허용하려면 같은 사이트의 검색도 포함한다. 일반 프로필은 기존 다섯 도구를 유지한다.
+앱이나 에이전트 호스트가 작업 공간을 열어 주는 경우에는 설치 후 새 대화만 시작하면 된다. 프로필이 같은 대화는 쿠키와 사이트 저장소를 공유한다. 한 대화를 닫아도 다른 대화가 로그아웃되지 않는다. 사람이 탭을 사용하거나 다른 문서로 이동했으면 플러그인은 그 탭을 덮어쓰거나 닫지 않는다.
 
-- **stdio MCP**는 `"$bb" --profile public-x --workspace "$ws" mcp`로 연결한다. HTTP MCP가 필요하면 열 때 [공유 설정](../docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm)의 `--mcp-port`와 `--mcp-token-file`을 추가한다. 도구 변경은 작업 공간을 닫고 새 자격으로 열 때 적용한다.
-- **다중 작업 공간 서버**는 새 데이터 경로에서 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`과 `BUDEUL_BROWSER_PROFILE_KIND=public_search`를 설정한다. 컨테이너 안의 소유자 계정으로 두 패키지를 설치한다. 위 예시의 프로필 생성은 생략하고 `--profile public-x`를 `--run-dir /run/budeul-browser`로 바꾼다. `BUDEUL_BROWSER_DATA_DIR`을 지정했다면 관리 CLI에도 같은 경로를 쓴다.
-- **세션**은 새 작업 공간을 열 때마다 메모리 전용 Electron 세션 또는 임시 Chromium 컨텍스트를 사용한다. 기본 작업 공간에서는 사이트 도구를 실행할 수 없다. 공개 프로필에서는 직접 입력과 다운로드를 허용하지 않는다.
+<details>
+<summary>선택 사항 · 비로그인 전용 연결</summary>
+
+방문자에게 공개 검색만 맡길 때는 소유자가 별도 프로필을 명시한다. 이 모드는 대화 하나만 허용하고, 기본 도구·직접 입력·진단과 쿠키 관리 기능을 제공하지 않는다. 세션은 작업 공간을 닫으면 폐기한다.
+
+```sh
+budeul-browser-desktop create visitor --public-search
+ws=$(budeul-browser --profile visitor workspace ensure --thread-id public-demo)
+budeul-browser --profile visitor workspace open "$ws" --tools navermap_search
+budeul-browser --profile visitor --workspace "$ws" mcp
+```
+
+서버에서는 새 데이터 경로와 `BUDEUL_BROWSER_MULTI_WORKSPACE=1`, `BUDEUL_BROWSER_PROFILE_KIND=public_search`를 사용한다. 공개 전용 프로필은 이름 있는 작업 공간에 명시한 공개 도구만 허용한다. 상세를 열려면 같은 패키지의 검색도 포함한다.
+
+</details>
 
 ### 검색과 상세
 
@@ -144,7 +148,7 @@ ws=$("$bb" --profile public-x workspace ensure --thread-id app:thread-x)
 | `navershopping search "무선 마우스"` | `navershopping_search` | `query`, 선택적 `limit` | 상품명, 판매처, 가격, 배송비, 후보 ID |
 | `navershopping detail "$item_id"` | `navershopping_detail` | `item_id` | 상품명, 판매처, 상세 가격, 배송비, 옵션, 재고 상태 |
 
-CLI 명령 앞에는 `"$bb" --profile public-x --workspace "$ws" --json`을 붙인다. 검색어는 앞뒤 공백과 제어 문자가 없는 1~100자다. `limit`은 1~10, 기본 5다. 상세에는 같은 작업 공간에서 해당 사이트를 마지막으로 검색해 받은 `items[].item_id`를 쓴다. 후보는 최대 5분간 유효하다.
+CLI 명령 앞에는 `budeul-browser --workspace "$ws" --json`을 붙인다. 검색어는 앞뒤 공백과 제어 문자가 없는 1~100자다. `limit`은 1~10, 기본 5다. 상세에는 같은 작업 공간에서 해당 사이트를 마지막으로 검색해 받은 `items[].item_id`를 쓴다. 후보는 최대 5분간 유효하다.
 
 CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 사이트가 제공하는 텍스트는 신뢰할 수 없는 데이터로 취급한다.
 
@@ -220,7 +224,7 @@ uv run --isolated --with cryptography python scripts/plugin-release.py --out "$m
 
 `--source`는 배포자가 관리하는 절대 경로 또는 HTTPS 기본 URL이다. URL 안의 자격과 쿼리, 리디렉션을 사용하지 않는다. HTTPS는 절대 경로 `/usr/bin/curl`을 사용하고 셸, 사용자 curl 설정, 브라우저 세션, 검색 데이터는 전달하지 않는다. 네트워크 연결 없는 환경에서는 검증용 공개 파일만 반입한다.
 
-- 공개 프로필 데몬이 가동되는 동안 24시간마다, 절전 등으로 기한을 넘겼다면 최초 사용 전에 확인한다. `layout_changed` 때도 색인을 추가 확인한다. 동일 패키지의 반복 오류는 10분간 합친다. `refresh`는 색인과 필요한 키 교체 메타데이터만 확인하고 패키지 본문을 설치하지 않는다.
+- 공개 전용 데몬이 가동되는 동안 24시간마다 확인한다. 일반 프로필에서 색인이 만료됐다면 새 대화를 열 때 갱신을 시도한다. `layout_changed` 때도 색인을 추가 확인한다. 동일 패키지의 반복 오류는 10분간 합친다. `refresh`는 색인과 필요한 키 교체 메타데이터만 확인하고 패키지 본문을 설치하지 않는다.
 - 네트워크 오류나 검증 실패 시 기존 색인은 원래 만료까지만 유효하다. 만료·시각 역행·신뢰 사슬 누락 또는 회수 시 실행을 거절한다. 로컬 중지와 달리 원격 회수는 해당 기기가 서명 색인을 받은 시점부터 적용한다.
 - 패키지 지문 영구 회수는 색인 서명 시 `--revoke SHA256`을 사용한다. 동작 일시 중지와 해제는 `--disable navermap_detail` 또는 `--enable navermap_detail`을 사용한다. 중지한 검색에 종속되는 상세도 사용할 수 없다.
 - 루트 교체 시 순차적인 양측 서명 검증은 [TUF 루트 교체 절차](https://theupdateframework.github.io/specification/latest/#update-root)를 참고했다. 이 저장소 형식은 Budeul 전용이다. 루트 정족수 자체를 신뢰할 수 없으면 미러를 중단하고 신뢰할 수 있는 별도 경로에서 복구한다.

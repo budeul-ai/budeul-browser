@@ -58,7 +58,7 @@ class Connection:
             "--env",
             "BUDEUL_BROWSER_STEP_TIMEOUT=5",
         ]
-        if plugin:
+        if plugin and not cli_only:
             opts += ["--env", "BUDEUL_BROWSER_PROFILE_KIND=public_search"]
         qa.run(
             ["podman", "run", "--pull=never", "--detach", "--volume", "/data", "--name", name, *opts, image]

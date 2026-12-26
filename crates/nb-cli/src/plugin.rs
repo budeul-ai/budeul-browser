@@ -112,9 +112,7 @@ fn packages(reply: &Value, installed: bool) -> String {
                 item["sha256"].as_str().unwrap_or_default()
             ));
             if state == "enabled" {
-                lines.push(format!(
-                    "Grant in a named workspace with workspace open <id> --plugins {id}"
-                ));
+                lines.push("Available in new conversations. Check with plugin tools.".to_owned());
             }
         }
     }

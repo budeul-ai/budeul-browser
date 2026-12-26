@@ -233,7 +233,10 @@ def extra_workflows(root, origin, cli, manager, local):
     permissions["session"] = "public"
     file.write_text(json.dumps(packet))
     cli("plugin", "install", directory)
-    cli(*manager, "open", workspace, "--plugins", "company-checks", ok=False)
+    cli(*manager, "open", workspace)
+    # A public-capable tool uses this profile's existing login, too.
+    assert invoke("keyboard")["items"] == [{"id": "ORD-77"}]
+    cli(*manager, "close", workspace)
     cli("plugin", "uninstall", "company-checks")
     print(
         "PASS record fields, select, Enter, approval gate, denied foreign form and link, session kind",
@@ -254,6 +257,11 @@ def exercise(root, binary, env, local, origin, template, rounds, client, app):
             raise AssertionError((args[:5], r.returncode, r.stderr[:220], r.stdout[:500]))
         return json.loads(r.stdout) if r.stdout else None
 
+    manage = (*local, "workspace")
+    old = cli(*manage, "ensure", "--thread-id", "already-running")["workspace"]
+    cli(*manage, "open", old)
+    initial = (*local, "--workspace", old)
+    assert cli(*initial, "plugin", "tools") == {"tools": []}
     start = time.perf_counter()
     item = cli(*install)["plugins"][0]
     print(f"timing install {(time.perf_counter() - start) * 1000:.1f}ms", flush=True)
@@ -274,7 +282,14 @@ def exercise(root, binary, env, local, origin, template, rounds, client, app):
     print(
         "PASS independent Git tag, subdirectory, two action files, no scripts, symlink rejection", flush=True
     )
-    manage = (*local, "workspace")
+    # Running conversations keep their original grants, even on an idempotent open.
+    cli(*manage, "open", old)
+    assert cli(*initial, "plugin", "tools") == {"tools": []}
+    cli(*initial, "plugin", "run", SEARCH, "--args", '{"query":"blocked"}', ok=False)
+    cli(*manage, "close", old)
+    cli(*manage, "open", old, "--tools", "none")
+    assert cli(*initial, "plugin", "tools") == {"tools": []}
+    cli(*manage, "close", old)
     ws = cli(*manage, "ensure", "--thread-id", "erp-user")["workspace"]
     other = cli(*manage, "ensure", "--thread-id", "erp-other")["workspace"]
     token = secrets.token_hex(32)
@@ -287,14 +302,17 @@ def exercise(root, binary, env, local, origin, template, rounds, client, app):
         *manage,
         "open",
         ws,
-        "--plugins",
-        "acme-erp",
         "--mcp-port",
         str(port),
         "--mcp-token-file",
         str(token_file),
     )
     assert opened["available_tools"] == item["tools"]
+    assert cli(*manage, "open", ws)["available_tools"] == item["tools"]
+    print(
+        "PASS existing workspace unchanged, explicit opt-out and automatic tools for new conversations",
+        flush=True,
+    )
     cli(*manage, "open", other, "--tools", SEARCH)
     scope = (*local, "--workspace", ws)
     limited = (*local, "--workspace", other)
@@ -375,6 +393,25 @@ def exercise(root, binary, env, local, origin, template, rounds, client, app):
     assert detail("ORD-77", False)["status"] == "needs_user"
     # Simulate an existing account login in a different workspace in the same profile.
     cli(*limited, "act", "goto", origin + "/session")
+    if app:
+        app.desktop("create", "isolated", "--agent-instance-id", "other-user")
+        separate = ("--profile", "isolated")
+        isolated = cli(*separate, "workspace", "ensure", "--thread-id", "erp-user")["workspace"]
+        cli(*separate, "workspace", "open", isolated)
+        anonymous = cli(
+            *separate,
+            "--workspace",
+            isolated,
+            "plugin",
+            "run",
+            DETAIL,
+            "--args",
+            '{"order_id":"ORD-77"}',
+            ok=False,
+        )
+        assert anonymous["data"]["status"] == "needs_user"
+        cli(*separate, "workspace", "close", isolated)
+        print("PASS different profiles have different login sessions for the same plugin", flush=True)
     term = "김예시 A+B & 100%"
     result = search(term, "--call-id", "company-test")
     assert result["items"] == [{"order_id": "ORD-77", "customer": term, "status": "배송 준비"}], result
@@ -484,10 +521,12 @@ def exercise(root, binary, env, local, origin, template, rounds, client, app):
     assert cli(*scope, "plugin", "tools")["tools"] == []
     assert http_rpc("tools/call", args)["isError"]
     cli(*manage, "close", ws)
-    cli(*manage, "open", ws, "--plugins", "acme-erp")
+    cli(*manage, "open", ws)
+    # Closing the conversation that established the session leaves the
+    # cookie jar intact in its sibling.
+    cli(*manage, "close", other)
     assert detail("ORD-77")["status"] == "ok"
     cli(*manage, "close", ws)
-    cli(*manage, "close", other)
     print(
         "PASS immediate disable, re-enable, uninstall and reinstall require fresh workspace grants",
         flush=True,

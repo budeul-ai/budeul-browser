@@ -25,9 +25,13 @@ class Fixture(BaseHTTPRequestHandler):
         if u.path == "/map":
             self.visits.append(self.headers.get("Cookie", ""))
         html = self.content(u)
+        if u.path in ("/map", "/shop") and "owner=fixture" in self.headers.get("Cookie", ""):
+            html += "<button>로그아웃</button>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html;charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        if u.path == "/owner":
+            self.send_header("Set-Cookie", "owner=fixture; Path=/; HttpOnly")
         if u.path == "/map":
             self.send_header("Set-Cookie", "visitor=qa; Path=/; HttpOnly")
         self.end_headers()
@@ -36,6 +40,10 @@ class Fixture(BaseHTTPRequestHandler):
     @staticmethod
     def content(u):
         query = parse_qs(u.query).get("query", [""])[0]
+        if u.path == "/owner":
+            return "<h1>시험 계정</h1>"
+        if u.path == "/draft":
+            return '<input aria-label="메모">'
         if u.path == "/bulletin":
             return """<table aria-label="Public notices">
             <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""

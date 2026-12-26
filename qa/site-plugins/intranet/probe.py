@@ -35,11 +35,11 @@ p = cli("plugin", "install", source, "--ref", "v1.0.0", "--package", "team")["pl
 assert p["source"]["reference"] == "v1.0.0" and not p["official"]
 print("PASS unauthenticated Git refused, authenticated private Git over SSH installed two tools", p["tools"])
 manager = ("--run-dir", "/run/budeul-browser")
-for thread, extra in [("normal", []), ("plugin", ["--plugins", "acme-erp"])]:
+for thread, extra in [("normal", ["--tools", "none"]), ("plugin", [])]:
     ws = cli(*manager, "workspace", "ensure", "--thread-id", thread)["workspace"]
     cli(*manager, "workspace", "open", ws, *extra)
     opts = (*manager, "--workspace", ws)
-    if not extra:
+    if thread == "normal":
         r = cli(*opts, "act", "goto", "https://erp.qa.internal:19443/order?order_id=Q-33", ok=False)
         assert r["error"]["code"] == "blocked_url", r
         print("PASS ungranted workspace on the same profile cannot access the internal domain")

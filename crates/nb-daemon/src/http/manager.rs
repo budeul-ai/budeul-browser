@@ -82,7 +82,7 @@ async fn open(
     // A slow mirror cannot hold the profile actor. Disconnecting drops this
     // handler before it can enqueue an open. The blocking task only refreshes
     // metadata and never owns a workspace or a grant.
-    if request.tools.is_some() || !request.plugins.is_empty() {
+    {
         let ids = std::mem::take(&mut request.plugins);
         let explicit = request.tools.take();
         let result =

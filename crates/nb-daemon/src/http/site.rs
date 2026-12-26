@@ -115,6 +115,7 @@ async fn execute(
         store.recheck(tool, &pin)
     };
     let request = Request {
+        visitor: app.config.policy.public_search,
         call: &id,
         tool,
         pin: &pin,

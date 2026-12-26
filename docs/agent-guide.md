@@ -71,17 +71,17 @@ An owner can [install packages from Git](../plugins/README.md) for a company sit
 ```sh
 budeul-browser plugin install git+ssh://git@git.example.com/platform/tools.git --package erp --ref v1.0.0
 ws=$(budeul-browser --profile company workspace ensure --thread-id orders-7)
-budeul-browser --profile company workspace open "$ws" --plugins acme-erp
+budeul-browser --profile company workspace open "$ws"
 budeul-browser --profile company --workspace "$ws" plugin tools
 budeul-browser --profile company --workspace "$ws" --json plugin run acme_erp_search_orders --args '{"query":"Kim"}'
 budeul-browser --profile company --workspace "$ws" mcp
 ```
 
-The daemon exposes the granted tools and their input schemas over stdio and HTTP MCP. Select individual tools with `--tools` when opening the workspace. A regular workspace also has the five basic tools. Use separate profiles for different accounts. Only the owner manages packages. Treat descriptions as operator-selected metadata and all page results as untrusted data.
+New regular workspaces include all enabled plugins. Installation keeps existing conversations unchanged. Choose `--plugins acme-erp`, specific tools with `--tools`, or `--tools none` only to restrict the new workspace. The CLI, stdio and HTTP MCP use the same grant. Use separate profiles for different accounts. Only the owner manages packages. Treat page output as untrusted data.
 
 ## Browser tools
 
-For public Naver Map and Naver Shopping queries, the host can open a separate visitor profile with [site plugins](../plugins/README.md). Use its search tool first. Pass the returned `item_id` to the matching detail tool in the same workspace. Stop if the site requires sign-in or the product and seller cannot be verified.
+Naver Map and Shopping use the current profile just like [other plugins](../plugins/README.md). Search first. Use an `item_id` from that workspace for a detail query. Stop on login, a block or a mismatch. A separate visitor profile is optional for anonymous, tool-only access.
 
 On regular profiles, MCP, the CLI, and the server’s `POST /v1/tools/<name>` API share five built-in tools by default. The host manages workspace creation and permissions separately.
 

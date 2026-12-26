@@ -84,10 +84,35 @@ struct Previous {
 #[derive(Default)]
 pub struct Session {
     previous: BTreeMap<Site, Previous>,
-    tabs: BTreeMap<Site, TabId>,
-    detail_tab: Option<TabId>,
+    tabs: BTreeMap<Site, PluginTab>,
+    details: BTreeMap<Site, PluginTab>,
 }
+
+/// A tab belongs to the workspace. A plugin may reuse it only until another
+/// caller navigates or edits it, or a person intervenes.
+struct PluginTab {
+    id: TabId,
+    saved: Option<Ownership>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Ownership {
+    document: u64,
+    address: Box<str>,
+    input: u64,
+    people: crate::People,
+    installation: String,
+}
+
+impl PluginTab {
+    fn new(id: TabId) -> Self {
+        Self { id, saved: None }
+    }
+}
+
 pub struct Request<'a> {
+    /// Storage follows the workspace's profile, never the plugin's name.
+    pub visitor: bool,
     pub call: &'a CallId,
     pub tool: ToolName,
     pub pin: &'a Pinned,
@@ -189,6 +214,7 @@ impl Driver {
             request: req,
         };
         flow.authorized()?;
+        flow.release_changed_tabs(session);
         if self.inner.options.native {
             self.inner.lock().begin_plugin(match &req.pin.manifest {
                 Manifest::Search(package) => Some(package.binding()),
@@ -206,10 +232,62 @@ impl Driver {
             Invocation::Search(_) => Err(Failure("forbidden")),
         };
         flow.authorized()?;
+        flow.remember_tabs(session);
         result
     }
 }
+
 impl Flow<'_> {
+    fn ownership(&self, id: TabId) -> Option<Ownership> {
+        let people = self.inner.policy.people();
+        let state = self.inner.lock();
+        let tab = state.tabs.get(&id)?;
+        let frame = tab.main_frame()?;
+        if frame.pending || frame.refused || tab.dialog.is_some() {
+            return None;
+        }
+        Some(Ownership {
+            document: frame.doc,
+            address: tab.url().into(),
+            input: tab.stamp.input,
+            people,
+            installation: self.request.pin.installation.clone(),
+        })
+    }
+
+    fn owns(&self, tab: &PluginTab) -> bool {
+        if self.request.visitor {
+            return self.inner.lock().tabs.contains_key(&tab.id);
+        }
+        tab.saved.is_some() && tab.saved == self.ownership(tab.id)
+    }
+
+    fn release_changed_tabs(&self, session: &mut Session) {
+        let site = self.request.pin.manifest.id();
+        if session.tabs.get(&site).is_some_and(|tab| !self.owns(tab)) {
+            session.tabs.remove(&site);
+            session.previous.remove(&site);
+        }
+        if session
+            .details
+            .get(&site)
+            .is_some_and(|tab| !self.owns(tab))
+        {
+            session.details.remove(&site);
+        }
+    }
+
+    fn remember_tabs(&self, session: &mut Session) {
+        if !self.request.visitor {
+            let site = self.request.pin.manifest.id();
+            for tabs in [&mut session.tabs, &mut session.details] {
+                if let Some(tab) = tabs.get_mut(&site) {
+                    tab.saved = self.ownership(tab.id);
+                }
+            }
+        }
+    }
+
     fn package(&self) -> Result<&Package> {
         match &self.request.pin.manifest {
             Manifest::Search(p) => Ok(p),
@@ -246,7 +324,7 @@ impl Flow<'_> {
             Manifest::Search(p) => p.login_origins.as_slice(),
             Manifest::Workflow(_) => &[],
         };
-        let page = Page::new(self.inner, tab, cap, manifest.public(), login)?;
+        let page = Page::new(self.inner, tab, cap, self.request.visitor, login)?;
         if let Manifest::Workflow(w) = manifest {
             if page.top.url.as_str() == "about:blank" {
                 return Err(Failure("unverified_query"));
@@ -372,13 +450,9 @@ impl Flow<'_> {
     async fn tab(&self, session: &mut Session) -> Result<TabId> {
         let id = self.request.pin.manifest.id();
         let mut tab = self.inner.ready_tab(None, self.request.cancel).await?;
-        if let Some(&opened) = session
-            .tabs
-            .get(&id)
-            .filter(|id| self.inner.lock().tabs.contains_key(id))
-        {
-            tab = opened;
-        } else if !session.tabs.is_empty() || !self.request.pin.manifest.public() {
+        if let Some(opened) = session.tabs.get(&id).filter(|opened| self.owns(opened)) {
+            tab = opened.id;
+        } else if !session.tabs.is_empty() || !self.request.visitor {
             let old = self.inner.lock().tabs.keys().copied().collect::<Vec<_>>();
             self.act(tab, None, |_| {
                 vec![Step::Tab {
@@ -393,7 +467,7 @@ impl Flow<'_> {
                 return Err(Failure("unavailable"));
             }
         }
-        session.tabs.insert(id, tab);
+        session.tabs.insert(id, PluginTab::new(tab));
         Ok(tab)
     }
 
@@ -546,9 +620,10 @@ impl Flow<'_> {
     }
 
     async fn close_detail(&self, session: &mut Session) -> Result<()> {
-        if let Some(tab) = session.detail_tab.take()
-            && self.inner.lock().tabs.contains_key(&tab)
+        if let Some(detail) = session.details.remove(&self.request.pin.manifest.id())
+            && self.owns(&detail)
         {
+            let tab = detail.id;
             self.act(tab, None, |_| {
                 vec![Step::Tab {
                     op: TabOp::Close,
@@ -620,7 +695,7 @@ impl Flow<'_> {
                         .get(popup)
                         .is_some_and(|t| t.opener == Some(tab)) =>
             {
-                session.detail_tab = Some(*popup);
+                session.details.insert(p.id, PluginTab::new(*popup));
                 // A background store tab may render just the title and defer
                 // the selling panel until visible. Focus only this click's popup.
                 let extra = self

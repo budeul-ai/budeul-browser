@@ -74,7 +74,7 @@ class CLI:
         self.run("budeul-browser", "skill", "install", "--target", "codex")
         self.skill = self.run("cat", "/tmp/skill-home/.agents/skills/budeul-browser/SKILL.md").stdout
         self.guide = self.run("budeul-browser", "skill").stdout
-        scope = ["--tools", ",".join(SITE)] if public else []
+        scope = []
         if task.startswith("erp-"):
             scope = self.erp(case)
         self.run("budeul-browser", *MANAGER, "workspace", "open", self.conn.workspace, *scope)
@@ -103,7 +103,7 @@ class CLI:
         self.run("budeul-browser", "plugin", "install", "/opt/company")
         if case["task"] == "erp-limited":
             return ["--tools", case["plugin"].replace("-", "_") + "_search_orders"]
-        return ["--plugins", case["plugin"]]
+        return []
 
     def call(self, _name, args):
         argv = args.get("argv", [])
@@ -184,18 +184,12 @@ class MCP(Browser):
         elif case["task"].startswith("basic-"):
             expected = TOOLS
         else:
-            expected = set(SITE)
+            expected = set(SITE) | TOOLS
         if set(self.by_tool) != expected or len(self.tools) != len(expected):
             raise RuntimeError("unexpected MCP inventory")
-        # The server can advertise arbitrary text. Only promote our locally
-        # pinned public guide. Other workspaces get the discovered schemas.
+        # A regular profile exposes the five native tools plus its plugins.
+        # Never promote remote descriptions or server instructions to a prompt.
         self.instructions = ""
-        if expected == set(SITE):
-            path = Path(__file__).resolve().parents[2] / "skills/budeul-browser/mcp-public.md"
-            expected_guide = path.read_text().strip().replace("{tools}", ", ".join(SITE))
-            if self.conn.handshake.get("instructions") != expected_guide:
-                raise RuntimeError("MCP instructions differ from the build")
-            self.instructions = expected_guide
 
     def reject(self, name, _message):
         self.invalid.append(name)

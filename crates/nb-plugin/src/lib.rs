@@ -303,6 +303,12 @@ impl Store {
         file.lock()?;
         Ok(file)
     }
+    /// Fast path for launchers on an installation with no plugin configuration.
+    #[must_use]
+    pub fn has_catalog(&self) -> bool {
+        self.dir.join("catalog.json").is_file()
+    }
+
     fn catalog(&self) -> io::Result<Catalog> {
         self.check_dir()?;
         match read_small(&self.dir.join("catalog.json"), 4 * 1024 * 1024) {
@@ -365,6 +371,21 @@ impl Store {
         }
         Ok(())
     }
+    /// On automatic open, renew expired mirror metadata outside the profile
+    /// queue. A mirror outage cannot disable unrelated Git installations.
+    pub fn renew_expired(&self) {
+        let Ok(catalog) = self.catalog() else { return };
+        if catalog.registry.as_ref().is_some_and(|r| r.stale(now()))
+            && catalog
+                .installed
+                .iter()
+                .any(|(id, item)| !item.disabled && item.active.uses_registry(*id))
+        {
+            drop(catalog);
+            let _ = self.refresh(false, None);
+        }
+    }
+
     /// Refresh only metadata. No executable or rule file is downloaded here.
     pub fn refresh(&self, force: bool, layout: Option<Site>) -> io::Result<()> {
         let at = now();
@@ -513,7 +534,12 @@ impl Store {
     ) -> io::Result<Option<SiteTools>> {
         if ids.is_empty() {
             if let Some(tools) = explicit {
+                if tools.names().len() > 64 {
+                    return Err(invalid("select at most 64 plugin tools"));
+                }
                 let _ = self.refresh_for(tools.names(), None);
+            } else {
+                self.renew_expired();
             }
             return Ok(explicit.cloned());
         }
@@ -561,7 +587,7 @@ impl Store {
                 return Err(invalid("no enabled plugin tools"));
             }
         }
-        SiteTools::try_from(selected)
+        SiteTools::selection(selected)
             .map(Some)
             .map_err(|error| invalid(&error))
     }
@@ -665,28 +691,37 @@ impl Store {
         next: &Pin,
         proposed: &Manifest,
         approval: Option<&str>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<String>> {
         if let Some(expected) = approval {
             if expected != next.sha256 {
                 return Err(invalid(
                     "the package differs from the approved SHA-256; review again without --approve-scope",
                 ));
             }
-            return Ok(());
+            // Approval gives new access to future conversations only. Safe
+            // changes to extraction rules can keep the current installation.
+            if let Some(prior) = old
+                && next.sha256 != prior.active.sha256
+                && proposed.expands(&self.object(proposed.id(), &prior.active)?)
+            {
+                let id = nb_api::new_call_id("install").map_err(io::Error::other)?;
+                return Ok(Some(id.as_str().to_owned()));
+            }
+            return Ok(None);
         }
         let id = proposed.id();
         let prior = if let Some(item) = old {
             if item.active.sha256 == next.sha256 {
-                return Ok(());
+                return Ok(None);
             }
             let active = self.object(id, &item.active)?;
             if !proposed.expands(&active) {
-                return Ok(());
+                return Ok(None);
             }
             Some(active)
         } else {
             if !next.uses_registry(id) || official::trusted(id, &next.sha256) {
-                return Ok(());
+                return Ok(None);
             }
             None
         };
@@ -757,11 +792,14 @@ impl Store {
         if let Some(item) = old {
             item.check_update(id, &next, v, op)?;
         }
-        self.review_scope(old, &next, &p, approve_scope)?;
+        let replacement = self.review_scope(old, &next, &p, approve_scope)?;
         if let Some(bytes) = bytes {
             atomic(&self.dir, &self.dir.join(&next.sha256), &bytes)?;
         }
         if let Some(item) = c.installed.get_mut(&id) {
+            if let Some(installation) = replacement {
+                item.installation = installation;
+            }
             if matches!(op, Operation::Enable) {
                 if let Some(index) = c.registry.as_ref().and_then(|r| r.index.as_ref()) {
                     let names = next.exports(id);
@@ -946,6 +984,33 @@ impl Store {
         let held = self.load(id, item)?;
         Self::authorize(&catalog, &held.manifest, &held.pin, tool)?;
         Ok(held)
+    }
+
+    /// Snapshot active installations for a new regular workspace. The caller
+    /// must keep these installation IDs, not look the names up a second time.
+    /// This step only reads local data. Mirror renewal occurs before the profile queue.
+    pub fn active_tools(&self) -> io::Result<Vec<(ToolName, Arc<Pinned>)>> {
+        let catalog = match self.catalog() {
+            Ok(catalog) => catalog,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut selected = Vec::new();
+        for (&id, entry) in &catalog.installed {
+            if entry.disabled {
+                continue;
+            }
+            let Ok(manifest) = self.load(id, entry) else {
+                continue;
+            };
+            let held = Arc::new(manifest);
+            for tool in held.manifest.names() {
+                if Self::authorize(&catalog, &held.manifest, &held.pin, tool).is_ok() {
+                    selected.push((tool, Arc::clone(&held)));
+                }
+            }
+        }
+        Ok(selected)
     }
 
     /// One coherent catalog per discovery request. Verify each distinct

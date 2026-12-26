@@ -163,11 +163,7 @@ impl ProfileRuntime {
             if slot.stopping() {
                 return Err(OpenError::Closing);
             }
-            if sharing.is_some()
-                || request.tools.is_some()
-                || slot.config.policy.site_tools.is_some()
-                || self.base.policy.public_search
-            {
+            if sharing.is_some() || request.tools.is_some() || self.base.policy.public_search {
                 return Err(OpenError::Conflict(
                     "workspace already open. Close it before changing MCP or plugin grants",
                 ));

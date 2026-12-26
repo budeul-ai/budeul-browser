@@ -126,13 +126,9 @@ pub struct SiteTools(Vec<ToolName>);
 impl TryFrom<Vec<ToolName>> for SiteTools {
     type Error = String;
     fn try_from(input: Vec<ToolName>) -> Result<Self, String> {
-        if !(1..=64).contains(&input.len())
-            || input
-                .iter()
-                .enumerate()
-                .any(|(i, t)| !t.is_plugin() || input[..i].contains(t))
-        {
-            return Err("expected 1 to 64 distinct plugin tools".into());
+        let mut seen = std::collections::HashSet::new();
+        if !input.iter().all(|t| t.is_plugin() && seen.insert(*t)) {
+            return Err("expected distinct plugin tools".into());
         }
         Ok(Self(input))
     }
@@ -141,20 +137,35 @@ impl TryFrom<Vec<ToolName>> for SiteTools {
 impl FromStr for SiteTools {
     type Err = String;
     fn from_str(list: &str) -> Result<Self, String> {
-        list.split(',')
+        if list == "none" {
+            return Ok(Self(Vec::new()));
+        }
+        let tools = list
+            .split(',')
             .map(str::parse)
-            .collect::<Result<Vec<ToolName>, _>>()?
-            .try_into()
+            .collect::<Result<Vec<ToolName>, _>>()?;
+        Self::selection(tools)
     }
 }
 
 impl SiteTools {
+    /// Bound the owner's request, not the daemon's inventory of installed tools.
+    pub fn selection(names: Vec<ToolName>) -> Result<Self, String> {
+        if names.len() > 64 {
+            return Err("select at most 64 plugin tools".into());
+        }
+        names.try_into()
+    }
+
     #[must_use]
     pub fn names(&self) -> &[ToolName] {
         &self.0
     }
     #[must_use]
     pub fn csv(&self) -> String {
+        if self.0.is_empty() {
+            return "none".to_owned();
+        }
         self.0
             .iter()
             .map(ToolName::as_str)
@@ -346,6 +357,23 @@ mod tests {
         for name in ["", "ab_cd", "a--b", "A", "x-", "a/../b", &"a".repeat(32)] {
             assert!(name.parse::<Site>().is_err());
         }
+        let many: Vec<_> = (0..65)
+            .map(|i| format!("orders_op{i}").parse::<ToolName>().unwrap())
+            .collect();
+        assert!(SiteTools::selection(many.clone()).is_err());
+        let all = SiteTools::try_from(many).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SiteTools>(json!(all)).unwrap(),
+            all
+        );
+        assert!(all.csv().parse::<SiteTools>().is_err());
+        let none: SiteTools = "none".parse().expect("explicit opt-out");
+        assert_eq!(none.csv(), "none");
+        assert_eq!(none.names(), []);
+        assert_eq!(
+            serde_json::from_value::<SiteTools>(json!([])).unwrap(),
+            none
+        );
         let tools = "acme_erp_get,inventory_stats"
             .parse::<SiteTools>()
             .expect("pair");

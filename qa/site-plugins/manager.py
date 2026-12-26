@@ -55,7 +55,7 @@ def exercise(bb, path):
         return invoke(bb, "--json", "plugin", *args)
 
     invoke(helper, "create", "company")
-    for workspace in ["waiting", "other", "auto", "strict"]:
+    for workspace in ["waiting", "other", "auto", "strict", "renewed", "wide", "limited"]:
         invoke(helper, "create-workspace", "company", workspace)
 
     mirror = Mirror(path / "registry", None)
@@ -140,6 +140,26 @@ def exercise(bb, path):
             item = cli("enable", PACKAGE)["plugins"][0]
             assert item["status"] == "partial" and item["available_tools"] == [SECOND]
             assert open_request(runtime, "strict", plugins=[PACKAGE])["tools"] == [SECOND]
+            mirror.publish(expires=2)
+            cli("refresh")
+            time.sleep(2.1)
+            mirror.publish()
+            assert open_request(runtime, "renewed")["available_tools"] == [SECOND]
+            print("PASS automatic selection renewed a stale signed index before opening", flush=True)
+
+            # Two full packages and the remaining signed action exceed the explicit list limit.
+            for name in ("many-a", "many-b"):
+                data = json.loads(packed.read_bytes())
+                data["id"] = name
+                data["tools"] = [dict(data["tools"][0], name=f"find_{i}") for i in range(32)]
+                file = path / f"{name}.json"
+                file.write_text(json.dumps(data))
+                cli("install", file)
+            wide = open_request(runtime, "wide")["available_tools"]
+            assert len(wide) == len(set(wide)) == 65
+            open_request(runtime, "limited", tools=wide, expected=409)
+            assert open_request(runtime, "limited", tools=[])["available_tools"] == []
+            print("PASS 65 automatic tools, bounded explicit lists and empty opt-out", flush=True)
             print(
                 "PASS refresh then select, strict explicit grants, per-tool status and partial recovery",
                 flush=True,

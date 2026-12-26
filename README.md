@@ -36,7 +36,7 @@ For an **MCP client**, choose **Copy MCP Command** in the app to connect over st
 
 ## Install a site plugin
 
-Use a build where `budeul-browser plugin install --help` lists `--package` and `--ref`. Install a [budeul-ai official package](https://github.com/budeul-ai/budeul-browser-plugins) or a plugin from your own Git repository.
+With v0.2.0 or later, install a [budeul-ai official plugin](https://github.com/budeul-ai/budeul-browser-plugins) or a plugin from a Git repository you trust.
 
 ```sh
 budeul-browser plugin install navermap
@@ -45,7 +45,7 @@ budeul-browser plugin install git+ssh://git@git.example.com/team/browser-plugins
 budeul-browser plugin list
 ```
 
-The workspace owner chooses the tools to expose when opening a named workspace. Both CLI and MCP calls use that grant. See [the setup guide](plugins/README.md) and [a private ERP starter](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp).
+New conversations on a regular profile automatically see the enabled plugins. Run `budeul-browser plugin tools` in the new workspace, or use MCP `tools/list`. Existing conversations keep their current tools. See [installation and optional restrictions](plugins/README.md) and the [ERP starter](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp).
 
 ## Profiles and workspaces
 
@@ -61,7 +61,7 @@ Press **⌘1** on macOS or **Ctrl+1** on Ubuntu. Choose a profile, then a worksp
 
 When [a task needs help](docs/images/desktop-help.png), select **Take Control**. Choose **Return to Agent** when you finish. Only that workspace pauses.
 
-*The screenshots show the [source build](docs/desktop.md#build-from-source). Releases through v0.1.2 use the earlier overview.*
+*The screenshots show the workspace layout available in v0.2.0.*
 
 ## Connect an agent
 

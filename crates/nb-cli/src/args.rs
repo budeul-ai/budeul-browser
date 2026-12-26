@@ -233,10 +233,10 @@ pub enum WorkspaceCommand {
     /// Open or resume a workspace. Desktop sessions require the app to be running.
     Open {
         id: WorkspaceId,
-        /// Grant the current tools of these installed plugin IDs in this named workspace.
+        /// Limit this named workspace to these plugins. New regular workspaces use all enabled plugins by default.
         #[arg(long, value_delimiter = ',', conflicts_with = "tools")]
         plugins: Vec<nb_api::site::Site>,
-        /// Grant only these comma-separated plugin tool names.
+        /// Limit plugin tools to this list, or use none for only the built-in tools.
         #[arg(long)]
         tools: Option<nb_api::site::SiteTools>,
         /// Serve this workspace's authenticated MCP endpoint on 127.0.0.1.

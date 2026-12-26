@@ -450,30 +450,65 @@ impl Config {
         nb_plugin::Store::new(base.join("plugins"), self.allow_loopback)
     }
     pub fn grant_plugins(&mut self) -> Result<(), &'static str> {
-        let Some(tools) = &self.policy.site_tools else {
-            return if self.policy.public_search && !self.workspace.is_default() {
-                Err("public workspaces require --plugins or --tools")
-            } else {
-                Ok(())
-            };
-        };
-        if self.workspace.is_default() || self.dev_cdp {
-            return Err("plugin tools require a named workspace without development CDP");
-        }
         let store = self.plugins();
-        for (tool, pin) in store.resolve(tools.names()) {
-            let held = pin?;
+        let selected = if let Some(tools) = &self.policy.site_tools {
+            if self.workspace.is_default() || self.dev_cdp {
+                return Err(
+                    "explicit plugin selection requires a named workspace without development CDP",
+                );
+            }
+            if tools.names().len() > 64 {
+                return Err("select at most 64 plugin tools");
+            }
+            if self.policy.public_search && tools.names().is_empty() {
+                return Err("public workspaces require an explicit public tool");
+            }
+            store
+                .resolve(tools.names())
+                .map(|(name, held)| held.map(|p| (name, p)))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            if self.policy.public_search {
+                return if self.workspace.is_default() {
+                    Ok(())
+                } else {
+                    Err("public workspaces require --plugins or --tools")
+                };
+            }
+            if self.dev_cdp {
+                return Ok(());
+            }
+            let Ok(enabled) = store.active_tools() else {
+                tracing::warn!("cannot read plugin inventory, opening without plugin grants");
+                return Ok(());
+            };
+            if enabled.is_empty() {
+                return Ok(());
+            }
+            self.policy.site_tools = Some(
+                nb_api::site::SiteTools::try_from(
+                    enabled.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                )
+                .map_err(|_| "conflicting plugin tool names")?,
+            );
+            enabled
+        };
+        for (tool, held) in selected {
             let id = held.manifest.id();
-            if held.manifest.public() != self.policy.public_search {
-                return Err("plugin session does not match this profile kind");
+            if self.policy.public_search && !held.manifest.public() {
+                return Err("an authenticated plugin requires a regular profile");
             }
             if matches!(held.manifest, nb_plugin::Manifest::Search(_))
                 && tool.detail()
-                && !tools.names().contains(&id.action(false))
+                && !self
+                    .policy
+                    .site_tools
+                    .as_ref()
+                    .is_some_and(|s| s.names().contains(&id.action(false)))
             {
                 return Err("detail requires the matching search tool");
             }
-            if !self.policy.public_search
+            if !held.manifest.public()
                 && let nb_plugin::Manifest::Workflow(w) = &held.manifest
             {
                 self.policy
@@ -502,7 +537,7 @@ impl Config {
             .is_some_and(|(id, installation)| {
                 *id == held.manifest.id()
                     && *installation == held.installation
-                    && held.manifest.public() == self.policy.public_search
+                    && (!self.policy.public_search || held.manifest.public())
                     && (!matches!(held.manifest, nb_plugin::Manifest::Search(_))
                         || !tool.detail()
                         || self.allowed(id.action(false)))

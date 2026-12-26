@@ -239,10 +239,15 @@ fn changes_require_review_and_reinstall_does_not_inherit_grants() {
             Some(&digest(packet.to_string().as_bytes())),
         )
         .expect("approved");
-    assert!(store.recheck(tool, &first).is_ok());
+    // Approving the update never grants its new actions to an older conversation.
+    assert_eq!(store.recheck(tool, &first), Err("plugin_disabled"));
+    let approved = store.pin(tool).expect("new conversation");
+    assert_ne!(approved.installation, first.installation);
     store
         .apply(id, Operation::Rollback, None)
         .expect("rollback");
+    assert_eq!(store.recheck(tool, &first), Err("plugin_disabled"));
+    assert!(store.recheck(tool, &approved).is_ok());
     assert_ne!(store.pin(tool).expect("pin").revision, first.revision);
     store.uninstall(id).expect("uninstall");
     assert!(store.pin(tool).is_err());
