@@ -52,7 +52,7 @@ budeul-browser --profile company --workspace "$ws" mcp
 - `plugin tools`는 현재 연결의 활성 플러그인 도구만 나열한다. 이름을 붙이면 입력 스키마를 보여 준다. `--json`은 MCP와 같은 명세를 돌려준다. 소유자용 `plugin list`는 설치 단위의 목록이다.
 - CLI는 `--args -`로 표준 입력의 JSON 객체를 받을 수 있다. 암호, 인증번호, 결제 정보, 쿠키와 토큰은 인자로 전달하지 않는다. 로그인이나 승인이 필요할 때는 실행을 멈추고 사용자에게 맡긴다. 재시도는 같은 논리 호출에 한해 기존 `--call-id` 또는 MCP `params._meta["ai.budeul.browser/callId"]`를 사용한다.
 - [다중 작업 공간 서버](../docs/server.md)는 일반 프로필 모드로 시작하고 서버 안에서 `--profile company`를 `--run-dir /run/budeul-browser`로 바꾼다. 사설 IP를 쓰는 사이트는 데몬 시작 전에 운영자가 `BUDEUL_BROWSER_INTRANET_ORIGINS=https://erp.company.internal`처럼 정확한 HTTPS 출처를 지정한다. 해당 작업 공간에 허용한 로그인 플러그인의 선언과 겹치는 출처만 허용한다. 이 예외는 작업 공간을 닫을 때까지 기본 도구에도 적용된다. 배포의 방화벽·NetworkPolicy와 TLS 신뢰 설정을 별도로 확인한다.
-- 중지나 삭제 즉시 도구를 숨기고 진행 중인 결과 반환을 막는다. 삭제 후 재설치한 패키지와 새로 추가한 도구는 작업 공간을 닫고 권한을 다시 지정해 연다.
+- 중지나 삭제 즉시 도구를 숨기고 진행 중인 결과 반환을 막는다. 재설치한 패키지와 새 도구는 다음 대화부터 쓸 수 있다. 기존 작업 공간은 닫았다가 새로 열면 반영된다.
 
 ## 외부 플러그인 작성
 

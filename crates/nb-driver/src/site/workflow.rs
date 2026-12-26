@@ -271,3 +271,71 @@ impl Flow<'_> {
         Err(Failure("layout_changed"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cancel, snapshot::Captured, testkit::Recorded};
+    use nb_cdp::fake::{Answer, Request};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_table_changed_during_capture_cannot_supply_the_old_amount() {
+        let recorded = Recorded::open("hostile-text").await;
+        let inner = &recorded.driver.inner;
+        let tab = inner.lock().pick_tab(None).unwrap();
+        let live = Arc::downgrade(inner);
+        let recording = Arc::clone(&recorded.page);
+        let first = AtomicBool::new(true);
+        recorded
+            .browser
+            .respond("Accessibility.getFullAXTree", move |request: &Request| {
+                let frame = request.params["frameId"].as_str().unwrap();
+                let mut ax = recording["sessions"]["page"]["ax"][frame].clone();
+                if first.swap(false, Ordering::Relaxed) {
+                    // The response is for the earlier revision of this same document.
+                    let model = live.upgrade().unwrap();
+                    model.lock().tabs.get_mut(&tab).unwrap().stamp.dom += 1;
+                } else {
+                    for n in ax["nodes"].as_array_mut().unwrap() {
+                        if n["name"]["value"] == "12,000원" {
+                            n["name"]["value"] = json!("13,000원");
+                        }
+                    }
+                }
+                (Vec::new(), Answer::Result(ax))
+            });
+        let op = Op::Extract {
+            role: "table".into(),
+            name: "주문".into(),
+            fields: Strings::from([("amount".into(), "금액".into())]),
+            limit: 1,
+            path: None,
+            query: Strings::new(),
+        };
+        let read = || async {
+            let cap = inner
+                .capture_with_trust(
+                    tab,
+                    &Cancel::new(),
+                    Instant::now() + Duration::from_secs(2),
+                    Duration::ZERO,
+                )
+                .await
+                .unwrap();
+            let Captured::Page(cap) = cap else {
+                panic!("expected a table")
+            };
+            let page = Page::new(inner, tab, cap, false, &[])?;
+            let Observation::Ready(answer) = extract(&page, &op)? else {
+                panic!("expected a row")
+            };
+            Ok(answer["items"][0]["amount"].clone())
+        };
+        assert_eq!(read().await, Err(Failure("unverified_query")));
+        assert_eq!(read().await, Ok(json!("13,000원")));
+    }
+}

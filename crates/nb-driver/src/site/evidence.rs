@@ -98,8 +98,10 @@ impl Page {
         }
         let state = inner.lock();
         let live = state.tabs.get(&tab).ok_or(Failure("stale_result"))?;
+        // Even at the same URL a table can change while Chromium reads its
+        // accessibility tree. Only a fresh read can supply evidence.
         if live.dialog.is_some()
-            || live.stamp.doc != capture.stamp.doc
+            || !live.stamp.same_structure(&capture.stamp)
             || live.stamp.input != capture.stamp.input
         {
             return Err(Failure("unverified_query"));

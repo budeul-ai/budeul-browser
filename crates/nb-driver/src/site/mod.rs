@@ -398,7 +398,9 @@ impl Flow<'_> {
             }
             let mut state = self.inner.lock();
             if state.tabs.get(&tab).is_none_or(|live| {
-                live.stamp.doc != page.capture.stamp.doc || live.url() != page.top.url.as_str()
+                !live.stamp.same_structure(&page.capture.stamp)
+                    || live.stamp.input != page.capture.stamp.input
+                    || live.url() != page.top.url.as_str()
             }) {
                 return Err(Failure("stale_result"));
             }
