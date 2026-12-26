@@ -630,6 +630,8 @@ async fn the_page_and_its_files_are_served_with_their_headers() {
     );
     let page = String::from_utf8(body(response).await).unwrap();
     assert!(page.contains(r#"<script type="module" src="viewer.js">"#));
+    assert!(page.contains(r#"rel="icon" type="image/svg+xml" href="icon.svg""#));
+    assert!(page.contains(r#"<img src="icon.svg""#));
     assert!(!page.contains("<script>"), "no inline script");
     let response = get(&server.app, "/live", None).await;
     assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
@@ -650,6 +652,7 @@ async fn the_page_and_its_files_are_served_with_their_headers() {
     assert_eq!(body(response).await, b"");
     for (path, kind) in [
         ("/live/viewer.js", "text/javascript; charset=utf-8"),
+        ("/live/icon.svg", "image/svg+xml"),
         ("/live/viewer.css", "text/css; charset=utf-8"),
         ("/live/novnc/core/rfb.js", "text/javascript; charset=utf-8"),
         (

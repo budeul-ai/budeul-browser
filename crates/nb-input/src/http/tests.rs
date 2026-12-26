@@ -521,6 +521,9 @@ async fn serves_its_own_files_and_nothing_else() {
         policy.starts_with("default-src 'none'") && !policy.contains("unsafe"),
         "{policy}"
     );
+    let html = String::from_utf8(bytes(page).await).unwrap();
+    assert!(html.contains(include_str!("../../../../packaging/desktop/icon.svg")));
+    assert!(!policy.contains("img-src"));
     for path in [
         "",
         "app.js",

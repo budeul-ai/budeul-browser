@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser home" width="36" height="36"></a>
+
 # CLI and MCP
 
 [Desktop setup](desktop.md) · [Browser tools](#browser-tools) · [Remote desktop access](#share-a-workspace-from-an-ubuntu-vm) · [Server connections](server.md#connect-an-agent)
@@ -45,6 +47,10 @@ budeul-browser --profile work --workspace trains snapshot
 ```
 
 The CLI resolves each ID from its flag, then `BUDEUL_BROWSER_PROFILE` or `BUDEUL_BROWSER_WORKSPACE`, then `default`. Tools fail if the target is missing or closed. Changing the visible tab in another workspace leaves this target unchanged.
+
+## MCP identity
+
+The server name is `budeul-browser` over both stdio and HTTP. Clients can display **budeul Browser** and a 32×32 PNG from `serverInfo` during initialization (2025-11-25) or discovery (2026-07-28). The icon travels as a data URI and requires no network request.
 
 ## Connect over stdio
 

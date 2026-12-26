@@ -28,6 +28,8 @@ pub const PAGE: &[u8] = include_bytes!("../viewer/index.html");
 
 static OWN: &[Asset] = files!("viewer" as "": "ime.js", "paste.js", "viewer.css", "viewer.js");
 
+static ICON: &[Asset] = files!("../../packaging/desktop" as "": "icon.svg");
+
 static NOVNC: &[Asset] = files!("vendor/novnc" as "novnc/":
     "AUTHORS",
     "LICENSE.txt",
@@ -92,10 +94,14 @@ static NOVNC: &[Asset] = files!("vendor/novnc" as "novnc/":
     "vendor/pako/lib/zlib/zstream.js",
 );
 
+fn assets() -> impl Iterator<Item = &'static Asset> {
+    OWN.iter().chain(ICON).chain(NOVNC)
+}
+
 /// The file at `path` under `/live/`.
 #[must_use]
 pub fn find(path: &str) -> Option<&'static Asset> {
-    OWN.iter().chain(NOVNC).find(|asset| asset.path == path)
+    assets().find(|asset| asset.path == path)
 }
 
 /// The file's `ETag`: the first half of its SHA-256 in hex, quoted. Every file's is worked out
@@ -103,8 +109,7 @@ pub fn find(path: &str) -> Option<&'static Asset> {
 #[must_use]
 pub fn etag(asset: &Asset) -> &'static str {
     static TAGS: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
-        OWN.iter()
-            .chain(NOVNC)
+        assets()
             .map(|asset| {
                 let digest = sha256::hex_digest(asset.bytes);
                 (asset.path, format!("\"{}\"", &digest[..32]))
@@ -116,10 +121,11 @@ pub fn etag(asset: &Asset) -> &'static str {
         .map_or("\"\"", |(_, tag)| tag.as_str())
 }
 
-/// Scripts, the style and the plain text of the licences.
+/// Scripts, the style, the app icon and the plain text of the licences.
 #[must_use]
 pub fn content_type(path: &str) -> &'static str {
     match path.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("svg") => "image/svg+xml",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         _ => "text/plain; charset=utf-8",
