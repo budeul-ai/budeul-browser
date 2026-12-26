@@ -241,7 +241,7 @@ def extra_workflows(root, origin, cli, manager, local):
     )
 
 
-def exercise(root, binary, env, local, origin, template, rounds, client):
+def exercise(root, binary, env, local, origin, template, rounds, client, app):
     repo = company(root, origin, template)
     install = ("plugin", "install", repo.as_uri(), "--package", "internal/erp", "--ref", "v1.0.0")
 
@@ -449,10 +449,26 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
         if elapsed:
             measure(label, elapsed)
     extra_workflows(root, origin, cli, manage, local)
+    native = None
+    if app:
+        from installed import Workspace
+
+        native = Workspace(
+            next(
+                host
+                for host in app.desktop("hosts")
+                if host["profile"] == "company" and host["workspace"] == ws
+            )
+        )
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(detail, "blocked", False)
         try:
             assert Orders.blocked.wait(12)
+            if native:
+                assert native.read().get("activity") == "plugin.run"
+                print(
+                    "PASS native activity omits the private package, operation name and arguments", flush=True
+                )
             cli("plugin", "disable", "acme-erp")
         finally:
             Orders.release.set()
@@ -478,12 +494,12 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
     )
 
 
-def run(binary, env, local, root, template, rounds, client=None):
+def run(binary, env, local, root, template, rounds, client=None, app=None):
     with ThreadingHTTPServer((HOST, 0), Orders) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             exercise(
-                root, binary, env, local, f"http://{HOST}:{server.server_port}", template, rounds, client
+                root, binary, env, local, f"http://{HOST}:{server.server_port}", template, rounds, client, app
             )
         finally:
             server.shutdown()
@@ -598,6 +614,7 @@ def main():
                 template,
                 args.rounds,
                 client,
+                app,
             )
             app.check_background()
 

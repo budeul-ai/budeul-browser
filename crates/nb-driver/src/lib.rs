@@ -158,6 +158,9 @@ pub(crate) struct Turn<'a> {
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let mut state = self.inner.lock();
+        if self.inner.options.native {
+            state.finish_activity();
+        }
         state.call = None;
         // A dialog that opens after the call is no step's doing.
         state.acting = None;
@@ -512,6 +515,10 @@ impl Inner {
                 // From here the browser going away ends the call's waits, and so does a
                 // change of who has the browser.
                 state.call = Some((tool, cancel.clone()));
+                if self.options.native {
+                    // Act announces the actual step, plugins the authorized operation.
+                    state.native_activity = desktop::Activity::for_tool(tool);
+                }
                 state.refs.begin_call();
                 Check::Done(())
             } else {
@@ -581,7 +588,11 @@ impl Inner {
     fn control_changed(&self) {
         let mut state = self.lock();
         if self.options.native {
-            state.native_control(self.policy.control() == nb_api::control::ControlState::Human);
+            let control = self.policy.control();
+            if control != nb_api::control::ControlState::Agent {
+                state.native_activity = None;
+            }
+            state.native_control(control == nb_api::control::ControlState::Human);
         }
         if let Some((tool, call)) = &state.call {
             let ended = match self.policy.admit(*tool) {

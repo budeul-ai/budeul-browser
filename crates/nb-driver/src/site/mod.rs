@@ -189,6 +189,12 @@ impl Driver {
             request: req,
         };
         flow.authorized()?;
+        if self.inner.options.native {
+            self.inner.lock().begin_plugin(match &req.pin.manifest {
+                Manifest::Search(package) => Some(package.binding()),
+                Manifest::Workflow(_) => None,
+            });
+        }
         let result = match args {
             Invocation::Search(Input::Search(s)) if !req.tool.detail() => {
                 flow.search(session, s).await

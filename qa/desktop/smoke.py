@@ -36,7 +36,14 @@ def overview_files(assets):
     for filename, mime in (("shell.js", "text/javascript"), ("workspace-model.js", "text/javascript"),
                            ("shell.css", "text/css"), ("agent-glow.css", "text/css"), ("icon.svg", "image/svg+xml")):
         files[filename] = (mime, (assets / filename).read_bytes())
+    for art in (assets / "sora").rglob("*.webp"):
+        files[art.relative_to(assets).as_posix()] = ("image/webp", art.read_bytes())
     return {"overview/" + name: value for name, value in files.items()}
+
+
+class FixtureServer(ThreadingHTTPServer):
+    # Chromium can fetch the scripts, styles and icon in one parallel burst.
+    request_queue_size = 32
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -65,7 +72,8 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_response(200)
         if path in self.overview:
             mime, data = self.overview[path]
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
@@ -426,6 +434,10 @@ def installed_test(args, root, origin):
         source = Path(__file__).resolve().parents[2] / "packaging/desktop"
         for filename in ("icon.svg", "icon-32.png"):
             assert (assets / filename).read_bytes() == (source / filename).read_bytes()
+        for pose in ("hello", "idle", "think", "work", "listen", "review", "retry", "done"):
+            for directory in ("sora", "sora/motion"):
+                path = Path(directory) / (pose + ".webp")
+                assert (assets / path).read_bytes() == (source / "app" / path).read_bytes()
         if not MAC:
             launcher = Path("/usr/share/icons/hicolor/scalable/apps/budeul-browser.svg")
             assert launcher.read_bytes() == (assets / "icon.svg").read_bytes()
@@ -638,7 +650,7 @@ if __name__ == "__main__":
     if not MAC and not args.private_bus:
         os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__,
                                       "--private-bus", *sys.argv[1:]])
-    with tempfile.TemporaryDirectory(prefix="budeul-desktop-qa-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as srv:
+    with tempfile.TemporaryDirectory(prefix="budeul-desktop-qa-") as tmp, FixtureServer(("127.0.0.1", 0), Fixture) as srv:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             installed_test(args, Path(tmp), f"http://127.0.0.1:{srv.server_port}")

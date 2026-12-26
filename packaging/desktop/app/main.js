@@ -4,6 +4,7 @@ const { app, BrowserWindow, WebContentsView, Menu, ipcMain } = require('electron
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
+const { assistantCue } = require('./assistant')
 const { Profiles } = require('./profiles')
 const { launchMode, presentation, windowSystem } = require('./launch')
 const { privateDir, pagePreferences } = require('./targets')
@@ -40,6 +41,7 @@ let window, profiles, shield, labels, ko, mounted, layout, lastState
 let ready = false
 let locked = true
 let showingAgent = false
+let shownCue
 let stopping = false
 let exiting = false
 let error = null
@@ -232,9 +234,11 @@ function display() {
   const agent = Boolean(visible && profiles.current.state.control === 'agent')
   if (changed || (waitingForCover && (!agent || !currentTurn || layout.turn !== waitingForCover.turn ||
       layout.document !== waitingForCover.document))) cancelReveal()
-  if (agent !== showingAgent) {
+  const cue = agent ? assistantCue(profiles.current.state.activity, page.wc.isLoadingMainFrame(), labels) : null
+  if (agent !== showingAgent || cue?.tool !== shownCue?.tool || cue?.pose !== shownCue?.pose) {
     showingAgent = agent
-    shield.webContents.send('agent-control', agent)
+    shownCue = cue
+    shield.webContents.send('agent-control', agent, cue)
   }
   if (changed) {
     if (root.children.includes(shield)) root.removeChildView(shield)

@@ -38,7 +38,7 @@
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.5 5.5a9 9 0 1 0 11 0"/></symbol>
   </svg>
   <div id="error" class="notice" role="alert" hidden>
-    <span data-icon="warn"></span><span class="message" dir="auto"></span>
+    <span class="sora portrait" data-pose="retry" aria-hidden="true"></span><span class="message" dir="auto"></span>
     <button id="dismiss" data-label="Dismiss" data-icon="close"></button>
   </div>
   <main id="browser">
@@ -104,17 +104,18 @@
       <button id="add-profile" role="menuitem" class="accent" data-icon="plus" data-text="New Profile"></button>
     </div>
     <section id="content">
-      <div id="help" class="notice" role="status" hidden><span data-icon="help"></span><span class="message" dir="auto"></span></div>
+      <div id="help" class="notice" role="status" hidden><span class="sora portrait" data-pose="listen" aria-hidden="true"></span><span class="message" dir="auto"></span></div>
       <div id="page" data-label="Browser page">
         <div id="loading" class="empty"><span class="spinner"></span><span id="loading-text" data-text="Opening workspace…"></span></div>
         <section id="closed" class="empty" hidden>
-          <span data-icon="offline"></span>
+          <span class="sora" data-pose="idle" aria-hidden="true"></span>
           <strong data-text="Workspace closed"></strong>
           <bdi id="closed-name"></bdi>
           <span id="launcher-note" data-text="Open this workspace from the launcher with --tools." hidden></span>
           <button id="reopen" class="primary" data-text="Open Workspace"></button>
         </section>
         <section id="start" class="art" hidden>
+          <div id="greeting" class="sora" data-pose="hello" aria-hidden="true"></div>
           <div class="brand"><img src="icon.svg" alt="">budeul</div>
           <div class="identity"><span data-icon="human"></span><bdi id="start-name"></bdi></div>
           <button id="start-action" class="primary"></button>
@@ -165,7 +166,7 @@
         <span id="board-matches" role="status"></span>
       </div>
       <div id="cards" role="group" aria-labelledby="overview-title"></div>
-      <p id="empty-list" hidden></p>
+      <div id="empty-list" hidden><span class="sora" data-pose="think" aria-hidden="true"></span><p></p></div>
       <footer class="board-footer">
         <div id="overview-current" role="status">
           <span id="current-label"></span><bdi id="current-location"></bdi><span id="current-status"></span>

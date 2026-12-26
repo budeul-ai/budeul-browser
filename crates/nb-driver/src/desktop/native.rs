@@ -1,7 +1,13 @@
 //! A single snapshot of the native shell's render targets, never part of agent state.
 
-use nb_api::{PageText, TabId};
+use std::time::Duration;
+
+use nb_api::control::ControlState;
+use nb_api::site::Binding;
+use nb_api::tools::{Step, TabOp};
+use nb_api::{PageText, TabId, ToolName};
 use serde::Serialize;
+use tokio::time::Instant;
 
 use super::{DesktopDialog, DesktopInput};
 use crate::Driver;
@@ -18,8 +24,112 @@ pub struct NativeTab {
 
 #[derive(Serialize)]
 pub struct NativeDesktop {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<&'static str>,
     pub tabs: Vec<NativeTab>,
     pub dialog: Option<DesktopDialog>,
+}
+
+/// Only the operation kind may cross into the desktop overlay. No arguments or identifiers.
+pub(crate) struct Activity {
+    kind: &'static str,
+    until: Option<Instant>,
+}
+
+impl Activity {
+    fn new(kind: &'static str) -> Self {
+        Self { kind, until: None }
+    }
+
+    pub(crate) fn for_tool(tool: ToolName) -> Option<Self> {
+        Some(Self::new(match tool {
+            ToolName::Snapshot => "snapshot",
+            ToolName::Find => "find",
+            ToolName::Extract => "extract",
+            ToolName::RequestHelp => "request_help",
+            ToolName::Act | ToolName::Plugin(_) => return None,
+        }))
+    }
+}
+
+impl crate::model::State {
+    pub(crate) fn begin_plugin(&mut self, binding: Option<Binding>) {
+        let Some((tool @ ToolName::Plugin(_), cancel)) = &self.call else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        // A package can choose its own tool names. Only a validated search
+        // binding distinguishes search and detail, never a workflow's name.
+        let kind = match binding {
+            Some(Binding::Places) if tool.detail() => "places.detail",
+            Some(Binding::Places) => "places.search",
+            Some(Binding::Products) if tool.detail() => "products.detail",
+            Some(Binding::Products) => "products.search",
+            None => "plugin.run",
+        };
+        self.native_activity = Some(Activity::new(kind));
+    }
+
+    pub(crate) fn begin_step(&mut self, step: &Step) {
+        let Some((ToolName::Act, cancel)) = &self.call else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        let kind = match step {
+            Step::Goto { .. } => "act.goto",
+            Step::Pointer { to: Some(_), .. } => "act.drag",
+            Step::Click { .. } | Step::Pointer { to: None, .. } => "act.click",
+            Step::Type { .. } => "act.type",
+            Step::Fill { .. } => "act.fill",
+            Step::Press { .. } => "act.press",
+            Step::Hover { .. } => "act.hover",
+            Step::Select { .. } => "act.select",
+            Step::Check { .. } => "act.check",
+            Step::Upload { .. } => "act.upload",
+            Step::Scroll { .. } => "act.scroll",
+            Step::Back {} => "act.back",
+            Step::Forward {} => "act.forward",
+            Step::Reload {} => "act.reload",
+            Step::Wait { .. } => "act.wait",
+            Step::Tab { op, .. } => match op {
+                TabOp::New => "act.tab.new",
+                TabOp::Focus => "act.tab.focus",
+                TabOp::Close => "act.tab.close",
+            },
+            Step::Dialog { .. } => "act.dialog",
+        };
+        self.native_activity = Some(Activity::new(kind));
+    }
+
+    pub(crate) fn finish_activity(&mut self) {
+        if self
+            .call
+            .as_ref()
+            .is_none_or(|(_, cancel)| cancel.is_cancelled())
+        {
+            self.native_activity = None;
+        } else if let Some(activity) = &mut self.native_activity {
+            // Let the existing desktop poll see a short call. Never delay a turn for the UI.
+            activity.until = Some(Instant::now() + Duration::from_secs(1));
+        }
+    }
+
+    fn current_activity(&self) -> Option<&'static str> {
+        let activity = self.native_activity.as_ref()?;
+        if activity.until.is_some_and(|end| Instant::now() >= end)
+            || self
+                .call
+                .as_ref()
+                .is_some_and(|(_, cancel)| cancel.is_cancelled())
+        {
+            return None;
+        }
+        Some(activity.kind)
+    }
 }
 
 impl Driver {
@@ -54,7 +164,16 @@ impl Driver {
                 })
             })
             .collect();
-        Some(NativeDesktop { tabs, dialog })
+        let activity = if self.inner.policy.control() == ControlState::Agent {
+            state.current_activity()
+        } else {
+            None
+        };
+        Some(NativeDesktop {
+            activity,
+            tabs,
+            dialog,
+        })
     }
 }
 
@@ -128,6 +247,71 @@ mod tests {
             }),
         );
         settle().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_native_turns_show_the_latest_action_without_its_arguments() {
+        use nb_api::ToolName;
+        let r = workspace(false).await;
+        let inner = &r.driver.inner;
+        let activity = || r.driver.native_desktop().unwrap().activity;
+        let cancel = Cancel::new();
+        let turn = inner.enter(ToolName::Find, &cancel).await.unwrap();
+        assert_eq!(activity(), Some("find"));
+        drop(turn);
+        assert_eq!(activity(), Some("find"));
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert_eq!(activity(), None);
+
+        let turn = inner.enter(ToolName::Act, &cancel).await.unwrap();
+        assert_eq!(activity(), None, "preflight is not an executed action");
+        inner.lock().begin_step(&nb_api::tools::Step::Type {
+            text: "never-display-this".to_owned(),
+        });
+        assert_eq!(activity(), Some("act.type"));
+        let snapshot = serde_json::to_string(&r.driver.native_desktop()).unwrap();
+        assert!(!snapshot.contains("never-display-this"));
+        inner.lock().begin_step(&nb_api::tools::Step::Back {});
+        assert_eq!(activity(), Some("act.back"));
+        assert!(cancel.cancel());
+        assert_eq!(activity(), None);
+        drop(turn);
+        assert_eq!(activity(), None);
+
+        let server = Recorded::open("form-post").await;
+        let _turn = server
+            .driver
+            .inner
+            .enter(ToolName::Snapshot, &Cancel::new())
+            .await
+            .unwrap();
+        assert!(server.driver.inner.lock().native_activity.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plugin_activity_only_reports_a_fixed_kind_after_authorization() {
+        use nb_api::site::Binding;
+        let r = workspace(false).await;
+        let inner = &r.driver.inner;
+        for (name, binding, expected) in [
+            ("private_payroll_detail", None, "plugin.run"),
+            ("custom_search", Some(Binding::Places), "places.search"),
+            ("custom_detail", Some(Binding::Places), "places.detail"),
+            ("catalog_search", Some(Binding::Products), "products.search"),
+            ("catalog_detail", Some(Binding::Products), "products.detail"),
+        ] {
+            let cancel = Cancel::new();
+            let turn = inner.enter(name.parse().unwrap(), &cancel).await.unwrap();
+            assert!(r.driver.native_desktop().unwrap().activity.is_none());
+            inner.lock().begin_plugin(binding);
+            inner.lock().begin_step(&nb_api::tools::Step::Back {});
+            let native = r.driver.native_desktop().unwrap();
+            assert_eq!(native.activity, Some(expected));
+            assert!(!serde_json::to_string(&native).unwrap().contains(name));
+            assert!(cancel.cancel());
+            assert!(r.driver.native_desktop().unwrap().activity.is_none());
+            drop(turn);
+        }
     }
 
     #[tokio::test(start_paused = true)]

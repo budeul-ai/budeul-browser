@@ -18,7 +18,7 @@ from public_cases import CASES, check_detail, limit, selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from desktop_mcp import HOST, free_port, private_token
-from installed import MAC, InstalledApp
+from installed import MAC, InstalledApp, Workspace
 
 TOOLS = "navermap_search,navermap_detail,navershopping_search,navershopping_detail"
 
@@ -313,11 +313,15 @@ def exercise(app, root, mirror, public, rounds=0):
     for query in ["second-term", "before-update"]:
         assert tool("navermap", "search", query, "--limit", "1")["verified_by"] == "frame_query_new_document"
     print("PASS rolled-back rules cannot revive old candidates, A → B → A uses new documents", flush=True)
+    native = Workspace(
+        next(host for host in app.desktop("hosts") if host["profile"] == profile and host["workspace"] == ws)
+    )
     with ThreadPoolExecutor(max_workers=1) as pool:
         args = ("navermap", "search", "stop-other", "--call-id", "stop-sibling")
         waiting = pool.submit(tool, *args)
         try:
             assert DelayedListing.arrived.wait(15)
+            assert native.read().get("activity") == "places.search"
             mirror.disabled = ["navermap_detail"]
             mirror.publish()
             run("plugin", "refresh")
