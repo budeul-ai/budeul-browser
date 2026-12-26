@@ -285,8 +285,6 @@ impl Inner {
         data.view.top = capture.view.top();
         data.view.bottom = capture.view.bottom();
         data.view.page_height = capture.view.page_height();
-        data.notes = capture_notes(&capture);
-        data.notes.extend(blocked);
         let tree = &capture.tree;
         let root = if let (Some(reference), Some(bound)) = (scope, bound) {
             let Some(index) = tree.index_of(bound.node, bound.doc) else {
@@ -305,6 +303,8 @@ impl Inner {
         let outline = render::outline(tree, mode, root, &capture.view, &mut |_, node| {
             refs.issue(binding(tab, tree, node))
         });
+        data.notes = capture_notes(&capture, outline.more_button_labels);
+        data.notes.extend(blocked);
         data.above = outline.above;
         data.below = outline.below;
         data.beside = outline.beside;
@@ -597,10 +597,14 @@ pub(crate) fn binding(tab: TabId, tree: &Tree, node: &Node) -> Binding {
 }
 
 /// What a reader must know about how far a capture can be trusted.
-fn capture_notes(capture: &Capture) -> Vec<String> {
+fn capture_notes(capture: &Capture, more_button_labels: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(whose) = capture.tree.check() {
         notes.push(bot_check_note(whose));
+    } else if more_button_labels {
+        notes.push(
+            "More same-name buttons are offscreen. Use find with the desired visible text to match a hint, then verify its ref.".to_owned(),
+        );
     }
     if capture.unstable {
         notes.push(

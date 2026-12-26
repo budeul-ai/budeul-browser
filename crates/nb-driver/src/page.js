@@ -939,6 +939,7 @@
   // a final observation can read a result. They never authorize input or validate a ref.
   const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
   const UI_CHECKING = 512, UI_CHECKED = 1024;
+  const INITIAL_PAGE = 2048;
   let lastInput = -Infinity;
   const textSources = new WeakMap();
   const pendingUI = new Set();
@@ -953,6 +954,7 @@
   // below determines local clipping; a viewport intersection alone never clears it.
   const movement = new IntersectionObserver(movedIndicators, {threshold:[0, 1e-8]});
   let bits = 0;
+  let earlyRead = false;
   let timer = 0;
   let last = -1000;
   let changed = 0;
@@ -974,6 +976,14 @@
   const note = (bit) => {
     bits |= bit;
     changed = performance.now();
+    // Do not let focus/resize traffic defer the first post-load
+    // invalidation beyond the short first-observation window.
+    if (earlyRead && (bit & (CONTENT | PLAIN | UNCERTAIN) || pendingState() !== UI_CHECKED)) {
+      earlyRead = false;
+      if (timer) clearTimeout(timer);
+      send();
+      return;
+    }
     if (timer) return;
     const wait = 50 - (performance.now() - last);
     if (wait <= 0) send();
@@ -1378,14 +1388,24 @@
 
   function readingChanges(records) {
     let flags = 0, inspected = 0;
+    // The parser can report a subtree, then every child of that subtree
+    // in the same delivery. Charge each inserted element once.
+    if (records.length > 64) {
+      deferIndicators(document);
+      if (pendingUI.size) refreshIndicators();
+      return UNCERTAIN;
+    }
+    const visited = records.length > 1 ? new Set() : null;
     const now = performance.now();
     // New trees may already contain a nested progress/status node by the time they
     // are attached or shown. Only visit the changed branch, sharing one per-batch cap.
     function trackBranch(root, addedContent = false) {
       const stack = [root];
       while (stack.length) {
-        if (++inspected > 64) { flags |= UNCERTAIN; return; }
         const el = stack.pop();
+        if (visited?.has(el)) continue;
+        if (++inspected > 64) { flags |= UNCERTAIN; return; }
+        if (addedContent) visited?.add(el);
         if (el.matches(ignored)) continue;
         flags |= trackIndicator(el);
         if (addedContent && el.matches(resultStructure) && !el.closest(incidental) && exposed(el)) flags |= CONTENT;
@@ -1398,7 +1418,6 @@
       }
     }
     for (const rec of records) {
-      if (++inspected > 64) { flags |= UNCERTAIN; break; }
       const el = elementOf(rec.target) || rec.target.host;
       if (!el) continue;
       const attr = rec.attributeName;
@@ -1445,6 +1464,7 @@
         for (const added of [true, false]) {
           const nodes = added ? rec.addedNodes : rec.removedNodes;
           for (const node of nodes) {
+            if (added && visited?.has(node)) continue;
             if (++inspected > 64) { flags |= UNCERTAIN; break; }
             if (node.nodeType === 3 && node.data.trim()) {
               if (added || resultRegion(el)) flags |= textSignal(el, now);
@@ -1706,9 +1726,38 @@
     look = setTimeout(again, LOOK);
   };
   const quiet = { capture: true, passive: true };
+  // A positive hint only. This one bounded walk runs after parsing and
+  // before the driver's quiet window, without a new CDP round trip.
+  function initialPage() {
+    if (window !== window.top || pendingState() !== UI_CHECKED || pendingUI.size ||
+        sparseDeadline > performance.now() || document.querySelector('meta[http-equiv="refresh" i]')) return;
+    const main = document.querySelector('main,[role="main"]');
+    if (!main) return;
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
+    let title = false, control = false, paragraph = false, count = 0;
+    for (let el = walker.nextNode(); el; el = walker.nextNode()) {
+      if (++count > 128 || el.localName.includes('-') || el.shadowRoot) return;
+      if (el.matches('iframe,progress,[role="progressbar"],[aria-busy="true" i],:disabled,[aria-disabled="true" i]')) return;
+      if (el.matches('div,section,article,[role="region"],[role="status"],output,ul,ol,tbody') &&
+          !el.firstElementChild && !shortLabel(el)) return;
+      if (!title && el.matches('h1,[role="heading"]') && shortLabel(el) && exposed(el)) title = true;
+      if (!control && el.matches('a[href],button,input:not([type="hidden"]),select,textarea,[role="button"]') &&
+          exposed(el)) control = true;
+      if (!paragraph && el.matches('p') && shortLabel(el) && exposed(el)) paragraph = true;
+    }
+    if (!title || !(control || (paragraph && !document.scripts.length))) return;
+    // Flush the previous observer batch along with the hint. A deferred
+    // report must not leave us looking at pre-load readiness information.
+    if (timer) clearTimeout(timer);
+    bits |= INITIAL_PAGE;
+    send();
+    earlyRead = true;
+  }
   const documentReady = () => { adopt(document); note(1 | indicatorsWithin(document)); search(); };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', documentReady, quiet);
   else documentReady();
+  if (document.readyState === 'complete') initialPage();
+  else addEventListener('load', initialPage, {once:true});
   for (const type of ['input', 'change', 'toggle']) addEventListener(type, dom, quiet);
   for (const type of ['focusin', 'focusout', 'transitionend', 'animationend']) {
     addEventListener(type, feedback, quiet);

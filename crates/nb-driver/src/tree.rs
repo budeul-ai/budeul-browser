@@ -94,6 +94,8 @@ pub(crate) mod flag {
     /// elides a nameless wrapper with a single child.
     pub const ONLY_IN_ROW: u32 = 1 << 26;
     pub const ONLY_IN_LIST: u32 = 1 << 27;
+    /// Visible label distinguishing otherwise identically named buttons.
+    pub const BUTTON_LABEL: u32 = 1 << 28;
 }
 
 /// Where a node is relative to the viewport.

@@ -57,6 +57,7 @@ const STATES: [(u32, &str); 13] = [
 #[derive(Debug, Default)]
 pub(crate) struct Outline {
     pub text: String,
+    pub more_button_labels: bool,
     pub above: Option<OutOfView>,
     pub below: Option<OutOfView>,
     /// What is left or right of the viewport, counted; `px` is not used.
@@ -110,6 +111,7 @@ pub(crate) fn outline(
     match mode {
         SnapshotMode::Full => Outline {
             text: write_lines(tree, range, None, issue),
+            more_button_labels: false,
             above: None,
             below: None,
             beside: None,
@@ -117,9 +119,12 @@ pub(crate) fn outline(
         SnapshotMode::Viewport => {
             let nodes = &tree.nodes[range.clone()];
             let mut shown = vec![false; nodes.len()];
+            let mut more_button_labels = false;
             for (index, node) in nodes.iter().enumerate().rev() {
                 if node.place == Place::InView {
                     shown[index] = true;
+                } else if !shown[index] && node.has(flag::BUTTON_LABEL) {
+                    more_button_labels = true;
                 }
                 if shown[index] && node.parent != NO_NODE && node.parent as usize >= range.start {
                     shown[node.parent as usize - range.start] = true;
@@ -168,6 +173,7 @@ pub(crate) fn outline(
             let left_out = |side: OutOfView| (side.px > 0 || side.counted() > 0).then_some(side);
             Outline {
                 text: write_lines(tree, range, Some(&shown), issue),
+                more_button_labels,
                 above: left_out(above),
                 below: left_out(below),
                 beside: left_out(beside),
@@ -175,6 +181,7 @@ pub(crate) fn outline(
         }
         SnapshotMode::Interactive => Outline {
             text: write_interactive(tree, range, issue),
+            more_button_labels: false,
             above: None,
             below: None,
             beside: None,

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Library inventory</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>Collection</h1>
+  <button id="refresh">Refresh</button>
+  <p role="status" id="status">Previous edition</p>
+  <section aria-label="Inventory" id="inventory"><p>Previous availability</p></section>
+</main>
+<script>
+const inventory = document.querySelector('#inventory')
+const status = document.querySelector('#status')
+const scenario = location.search.slice(1)
+function replace() {
+  inventory.replaceChildren('Available today')
+  inventory.removeAttribute('aria-busy')
+}
+if (scenario === 'empty') {
+  inventory.replaceChildren()
+  setTimeout(replace, 280)
+}
+if (scenario === 'late') {
+  addEventListener('load', () => setTimeout(() => {
+    inventory.setAttribute('aria-busy', 'true')
+    setTimeout(replace, 260)
+  }, 25))
+}
+if (scenario === 'after-request') {
+  fetch('/api/delayed?ms=130&q=availability').then(response => response.json())
+    .then(() => setTimeout(replace, 180))
+}
+if (scenario === 'pending') {
+  fetch('/api/delayed?ms=370&q=availability').then(response => response.json()).then(replace)
+}
+document.querySelector('#refresh').onclick = () => {
+  status.textContent = 'Edition 2'
+  setTimeout(() => {
+    status.textContent = 'Edition 3'
+    replace()
+  }, 80)
+}
+</script>
+</html>
