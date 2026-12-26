@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>목록 준비</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>검색 결과</h1>
+  <p>상세 보기</p>
+  <button id="search">목록 열기</button>
+  <button id="popup">늦게 열기</button>
+  <button id="other">상세 보기 도움말</button>
+  <button id="detail" disabled>상세 보기</button>
+  <p role="status" id="result">대기 중</p>
+</main>
+<script>
+const detail = document.querySelector('#detail')
+const result = document.querySelector('#result')
+document.querySelector('#search').onclick = () => {
+  const duplicate = detail.cloneNode(true)
+  duplicate.removeAttribute('id')
+  detail.after(duplicate)
+  detail.disabled = false
+  result.textContent = '두 후보'
+  setTimeout(() => {
+    detail.disabled = true
+    duplicate.remove()
+    result.textContent = '준비 중'
+  }, 220)
+  setTimeout(() => {
+    detail.disabled = false
+    result.textContent = '목록 준비 완료'
+  }, 520)
+}
+detail.onclick = () => { result.textContent = '상세 화면' }
+document.querySelector('#popup').onclick = () => {
+  setTimeout(() => window.open('/nav/popup-child.html?via=late', '_blank'), 850)
+}
+</script>
+</html>

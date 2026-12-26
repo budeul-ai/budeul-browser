@@ -135,3 +135,42 @@ async fn a_wait_as_long_as_a_step_may_take_runs_and_a_longer_one_is_refused() {
         waited.elapsed_ms
     );
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn until_follows_a_popup_opened_after_the_step_has_settled() {
+    let s = Session::open("/nav/controls.html").await;
+    let reply = s
+        .act(json!({
+            "steps": [{"do":"click","role":"button","name":"늦게 열기"}],
+            "until":{"text":"자식 창 대기"}
+        }))
+        .await;
+    let data = reply.ok();
+    let popup = data.until.as_ref().unwrap().tab.expect("late popup");
+    assert_ne!(data.observation.as_ref().unwrap().page.tab, popup);
+    s.run(json!([{"do":"tab","op":"close","id":popup}])).await;
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn named_wait_requires_one_enabled_control_and_does_not_click_it() {
+    let s = Session::open("/nav/controls.html").await;
+    let open = json!({"do":"click","role":"button","name":"목록 열기"});
+    let reply = s
+        .act(json!({
+            "steps":[open], "until":{"role":"button","name":"상세 보기"}
+        }))
+        .await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(reply.text().contains("목록 준비 완료"), "{}", reply.text());
+    let reply = s
+        .steps(json!([
+            open,
+            {"do":"wait","role":"button","name":"상세 보기"},
+            {"do":"click","role":"button","name":"상세 보기"}
+        ]))
+        .await;
+    assert!(reply.is_ok(), "{}", reply.text());
+    assert!(reply.text().contains("상세 화면"), "{}", reply.text());
+}

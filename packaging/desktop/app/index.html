@@ -78,9 +78,10 @@
       </div>
       <label class="search">
         <span data-icon="search"></span>
-        <input id="search" autocomplete="off" spellcheck="false" data-label="Search tabs" data-hint="Search tabs">
+        <input id="search" autocomplete="off" spellcheck="false" data-label="Search tabs" data-hint="Title or site" aria-controls="tabs">
         <button id="clear-search" data-icon="close" data-label="Clear search" hidden></button>
       </label>
+      <span id="search-status" role="status"></span>
       <div id="tabs" data-label="Tabs" role="group"></div>
       <footer>
         <button id="account" class="switch" aria-controls="picker" aria-expanded="false" aria-haspopup="menu">
@@ -152,6 +153,17 @@
         <button class="primary" id="gallery-profile" data-icon="plus" data-text="New Profile"></button>
         <button class="primary" id="gallery-workspace" data-icon="plus" data-text="New Workspace" hidden></button>
       </header>
+      <div class="board-tools">
+        <div class="search">
+          <span data-icon="search"></span>
+          <input id="board-search" data-label="Find profiles and workspaces" data-hint="Find profiles and workspaces"
+                 aria-controls="cards" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+          <kbd aria-hidden="true">/</kbd>
+          <button id="clear-board" data-icon="close" data-label="Clear search" hidden></button>
+        </div>
+        <button id="help-only" data-icon="help" data-text="Needs help" aria-pressed="false" aria-controls="cards"></button>
+        <span id="board-matches" role="status"></span>
+      </div>
       <div id="cards" role="group" aria-labelledby="overview-title"></div>
       <p id="empty-list" hidden></p>
       <footer class="board-footer">

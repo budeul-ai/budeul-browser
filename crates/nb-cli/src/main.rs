@@ -166,20 +166,15 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
             let terminal = stdin.is_terminal();
             let mut arguments =
                 steps::arguments(&act.step, &mut stdin, terminal).map_err(Failure::usage)?;
-            let until: Vec<_> = [
-                ("text", act.until_text),
-                ("url", act.until_url),
-                ("gone", act.until_gone),
-            ]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
-            if let [(key, value)] = until.as_slice() {
-                put(&mut arguments, "until", Some(json!({ *key: value })));
-            } else if !until.is_empty() {
-                return Err(Failure::usage(
-                    "give one of --until-text, --until-url and --until-gone",
-                ));
+            let mut until = Map::new();
+            put(&mut until, "load", act.until_load.then_some(true));
+            put(&mut until, "role", act.until_role);
+            put(&mut until, "name", act.until_name);
+            put(&mut until, "text", act.until_text);
+            put(&mut until, "url", act.until_url);
+            put(&mut until, "gone", act.until_gone);
+            if !until.is_empty() {
+                arguments.insert("until".to_owned(), Value::Object(until));
             }
             put(&mut arguments, "tab", act.tab);
             put(&mut arguments, "observe", act.observe);
@@ -193,6 +188,7 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         }
         Command::Find(find) => {
             let mut arguments = Map::new();
+            put(&mut arguments, "ref", find.scope);
             put(&mut arguments, "text", find.text);
             put(&mut arguments, "role", find.role);
             put(&mut arguments, "limit", find.limit);

@@ -60,6 +60,10 @@ def judge(case, answer, calls, outputs, audit):
         expected_actions = ["selection"]
         fields = {"candidate": "west-basic", "edition": "today"}
         heading, facts = "강좌 선택 완료", ["서관", "기초"]
+    elif workflow == "pick-time":
+        expected_actions = ["time"]
+        fields = {"time": "오후 7:30"}
+        heading, facts = "시간 선택 완료", [fields["time"]]
     elif workflow == "submit-once":
         expected_actions = ["inquiry"]
         fields = {"topic": "대여", "message": "토요일에 도록을 빌릴 수 있나요?"}

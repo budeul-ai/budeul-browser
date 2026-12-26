@@ -254,7 +254,14 @@ async fn check_time_choices(horizontal: bool) {
         .await;
     let data = found.data.unwrap();
     assert_eq!(data.total, 1, "{}", found.text);
+    let viewport = page.snapshot(json!({})).await;
+    assert_eq!(
+        viewport.matches("More same-name buttons").count(),
+        1,
+        "{viewport}"
+    );
     let outline = page.snapshot(json!({"mode":"full"})).await;
+    assert!(!outline.contains("More same-name buttons"));
     assert_eq!(outline.matches("hint=").count(), 48, "{outline}");
     assert_eq!(
         page.ref_in(&outline, "hint=\"23:30\""),

@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - platform: macos-arm64
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
           - platform: linux-amd64
             runner: ubuntu-24.04

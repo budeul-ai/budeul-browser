@@ -94,6 +94,8 @@ pub(crate) mod flag {
     /// elides a nameless wrapper with a single child.
     pub const ONLY_IN_ROW: u32 = 1 << 26;
     pub const ONLY_IN_LIST: u32 = 1 << 27;
+    /// Visible label distinguishing otherwise identically named buttons.
+    pub const BUTTON_LABEL: u32 = 1 << 28;
 }
 
 /// Where a node is relative to the viewport.
@@ -2181,7 +2183,7 @@ mod tests {
         );
         assert_eq!(usize::from(tree.nodes[0].options), MAX_OPTIONS + 2);
         let query = Query::new(&serde_json::from_value(json!({"role":"option"})).unwrap());
-        let matches = search(&tree, &query, MAX_OPTIONS + 2);
+        let matches = search(&tree, None, &query, MAX_OPTIONS + 2);
         assert_eq!(matches.hits.len(), MAX_OPTIONS);
         for hit in matches.hits {
             assert_eq!(hit.target, 0);

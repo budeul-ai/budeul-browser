@@ -115,6 +115,21 @@ class TakeoverTest(unittest.TestCase):
                 native.run_approved_program("unused")
         self.assertTrue(ego.control_lost)
 
+    def test_gone_space_cannot_be_silently_recreated(self):
+        with self.assertRaises(ego.SpaceInterrupted):
+            ego.check_space_diagnostics("Error: EGO_TASK_SPACE_NOT_FOUND: closed")
+        self.assertTrue(ego.control_lost)
+
+    def test_resume_verifies_identity_before_registering_cleanup(self):
+        name = "Budeul browser comparison audit"
+        with patch.dict("os.environ", {"BUDEUL_BENCH_EGO_SPACE_ID": "14",
+                                       "BUDEUL_BENCH_EGO_SPACE_NAME": name}), ExitStack() as stack:
+            with patch.object(ego, "ego", return_value={"name": name, "id": 15, "owner": "agent"}) as run:
+                with self.assertRaises(ego.SpaceInterrupted):
+                    ego.benchmark_space(stack)
+                self.assertIn("useTaskSpace(14)", run.call_args.args[0])
+                self.assertIsNone(ego.SPACE_ID)
+
     def test_page_text_and_ordinary_errors_do_not_interrupt(self):
         program_frame = ego.MARK + json.dumps({"kind": "text", "text": USER_CONTROL})
         ego.check_space_diagnostics(program_frame + "\nElementResolutionError: page.click timed out")

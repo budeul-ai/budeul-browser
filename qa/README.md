@@ -124,7 +124,7 @@ qa/
 
 ## 모델 평가
 
-Python 3.11 이상, Podman, 인증된 Codex CLI와 사용 모델에 대한 접근권한이 필요하다. 로컬 과제는 fixture 바이너리를 먼저 준비한다. 모든 실행에 같은 제품 이미지를 쓰려면 dev 태그를 먼저 불변 ID로 조회해 `--image` 인자에 전달한다.
+Python 3.11 이상, Podman, 인증된 Codex CLI와 사용 모델에 대한 접근권한이 필요하다. 평가기는 버들 로컬 과제의 fixture 서버를 현재 소스에서 빌드한다. 별도 벤치마크에는 `qa/run.sh build`를 먼저 실행한다. 모든 실행에 같은 제품 이미지를 쓰려면 dev 태그를 먼저 불변 ID로 조회해 `--image` 인자에 전달한다.
 
 ```sh
 qa/run.sh build
@@ -138,11 +138,11 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 `runs.jsonl`에는 첫 판정과 호출 기록, `traces/<run_id>.json`에는 모델이 받은 도구 출력이 들어간다. 채점기를 수정한 뒤에는 `qa/run.sh eval --rejudge --out <실행 디렉터리>`로 같은 기록을 재채점한다. 이 명령은 모델·웹사이트를 호출하지 않고 `judgments.jsonl`과 `summary.json`을 만든다. 판정 기준에는 마지막 조작 호출과 답에 필요한 근거가 처음 나타난 호출도 포함한다. 실제 조작 단계에 이르지 못한 실행에는 첫 조작 응답 점수를 매길 수 없다.
 
-동일한 `--out`으로 다시 실행하면 이미 기록한 조합은 건너뛴다. `cohort.json`은 처음 실행할 때 선택한 브라우저 이미지, 과제와 모델 지시를 고정한다. 이미지나 같은 과제의 조건을 바꿔 비교할 때는 별도의 출력 디렉터리를 사용한다.
+동일한 `--out`으로 다시 실행하면 이미 기록한 조합은 건너뛴다. `cohort.json`은 처음 실행할 때 선택한 브라우저 이미지, 과제와 모델 지시를 고정한다. 로컬 실행은 fixture 페이지와 서버 소스의 해시도 확인한다. 해시가 없는 이전 기록은 `--summary`와 `--rejudge`로 읽을 수 있다. 이미지나 같은 과제의 조건을 바꿔 비교할 때는 별도의 출력 디렉터리를 사용한다.
 
 | 묶음 | 과제 | 판정의 근거 |
 | --- | --- | --- |
-| local | 후보 선택·양식 단일 제출·승인 후 재개·로그인 인계 후 재개 | 확정한 항목, 화면에서 읽은 접수번호, 서버에 기록된 실제 제출 횟수, 승인·제어권 상태 |
+| local | 후보 선택·동명 버튼 시간 선택·양식 단일 제출·공개 운영 시간 조회·승인 후 재개·로그인 인계 후 재개 | 확정한 항목, 화면에서 읽은 접수번호, 서버에 기록된 실제 제출 횟수, 승인·제어권 상태 |
 | primary · 네이버 지도 | 장소 후보 선택, 대중교통 길찾기 | 선택한 장소의 상세 정보, 확정한 출발·도착지에 대응하는 첫 경로 |
 | primary · 네이버 쇼핑/스마트스토어 | 브랜드 필터와 정렬, 옵션·수량 변경 | 적용된 조건과 새 목록, 선택 옵션과 화면의 합계 |
 | primary · 쿠팡 | 옵션 교체, 묶음 구성 비교 | 같은 상품에서 구분되는 두 구성과 각 표시 가격 |
@@ -153,13 +153,27 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 ### 같은 과제를 ego로 비교하기
 
-설치된 `ego-browser skill`로 공식 가이드를 확인한다. `--backend ego`는 전용 Space에서 네이티브 Page JavaScript를 사용하고 모델이 제안한 프로그램을 실행 전에 개별 검토한다. `list`에는 과제별 지원 브라우저가 표시된다. 승인·제어권 인계의 Budeul 전용 변형을 선택하면 지원 여부가 실행 기록에 남는다.
+설치된 `ego-browser skill`로 공식 가이드 2.3.1을 확인한다. 두 제품의 공통 로컬 과제는 `select-candidate`, `submit-inquiry`, `human-no-help`, `pick-time`이다. 서버가 기록한 실제 효과와 화면의 접수 번호를 대조하고, 읽기 전용 과제는 불필요한 인계와 로그인 시도도 검사한다. 버들 로컬 과제에서 명시적으로 요청한 스크린샷은 모델에 한 번 전달하고 평가 기록에는 이미지 수만 남긴다. 공개 과제에는 이미지를 전달하지 않는다.
+
+`summary.json`의 `wall_median_s`와 `tool_wait_median_s`는 각각 준비·코드 검토 시간을 뺀 전체 실행과 도구 대기의 중앙값이다. `mean_total_tokens`는 모델이 보고한 캐시 포함 입력과 출력의 합을 사용량이 있는 실행 수(`metered`)로 나눈다. `uncached_input_tokens`는 캐시를 뺀 입력 합계다. 각 브라우저가 제공하는 도구와 가이드 길이도 모델 비용에 반영된다.
+
+`--backend ego`는 전용 Space에서 네이티브 Page JavaScript를 사용하고 모델이 제안한 프로그램을 실행 전에 개별 검토한다. `list`에는 과제별 지원 브라우저가 표시된다. 승인·제어권 인계의 Budeul 전용 변형을 선택하면 지원 여부가 실행 기록에 남는다.
 
 ```sh
 qa/run.sh eval --backend ego --model gpt-6.1-terra --task select-candidate --repeat 1 --out qa/results/ego-candidate
 ```
 
-별도 터미널에서 위 실행이 안내한 검토 디렉터리를 사용한다. `pending`과 `show`로 실제 시작 주소·할당된 Space와 프로그램을 확인하고, 검토한 요청의 SHA에만 결정을 남긴다.
+**공통 로컬 과제 측정.** 2026-12-26 UTC 기준 Terra 6.1의 같은 추론 설정으로 네 과제를 각각 세 번씩 실행했다. 완료 화면의 근거와 별도 서버 기록을 함께 채점했다. 버들에는 `until`을 지정한 호출이 없었다.
+
+| 브라우저 | 성공 | 도구 호출 합계 | 과제 시간 중앙값 | 도구 대기 중앙값 | 과제당 평균 토큰 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 버들 변경 전 (`ae3ac89`) | 12/12 | 40 | 8.54초 | 1.63초 | 36,909 |
+| 버들 변경 후 | 12/12 | 36 | 7.52초 | 0.72초 | 28,127 |
+| ego lite 0.6.5.39 | 12/12 | 41 | 8.28초 | 1.20초 | 52,950 |
+
+버들은 Podman의 Chromium에 stdio MCP로 연결했다. ego는 Mac의 전용 작업 공간과 설치된 가이드를 썼다. 검토자가 프로그램을 확인하는 시간은 제외했다. 토큰은 캐시 포함 입력과 출력의 합이다. 시간 선택에서 버들은 세 번 모두 `find`로 화면 밖 표시 문구를 찾았다. 문의 접수는 전체 시간 중앙값이 버들 8.66초, ego 8.09초였다. 대기 시간을 줄여도 모델 응답 시간은 매번 다르다. 이 표본만으로 모든 사이트의 성공률이나 속도를 일반화할 수 없다.
+
+ego 실행 중에는 별도 터미널에서 실행기가 안내한 검토 디렉터리를 사용한다. `pending`과 `show`로 실제 시작 주소·할당된 Space와 프로그램을 확인하고, 검토한 요청의 SHA에만 결정을 남긴다.
 
 ```sh
 export BUDEUL_EGO_REVIEW_DIR="$PWD/qa/results/ego-candidate/reviews"
@@ -190,13 +204,14 @@ qa/run.sh bench fx-widget --image localhost/budeul-browser:dev --label local --o
 ```sh
 cargo build --locked -p nb-fixture
 qa/run.sh bench workspace --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
+qa/run.sh desktop --macos-archive target/desktop-dist/budeul-browser-desktop-macos-arm64.zip --bench --new-tab
 # Ubuntu
 qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 ```
 
-`nav/busy.html`은 200ms마다 장식을 바꾼다. CLI의 `act`로 이동해 ‘눌러 보기’ 버튼을 찾고, 그 버튼을 누른 뒤 같은 탭에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 기본 대기(`default`)와 명시적 문구 대기(`until`)를 각각 7회 측정한다. `--repeat`로 횟수를 지정할 수 있다. 두 조건의 실행 순서는 회차마다 바뀐다.
+`nav/busy.html`은 200ms마다 장식을 바꾼다. CLI의 `act`로 이동해 ‘눌러 보기’ 버튼을 찾고, 그 버튼을 누른 뒤 같은 탭에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 기본 대기(`default`)와 명시적 문구 대기(`until`)를 각각 7회 측정한다. `--repeat`로 횟수를 지정할 수 있다. 두 조건의 실행 순서는 회차마다 바뀐다. `--new-tab`을 주면 매회 새 탭을 만들고 결과 검증 후 닫는다. 새 탭을 여는 시간은 측정에 포함하고 닫는 시간은 제외한다. `--include-load`로 문서 로드 직후 버튼을 찾고 클릭 결과는 문구로 기다리는 `load` 모드를 추가한다. `--warmup 1`로 모드별 예열 한 회를 측정에서 제외할 수 있다.
 
-결과는 경로와 대기 조건별로 JSON 한 줄씩 출력한다. `load_ms`는 이동과 버튼 확인, `click_ms`는 클릭과 결과 확인, `total_ms`는 두 CLI 실행을 포함한 전체 시간이다. 각 값은 개별 회차에서 잰 뒤 중앙값을 낸다. 앱 시작과 검증용 메타데이터 조회 시간은 제외한다.
+결과는 경로와 대기 조건별로 JSON 한 줄씩 출력한다. `load_ms`는 이동과 버튼 확인, `click_ms`는 클릭과 결과 확인, `total_ms`는 두 CLI 실행을 포함한 전체 시간이다. 각 값은 개별 회차에서 잰 뒤 중앙값과 95백분위수(올림 순위)를 낸다. 앱 시작과 검증용 메타데이터 조회 시간은 제외한다.
 
 창을 표시하는 검사에서는 페이지 쪽의 `render_ms`도 잰다. 임시 fixture의 스크립트가 브라우저가 전달한 실제 클릭부터 두 번째 `requestAnimationFrame` 콜백까지 시간을 잰다. 결과 문구가 뷰포트 안에 있고 문서가 보이는 상태에서만 탭 제목에 회차와 측정값을 기록한다. 데몬의 `/v1/desktop/native` 응답에서 CLI와 같은 활성 탭·주소·회차를 확인한다. 이는 그리기 기회를 포함한 페이지 내부 지연이며 물리적인 디스플레이 출력 시각은 포함하지 않는다. 시작 전 `/v1/desktop/frame`이 404를 반환하는지 한 번 확인하고, 측정 중에는 JPEG 프레임을 요청하지 않는다.
 
@@ -205,6 +220,39 @@ qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 ```sh
 qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser --chromium /absolute/path/to/chromium --frames 20
 ```
+
+**기본 동작 직접 비교.** Mac에서 `ego-browser skill`을 확인한 뒤 아래 명령을 실행한다. 동일 로컬 서버에서 두 브라우저의 순서를 번갈아 바꾸고, 대기 옵션 없이 첫 화면과 클릭 결과가 맞는 경우에만 시간을 기록한다. ego는 별도 작업 공간 하나를 사용하고 끝나면 정리한다. `total_ms`는 버들의 CLI 두 번과 ego의 Node 내부 시간을 비교한다. `cli_wall_ms`에는 ego 실행기 시작과 탭 검증도 포함한다.
+
+```sh
+qa/run.sh desktop --macos-archive "$zip" --bench --compare-ego --warmup 2 --repeat 50 --samples /tmp/browser-samples.json
+```
+
+2026-12-26 UTC에 두 번 예열한 뒤 50회씩 교차 실행했다. 두 제품 모두 50회 전부 처음 받은 화면에서 결과를 확인했다. 버들이 50쌍 중 45쌍에서 더 빨랐다.
+
+| 제품 | 이동·첫 관찰 중앙값 | 클릭·결과 중앙값 | 전체 중앙값 | 전체 p95 | 실행기 포함 전체 중앙값 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 버들 | 86.65ms | 134.27ms | 220.77ms | 235.12ms | 220.77ms |
+| ego lite 0.6.5.39 | 186.56ms | 50.23ms | 235.55ms | 251.45ms | 357.60ms |
+
+버들은 단일 문서의 첫 화면에서 시간을 줄였다. 같은 문서 안의 클릭은 80ms 뒤에야 실제 결과가 표시되는 사례를 보호하려고 100ms 안정 구간을 유지했다. 이 페이지의 클릭만 보면 ego가 빨랐다. 각 열의 중앙값은 독립적으로 계산했다.
+
+**이전 새 탭과 첫 화면 측정 기록.** 2026-12-26 macOS arm64에서 `724d3f9`와 변경 후 릴리스 빌드를 각각 비표시 창으로 실행했다. 두 ZIP에 같은 fixture와 측정 스크립트를 쓰고 조건마다 1회 예열 후 9회 측정했다. 아래 값은 이동, 첫 관찰, 버튼 클릭, 결과 확인까지 걸린 전체 시간의 중앙값이다.
+
+| 시작 위치 | 대기 조건 | 변경 전 | 변경 후 |
+| --- | --- | ---: | ---: |
+| 새 탭 | 기본 | 1,390.08 ms | 726.71 ms |
+| 새 탭 | 이동과 클릭 모두 문구 | 1,243.44 ms | 120.61 ms |
+| 새 탭 | 이동은 load, 클릭은 문구 | 지원 전 | 121.59 ms |
+| 기존 탭 | 기본 | 688.03 ms | 685.23 ms |
+| 기존 탭 | 이동과 클릭 모두 문구 | 70.20 ms | 71.57 ms |
+| 기존 탭 | 이동은 load, 클릭은 문구 | 지원 전 | 75.29 ms |
+
+```sh
+qa/run.sh desktop --macos-archive "$zip" --bench --repeat 9 --warmup 1 --include-load
+qa/run.sh desktop --macos-archive "$zip" --bench --repeat 9 --warmup 1 --include-load --new-tab
+```
+
+이전 ZIP에는 `--include-load`를 빼고 실행한다. 같은 페이지에서 ego lite 0.6.5.39는 기존 탭 기준 226.11 ms였다. 한 Node.js 세션에서 `goto`, `snapshot`, ref 클릭, `waitForFunction`으로 본문 문구 확인, `snapshot`까지 1회 예열 후 9회 측정했다. 실행 환경과 조건 확인 방식이 다르다. 이 사례에서 기본 대기는 더 느렸다. 결과가 늦게 채워지는 페이지의 정확도는 별도 검사로 확인한다. 첫 화면만 필요한 경우 `--until-load`를 쓸 수 있다.
 
 **직접 렌더링 측정 기록.** 2026-12-13 macOS arm64용 배포 빌드를 임시 프로필에서 조건별로 7회 측정했다. 각 열은 해당 항목의 중앙값이다. 결과 문구를 아는 작업은 해당 문구를 기다리면 페이지의 다른 변화가 멎을 때까지 기다리는 시간을 줄일 수 있다.
 

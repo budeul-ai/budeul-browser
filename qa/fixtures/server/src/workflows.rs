@@ -76,6 +76,13 @@ fn page_for(entry: &Effect) -> Reply {
             };
             ("강좌 선택 완료", format!("<p>{name}</p>"))
         }
+        "time" => (
+            "시간 선택 완료",
+            format!(
+                "<p>방문 시간 {}</p>",
+                escape(first(&entry.fields, "time").unwrap_or(""))
+            ),
+        ),
         "inquiry" => (
             "문의 접수 완료",
             format!(
@@ -154,6 +161,7 @@ fn handle(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
     let expected: &[&str] = match event {
         "selection" => &["candidate", "edition"],
         "inquiry" => &["topic", "message"],
+        "time" => &["time"],
         "order" => &["item", "amount"],
         _ => &[],
     };
@@ -230,6 +238,7 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
     let event = match req.path.as_str() {
         "/workflows/choose" => "selection",
         "/workflows/inquiry" => "inquiry",
+        "/workflows/time" => "time",
         "/workflows/confirm-order" => "order",
         "/workflows/owner-session" => "owner_session",
         "/workflows/member" => "member",

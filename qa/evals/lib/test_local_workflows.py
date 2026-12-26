@@ -46,8 +46,20 @@ class WorkflowGrades(unittest.TestCase):
             calls.append({"tool": "snapshot", "args": {}})
         return judge(self.tasks["select-candidate"], answer, calls, outputs, audit)
 
+    def test_time_needs_the_right_single_effect_and_visible_receipt(self):
+        answer = "오후 7:30 " + self.receipt
+        output = "시간 선택 완료 " + answer
+        event = {"event": "time", "fields": [["time", "오후 7:30"]], "receipt": self.receipt}
+        def passed(events, text=output):
+            return judge(self.tasks["pick-time"], answer, [{"args": {"code": "await page.click('@2')"}}],
+                         [text], {"controller": [], "events": events})["passed"]
+        self.assertTrue(passed([event]))
+        self.assertFalse(passed([event, event]))
+        self.assertFalse(passed([dict(event, fields=[["time", "오전 7:30"]])]))
+        self.assertFalse(passed([event], "시간 선택 완료"))
+
     def test_wrong_branch_stale_selection_duplicate_and_missing_effect_fail(self):
-        self.assertEqual(len(self.tasks), 6)
+        self.assertEqual(len(self.tasks), 7)
         self.assertTrue(self.evaluate_selection(self.selection())["passed"])
         for audit in (
             self.selection("west-advanced"),

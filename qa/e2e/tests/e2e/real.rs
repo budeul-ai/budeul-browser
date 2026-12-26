@@ -561,3 +561,29 @@ async fn a_page_the_server_answered_as_a_check_takes_no_input() {
         drop(s);
     }
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn find_within_a_place_panel_limits_repeated_controls_to_the_selected_frame() {
+    let s = Session::open("/real/place-panel.html").await;
+    let panel = s.ref_of("iframe", "장소 정보").await;
+    let query = json!({"ref":panel, "role":"button", "text":"저장"});
+    let all = s.find(json!({"role":"button","text":"저장"})).await;
+    let saved = s.find(query.clone()).await;
+    assert!(all.total > 1);
+    assert_eq!(saved.total, 1);
+    assert!(all.matches.contains(&saved.matches[0]));
+    let phone = s.find(json!({"ref":panel,"text":"02-749"})).await;
+    assert_eq!(phone.matches[0].ref_role.as_deref(), Some("main"));
+    let empty = s.find(json!({"ref":panel, "text":"지도 홈"})).await;
+    assert_eq!(empty.total, 0);
+    s.run(json!([{"do":"tab","op":"new"}])).await;
+    s.call::<FindData>(ToolName::Find, query.clone())
+        .await
+        .failed(ErrorCode::UnknownRef);
+    s.run(json!([{"do":"tab","op":"close"}])).await;
+    s.goto("/index.html").await;
+    s.call::<FindData>(ToolName::Find, query)
+        .await
+        .failed(ErrorCode::StaleRef);
+}

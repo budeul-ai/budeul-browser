@@ -35,7 +35,46 @@
   function show(workspaceRows, selected = 'default') {
     update({ workspaceRows, selected, labels: fixtureLabels, ko: true, platform: 'linux' })
   }
+  function tabSearch() {
+    const tabs = [
+      { id: 't1', active: true, document: 1, title: '버들', url: 'https://one.example/' },
+      { id: 't2', document: 2, title: '버들', url: 'https://two.example/private?q=secret' },
+      { id: 't3', document: 3, title: '다른 탭', url: 'https://elsewhere.invalid/' }
+    ]
+    const current = row('default', 'default', { control: 'human', tabs })
+    const other = row('work', 'default', { tabs: [tabs[0]] })
+    show([current, other])
+    shortcut('search')
+    const input = find('#search')
+    const type = value => {
+      input.value = value
+      input.dispatchEvent(new Event('input'))
+    }
+    const key = (key, init) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }))
+    type('버들 EXAMPLE')
+    check(find('#tab-count').textContent === '2/3' && count('#tabs .tab') === 2, 'tab scope or count')
+    check(find('#tabs').textContent.includes('two.example') && !find('#tabs').textContent.includes('secret'), 'host label')
+    key('ArrowDown')
+    key('Enter', { isComposing: true })
+    check(!calls.length && find('#tabs .candidate')?.dataset.id === 't2', 'composition or navigation')
+    show([{ ...current, tabs: [tabs[1], tabs[0], tabs[2]] }, other])
+    check(find('#tabs .candidate')?.dataset.id === 't2', 'selection lost on refresh')
+    key('Enter')
+    check(!input.value && calls.length === 1 && calls[0].op === 'focus' && calls[0].target === 't2', 'search target')
+    calls.length = 0
+    show([{ ...current, control: 'agent', turn: 2 }, other])
+    shortcut('search')
+    type('secret')
+    check(!count('#tabs .tab'), 'query leak')
+    type('two.example')
+    key('Enter')
+    check(!calls.length, 'search switched an agent tab')
+    key('Escape')
+    check(!input.value && count('#tabs .tab') === 3, 'reset search')
+    key('Escape')
+  }
   async function exercise() {
+    tabSearch()
     const web = { tabs: [{ id: 't1', active: true, document: 1, title: 'Example', url: 'https://example.invalid/' }] }
     const local = row('default', 'default', web)
     const guest = { public_search: true }
@@ -71,11 +110,31 @@
     check(find('.profile-card[aria-current]').dataset.key === 'default', 'current default')
     card('work').focus()
     const rows = [...base, row('work', 'alpha', { name: '회의 준비' }),
-      row('work', 'beta', { name: '회의 준비', control: 'help_requested' })]
+      row('work', 'beta', { name: '회의 준비', control: 'help_requested', help: 'private notice' })]
     show(rows)
     check(document.activeElement === card('work') && !!card('work').querySelector('.badge'), 'profile focus or help')
     check(find('#overview-count').textContent === '프로필 3개 · 작업 공간 5개' && !previews.length, 'profile totals')
+    const filter = find('#board-search')
+    const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    key('/')
+    check(document.activeElement === filter, 'board shortcut')
+    filter.value = '준비'
+    filter.dispatchEvent(new Event('input'))
+    check(count('.profile-card') === 1 && card('work'), 'profile filter')
+    find('#help-only').click()
+    filter.focus()
+    key('Enter')
+    check(document.activeElement === card('work') && !calls.length && !previews.length, 'filter switched workspace')
     card('work').click()
+    check(count('.card') === 1 && card('work/beta') && !previews.length, 'help filter or preview')
+    check(!card('work/beta').title.includes('private notice'), 'private message in tooltip')
+    check(find('#board-matches').textContent.includes('1/3'), 'filtered count')
+    show(rows.map(r => r.control === 'help_requested' ? { ...r, control: 'agent' } : r))
+    check(!count('.card') && !find('#empty-list').hidden && !calls.length, 'stale help filter')
+    show(rows)
+    filter.focus()
+    shortcut('escape')
+    check(!filter.value && find('#help-only').getAttribute('aria-pressed') === 'false', 'filter clear')
     check(count('.card') === 3 && !count('.profile-card') && !count('.card[aria-current]'), 'mixed levels or selection')
     check(count('.card .workspace-id') === 2 && count('.card.help_requested') === 1, 'duplicate names or help')
     check(find('#gallery-profile').hidden && !find('#gallery-workspace').hidden, 'workspace actions')

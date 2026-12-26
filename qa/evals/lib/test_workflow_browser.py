@@ -1,5 +1,6 @@
 import unittest
-from workflow_browser import observed_refs, public_check
+from unittest.mock import Mock
+from workflow_browser import BudeulBackend, observed_refs, public_check
 
 
 class PublicBoundaryTest(unittest.TestCase):
@@ -25,3 +26,22 @@ class PublicBoundaryTest(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 self.assertIsNotNone(public_check(case, {"steps": [step]}, refs, False))
+
+    def test_local_visual_result_is_not_replayed_or_exposed_to_public_tasks(self):
+        backend = object.__new__(BudeulBackend)
+        backend.case = {"fixture": True}
+        backend.wire = Mock()
+        backend.wire.rpc.return_value = {"content": [
+            {"type": "text", "text": "visible"},
+            {"type": "image", "mimeType": "image/jpeg", "data": "c2FtcGxl"},
+        ]}
+        backend.controller = Mock()
+        backend.controller.call.side_effect = lambda name, args, invoke: invoke(name, args)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected image"):
+            backend.call("snapshot", {})
+        self.assertEqual(backend.call("snapshot", {"visual": True}), ("visible", False))
+        self.assertEqual(backend.last_image, "data:image/jpeg;base64,c2FtcGxl")
+        backend.case = {"fixture": False}
+        self.assertTrue(backend.call("snapshot", {"visual": True})[1])
+        self.assertIsNone(backend.last_image)
+        self.assertEqual(backend.wire.rpc.call_count, 2)

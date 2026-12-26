@@ -151,9 +151,12 @@ pub(crate) struct Found {
     pub of_other_roles: u32,
 }
 
-/// Looks through the whole outline.
-pub(crate) fn search(tree: &Tree, query: &Query, limit: usize) -> Found {
-    let count = tree.nodes.len();
+/// Only visit the contiguous subtree selected by the caller. Heading slots
+/// and context walks are local to it, while hits retain absolute tree indices.
+pub(crate) fn search(tree: &Tree, root: Option<usize>, query: &Query, limit: usize) -> Found {
+    let start = root.unwrap_or(0);
+    let end = root.map_or(tree.nodes.len(), |i| tree.nodes[i].end as usize);
+    let count = end - start;
     // The last heading seen among the children of each node; the last slot is the top level.
     let mut headings = vec![NO_NODE; count + 1];
     let mut exact: Vec<Hit> = Vec::new();
@@ -167,7 +170,8 @@ pub(crate) fn search(tree: &Tree, query: &Query, limit: usize) -> Found {
     } else {
         0
     };
-    for (index, node) in tree.nodes.iter().enumerate() {
+    for (offset, node) in tree.nodes[start..end].iter().enumerate() {
+        let index = start + offset;
         let own = u32::try_from(index).unwrap_or(NO_NODE);
         if node.has(flag::CHALLENGE) {
             check_until = check_until.max(node.end as usize);
@@ -186,8 +190,8 @@ pub(crate) fn search(tree: &Tree, query: &Query, limit: usize) -> Found {
                 .text
                 .as_ref()
                 .is_some_and(|needle| needle.is(&node.name));
-            let list = if is_exact { &mut exact } else { &mut others };
-            if list.len() < limit {
+            if exact.len() < limit && (is_exact || exact.len() + others.len() < limit) {
+                let list = if is_exact { &mut exact } else { &mut others };
                 list.push(Hit {
                     node: own,
                     target: if select != NO_NODE {
@@ -197,7 +201,7 @@ pub(crate) fn search(tree: &Tree, query: &Query, limit: usize) -> Found {
                     } else {
                         own
                     },
-                    context: context_of(tree, &headings, index),
+                    context: context_of(tree, &headings, index, root),
                     at: match said {
                         Said::InName(at) => Some(at),
                         Said::Elsewhere => None,
@@ -206,10 +210,10 @@ pub(crate) fn search(tree: &Tree, query: &Query, limit: usize) -> Found {
             }
         }
         if node.kind.is(Kind::HEADING) && !node.name.is_empty() {
-            let slot = if node.parent == NO_NODE {
+            let slot = if node.parent == NO_NODE || root == Some(index) {
                 count
             } else {
-                node.parent as usize
+                node.parent as usize - start
             };
             headings[slot] = own;
         }
@@ -254,18 +258,18 @@ fn select_of(tree: &Tree, node: &Node) -> u32 {
 /// ancestor, or the ancestor itself when it is a heading or a named region. Without any, the
 /// item of the nearest list it is in, and the nearest landmark, frame or dialog that has no
 /// name.
-fn context_of(tree: &Tree, headings: &[u32], index: usize) -> Context {
-    let top = tree.nodes.len();
+fn context_of(tree: &Tree, headings: &[u32], index: usize, root: Option<usize>) -> Context {
+    let top = headings.len() - 1;
     let is_heading = tree.nodes[index].kind.is(Kind::HEADING);
     let mut nameless = NO_NODE;
     let mut item = None;
     let mut at = index;
-    loop {
+    while Some(at) != root {
         let parent = tree.nodes[at].parent;
         let slot = if parent == NO_NODE {
             top
         } else {
-            parent as usize
+            parent as usize - root.unwrap_or(0)
         };
         // A heading is not under the heading before it.
         let heading = headings[slot];
@@ -407,6 +411,43 @@ fn excerpt(name: &str, at: usize, needle_chars: usize) -> Option<String> {
     Some(out)
 }
 
+/// One definition of a named control for actions and read-only waits.
+/// Count disabled and undrawn duplicates too, just as the next action will.
+pub(crate) struct ControlQuery {
+    pub role: String,
+    pub name: String,
+}
+
+impl ControlQuery {
+    pub fn new(role: &str, name: &str) -> Self {
+        Self {
+            role: outline_name(&role.trim().to_ascii_lowercase()).to_owned(),
+            name: name.split_whitespace().collect::<Vec<_>>().join(" "),
+        }
+    }
+
+    fn matches<'a>(&'a self, tree: &'a Tree) -> impl Iterator<Item = &'a Node> {
+        tree.nodes.iter().filter(|node| {
+            node.backend != 0
+                && node.has(flag::REFABLE)
+                && node.has(flag::CONTROL)
+                && *node.role == self.role
+                && *node.name == self.name
+        })
+    }
+
+    pub fn ready(&self, tree: &Tree) -> bool {
+        if tree.truncated || tree.check().is_some() {
+            return false;
+        }
+        let mut matches = self.matches(tree);
+        matches
+            .next()
+            .is_some_and(|node| node.place != Place::Unknown && !node.has(flag::DISABLED))
+            && matches.next().is_none()
+    }
+}
+
 impl Inner {
     /// A named action is stricter than find. Never fall back to a substring,
     /// a field value, a hint, or a parent holding another node's text.
@@ -423,16 +464,8 @@ impl Inner {
                 "cannot establish a unique target on a truncated page, use an explicit ref",
             ));
         }
-        let role = role.trim().to_ascii_lowercase();
-        let role = outline_name(&role);
-        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut matches = tree.nodes.iter().filter(|node| {
-            node.backend != 0
-                && node.has(flag::REFABLE)
-                && node.has(flag::CONTROL)
-                && node.role == role
-                && *node.name == name
-        });
+        let query = ControlQuery::new(role, name);
+        let mut matches = query.matches(tree);
         let Some(first) = matches.next() else {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
@@ -464,11 +497,11 @@ impl Inner {
     ) -> Result<(FindData, String), ApiError> {
         let _turn = self.enter(ToolName::Find, cancel).await?;
         let tab = self.ready_tab(args.tab, cancel).await?;
-        let capture = self.readable(tab, cancel).await?;
+        let (capture, root) = self.readable_in(tab, args.scope, cancel).await?;
         let query = Query::new(args);
         let limit = args.limit.unwrap_or(DEFAULT_FIND_LIMIT) as usize;
         let tree = &capture.tree;
-        let found = search(tree, &query, limit);
+        let found = search(tree, root, &query, limit);
         let needle_chars = query.text.as_ref().map_or(0, Needle::chars);
         let mut matches = Vec::with_capacity(found.hits.len());
         let mut lines = String::new();
@@ -482,6 +515,7 @@ impl Inner {
                 let reference: Ref = state.refs.issue(binding(tab, tree, target));
                 let found = FindMatch {
                     target: reference,
+                    ref_role: (hit.target != hit.node).then(|| target.role.to_string()),
                     role: node.role.to_string(),
                     name: bound_name(&node.name).to_owned(),
                     context: context_text(tree, hit.context),
@@ -543,14 +577,37 @@ impl Inner {
         Ok((data, text))
     }
 
+    /// Both find and extract bind the root before reading. Never widen a
+    /// missing scope to the whole page, including during a navigation.
+    pub(crate) async fn readable_in(
+        &self,
+        tab: TabId,
+        scope: Option<Ref>,
+        cancel: &Cancel,
+    ) -> Result<(Box<Capture>, Option<usize>), ApiError> {
+        let bound = scope
+            .map(|id| self.lock().refs.resolve(id, tab).cloned())
+            .transpose()?;
+        let capture = self.readable(tab, cancel).await?;
+        let (Some(written), Some(bound)) = (scope, bound) else {
+            return Ok((capture, None));
+        };
+        if let Some(index) = capture.tree.index_of(bound.node, bound.doc) {
+            return Ok((capture, Some(index)));
+        }
+        self.keep_capture(tab, *capture);
+        // Prefer stale_ref if the document disappeared during capture.
+        self.lock().refs.resolve(written, tab)?;
+        Err(ApiError::new(
+            ErrorCode::NotFound,
+            format!("{written} ({}) is no longer on the page", bound.role),
+        ))
+    }
+
     /// The tab's outline for a call that only reads, or why it cannot be read: a dialog holds
     /// the page, or the tab is still waiting for a navigation's answer after the time a step
     /// may take.
-    pub(crate) async fn readable(
-        &self,
-        tab: TabId,
-        cancel: &Cancel,
-    ) -> Result<Box<Capture>, ApiError> {
+    async fn readable(&self, tab: TabId, cancel: &Cancel) -> Result<Box<Capture>, ApiError> {
         let patience = Instant::now() + self.options.step_timeout;
         match self.capture(tab, cancel, patience).await? {
             Captured::Page(capture) => Ok(capture),
@@ -617,6 +674,38 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn scoped_search_never_counts_or_reports_matches_outside_the_panel() {
+        let recorded = Recorded::open("real-place-panel").await;
+        let outline = recorded.snapshot(json!({"mode":"full"})).await;
+        let (panel, _) = recorded.ref_in(&outline, "iframe \"장소 정보\"");
+        let all = recorded.find(json!({"role":"button","text":"저장"})).await;
+        let scoped = recorded
+            .find(json!({"ref":panel,"role":"button","text":"저장","limit":1}))
+            .await;
+        assert!(
+            scoped.text.contains(&format!("within {panel}")),
+            "{}",
+            scoped.text
+        );
+        let data = scoped.data.unwrap();
+        assert_eq!(data.total, 1);
+        assert_eq!(data.matches[0].ref_role, None);
+        let all = all.data.unwrap();
+        assert!(all.total > 1);
+        assert!(all.matches.contains(&data.matches[0]));
+        let button = data.matches[0].target;
+        let itself = recorded.find(json!({"ref":button,"role":"button"})).await;
+        assert_eq!(itself.data.unwrap().matches[0].context, None);
+        let empty = recorded
+            .find(json!({"ref":panel,"text":"지도 홈","role":"link"}))
+            .await;
+        assert_eq!(empty.data.unwrap().total, 0);
+        assert!(!empty.text.contains("other roles"));
+        let missing = recorded.find(json!({"ref":"e999999","text":"저장"})).await;
+        assert_eq!(missing.error.unwrap().code, nb_api::ErrorCode::UnknownRef);
+    }
+
     /// A run of text has no ref (`qa/fixtures/site/real/place-panel.html`). Given the ref of the
     /// element around it, the line would say `text "전화번호02-749-4500" [ref=e105] · scrolled
     /// out of view`, where e105 is the whole panel and the number is in view.
@@ -636,6 +725,7 @@ mod tests {
         let data = found.data.unwrap();
         assert_eq!(data.matches[0].target, panel);
         assert_eq!(data.matches[0].role, "text");
+        assert_eq!(data.matches[0].ref_role.as_deref(), Some("main"));
         assert_eq!(data.matches[0].position, Position::InView);
         // The name of a place on the map is text inside the box that takes the click, in the
         // words the outline has for that box.

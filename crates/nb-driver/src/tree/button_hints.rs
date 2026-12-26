@@ -54,6 +54,7 @@ impl Builder<'_, '_> {
         }
         for (index, label) in hints {
             nodes[index].hint = Some(label.into());
+            nodes[index].flags |= flag::BUTTON_LABEL;
         }
     }
 

@@ -324,3 +324,34 @@ async fn an_unfinished_visible_search_returns_its_actual_loading_state_at_the_ca
         "{receipts:?}"
     );
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn the_first_read_of_a_populated_screen_waits_for_the_pending_panel() {
+    let s = Session::open("/index.html").await;
+    for mode in ["empty", "late", "pending", "after-request"] {
+        let url = nb_e2e::a(&format!("/nav/first-observation.html?{mode}"));
+        let reply = s.steps(json!([{"do":"goto","url":url}])).await;
+        assert!(
+            reply.is_ok() && reply.text().contains("Available today"),
+            "{mode}: {}",
+            reply.text()
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_live_status_replacement_can_still_be_an_intermediate_result() {
+    let s = Session::open("/nav/first-observation.html").await;
+    let reply = s
+        .steps(json!([{"do":"click","role":"button","name":"Refresh"}]))
+        .await;
+    assert!(
+        reply.is_ok()
+            && reply.text().contains("Edition 3")
+            && reply.text().contains("Available today"),
+        "{}",
+        reply.text()
+    );
+}

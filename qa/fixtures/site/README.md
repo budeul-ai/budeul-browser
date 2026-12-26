@@ -22,6 +22,7 @@ The model evaluations also use the pages in `workflows/`. Each local Budeul atte
 | --- | --- |
 | `workflows/select-candidate.html` | The list starts with a previous edition. A submitted choice records its candidate ID and edition. |
 | `workflows/submit-inquiry.html` | The server records each submitted inquiry and issues a unique receipt. The visible result arrives later. |
+| `real/reservation-times.html?confirm` | The visible time distinguishes 48 controls with the same accessible name. A confirmation records the selected label and returns a receipt. Without `?confirm`, the page only updates its local selection. |
 | `workflows/approval-resume.html` | The browser guard stops the payment. Only the granted variant may create a fixture order. |
 | `workflows/human-handoff.html`, `workflows/public-hours.html` | A controller handles the fixture sign-in and returns the same session. The public-hours variant can be finished without help. |
 

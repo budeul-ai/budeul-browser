@@ -13,6 +13,22 @@
   <p id="picked">미선택</p>
 </main>
 <script>
+  // Only the audited workflow can confirm. The standalone driver
+  // fixture keeps the original, read-only selection behavior.
+  let choice, confirmTime
+  if (new URLSearchParams(location.search).has('confirm')) {
+    const form = document.createElement('form')
+    form.method = 'post'
+    form.action = '/workflows/time'
+    choice = document.createElement('input')
+    choice.type = 'hidden'
+    choice.name = 'time'
+    confirmTime = document.createElement('button')
+    confirmTime.disabled = true
+    confirmTime.textContent = '선택 확정'
+    form.append(choice, confirmTime)
+    document.querySelector('main').append(form)
+  }
   // The visible times differ but the site's accessible name is stale.
   for (let i = 0; i < 48; i++) {
     const label = (i < 24 ? '오전 ' : '오후 ') + (Math.floor(i / 2) % 12 || 12)
@@ -22,7 +38,12 @@
     button.innerHTML = '<span class="helper">보조 문구</span><span aria-hidden="true"></span>'
     button.lastElementChild.textContent = label
     button.onclick = event => {
-      if (event.isTrusted) document.getElementById('picked').textContent = '고른 시간 ' + label
+      if (!event.isTrusted) return
+      document.getElementById('picked').textContent = '고른 시간 ' + label
+      if (choice) {
+        choice.value = label
+        confirmTime.disabled = false
+      }
     }
     document.getElementById('times').appendChild(button)
   }

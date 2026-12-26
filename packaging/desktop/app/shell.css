@@ -148,7 +148,11 @@ input::placeholder { color: var(--muted); opacity: .88; }
 .tab-tools { justify-content: space-between; margin-left: 6px; }
 #new-tab { font-size: 12px; padding-inline: 7px; min-height: 27px; gap: 4px; }
 .search { flex: none; height: 38px; }
-#clear-search, .close-tab { width: 24px; min-width: 24px; min-height: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
+#search-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tab.candidate { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-label { display: grid; min-width: 0; gap: 1px; padding-block: 5px; }
+.tab-label small { color: var(--muted); font-size: 11px; font-weight: 450; }
+#clear-search, #clear-board, .close-tab { width: 24px; min-width: 24px; min-height: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
 #tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 3px; overflow: auto; }
 .tab { display: flex; align-items: center; gap: 2px; flex: none; border-radius: 9px; padding-right: 5px; }
 .tab:not(.active):hover { background: var(--hover); }
@@ -256,6 +260,13 @@ input::placeholder { color: var(--muted); opacity: .88; }
 #overview-count { flex: none; }
 #board-hint { word-break: keep-all; }
 #board-hint:not(:empty)::before { content: "· "; }
+.board-tools { display: flex; flex: none; align-items: center; gap: 12px; margin-bottom: 20px; }
+.board-tools .search { flex: 0 1 360px; background: var(--base); min-width: 0; gap: 8px; }
+.board-tools kbd { min-width: 20px; text-align: center; }
+.board-tools .search:focus-within kbd, .board-tools .search:has(input:not(:placeholder-shown)) kbd { display: none; }
+#help-only { height: 38px; flex: none; color: var(--muted); border: 1px solid var(--line); padding-inline: 13px; }
+#help-only[aria-pressed=true] { color: var(--warning); background: var(--warning-bg); border-color: currentColor; }
+#board-matches { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px;
   min-height: 0; grid-auto-rows: max-content; padding: 8px; margin: -8px; overflow: auto;
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -348,7 +359,7 @@ dialog::backdrop { background: #0a27172b; }
 }
 @media (max-height: 540px) {
   .board { padding-block: 16px; }
-  .board header { margin-bottom: 16px; }
+  .board header, .board-tools { margin-bottom: 12px; }
   .board-footer { margin-top: 18px; padding-top: 12px; }
   #start { gap: 12px; }
   #start .shortcuts { display: none; }

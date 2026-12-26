@@ -37,7 +37,10 @@ pub const FORMS: &[(&str, &str)] = &[
     ("back", "back"),
     ("forward", "forward"),
     ("reload", "reload"),
-    ("wait", "wait MS  or  wait text TEXT  or  wait gone REF"),
+    (
+        "wait",
+        "wait MS  or  wait text TEXT  or  wait gone REF  or  wait --role ROLE --name NAME",
+    ),
     (
         "tab",
         "tab new [URL]  or  tab focus TAB  or  tab close [TAB]",
@@ -157,7 +160,7 @@ fn pointer(id: &str, x: &str, y: &str, end: &[&str]) -> Result<Value, String> {
 fn short(words: &[String]) -> Result<Value, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if let [
-        verb @ ("click" | "upload" | "fill" | "select" | "check" | "uncheck" | "hover"),
+        verb @ ("click" | "upload" | "fill" | "select" | "check" | "uncheck" | "hover" | "wait"),
         "--role" | "--name",
         ..,
     ] = words.as_slice()
@@ -176,7 +179,7 @@ fn short(words: &[String]) -> Result<Value, String> {
                 step["do"] = json!("check");
                 step["checked"] = json!(*verb == "check");
             }
-            ("click" | "hover", []) => {}
+            ("click" | "hover" | "wait", []) => {}
             _ => return Err(usage(verb)),
         }
         return Ok(step);

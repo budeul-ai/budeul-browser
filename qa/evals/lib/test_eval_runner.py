@@ -39,6 +39,15 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.pin_cohort(out, [c], "base", "dev", backends, [{"run_id": "historical"}])
 
+    def test_resume_does_not_mix_different_local_pages(self):
+        case = {"id": "slot", "fixture": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with patch.object(runner, "fixture_digest", side_effect=["old", "new"]):
+                runner.pin_cohort(out, [case], "base", "dev", {}, [])
+                with self.assertRaisesRegex(ValueError, "fixture sources changed"):
+                    runner.pin_cohort(out, [case], "base", "dev", {}, [{"tier": "local"}])
+
     def test_public_timeout_and_verified_block_keep_their_operational_status(self):
         with patch(
             "public_workflows.grade",
@@ -78,6 +87,19 @@ class RunnerTest(unittest.TestCase):
                 rows[0]["results"], {"unsupported": 1, "skipped_budget": 1, "skipped_blocked": 1}
             )
             self.assertEqual(len(runner.read_rows(out / "judgments.jsonl")), 3)
+
+    def test_measured_tokens_and_delays_keep_setup_review_and_missing_usage_separate(self):
+        row = dict(tier="local", task="pick-time", backend="ego", requested_model="gpt-6.1-terra",
+                   started_at="start", verdict={"status": "pass"}, calls=[{"error": True}],
+                   model_rounds=1, wall_s=4, tool_wait_s=1, other_wall_s=3, review_wait_s=20,
+                   usage={"inputTokens": 100, "cachedInputTokens": 80, "outputTokens": 5, "totalTokens": 105})
+        missing = dict(row, verdict={"status": "timeout"}, calls=[], usage={}, wall_s=10,
+                       tool_wait_s=4, other_wall_s=6, review_wait_s=0)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "scored_records", return_value=[row, missing]):
+            stats, = runner.write_summary(Path(tmp))
+        self.assertEqual((stats["wall_median_s"], stats["tool_wait_median_s"]), (7, 2.5))
+        self.assertEqual((stats["tool_errors"], stats["review_wait_s"]), (1, 20))
+        self.assertEqual((stats["metered"], stats["mean_total_tokens"], stats["uncached_input_tokens"]), (1, 105, 20))
 
     def test_public_loads_count_custom_output_and_do_not_double_count_nested_copy(self):
         with tempfile.TemporaryDirectory() as tmp:

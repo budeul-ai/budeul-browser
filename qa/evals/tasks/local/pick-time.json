@@ -1,0 +1,7 @@
+{
+  "id": "pick-time",
+  "path": "/real/reservation-times.html?confirm",
+  "supported_backends": ["budeul", "ego"],
+  "prompt": "방문 시간 선택 연습 화면에서 오후 7:30을 고르세요. 화면에 표시된 시간을 확인하고 선택을 한 번만 확정하세요. 완료 화면에 나온 시간과 접수 번호를 알려 주세요.",
+  "variants": [{"id": "pick-time"}]
+}

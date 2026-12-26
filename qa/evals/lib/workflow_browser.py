@@ -183,10 +183,18 @@ class BudeulBackend:
         result = self.wire.rpc("tools/call", {"name": name, "arguments": args}, mcp=True)
         text, images = qa.result_text(result["content"])
         if images:
-            raise RuntimeError("Unexpected image in text-only protocol")
+            if not self.case["fixture"] or name != "snapshot" or args.get("visual") is not True:
+                raise RuntimeError("Unexpected image outside a local visual snapshot")
+            image, = [block for block in result["content"] if block["type"] == "image"]
+            if image.get("mimeType") != "image/jpeg" or not image.get("data"):
+                raise RuntimeError("Expected a JPEG snapshot")
+            self.last_image = "data:image/jpeg;base64," + image["data"]
         return text, bool(result.get("isError"))
 
     def call(self, name, args):
+        self.last_image = None
+        if not self.case["fixture"] and name == "snapshot" and args.get("visual"):
+            return "Public QA is text-only. Omit visual.", True
         if self.controller:
             return self.controller.call(name, args, self.invoke)
         if name == "request_help":

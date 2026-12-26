@@ -296,6 +296,15 @@ pub struct Snapshot {
 pub struct Act {
     #[arg(long)]
     pub tab: Option<String>,
+    /// Read right after goto or tab new loads. Later updates may be missing.
+    #[arg(long)]
+    pub until_load: bool,
+    /// Wait for one enabled control of this role and exact accessible name.
+    #[arg(long, value_name = "ROLE", requires = "until_name")]
+    pub until_role: Option<String>,
+    /// Exact accessible name for --until-role.
+    #[arg(long, value_name = "NAME", requires = "until_role")]
+    pub until_name: Option<String>,
     /// After the steps, also wait for this text.
     #[arg(long, value_name = "TEXT")]
     pub until_text: Option<String>,
@@ -329,6 +338,9 @@ pub struct Act {
 
 #[derive(Args)]
 pub struct Find {
+    /// Search only this element and its descendants.
+    #[arg(long = "ref", value_name = "REF")]
+    pub scope: Option<String>,
     /// Text the element's name or visible text contains.
     pub text: Option<String>,
     /// An ARIA role such as button, link or textbox.

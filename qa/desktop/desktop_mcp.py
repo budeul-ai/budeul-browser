@@ -157,12 +157,15 @@ def verify_client(port, token, desktop, call, origin, workspace):
     tool = connect_mcp(port, token, origin)
     work = workspace("work")
     assert work.read()["mcp_port"] == port and workspace("default").read()["mcp_port"] is None
-    call("work", "act", "goto", origin + "/shared")
+    call("work", "act", "--until-load", "goto", origin + "/shared")
     current = work.page(origin + "/shared")
     page = tool("snapshot", {})
     assert "Shared workspace" in page and f'[browser] tab {current["id"]} ' in page
     button = re.search(r'button "Update" \[ref=(e\d+)\]', page)
     assert button, "MCP did not receive the work profile's button"
+    assert "1 match" in tool("find", {"ref": button[1], "role": "button", "text": "Update"})
+    assert "no match" in tool("find", {"ref": button[1], "role": "heading"})
+    assert "Update" in tool("act", {"steps": [{"do": "wait", "role": "button", "name": "Update"}]})
     tool("act", {"steps": [{"do": "click", "ref": button[1]}], "until": {"text": "MCP changed"}})
     assert "MCP changed" in call("work", "snapshot").stdout
     changed = work.page(origin + "/shared", tab=current["id"])

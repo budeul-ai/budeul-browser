@@ -138,6 +138,7 @@ const REPORT_NEW_REGION_MESSAGE: u32 = 256;
 // accumulated during a report interval.
 const REPORT_UI_CHECKING: u32 = 512;
 const REPORT_UI_CHECKED: u32 = 1024;
+const REPORT_INITIAL_PAGE: u32 = 2048;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
@@ -175,6 +176,7 @@ pub(crate) struct DocumentObserver {
     context: ExecutionContextId,
     pub loading: bool,
     pub checking: bool,
+    pub initial_page: bool,
     pub region_message: Option<RegionMessage>,
 }
 
@@ -429,6 +431,8 @@ pub(crate) struct Tab {
     /// Last content/network activity affecting adaptive observation. Decorative mutations
     /// still advance activity and cache stamps.
     pub read_activity: Instant,
+    /// A response can finish before the script publishes its data.
+    pub last_data_request: Option<Instant>,
     pub content_updates: u64,
     pub plain_updates: u64,
     pub plain_at: Instant,
@@ -723,6 +727,14 @@ impl Tab {
             return;
         };
         observer.region_message(bits, region_remaining);
+        let checked = bits & REPORT_UI_CHECKED != 0;
+        // Only a checked load report can grant the short first-read
+        // window. The next uncertain or meaningful update revokes it.
+        if !checked || bits & (REPORT_UNCERTAIN | REPORT_LOADING | REPORT_UI_CHECKING) != 0 {
+            observer.initial_page = false;
+        } else if bits & (REPORT_CONTENT | REPORT_PLAIN_TEXT | REPORT_INITIAL_PAGE) != 0 {
+            observer.initial_page = bits & REPORT_INITIAL_PAGE != 0;
+        }
         if bits & REPORT_CONTENT != 0 && !uncertain {
             self.content_updates += 1;
             self.read_activity = self.read_activity.max(at);
@@ -733,7 +745,6 @@ impl Tab {
             self.plain_at = self.plain_at.max(at);
         }
         let busy = bits & REPORT_LOADING != 0;
-        let checked = bits & REPORT_UI_CHECKED != 0;
         observer.checking = bits & REPORT_UI_CHECKING != 0;
         if observer.loading != busy && (busy || checked || !uncertain) {
             observer.loading = busy;
@@ -1336,6 +1347,7 @@ impl State {
                         stamp: Stamp::default(),
                         activity: Instant::now(),
                         read_activity: Instant::now(),
+                        last_data_request: None,
                         content_updates: 0,
                         plain_updates: 0,
                         plain_at: Instant::now(),
@@ -1781,6 +1793,9 @@ impl State {
                 };
                 let now = Instant::now();
                 tab.stir(now);
+                if matches!(request.kind, Some("Fetch" | "XHR")) {
+                    tab.last_data_request = Some(now);
+                }
                 if tab.requests.len() >= MAX_REQUESTS {
                     tab.requests
                         .retain(|_, request| request.at + STREAM_AFTER > now);
@@ -1981,6 +1996,7 @@ impl State {
                             context: context.id,
                             loading: false,
                             checking: false,
+                            initial_page: false,
                             region_message: None,
                         });
                     }

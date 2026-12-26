@@ -11,6 +11,7 @@ import time
 import tomllib
 
 import qa
+from ego_benchmark_adapter import GUIDE_VERSION
 
 
 BASE = (Path(__file__).resolve().parents[1] / "tasks" / "prompt-template.txt").read_text().strip()
@@ -208,10 +209,12 @@ def model_turn(record, task, backend, codex, tid, trace, on_result=None):
                     trace.setdefault("page_states", []).append(backend.last_page_state or {})
                 if on_result is not None:
                     on_result(trace["outputs"])
-                codex.send(
-                    id=event["id"],
-                    result={"success": not err, "contentItems": [{"type": "inputText", "text": text}]},
-                )
+                items = [{"type": "inputText", "text": text}]
+                if image := getattr(backend, "last_image", None):
+                    items.append({"type": "inputImage", "imageUrl": image})
+                    call["image"] = True
+                    backend.last_image = None
+                codex.send(id=event["id"], result={"success": not err, "contentItems": items})
             elif method == "item/completed":
                 item = data["item"]
                 if item["type"] == "agentMessage":
@@ -260,9 +263,10 @@ def guided_instructions(guide):
 
 def installed_guide(path):
     raw = subprocess.check_output([qa.which("ego-browser"), "skill"])
-    if b"[ego-browser:skill] end of guide v2.2.1" not in raw:
-        raise RuntimeError("Expected complete installed ego-browser v2.2.1 skill guide")
-    archive = path / "ego-browser-skill-v2.2.1.txt"
+    marker = f"[ego-browser:skill] end of guide v{GUIDE_VERSION}".encode()
+    if not raw.rstrip().endswith(marker):
+        raise RuntimeError(f"Expected complete installed ego-browser v{GUIDE_VERSION} skill guide")
+    archive = path / f"ego-browser-skill-v{GUIDE_VERSION}.txt"
     if archive.exists() and archive.read_bytes() != raw:
         raise RuntimeError("Installed guide differs from the archived guide for this run")
     if not archive.exists():

@@ -7,7 +7,7 @@
 //! passed the answers: every event the action caused before the renderer answered is then in
 //! the model. [`Inner::settle`] reads what the top frame's navigation did from the noted
 //! number on. A navigation of the top frame holds the wait until it commits, fails or is
-//! given up; a new document is waited for until `load` and 500 ms of quiet. Without one the
+//! given up. A new document needs `load` and, ordinarily, 500 ms of quiet. Without one the
 //! page gets the quiet its place in the batch asks for ([`Pace`]), 3 s at most. The frames
 //! inside the page hold nothing and fail nothing: what they load is activity like any other.
 //! Nothing here polls: the wait looks again when an event changes the model or when the quiet
@@ -36,6 +36,8 @@ pub(crate) const QUIET_BETWEEN: Duration = Duration::from_millis(100);
 /// what the action started in a later task (a timer, a frame, an answer that was on its way)
 /// has shown by then.
 pub(crate) const SECOND_LOOK: Duration = Duration::from_millis(50);
+/// Short window only for an explicitly checked, populated first screen.
+const INITIAL_PAGE_QUIET: Duration = Duration::from_millis(40);
 /// The longest wait for that quiet.
 pub(crate) const QUIET_LIMIT: Duration = Duration::from_secs(3);
 /// Time for a silent click/Enter or a route transition to start drawing its result.
@@ -46,6 +48,8 @@ pub(crate) const HANDLES: &str = "budeul-browser-step";
 /// How much quiet a step waits for when it brought no new document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pace {
+    /// Explicit first look after a navigation. No wait for background activity.
+    Load,
     /// The last step of a call: the page is read or handed back next. [`QUIET`].
     Full,
     /// Final observation with no explicit condition. Only a result-producing input (a
@@ -134,7 +138,13 @@ impl Begun {
 
 /// When the next observation can show a result without waiting for decorative activity.
 /// Navigation/URL-policy failures, pending commits and dialogs are checked by the caller.
-fn observable(tab: &Tab, begun: Begun, nav: Option<&Commit>, wait_for_answer: bool) -> Check<End> {
+fn observable(
+    tab: &Tab,
+    begun: Begun,
+    nav: Option<&Commit>,
+    wait_for_answer: bool,
+    no_events: bool,
+) -> Check<End> {
     let now = Instant::now();
     let fresh_document = nav.is_some_and(|commit| !commit.within);
     let busy_ui = tab.frames.values().any(|frame| {
@@ -149,15 +159,25 @@ fn observable(tab: &Tab, begun: Begun, nav: Option<&Commit>, wait_for_answer: bo
     };
     let content = tab.content_updates != begun.content;
     let plain = tab.plain_updates != begun.plain;
-    let mut ready_at = tab.read_activity
-        + if fresh_document {
-            QUIET_AFTER_NAVIGATION
-        } else {
-            QUIET_BETWEEN
-        };
+    let window = if !fresh_document {
+        QUIET_BETWEEN
+    } else if no_events
+        && tab.last_data_request.is_none_or(|at| at < begun.at)
+        && tab.frames.len() == 1
+        && tab.route_started.is_none()
+        && tab
+            .main_frame()
+            .and_then(|frame| frame.observer)
+            .is_some_and(|o| o.initial_page)
+    {
+        INITIAL_PAGE_QUIET
+    } else {
+        QUIET_AFTER_NAVIGATION
+    };
+    let mut ready_at = tab.read_activity + window;
     if fresh_document {
         if plain {
-            ready_at = ready_at.max(tab.plain_at + QUIET_AFTER_NAVIGATION);
+            ready_at = ready_at.max(tab.plain_at + window);
         }
         if !tab.loaded() || busy_ui {
             return Check::Later;
@@ -333,8 +353,22 @@ impl Inner {
             if let Some((url, reason)) = nav.failed {
                 return Check::Done(End::Failed { url, reason });
             }
+            if pace == Pace::Load {
+                return if nav.commit.is_some() && tab.main_frame().is_some_and(|frame| frame.loaded)
+                {
+                    Check::Done(End::Observable)
+                } else {
+                    Check::Later
+                };
+            }
             if let Pace::Adaptive { wait_for_answer } = pace {
-                return observable(tab, begun, nav.commit.as_ref(), wait_for_answer);
+                return observable(
+                    tab,
+                    begun,
+                    nav.commit.as_ref(),
+                    wait_for_answer,
+                    state.noted == begun.noted,
+                );
             }
             let now = Instant::now();
             if nav.commit.is_some_and(|commit| !commit.within) {
@@ -347,7 +381,7 @@ impl Inner {
                 };
             }
             let window = match pace {
-                Pace::Full | Pace::Adaptive { .. } => QUIET,
+                Pace::Full | Pace::Load | Pace::Adaptive { .. } => QUIET,
                 Pace::Brief if tab.stirs != begun.stirs => QUIET_BETWEEN,
                 Pace::Brief | Pace::Skip => return Check::Done(End::Quiet),
             };
@@ -559,9 +593,107 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn explicit_load_needs_the_new_document_and_ignores_unrelated_activity() {
+        let page = Page::open().await;
+        let result = page
+            .between(Pace::Load, async {
+                after(100).await;
+                page.started(NEXT);
+                after(120).await;
+                page.committed(NEXT);
+                page.fetches("R1");
+                after(200).await;
+                page.loaded();
+            })
+            .await;
+        assert_eq!(
+            result,
+            ended(End::Observable, Some(commit(NEXT, false)), 420)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_without_load_does_not_satisfy_the_condition() {
+        let page = Page::open().await;
+        let result = page
+            .between(Pace::Load, async {
+                page.started(NEXT);
+                page.committed(NEXT);
+            })
+            .await;
+        assert_eq!(result, ended(End::Busy, Some(commit(NEXT, false)), 10_000));
+    }
+
     const RESULT: Pace = Pace::Adaptive {
         wait_for_answer: true,
     };
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_checked_current_document_can_shorten_the_implicit_read() {
+        for (pace, context, flags, expected) in [
+            (RESULT, 2, 3080, 40),  // classified, UI checked, initial page
+            (RESULT, 1, 3080, 500), // previous world
+            (RESULT, 2, 2056, 500), // unchecked
+            (RESULT, 2, 3144, 500), // uncertain
+            (Pace::Full, 2, 3080, 500),
+            (Pace::Brief, 2, 3080, 500),
+        ] {
+            let page = Page::open().await;
+            let result = page
+                .between(pace, async {
+                    page.started(NEXT);
+                    page.committed(NEXT);
+                    world(&page, &page.frame, 2);
+                    page.loaded();
+                    report_in(&page, context, flags);
+                })
+                .await;
+            assert_eq!(
+                result.after.as_millis(),
+                expected,
+                "{pace:?} {context} {flags}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_completed_data_request_can_still_have_pending_render_work() {
+        let page = Page::open().await;
+        let result = page
+            .between(RESULT, async {
+                page.started(NEXT);
+                page.committed(NEXT);
+                world(&page, &page.frame, 2);
+                page.loaded();
+                report_in(&page, 2, 3080);
+                after(20).await;
+                page.fetches("R1");
+                after(140).await;
+                report_in(&page, 2, 1049);
+            })
+            .await;
+        assert_eq!(result, ended(End::Quiet, Some(commit(NEXT, false)), 660));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_content_revokes_early_read_and_loading_keeps_its_gate() {
+        let page = Page::open().await;
+        let result = page
+            .between(RESULT, async {
+                page.started(NEXT);
+                page.committed(NEXT);
+                world(&page, &page.frame, 2);
+                page.loaded();
+                report_in(&page, 2, 3080);
+                after(20).await;
+                report_in(&page, 2, 1065); // loading
+                after(660).await;
+                report_in(&page, 2, 1049); // finished with new content
+            })
+            .await;
+        assert_eq!(result, ended(End::Quiet, Some(commit(NEXT, false)), 1180));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_finished_indicator_scan_can_clear_a_loading_cue_in_an_uncertain_mutation_batch() {
