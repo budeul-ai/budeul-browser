@@ -13,7 +13,6 @@ mod view;
 
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use nb_api::tools::{ActArgs, SnapshotArgs};
@@ -23,7 +22,7 @@ use nb_driver::signin::{
     Cleaned, Digits, Entered, Limits, NotSent, Rules, Screen, Seen, Signin, Unsupported,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -33,11 +32,10 @@ const NAME: &str = "moon.rabbit@example.com";
 const WORD: &str = "Gyesu-나무아래 7!";
 const CODE: &str = "482913";
 
-static PORTS: AtomicU16 = AtomicU16::new(0);
-
 struct Bench {
     chrome: Chrome,
     port: u16,
+    other_port: u16,
     rules: Rules,
     _fixture: Child,
 }
@@ -77,24 +75,40 @@ fn rule(variant: &str, origin: &str) -> Value {
     site
 }
 
-async fn bench(variant: &str) -> Bench {
-    let number = PORTS.fetch_add(2, Ordering::Relaxed);
-    let port = 18_300 + (std::process::id() % 200) as u16 * 40 + number;
-    let program = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+/// A spawned process need not have bound either listener yet. Let the OS
+/// choose two independent ports and wait for this child's startup record.
+async fn start_fixture(program: &str) -> (Child, u16, u16) {
     let site = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa/fixtures/site");
-    let fixture = Command::new(program("BUDEUL_BROWSER_TEST_FIXTURE"))
+    let mut fixture = Command::new(program)
         .arg("--root")
         .arg(site)
-        .args([
-            "--port-a",
-            &port.to_string(),
-            "--port-b",
-            &(port + 1).to_string(),
-        ])
-        .stdout(Stdio::null())
+        .args(["--port-a", "0", "--port-b", "0"])
+        .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
+    let mut startup = BufReader::new(fixture.stdout.take().unwrap());
+    let mut ready = String::new();
+    timeout(Duration::from_secs(15), startup.read_line(&mut ready))
+        .await
+        .expect("the sign-in fixture did not announce its listeners")
+        .unwrap();
+    let (_, origins) = ready
+        .trim_end()
+        .rsplit_once(" as ORIGIN_A http://127.0.0.1:")
+        .expect("the fixture did not bind the first loopback origin");
+    let (first, second) = origins
+        .split_once(" and ORIGIN_B http://localhost:")
+        .expect("the fixture did not bind the second loopback origin");
+    let port = first.parse::<u16>().unwrap();
+    let other_port = second.parse::<u16>().unwrap();
+    assert!(port != 0 && other_port != 0 && port != other_port);
+    (fixture, port, other_port)
+}
+
+async fn bench(variant: &str) -> Bench {
+    let program = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let (fixture, port, other_port) = start_fixture(&program("BUDEUL_BROWSER_TEST_FIXTURE")).await;
     let browser = program("BUDEUL_BROWSER_TEST_CHROME");
     let chrome = Chrome::start(&browser, &["--headless=new"], &port.to_string(), true)
         .await
@@ -108,6 +122,7 @@ async fn bench(variant: &str) -> Bench {
     let bench = Bench {
         chrome,
         port,
+        other_port,
         rules: Rules::parse(&text, &limits).unwrap(),
         _fixture: fixture,
     };
@@ -274,7 +289,7 @@ async fn refuses_pages_that_are_not_what_the_rule_says() {
     bench.goto("/signin/no-form/login").await;
     assert_eq!(bench.start().await.err(), Some(Unsupported::NotRegistered));
     // The same path on another host is another site.
-    let other = format!("http://localhost:{}/signin/plain/login", bench.port + 1);
+    let other = format!("http://localhost:{}/signin/plain/login", bench.other_port);
     bench.act(json!([{"do": "goto", "url": other}])).await;
     assert_eq!(bench.start().await.err(), Some(Unsupported::NotRegistered));
 }

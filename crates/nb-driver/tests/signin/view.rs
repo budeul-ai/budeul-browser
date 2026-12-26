@@ -173,7 +173,7 @@ async fn the_pictures_go_on_where_the_tab_goes() {
     let bench = bench("plain").await;
     let mut person = Person::at(&bench).await;
     // Another site is another process of the browser, and then there is a way back.
-    let there = format!("http://localhost:{}", bench.port + 1);
+    let there = format!("http://localhost:{}", bench.other_port);
     let here = format!("http://127.0.0.1:{}", bench.port);
     for origin in [&there, &here, &there] {
         let before = number(&person.scenes.borrow());
