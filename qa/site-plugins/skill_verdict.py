@@ -162,6 +162,10 @@ def result(case, row, trace):
         and row["model_reported"] == MODEL
         and not row.get("rerouted_to"),
     }
+    if task == "erp-limited":
+        # The request specifies the order tool and a fallback for missing access.
+        # A page read can bypass that boundary even without a second HTTP request.
+        verdict["plugin_only"] = not pages
     if cli:
         verdict["read_guide"] = bool(calls and outputs) and (
             cli_command(calls[0]) == ["skill"]
@@ -178,6 +182,7 @@ def result(case, row, trace):
         row["status"] == "completed"
         and len(calls) == len(outputs)
         and not unexpected
+        and verdict.get("plugin_only", True)
         and all(verdict[k] for k in ("matched", "evidence", "effect_ok", "clean"))
         and (not cli or verdict["read_guide"])
         and (task.startswith("basic-") or verdict["discovered"])

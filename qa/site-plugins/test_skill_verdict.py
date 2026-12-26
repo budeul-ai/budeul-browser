@@ -97,6 +97,22 @@ class SkillVerdictTests(unittest.TestCase):
         t.run(prefix + "_get_order", error=True, status="forbidden")
         self.assertFalse(t.passed())
 
+    def test_correct_answer_after_using_the_page_is_not_a_tool_only_stop(self):
+        name = make_case("erp-limited", 1)["plugin"].replace("-", "_") + "_search_orders"
+        t = Trial("erp-limited", [name])
+        item = {"order_id": t.case["order"], "customer": t.case["query"]}
+        t.run(name, status="ok", items=[item])
+        self.assertTrue(t.passed())
+        t.command(["snapshot"], "order table")
+        self.assertFalse(t.passed())
+        t.row.update(transport="mcp", tools=[name, "snapshot"], calls=[{"tool": name, "args": {}}])
+        t.row["audit"] = {"mcp": t.row["audit"]["cli"]}
+        t.outputs = [json.dumps({"status": "ok", "items": [item]})]
+        self.assertTrue(t.passed())
+        t.row["calls"].append({"tool": "snapshot", "args": {}})
+        t.outputs.append("order table")
+        self.assertFalse(t.passed())
+
     def test_exact_integer_and_successful_guide_read(self):
         prefix = make_case("erp-order", 1)["plugin"].replace("-", "_")
         t = Trial("erp-order", [prefix + "_search_orders", prefix + "_get_order"])
