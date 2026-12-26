@@ -124,7 +124,9 @@ budeul-browser act wait --role button --name '상세 보기'
 
 Use the first command to act once and wait. Use the second on its own if the page is already changing. In MCP, use `"until":{"role":"button","name":"상세 보기"}` or a step like `{"do":"wait","role":"button","name":"상세 보기"}`. If the condition matches in a popup, read the reported tab ID before acting there.
 
-On `approval_required`, stop and ask the person to review the pending step. If an action times out, check its result before retrying.
+On `approval_required`, stop and ask the person to review the pending step. Check the outcome of a timed-out action before considering any retry.
+
+If a submitted page is waiting for an answer, call `snapshot` on the indicated tab immediately. Each read has a limit. If the first read still shows the waiting note, read that tab once more. Confirm the result on the new page. If both reads are still waiting, report that confirmation is pending. Never submit again to obtain a receipt.
 
 ### Screenshots and files
 
@@ -191,7 +193,9 @@ Cookie edits affect the profile's shared cookie jar. They can sign the user out 
 {"steps":[{"do":"cookie","op":"delete","origin":"https://demo.example","name":"theme","path":"/"}]}
 ```
 
-To verify one non-sensitive site preference, use `extract` with `{"what":"cookies","origin":"https://demo.example","cookie_name":"theme"}`. The exact origin and a unique matching name are required. Only simple page-readable settings are shown. Names must include a preference component such as `theme`, `lang`, `locale`, `layout`, `density`, `currency`, `timezone`, `color`, `variant` or `consent`. Values are limited to short letters, digits, hyphens and underscores. HttpOnly, partitioned and credential-like values stay hidden. Never request secrets. Filtering cannot identify every private string.
+A successful `cookie set` confirms that a matching name, domain and path exist. It leaves the stored value unread. If asked to verify one non-sensitive site preference directly, read it after setting it and before the next action. Use `extract` with `{"what":"cookies","origin":"https://demo.example","cookie_name":"theme"}` or `budeul-browser extract cookies --cookie-name theme --origin https://demo.example`. Check any requested page effect separately.
+
+The exact origin and a unique matching name are required. Only simple page-readable settings are shown. Names must include a preference component such as `theme`, `lang`, `locale`, `layout`, `density`, `currency`, `timezone`, `color`, `variant` or `consent`. Values are limited to short letters, digits, hyphens and underscores. HttpOnly, partitioned and credential-like values stay hidden. Never request secrets. Filtering cannot identify every private string.
 
 Cookie setting accepts a cookie-safe ASCII value. Enter a canonical origin without a trailing slash. An existing cookie retains unspecified attributes. Supply the exact domain and path if names overlap. A new cookie defaults to host-only, path `/`, session lifetime and Secure on HTTPS. `same_site` accepts `Lax`, `Strict` or `None`. Do not weaken an existing `secure` or `http_only` flag. Partitioned cookies are listed but cannot be edited through an ambiguous partition. Verify the result in `extract` and on the page before retrying.
 
