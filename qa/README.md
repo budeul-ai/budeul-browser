@@ -201,6 +201,22 @@ python3 -B qa/evals/lib/ego_native_benchmark_adapter.py show SHA
 python3 -B qa/evals/lib/ego_native_benchmark_adapter.py approve SHA
 ```
 
+### 같은 Mac에서 두 앱을 준비한 뒤 비교하기
+
+이 비교는 이미 실행 중인 앱에서 한 과제를 처리할 때의 비용을 측정한다. macOS arm64용 ZIP, Rust, Python 3.11 이상, 설치된 ego-browser 2.3.1과 인증된 Codex CLI가 필요하다. `--probe`는 모델과 ego를 실행하지 않고 버들 임시 앱과 시험 사이트 연결만 확인한다.
+
+```sh
+zip=desktop-dist/budeul-browser-desktop-macos-arm64.zip
+qa/run.sh desktop --macos-archive "$zip" --model-pairs --probe --out qa/results/mac-probe
+qa/run.sh desktop --macos-archive "$zip" --model-pairs --out qa/results/mac-pairs
+```
+
+두 번째 명령은 실제 모델을 사용한다. 별도 터미널에서 `BUDEUL_EGO_REVIEW_DIR`를 실행기가 출력한 경로로 지정한다. 위의 `pending`, `show`, `approve` 명령으로 각 JS 프로그램과 해당 시도의 이전 화면을 확인한다. 검토하지 않은 코드는 실행하지 않는다. `--include-delayed`를 붙이면 12.5초와 23.5초 뒤 접수증을 돌려주는 두 과제를 별도 분석할 수 있다. 전체 실행마다 새로운 결과 폴더를 지정한다.
+
+- 두 모델이 8개 공통 과제를 양쪽에서 한 번씩 실행한다. 같은 모델·과제의 두 실행 중 어느 제품이 먼저 오는지 번갈아 바꾼다. 실사이트·실제 거래·개인 프로필·프로필 간 인계는 이 비교에서 다루지 않는다.
+- 한 번 준비한 버들 비표시 앱의 임시 프로필과 ego 전용 공간을 각각 재사용한다. 각 시도는 빈 탭에서 시작하고 별도의 시험 서버와 기록 파일을 사용한다. 시작 주소의 포트만 바뀐다. 브라우저 캐시나 쿠키가 매번 초기화되는 실험은 아니다.
+- `startup.json`의 앱 기동과 전용 공간 생성은 서로 다른 동작이다. 과제마다 드는 준비 시간은 `setup_s`, 검토 대기를 제외한 모델과 브라우저 실행 시간은 `wall_s`다. 실행과 준비를 합치려면 시도별로 먼저 두 시간을 더한 뒤 중앙값을 구한다. 표본 수가 작은 지연 과제의 성공과 실패를 구분한다.
+
 ## 실사이트 실행
 
 인증되지 않은 새 Budeul 프로필에서 순차 실행한다. 공개 사이트에서는 실제 검색 필드와 버튼을 사용해 결과를 관찰한다. 쇼핑 과제의 종료 지점은 옵션·수량·가격 확인이다. 로그인, 구매, 주문, 장바구니 추가, 예약, 게시·전송은 수행하지 않는다. 주소와 상품 가격은 실행 당시 페이지에 보인 값으로 채점한다. Selenium 공개 연습용 폼은 합성 데이터만 제출한다.

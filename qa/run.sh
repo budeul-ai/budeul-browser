@@ -11,6 +11,7 @@ qa/run.sh list                                      List registered tasks and va
 qa/run.sh e2e [--no-build] [NAME ...]               Run the Chromium container tests
 qa/run.sh desktop --bin-dir DIR [--native-input]    Test the installed app (OS input on X11 only)
 qa/run.sh desktop --macos-archive ZIP [options]     Test the macOS package and remove its isolated copy
+qa/run.sh desktop --macos-archive ZIP --model-pairs Compare local model tasks on a Mac with per-script review
 qa/run.sh desktop --macos-archive ZIP --bench       Measure actions in the isolated macOS package
 qa/run.sh desktop --macos-archive ZIP --site-plugins  Test public site tools on local fixtures
 qa/run.sh desktop --macos-archive ZIP --stonetread DIR  Test the same package with a StoneTread checkout
@@ -69,7 +70,10 @@ case "$command" in
       test -x "$bundle/Contents/MacOS/BudeulBrowser"
       test -s "$bundle/Contents/Resources/app/main.js"
       test ! -e "$bundle/Contents/Resources/default_app.asar"
-      if [[ ${1:-} == --bench ]]; then
+      if [[ ${1:-} == --model-pairs ]]; then
+        shift
+        python3 -I -B "$here/evals/mac_pairs.py" --bin-dir "$bundle/Contents/MacOS" --archive "$archive" "$@"
+      elif [[ ${1:-} == --bench ]]; then
         shift
         python3 -I -B "$here/benchmarks/workspace.py" --bin-dir "$bundle/Contents/MacOS" "$@"
       elif [[ ${1:-} == --site-plugins ]]; then
