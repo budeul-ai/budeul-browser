@@ -69,7 +69,7 @@ error_codes! {
     ApprovalRequired = "approval_required",
         "This step needs a person's approval; wait for it and do not look for another way around it.";
     PageChanged = "page_changed",
-        "The page or the target is not what was approved; take a new snapshot and ask for approval again.";
+        "Take a fresh snapshot and obtain new approval for the current target if the action requires it.";
     DeniedByPolicy = "denied_by_policy",
         "This browser is set up not to do that; do not look for another way to the same end, and tell the person.";
     SecretField = "secret_field",

@@ -34,6 +34,9 @@ macOS arm64와 Ubuntu Desktop 24.04 amd64·arm64에서 Electron 설치본을 검
 # Mac 배포 ZIP은 임시 복사본을 자동으로 회수한다
 qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip
 
+# 동작 전후의 실제 화면까지 대조하려면 Pillow가 있는 환경에서 실행한다
+uv run --isolated --with pillow qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip --check-pictures 12
+
 # macOS 기본 검사는 창과 Dock 아이콘을 표시하지 않는다
 qa/run.sh desktop --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
 
@@ -47,6 +50,8 @@ qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
 `qa/run.sh desktop`은 [설치본 검사](desktop/smoke.py)를 실행한다. macOS는 Finder와 같은 앱 실행 서비스를 사용하고, Ubuntu는 `ai.budeul.Browser.desktop`의 실행 명령으로 `/usr/lib/budeul-browser/runtime/budeul-engine`을 연다. `--bin-dir`은 CLI, 데몬, 데스크톱 헬퍼를 함께 설치한 폴더다. macOS에서 운영체제의 `HOME`은 유지한다. 릴리스 CI는 일회용 러너에만 빈 임시 키체인을 설정한다.
 
 ### 공통 검사
+
+`--check-pictures N`은 [화면 기록 검사](desktop/pictures.py)를 추가한다. 백그라운드의 로컬 시험 페이지 N개에서 신뢰된 클릭으로 바탕색과 문장을 바꾼다. 기본 관찰과 명시한 문구가 보이자마자 끝나는 관찰을 번갈아 실행한다. 페이지 진입 직후와 클릭 전후의 기록, 별도 시각 조회에서 얻은 JPEG의 중앙 픽셀과 크기를 확인한다. 이미지가 누락되거나 이전 상태가 반환되면 실패한다. 기록을 끄는 `--no-trace`와 함께 쓸 수 없다.
 
 - **직접 렌더링.** 앱 창에서 페이지가 실제로 그려지고, 웹 페이지에 Node.js와 앱 전용 IPC가 노출되지 않는지 확인한다. 프로필마다 데몬이 별도 Chromium을 띄우지 않아야 한다. 로컬 control 소켓의 `/v1/desktop/native`가 탭과 문서의 식별자를 제공하는지 확인한다. agent 소켓은 이 경로를 403으로 거절하고, 이전 프레임 API는 404를 반환해야 한다.
 - **프로필과 탭.** 실행 전의 빈 목록, 닫힌 프로필, 두 프로필의 독립된 탭, 기본 탭 전환, 미리보기와 직접 제어 중 미리보기 차단을 검사한다. `workspaces`의 탭 정보에는 ID·제목·활성 여부와 선택적인 `kind`만 있다. 한 프로필을 읽을 수 없을 때 나머지 프로필 조회와 종료가 가능한지, 재실행 후 프로필별 쿠키가 유지되는지도 확인한다.
