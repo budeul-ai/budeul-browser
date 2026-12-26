@@ -215,6 +215,7 @@ fn step_tail(prefix: &[OsString]) -> Option<Command> {
         ("scroll", [by, pixels]) if by == "by" && pixels.parse::<i64>().is_ok() => &["in"],
         ("wait", []) => &["text", "gone", "--role", "--name"],
         ("dialog", []) => &["accept", "dismiss"],
+        ("diagnostics", []) => nb_api::tools::DiagnosticOp::NAMES,
         _ => return Some(command),
     };
     Some(

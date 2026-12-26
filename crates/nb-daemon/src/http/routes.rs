@@ -101,6 +101,7 @@ impl AppState {
                 desktop: config.desktop(),
                 native: config.native(),
                 allow_loopback: config.allow_loopback,
+                cookie_edits: Arc::clone(&config.cookie_edits),
                 downloads_dir: config.downloads_dir(),
                 pictures: config.trace.then_some(TRACE_PICTURES),
             },

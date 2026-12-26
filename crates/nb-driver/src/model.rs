@@ -426,6 +426,8 @@ pub(crate) struct Tab {
     pub frames: HashMap<Arc<str>, Frame>,
     /// The id of the top frame, which is the target's id.
     pub main: Arc<str>,
+    pub recording: Option<crate::diagnostics::Recording>,
+    pub page_context: Option<ExecutionContextId>,
     requests: HashMap<Box<str>, Request>,
     pub dialog: Option<Dialog>,
     /// Releases to send when the dialog has closed; see [`Unreleased`].
@@ -1294,6 +1296,12 @@ impl State {
                     return (FollowUp::None, false);
                 };
                 let changed = self.apply_to_tab(tab, event);
+                if let Some(tab) = self.tabs.get_mut(&tab)
+                    && let Some(recording) = &tab.recording
+                    && !recording.event(tab, event)
+                {
+                    tab.recording = None;
+                }
                 match self.to_blank.take() {
                     Some(session) => (FollowUp::Blank(session), true),
                     None => (FollowUp::None, changed),
@@ -1374,6 +1382,8 @@ impl State {
                         title: info.title.clone().into_owned(),
                         frames,
                         main,
+                        recording: None,
+                        page_context: None,
                         requests: HashMap::new(),
                         dialog: None,
                         unreleased: Vec::new(),
@@ -2015,6 +2025,15 @@ impl State {
                     return false;
                 };
                 let context = created.context;
+                if let Some(tab) = self.tabs.get_mut(&tab_id)
+                    && tab.session.as_str() == session
+                    && context
+                        .aux_data
+                        .as_ref()
+                        .is_some_and(|aux| aux.is_default && aux.frame_id == Some(&*tab.main))
+                {
+                    tab.page_context = Some(context.id);
+                }
                 if context.name != crate::dispatch::WORLD {
                     return false;
                 }
@@ -2049,6 +2068,11 @@ impl State {
                 if let Some(tab) = self.tabs.get_mut(&tab_id) {
                     for frame in tab.frames.values_mut() {
                         if frame.session.as_str() == session {
+                            if tab.session.as_str() == session
+                                && tab.page_context == Some(destroyed.execution_context_id)
+                            {
+                                tab.page_context = None;
+                            }
                             if frame.world == Some(destroyed.execution_context_id) {
                                 frame.world = None;
                             }
@@ -2064,6 +2088,9 @@ impl State {
             }
             "Runtime.executionContextsCleared" => {
                 if let Some(tab) = self.tabs.get_mut(&tab_id) {
+                    if tab.session.as_str() == session {
+                        tab.page_context = None;
+                    }
                     for frame in tab.frames.values_mut() {
                         if frame.session.as_str() == session {
                             frame.world = None;
@@ -2163,6 +2190,7 @@ impl State {
         tab.stamp.doc += 1;
         tab.stir(Instant::now());
         if is_main {
+            tab.page_context = None;
             tab.route_started = None;
             // A page the browser shows again comes with what its fields held.
             let restored = navigated.kind == Some("BackForwardCacheRestore")

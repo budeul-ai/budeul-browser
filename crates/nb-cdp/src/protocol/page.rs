@@ -90,7 +90,10 @@ pub struct Navigated {
 protocol!(command Navigate<'_> = "Page.navigate" => Navigated);
 
 #[derive(Debug, Default, Serialize)]
-pub struct Reload {}
+pub struct Reload {
+    #[serde(rename = "ignoreCache", skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_cache: bool,
+}
 protocol!(command Reload = "Page.reload" => Empty);
 
 /// Gives up the navigation under way. The browser itself answers, also while it holds the

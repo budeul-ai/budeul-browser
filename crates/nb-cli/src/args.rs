@@ -135,7 +135,7 @@ pub enum Command {
     Act(Act),
     /// Find elements by text or role, including inside frames.
     Find(Find),
-    /// Read text, links, a table or a form's fields without acting.
+    /// Read page content, downloads or tab diagnostics.
     Extract(Extract),
     /// Ask a person for help and wait for control to return.
     ///
@@ -356,6 +356,12 @@ pub struct Find {
 
 #[derive(Args)]
 pub struct Extract {
+    /// A single non-secret preference, only with cookies and its exact origin.
+    #[arg(long, requires = "origin")]
+    pub cookie_name: Option<String>,
+    /// The tab origin, including a non-default port.
+    #[arg(long, requires = "cookie_name")]
+    pub origin: Option<String>,
     /// With downloads, fetch this workspace file ID.
     #[arg(long)]
     pub file_id: Option<String>,
@@ -363,7 +369,7 @@ pub struct Extract {
     #[arg(long, requires = "file_id")]
     pub save: Option<PathBuf>,
     /// What to read. Default: text.
-    #[arg(value_parser = ["text", "links", "table", "form","downloads"])]
+    #[arg(value_parser = ["text", "links", "table", "form","downloads","requests","console","cookies","performance"])]
     pub what: Option<String>,
     /// The element to read. Default: the page's main content.
     #[arg(long = "ref", value_name = "REF")]

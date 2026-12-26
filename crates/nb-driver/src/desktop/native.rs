@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use nb_api::control::ControlState;
-use nb_api::tools::{Step, TabOp};
+use nb_api::tools::{CookieOp, DiagnosticOp, ExtractWhat, Step, TabOp};
 use nb_api::{PageText, TabId, ToolName};
 use serde::Serialize;
 use tokio::time::Instant;
@@ -42,6 +42,25 @@ impl Activity {
 }
 
 impl crate::model::State {
+    /// The native shell only receives fixed labels. No URL, preference
+    /// name, search argument or diagnostic result goes through this path.
+    pub(crate) fn begin_diagnostic_read(&mut self, what: ExtractWhat) {
+        let Some((ToolName::Extract, cancel)) = &self.call else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        let kind = match what {
+            ExtractWhat::Cookies => "extract.cookies",
+            ExtractWhat::Requests => "extract.requests",
+            ExtractWhat::Console => "extract.console",
+            ExtractWhat::Performance => "extract.performance",
+            _ => return,
+        };
+        self.native_activity = Some(Activity::new(kind));
+    }
+
     pub(crate) fn begin_step(&mut self, step: &Step) {
         let Some((ToolName::Act, cancel)) = &self.call else {
             return;
@@ -64,6 +83,17 @@ impl crate::model::State {
             Step::Back {} => "act.back",
             Step::Forward {} => "act.forward",
             Step::Reload {} => "act.reload",
+            Step::Cookie(edit) => match edit.op {
+                CookieOp::Set => "act.cookie.set",
+                CookieOp::Delete => "act.cookie.delete",
+            },
+            Step::Diagnostics { op } => match op {
+                DiagnosticOp::Start => "act.diagnostics.start",
+                DiagnosticOp::StartVerbose => "act.diagnostics.start_verbose",
+                DiagnosticOp::Clear => "act.diagnostics.clear",
+                DiagnosticOp::Stop => "act.diagnostics.stop",
+                DiagnosticOp::ReloadNoCache => "act.diagnostics.reload_no_cache",
+            },
             Step::Wait { .. } => "act.wait",
             Step::Tab { op, .. } => match op {
                 TabOp::New => "act.tab.new",
@@ -233,6 +263,13 @@ mod tests {
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
         assert_eq!(activity(), None);
 
+        let turn = inner.enter(ToolName::Extract, &cancel).await.unwrap();
+        inner
+            .lock()
+            .begin_diagnostic_read(nb_api::tools::ExtractWhat::Cookies);
+        assert_eq!(activity(), Some("extract.cookies"));
+        drop(turn);
+
         let turn = inner.enter(ToolName::Act, &cancel).await.unwrap();
         assert_eq!(activity(), None, "preflight is not an executed action");
         inner.lock().begin_step(&nb_api::tools::Step::Type {
@@ -241,6 +278,17 @@ mod tests {
         assert_eq!(activity(), Some("act.type"));
         let snapshot = serde_json::to_string(&r.driver.native_desktop()).unwrap();
         assert!(!snapshot.contains("never-display-this"));
+        let cookie: nb_api::tools::Step = serde_json::from_value(json!({
+            "do": "cookie", "op": "set", "origin": "https://hidden.example",
+            "name": "private-name", "value": "private-value"
+        }))
+        .unwrap();
+        inner.lock().begin_step(&cookie);
+        assert_eq!(activity(), Some("act.cookie.set"));
+        let snapshot = serde_json::to_string(&r.driver.native_desktop()).unwrap();
+        for forbidden in ["hidden.example", "private-name", "private-value"] {
+            assert!(!snapshot.contains(forbidden));
+        }
         inner.lock().begin_step(&nb_api::tools::Step::Back {});
         assert_eq!(activity(), Some("act.back"));
         assert!(cancel.cancel());

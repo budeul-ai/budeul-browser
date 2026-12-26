@@ -12,6 +12,7 @@ mod act;
 mod address;
 mod capture;
 mod desktop;
+mod diagnostics;
 mod dispatch;
 mod element;
 mod extract;
@@ -90,6 +91,9 @@ pub struct Options {
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
     /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
     pub allow_loopback: bool,
+    /// Shared by the workspaces of one browser profile. Only tool-initiated
+    /// cookie edits take this lock, never page actions or control changes.
+    pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     /// Where the browser saves downloads.
     pub downloads_dir: PathBuf,
     /// How the pictures of the screen for the trace are taken as an `act` begins and ends;
@@ -106,6 +110,7 @@ impl Default for Options {
             desktop: false,
             native: false,
             allow_loopback: false,
+            cookie_edits: Arc::default(),
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
         }
@@ -585,6 +590,11 @@ impl Inner {
     /// every waiter looks again.
     fn control_changed(&self) {
         let mut state = self.lock();
+        // Any change of holder ends a recording. The policy may be notifying
+        // us while changing state, so do not query it to decide whether to purge.
+        for tab in state.tabs.values_mut() {
+            tab.recording = None;
+        }
         if self.options.native {
             let control = self.policy.control();
             if control != nb_api::control::ControlState::Agent {

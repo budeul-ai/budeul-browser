@@ -326,6 +326,8 @@ async fn extract_tool(global: &Global, extract: args::Extract) -> Result<Exit, F
         ));
     }
     put(&mut arguments, "file_id", extract.file_id);
+    put(&mut arguments, "origin", extract.origin);
+    put(&mut arguments, "cookie_name", extract.cookie_name);
     put(&mut arguments, "what", extract.what);
     put(&mut arguments, "ref", extract.scope);
     put(&mut arguments, "max_chars", extract.max_chars);

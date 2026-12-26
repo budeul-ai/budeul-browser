@@ -606,3 +606,40 @@ async fn oversized_reply_fails_only_its_owner_and_preserves_the_next_frame() {
     );
     assert_eq!(again.unwrap().decode::<Value>().unwrap()["alive"], true);
 }
+
+#[test]
+fn only_scoped_cookie_commands_can_reach_a_regular_renderer_session() {
+    use super::{is_cookie_method, scoped_cookie_command};
+    let url = "https://store.example/";
+    for method in [
+        "Network.clearBrowserCookies",
+        "Storage.getCookies",
+        "Network.getAllCookies",
+    ] {
+        assert!(!is_cookie_method(method));
+    }
+    assert!(scoped_cookie_command(
+        "Network.getCookies",
+        &json!({"urls":[url]})
+    ));
+    for args in [
+        json!({}),
+        json!({"urls":[]}),
+        json!({"urls":[url,url]}),
+        json!({"urls":["file:///private"]}),
+        json!({"urls":[url],"browserContextId":"other"}),
+    ] {
+        assert!(
+            !scoped_cookie_command("Network.getCookies", &args),
+            "{args}"
+        );
+    }
+    let mut delete = json!({"name":"theme","path":"/","url":url,"domain":"store.example"});
+    assert!(scoped_cookie_command("Network.deleteCookies", &delete));
+    delete["name"] = json!("");
+    assert!(!scoped_cookie_command("Network.deleteCookies", &delete));
+    assert!(!scoped_cookie_command(
+        "Network.setCookie",
+        &json!({"name":"theme","path":"/","value":"dark"})
+    ));
+}
