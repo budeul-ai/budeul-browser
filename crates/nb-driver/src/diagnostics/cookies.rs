@@ -330,9 +330,26 @@ impl Run<'_> {
         let (url, canonical) = scope(&page, edit)?;
         let edit = canonical.as_ref();
         self.guard(Some(tab), number, step, None)?;
-        let jar = tokio::time::timeout_at(self.deadline, get(&page, &url))
-            .await
-            .map_err(|_| error(ErrorCode::Timeout, "cookie lookup timed out"))??;
+        // Two sessions share the jar. In particular CDP reports success even
+        // for the *second* delete of the same cookie. Hold the profile gate
+        // from the first read through verification, not across a guard or view.
+        let _edit = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(self.cancel.error().into()),
+            () = tokio::time::sleep_until(self.deadline) => return Err(error(
+                ErrorCode::Busy, "another cookie edit is in progress; this edit did not run"
+            ).into()),
+            gate = self.options().cookie_edits.lock() => gate,
+        };
+        self.still_ours()?;
+        page.check(self.inner, self.cancel)?;
+        let jar = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(self.cancel.error().into()),
+            () = tokio::time::sleep_until(self.deadline) =>
+                return Err(error(ErrorCode::Timeout, "cookie lookup timed out").into()),
+            result = get(&page, &url) => result?,
+        };
         let prior = selected(&jar, edit)?;
         let (method, params) = match edit.op {
             CookieOp::Delete => {
@@ -351,6 +368,9 @@ impl Run<'_> {
         };
         self.still_ours()?;
         page.check(self.inner, self.cancel)?;
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(error(ErrorCode::Timeout, "cookie edit timed out before writing").into());
+        }
         let sent = self
             .page_call(tab, page.cdp.call_raw(Some(&page.session), method, &params))
             .await;
@@ -371,6 +391,7 @@ impl Run<'_> {
         }
         // The protocol can acknowledge a deletion that matched no cookie.
         // Confirm the exact scope, without ever deserializing a stored value.
+        self.still_ours()?;
         page.check(self.inner, self.cancel)?;
         let verified = tokio::time::timeout_at(self.deadline, get(&page, &url))
             .await

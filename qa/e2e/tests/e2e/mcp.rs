@@ -564,10 +564,13 @@ async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() 
     for s in [
         "HTTP 404",
         "HTTP 302",
+        "from=#",
+        "total=",
         "/api/delayed",
         "HTTP 200",
         "wait=",
         "headers=",
+        "download=",
         "0 in flight",
     ] {
         assert!(requests.contains(s), "missing {s}: {requests}");
@@ -585,6 +588,7 @@ async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() 
         "Refreshing inventory",
         "Fixture issue",
         "Fixture exception",
+        "ms exception ·",
         "[sensitive message omitted]",
     ] {
         assert!(log.contains(s), "{log}");
@@ -634,17 +638,24 @@ async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() 
     .await;
     let stopped = m.call(12, extract, &json!({"what":"console"})).await;
     assert!(text(&stopped).contains("wrong_state"), "{stopped}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_verbose_adds_progress_without_exposing_credentials() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
     diagnostic_call(
         &mut m,
-        13,
-        act,
+        1,
+        ToolName::Act,
         json!({"steps":[
             {"do":"diagnostics","op":"start_verbose"},
             {"do":"click","role":"button","name":"Refresh inventory"}
         ]}),
     )
     .await;
-    let verbose = diagnostic_call(&mut m, 14, extract, json!({"what":"console"})).await;
+    let verbose = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"console"})).await;
     assert!(
         verbose.contains("Verbose progress") && !verbose.contains("do-not-return"),
         "{verbose}"

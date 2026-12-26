@@ -107,9 +107,17 @@ fn entry(kind: &str, message: &str, stack: Option<Stack>, origin: &str) -> Strin
 
 #[derive(Default)]
 pub(super) struct Console {
-    rows: VecDeque<(String, u64)>,
+    rows: VecDeque<Group>,
     dropped: u64,
 }
+
+struct Group {
+    text: String,
+    count: u64,
+    first_ms: f64,
+    last_ms: f64,
+}
+
 impl Console {
     pub(super) fn event(
         &mut self,
@@ -119,7 +127,7 @@ impl Console {
         since: f64,
         verbose: bool,
     ) {
-        let text = match event.method() {
+        let (timestamp, text) = match event.method() {
             "Runtime.consoleAPICalled" => {
                 let Ok(call) = event.params::<Called>() else {
                     return;
@@ -136,7 +144,10 @@ impl Console {
                     .map(Argument::show)
                     .collect::<Vec<_>>()
                     .join(" ");
-                entry(&call.kind, &message, call.stack_trace, origin)
+                (
+                    call.timestamp,
+                    entry(&call.kind, &message, call.stack_trace, origin),
+                )
             }
             "Runtime.exceptionThrown" => {
                 let Ok(thrown) = event.params::<Thrown>() else {
@@ -157,21 +168,35 @@ impl Console {
                         }],
                     })
                 });
-                entry("exception", &message, stack, origin)
+                (
+                    thrown.timestamp,
+                    entry("exception", &message, stack, origin),
+                )
             }
             _ => return,
         };
-        if let Some((previous, n)) = self.rows.back_mut()
-            && *previous == text
+        self.push(timestamp - since, text);
+    }
+
+    fn push(&mut self, ms: f64, text: String) {
+        if let Some(last) = self.rows.back_mut()
+            && last.text == text
         {
-            *n += 1;
+            last.count += 1;
+            last.first_ms = last.first_ms.min(ms);
+            last.last_ms = last.last_ms.max(ms);
             return;
         }
         if self.rows.len() == LIMIT {
             self.rows.pop_front();
             self.dropped += 1;
         }
-        self.rows.push_back((text, 1));
+        self.rows.push_back(Group {
+            text,
+            count: 1,
+            first_ms: ms,
+            last_ms: ms,
+        });
     }
 
     pub(super) fn write(&self, out: &mut String) {
@@ -181,8 +206,31 @@ impl Console {
             self.rows.len(),
             self.dropped
         );
-        for (text, n) in self.rows.iter().rev() {
-            let _ = writeln!(out, "- {text} ×{n}");
+        for row in self.rows.iter().rev() {
+            let _ = write!(out, "- +{:.1}ms", row.first_ms);
+            if row.count > 1 {
+                let _ = write!(out, "..+{:.1}ms ×{}", row.last_ms, row.count);
+            }
+            let _ = writeln!(out, " {}", row.text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_messages_keep_their_first_and_last_offsets() {
+        let mut log = Console::default();
+        log.push(12.0, "same".into());
+        log.push(21.0, "same".into());
+        log.push(20.0, "same".into());
+        log.push(34.0, "other".into());
+        let mut text = String::new();
+        log.write(&mut text);
+        assert!(text.contains("+12.0ms..+21.0ms ×3 same"), "{text}");
+        assert!(text.contains("+34.0ms other"), "{text}");
+        assert!(text.find("other").unwrap() < text.find("same").unwrap());
     }
 }

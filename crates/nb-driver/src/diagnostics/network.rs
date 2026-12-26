@@ -74,6 +74,9 @@ struct Cors<'a> {
 }
 
 struct Entry {
+    number: u64,
+    redirected_from: Option<u64>,
+    start_ms: f64,
     session: String,
     id: String,
     url: String,
@@ -171,6 +174,7 @@ impl Entry {
 pub(super) struct Requests {
     rows: VecDeque<Entry>,
     dropped: u64,
+    sequence: u64,
 }
 
 impl Requests {
@@ -187,7 +191,7 @@ impl Requests {
             if let Ok(sent) = event.params::<Sent<'_>>()
                 && sent.wall_time * 1000. >= since
             {
-                self.sent(session, origin, sent);
+                self.sent(session, origin, sent, since);
             }
             return;
         }
@@ -232,10 +236,12 @@ impl Requests {
         }
     }
 
-    fn sent(&mut self, session: &str, origin: &str, sent: Sent<'_>) {
+    fn sent(&mut self, session: &str, origin: &str, sent: Sent<'_>, since: f64) {
+        let mut redirected_from = None;
         if let Some(prior) = self.pending(session, sent.request_id) {
             if let Some(meta) = sent.redirect_response {
                 prior.response(meta, Some(sent.timestamp));
+                redirected_from = Some(prior.number);
             }
             prior.finish(Some(sent.timestamp));
         }
@@ -253,7 +259,11 @@ impl Requests {
             | "TRACE") => m,
             _ => "OTHER",
         };
+        self.sequence += 1;
         self.rows.push_back(Entry {
+            number: self.sequence,
+            redirected_from,
+            start_ms: sent.wall_time * 1000.0 - since,
             id: sent.request_id.into(),
             session: session.into(),
             url: redact::address(&sent.request.url, origin),
@@ -288,7 +298,11 @@ impl Requests {
                 .then_with(|| ms_b.total_cmp(ms_a))
         });
         for (r, ms) in rows {
-            let _ = write!(out, "- {} {} · {}", r.method, r.url, r.kind);
+            let _ = write!(out, "- #{} +{:.1}ms", r.number, r.start_ms);
+            if let Some(previous) = r.redirected_from {
+                let _ = write!(out, " from=#{previous}");
+            }
+            let _ = write!(out, " {} {} · {}", r.method, r.url, r.kind);
             if let Some(status) = r.status {
                 let _ = write!(out, " · HTTP {status}");
             }
@@ -301,7 +315,7 @@ impl Requests {
             if r.elapsed.is_none() {
                 out.push_str(" · pending");
             }
-            let _ = write!(out, " · {ms:.1}ms");
+            let _ = write!(out, " · total={ms:.1}ms");
             if let Some(headers) = r.headers_ms.filter(|v| *v <= ms) {
                 let _ = write!(out, " headers={headers:.1}ms");
                 if r.elapsed.is_some() && !r.cancelled && r.failure.is_none() {
@@ -344,9 +358,9 @@ mod tests {
     fn a_redirect_keeps_both_hops_and_cannot_complete_a_sibling_session() {
         let origin = "https://store.example";
         let mut rows = Requests::default();
-        rows.sent("a", origin, sent("one", 11., None));
-        rows.sent("b", origin, sent("one", 11.2, None));
-        rows.sent("a", origin, sent("one", 11.5, Some(302)));
+        rows.sent("a", origin, sent("one", 11., None), 99_999.);
+        rows.sent("b", origin, sent("one", 11.2, None), 99_999.);
+        rows.sent("a", origin, sent("one", 11.5, Some(302)), 99_999.);
         let last = rows.pending("a", "one").unwrap();
         last.response(
             Response {
@@ -360,6 +374,8 @@ mod tests {
         rows.write(&mut out);
         for text in [
             "3 requests",
+            "#3 +1.0ms from=#1 GET",
+            "#2 +1.0ms GET",
             "1 failed",
             "1 in flight",
             "HTTP 302",
@@ -388,7 +404,7 @@ mod tests {
             ),
             ("b", None),
         ] {
-            rows.sent("main", "https://store.example", sent(id, 10., None));
+            rows.sent("main", "https://store.example", sent(id, 10., None), 0.);
             let row = rows.pending("main", id).unwrap();
             row.response(
                 Response {
@@ -411,7 +427,7 @@ mod tests {
         let mut rows = Requests::default();
         for i in 0..MAX_ROWS + 10 {
             let id = i.to_string();
-            rows.sent("a", "https://store.example", sent(&id, 1., None));
+            rows.sent("a", "https://store.example", sent(&id, 1., None), 0.);
             let row = rows.pending("a", &id).unwrap();
             row.status = Some(if i == 0 { 500 } else { 200 });
             row.finish(Some(1.1));
@@ -419,5 +435,9 @@ mod tests {
         assert_eq!(rows.rows.len(), MAX_ROWS);
         assert_eq!(rows.dropped, 10);
         assert_eq!(rows.rows.front().unwrap().status, Some(500));
+        assert_eq!(
+            rows.rows.back().unwrap().number,
+            u64::try_from(MAX_ROWS + 10).unwrap()
+        );
     }
 }

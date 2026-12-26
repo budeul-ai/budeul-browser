@@ -96,6 +96,8 @@ pub struct Config {
     pub engine: Engine,
     pub dev_cdp: bool,
     pub allow_loopback: bool,
+    /// Shared by all workspaces backed by this profile's cookie jar.
+    pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     pub tab_limit: usize,
     pub step_timeout: Duration,
     pub batch_timeout: Duration,
@@ -410,6 +412,7 @@ impl Config {
             time_zone,
             dev_cdp,
             allow_loopback,
+            cookie_edits: Arc::default(),
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
             step_timeout: Duration::from_secs(step_timeout),
             batch_timeout: Duration::from_secs(batch_timeout),
@@ -553,6 +556,7 @@ impl Config {
             time_zone: self.time_zone.clone(),
             dev_cdp: self.dev_cdp,
             allow_loopback: self.allow_loopback,
+            cookie_edits: Arc::clone(&self.cookie_edits),
             tab_limit: self.tab_limit,
             step_timeout: self.step_timeout,
             batch_timeout: self.batch_timeout,
@@ -999,6 +1003,8 @@ mod tests {
         );
         assert!(second.tokens.control.is_none());
         assert_eq!(first.guard, second.guard);
+        assert!(Arc::ptr_eq(&first.cookie_edits, &second.cookie_edits));
+        assert!(Arc::ptr_eq(&template.cookie_edits, &second.cookie_edits));
         assert_eq!(second.tab_limit, 31);
         assert!(!second.trace);
         drop(first);

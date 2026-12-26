@@ -91,6 +91,9 @@ pub struct Options {
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
     /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
     pub allow_loopback: bool,
+    /// Shared by the workspaces of one browser profile. Only tool-initiated
+    /// cookie edits take this lock, never page actions or control changes.
+    pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     /// Where the browser saves downloads.
     pub downloads_dir: PathBuf,
     /// How the pictures of the screen for the trace are taken as an `act` begins and ends;
@@ -107,6 +110,7 @@ impl Default for Options {
             desktop: false,
             native: false,
             allow_loopback: false,
+            cookie_edits: Arc::default(),
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
         }

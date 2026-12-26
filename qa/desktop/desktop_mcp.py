@@ -147,6 +147,8 @@ def connect_mcp(port, token, origin, *, other_token=None):
     def tool(name, args, *, denied=False):
         result = exchange({"jsonrpc": "2.0", "id": name, "method": "tools/call",
                            "params": {"name": name, "arguments": args}})
+        if denied is None:  # In a race only the pair has a fixed expected outcome.
+            return result["isError"], result["content"][0]["text"]
         assert result["isError"] is denied, name
         return result["content"][0]["text"]
 

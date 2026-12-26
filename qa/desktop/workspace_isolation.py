@@ -164,6 +164,26 @@ def create_conversations(app):
         assert not (primary.data / "workspaces" / name).exists()
 
 
+def concurrent_cookie_delete(a, b, cookie):
+    gate = threading.Barrier(2, timeout=10)
+
+    def erase(call):
+        gate.wait()
+        error, text = call("act", {"steps": [{**cookie, "op": "delete"}],
+                                    "observe": "none"}, denied=None)
+        if error:
+            assert "not_found" in text, text
+        return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for _ in range(3):
+            a("act", {"steps": [{**cookie, "op": "set", "value": "temporary"}],
+                      "observe": "none"})
+            assert sorted(pool.map(erase, (a, b))) == [False, True]
+            assert cookie["name"] not in b("extract", {"what": "cookies"})
+    print("PASS simultaneous cookie deletions report one success per cookie")
+
+
 def start_diagnostics(origin, a, b, peer=None):
     # Use only synthetic preferences on the disposable fixture. Profile
     # cookies cross workspaces. Debugger buffers and workspace tokens do not.
@@ -177,6 +197,7 @@ def start_diagnostics(origin, a, b, peer=None):
         assert cookie["name"] not in peer("extract", {"what": "cookies"})
     b("act", {"steps": [{**cookie, "op": "delete"}]})
     assert cookie["name"] not in a("extract", {"what": "cookies"})
+    concurrent_cookie_delete(a, b, cookie)
     start = {"steps": [{"do": "diagnostics", "op": "start"}], "observe": "none"}
     a("act", start)
     assert "wrong_state" in b("extract", {"what": "requests"}, denied=True)
@@ -439,6 +460,11 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
 
     start_diagnostics(origin, alpha.http, beta.http, peer.http)
     join_profiles(fixture, origin, alpha, peer)
+    # join_profiles deliberately gives alpha to a person. Its recording
+    # ends at that point. Beta must still be recording independently.
+    assert "wrong_state" in alpha.http("extract", {"what": "requests"}, denied=True)
+    assert "recording on" in beta.http("extract", {"what": "requests"})
+    alpha.http("act", {"steps": [{"do": "diagnostics", "op": "start"}], "observe": "none"})
     join_conversations(alpha, beta, fixture.rendezvous)
     check_diagnostics(alpha.http, beta.http)
     # The two profiles have the same workspace and conversation IDs. Match
