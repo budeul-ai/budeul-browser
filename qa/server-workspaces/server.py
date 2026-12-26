@@ -16,7 +16,7 @@ import tempfile
 from desktop_mcp import check_listener, connect_mcp, listener_closed, private_token
 from installed import wait
 from smoke import Fixture
-from workspace_isolation import button
+from workspace_isolation import button, check_diagnostics, start_diagnostics
 
 ROOT = Path("/run/budeul-browser")
 CLI = ["budeul-browser", "--run-dir", str(ROOT)]
@@ -161,6 +161,8 @@ def concurrent_clicks(beta, a, b):
     assert "shared_thread=alpha" in b("snapshot", {})
     assert "Thread home" in cli("snapshot", workspace="default")
 
+    start_diagnostics(ORIGIN, a, b)
+
     # The fixture replies only after BOTH tabs have sent a trusted click.
     # Identical call ids must not coalesce across two journals.
     def join(workspace, name, tool):
@@ -246,7 +248,9 @@ def exercise():
         a, b = open_pair(beta, Path(tmp))
         assert single_browser() == pids
         concurrent_clicks(beta, a, b)
+        check_diagnostics(a, b)
         handoff(beta, a, b)
+        assert "wrong_state" in a("extract", {"what": "requests"}, denied=True)
         browser_events(beta, a, b, Path(tmp))
         cli("workspace", "close", "alpha")
         wait(lambda: listener_closed(ALPHA), "alpha port shutdown", seconds=10)

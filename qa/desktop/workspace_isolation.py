@@ -47,6 +47,7 @@ def thread_page(name, cookie):
     const show = text => document.title = document.querySelector("h1").textContent = text;
     document.querySelector("#join").onclick = async event => {{
         if (!event.isTrusted) return;
+        console.warn("Joining {name}");
         const result = await fetch("/join/{name}");
         show((await result.text()) === "ready" ? "Joined {name}" : "Failed {name}");
     }};
@@ -161,6 +162,38 @@ def create_conversations(app):
     for name in ("alpha", "beta"):
         assert not by_id[name]["open"] and not by_id[name]["tabs"]
         assert not (primary.data / "workspaces" / name).exists()
+
+
+def start_diagnostics(origin, a, b, peer=None):
+    # Use only synthetic preferences on the disposable fixture. Profile
+    # cookies cross workspaces. Debugger buffers and workspace tokens do not.
+    cookie = {"do": "cookie", "origin": origin, "name": "diagnostics_probe", "path": "/"}
+    value = "qa-theme-contents"
+    reply = a("act", {"steps": [{**cookie, "op": "set", "value": value, "http_only": True}]})
+    assert value not in reply
+    attributes = b("extract", {"what": "cookies"})
+    assert cookie["name"] in attributes and value not in attributes and "httpOnly=true" in attributes
+    if peer:
+        assert cookie["name"] not in peer("extract", {"what": "cookies"})
+    b("act", {"steps": [{**cookie, "op": "delete"}]})
+    assert cookie["name"] not in a("extract", {"what": "cookies"})
+    start = {"steps": [{"do": "diagnostics", "op": "start"}], "observe": "none"}
+    a("act", start)
+    assert "wrong_state" in b("extract", {"what": "requests"}, denied=True)
+    assert "navigation" in a("extract", {"what": "performance"})
+    b("act", start)
+
+
+def check_diagnostics(a, b):
+    for tool, name, other in ((a, "alpha", "beta"), (b, "beta", "alpha")):
+        requests = tool("extract", {"what": "requests"})
+        messages = tool("extract", {"what": "console"})
+        assert "/join/" + name in requests and "/join/" + other not in requests, requests
+        assert "Joining " + name in messages and "Joining " + other not in messages, messages
+    b("act", {"steps": [{"do": "diagnostics", "op": "stop"}]})
+    assert "wrong_state" in b("extract", {"what": "console"}, denied=True)
+    assert "/join/alpha" in a("extract", {"what": "requests"})
+    print("PASS HTTP MCP shares cookie state only within a profile and isolates request and console recordings")
 
 
 def join_profiles(fixture, origin, alpha, peer):
@@ -404,8 +437,10 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     assert "Thread work" in app.run(cli, "--profile", "work", "snapshot").stdout
     assert "Thread home" in app.run(cli, "snapshot").stdout
 
+    start_diagnostics(origin, alpha.http, beta.http, peer.http)
     join_profiles(fixture, origin, alpha, peer)
     join_conversations(alpha, beta, fixture.rendezvous)
+    check_diagnostics(alpha.http, beta.http)
     # The two profiles have the same workspace and conversation IDs. Match
     # composite preview keys to page titles, even if their tab IDs coincide.
     def previews():
@@ -417,6 +452,7 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     wait(previews, "distinct workspace previews", seconds=15)
     print("One daemon per profile, shared cookies and independent CLI/MCP targets verified", flush=True)
     check_handoff(app, origin, alpha, beta)
+    assert "wrong_state" in alpha.http("extract", {"what": "requests"}, denied=True)
     before = alpha.live.read()["tabs"]
     check_popup(app, origin, beta)
     assert alpha.live.read()["tabs"] == before and len(peer.live.read()["tabs"]) == 1

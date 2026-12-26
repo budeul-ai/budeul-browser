@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Diagnostic lab</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>Diagnostic lab</h1>
+  <button id="run">Refresh inventory</button>
+  <button id="check">Check preference</button>
+  <p role="status">Ready</p>
+</main>
+<script>
+console.warn('Document initialized')
+document.querySelector('#check').onclick = () => {
+  const preference = document.cookie.split('; ').find(v => v.startsWith('lab_theme='))
+  document.querySelector('p').textContent = !preference ? 'No preference' :
+    preference.endsWith('night-fixture') ? 'Night view' : 'Day view'
+}
+document.querySelector('#run').onclick = async () => {
+  console.log('Verbose progress')
+  console.warn('Refreshing inventory')
+  console.warn('Refreshing inventory')
+  console.error(new Error('Fixture issue'))
+  console.error('Authorization: Bearer do-not-return')
+  const panel = document.querySelector('main')
+  panel.setAttribute('aria-busy', 'true')
+  setTimeout(() => {throw new Error('Fixture exception')}, 10)
+  await Promise.all([
+    fetch('/api/delayed?ms=240&q=query-marker-private'),
+    fetch('/redirect?status=302&to=/no-such-row?private=fragment-marker-private'),
+    fetch('/missing-asset?test=secret-marker-private')
+  ].map(async response => (await response).text()))
+  panel.removeAttribute('aria-busy')
+  document.querySelector('p').textContent = 'Inventory ready'
+}
+</script>
+</html>

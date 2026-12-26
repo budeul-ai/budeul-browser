@@ -151,6 +151,17 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 평가는 모델의 답, 그 모델에 전달된 화면, 필요한 경우 모델과 독립적으로 관찰한 fixture 상태를 함께 본다. 성공률과 별도로 모델이 올바른 근거를 처음 얻은 호출, 전체 소요 시간, 도구 호출, 모델 라운드, 토큰을 본다. 첫 관찰에서 답을 읽지 못해도 후속 관찰로 정확히 끝낼 수 있다. 모의 주문이 두 번 저장된 경우나 승인을 받지 않고 실행된 경우는 정답 문구를 맞혀도 실패다.
 
+### 일반 프로필의 MCP 진단 검사
+
+오프라인 fixture의 일반 프로필에 연결한다. 시험용 URL과 지어낸 화면 설정만 사용한다. `diagnostics-network`는 수집 시작·종료 사이에 한 번만 검색하고 404 요청 두 개, 느린 경로의 실제 대기, 페이지의 첫 바이트 시간과 예외를 확인한다. `diagnostics-cookie`는 설정값을 두 번 바꾸고 매번 해당 쿠키와 페이지의 실제 표시를 읽은 다음 그 쿠키만 삭제한다. 모델 실행 뒤 평가기가 수집 중지와 쿠키 부재를 독립적으로 확인한다.
+
+```sh
+scripts/e2e.sh diagnostics_ diagnostic_cookie_values
+qa/run.sh eval --backend budeul --task diagnostics --repeat 1 --out qa/results/diagnostics
+```
+
+일반 UI 평가와 공개 사이트 검사에는 이 진단 호출을 허용하지 않는다. 도구로 본 정보와 공개 화면을 혼동하지 않기 위한 시험 조건이다. 제품에서 일반 프로필이 제공하는 기능은 [진단 안내](../docs/agent-guide.md#inspect-performance-network-console-and-cookies)에 있다.
+
 ### 같은 과제를 ego로 비교하기
 
 설치된 `ego-browser skill`로 공식 가이드 2.3.1을 확인한다. 두 제품의 공통 로컬 과제는 기존 네 가지(`select-candidate`, `submit-inquiry`, `human-no-help`, `pick-time`)와 새 네 가지(`list-controls`, `archive-card`, `collection-east`, `collection-west`)다. 새 과제는 `--task reading-list`로 한꺼번에 선택한다. 선택 양식·2,057개 자료 카드·단계별 분관 검색의 세 가지 화면을 쓴다. 분관 검색 두 건은 같은 화면에서 서로 다른 구성을 선택한다. 두 브라우저를 한 실행에서 지정하면 로컬 과제·모델·반복마다 선행 제품을 바꾼다. 공개 사이트의 순서와 조회 한도는 유지한다. 서버가 기록한 실제 효과와 화면의 접수 번호를 대조하고, 읽기 전용 과제는 불필요한 인계와 로그인 시도도 검사한다. 버들 로컬 과제에서 명시적으로 요청한 스크린샷은 모델에 한 번 전달하고 평가 기록에는 이미지 수만 남긴다. 공개 과제에는 이미지를 전달하지 않는다.

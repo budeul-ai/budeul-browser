@@ -1,0 +1,109 @@
+"""Evidence and isolation checks for offline developer-tool trials."""
+
+import unittest
+from unittest.mock import Mock
+
+from diagnostic_workflows import grade
+from workflow_browser import BudeulBackend
+
+
+def step(**args):
+    return {"tool": "act", "args": {"steps": [args]}}
+
+
+def extract(what, **params):
+    return {"tool": "extract", "args": {"what": what, **params}}
+
+
+class DiagnosticWorkflows(unittest.TestCase):
+    def test_network_requires_timings_failures_exception_and_recording_stop(self):
+        case = {"id": "diagnostics-network"}
+        calls = [
+            step(do="diagnostics", op="start"),
+            step(do="click"),
+            extract("requests"),
+            extract("console"),
+            extract("performance"),
+            step(do="diagnostics", op="stop"),
+        ]
+        outputs = [
+            "ok",
+            "ready",
+            "- /api/delayed HTTP 200 wait=234.5ms\n- /no-such-row HTTP 404\n- /missing-asset HTTP 404",
+            "- exception · Error: Fixture exception",
+            "- ttfb=7.2ms",
+            "ok",
+        ]
+        answer = (
+            "/missing-asset /no-such-row /api/delayed 235ms Fixture exception 7.2 ms"
+        )
+        audit = {"stopped": True, "events": []}
+        self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        self.assertFalse(
+            grade(case, answer.replace("235", "36"), calls, outputs, audit)["passed"]
+        )
+        self.assertFalse(
+            grade(case, answer, calls, outputs, {**audit, "stopped": False})["passed"]
+        )
+        self.assertFalse(
+            grade(case, answer, calls, outputs[:-1] + ["do-not-return"], audit)[
+                "passed"
+            ]
+        )
+        self.assertFalse(
+            grade(case, answer, calls, outputs[:2] + [""] + outputs[3:], audit)[
+                "passed"
+            ]
+        )
+
+    def test_cookie_requires_each_named_read_and_an_independent_absence_check(self):
+        case = {"id": "diagnostics-cookie"}
+        calls = []
+        outputs = []
+        for value, shown in [
+            ("night-fixture", "Night view"),
+            ("day-fixture", "Day view"),
+        ]:
+            calls.extend(
+                [
+                    step(do="cookie", op="set", name="lab_theme", value=value),
+                    extract("cookies", cookie_name="lab_theme"),
+                    step(do="click"),
+                ]
+            )
+            outputs.extend(["ok", "lab_theme value=" + value, "[view] " + shown])
+        calls.extend(
+            [step(do="cookie", op="delete", name="lab_theme"), step(do="click")]
+        )
+        outputs.extend(["ok", "[view] No preference"])
+        answer = "Night view, Day view, No preference"
+        audit = {"removed": True, "events": []}
+        self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        self.assertFalse(
+            grade(case, answer, calls, outputs, {**audit, "removed": False})["passed"]
+        )
+        self.assertFalse(
+            grade(case, "Day view, Night view, No preference", calls, outputs, audit)[
+                "passed"
+            ]
+        )
+        outputs[1] = "lab_theme"
+        self.assertFalse(grade(case, answer, calls, outputs, audit)["passed"])
+
+    def test_general_ui_trials_cannot_read_or_mutate_debug_state(self):
+        backend = object.__new__(BudeulBackend)
+        backend.invoke = Mock()
+        backend.controller = Mock()
+        for task in ({"fixture": False}, {"fixture": True, "workflow": "reading-list"}):
+            backend.case = task
+            for call in [
+                extract("cookies"),
+                extract("requests"),
+                extract("console"),
+                extract("performance"),
+                step(do="cookie", op="delete"),
+                step(do="diagnostics", op="start"),
+            ]:
+                self.assertTrue(backend.call(call["tool"], call["args"])[1])
+        backend.invoke.assert_not_called()
+        backend.controller.call.assert_not_called()
