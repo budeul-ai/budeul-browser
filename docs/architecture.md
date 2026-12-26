@@ -271,6 +271,7 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
   [note] this looks like a bot check or a block page (Cloudflare); it is for a person, not for you: do not try to pass it, call request_help
   ```
 
+- **도움 요청 도구.** `nb-api`의 스키마에서 새 도움 요청의 사유 코드와 메시지, 기존 요청 단독 조회를 상호 배타적으로 정의한다. 소유자만 할 수 있는 계정 선택이나 로그인에 앞서 인계를 요청하도록 안내한다. 사람이 돌려준 뒤에는 새 스냅샷으로 확인한다. 인계 필요 여부의 안내와 실제 소켓의 제어권·승인 검증은 별개의 절차다.
 - **비밀 입력란 note.** 화면에 비밀 입력란이 보이면(비활성이 아니고 banner, navigation, complementary, contentinfo landmark 밖) `[view]` 다음에 한 번 붙는다. `request_help`와 `act`의 설명도 `request_help`가 사람이 이 브라우저에 닿는 유일한 길이고, 비밀번호와 코드를 치지도 답에서 묻지도 말라고 한다.
 
   ```

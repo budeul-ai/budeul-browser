@@ -421,7 +421,7 @@ Pod 안의 budeul-browser CLI ──────────────── a
 - **관찰이 없는 결과의 봇 확인.** 이유: 이 줄이 없으면 `observe: none`과 주소 `until`로 Gmarket을 검색한 `act`가 `[act] 2 of 2 steps ok`, `[until] ok after 0 ms`만 돌려주어, 모델은 막힌 줄을 모른다(2026-12-04). 마지막 문서가 봇 확인이나 차단 페이지면, `until`이 무엇을 기다렸든 `[until]`과 `[events]` 줄 다음에 `[note]` 한 줄(§4.2의 문장)을 싣고 JSON에 `ActData.bot_check`(누구의 확인인지)를 싣는다. 관찰이 있으면 관찰의 머리가 말하고 이 줄은 없다.
   - 관찰 없이 새 문서에 닿은 `act`는 이것을 알려고 페이지를 한 번 캡처한다. 그 캡처는 탭에 남아 다음 스냅샷이 다시 쓴다. 잰 것(fixture, `goto`에서 `observe: none`, n=10 중앙값, 이 캡처 없이 / 있게, 2026-12-04): 작은 양식 페이지 `act` 563 / 574~578 ms, 다음 스냅샷 11.3 / 1.3 ms, 합 574 / 575~579 ms. 긴 페이지 `act` 654 / 1,041~1,105 ms, 다음 스냅샷 392.8 / 0.8 ms, 합 1,047 / 1,042~1,106 ms. 그래서 `act` 다음에 스냅샷을 찍으면 합은 같고, 아무것도 읽지 않는 호출이 뒤따르면(`goto` 둘을 잇달아) 그 캡처가 헛일이다. **[결정, 2026-12-04]** 더 싼 검사는 만들지 않는다(§16).
   - 확인(2026-12-04 QA): Gmarket을 검색한 `act`가 이 줄로 끝났고 모델은 거기서 멈추었다(§14.4).
-- **도구 설명.** `request_help`의 설명은 이렇게 시작한다: "The only way a person can see and use this browser: it hands the browser over and waits." 로그인, 코드, CAPTCHA, 결제 확인처럼 계정 주인만 할 일이면 답에서 사람에게 부탁하며 끝내지 말고 이것을 부르라고, 채팅으로 비밀번호를 묻지 말라고 말한다(473자). `act`의 설명에는 이 문장이 있다: "Never type passwords, one-time codes or card numbers, nor ask for them in your answer: call request_help, the only way a person reaches this browser." 둘 다 `crates/nb-api/src/schema.rs`에 있다.
+- **도구 설명.** `crates/nb-api/src/schema.rs`의 `act`와 `request_help`는 계정 소유자가 해야 하는 작업과 도움 요청 절차를 안내한다. 로그인 화면을 연 뒤, 담당자가 직접 로그인해야 할 때에는 비밀 입력란이 없어도 계정 선택이나 원클릭 로그인을 시도하기 전에 도움을 요청한다. 비밀번호·일회용 코드·카드 번호를 채팅으로 받지 않는다. `act`가 성공한 뒤 `still busy` 또는 `no change seen yet`가 나오면 결과를 기다리거나 화면을 확인한다. 실행한 입력을 자동으로 반복하지 않는다. 실행 전 서비스가 요청을 거절한 `busy` 오류와 구분한다.
 
 **[결정, 2026-12-04] 보낸 글을 되풀이하기.** 결과는 journal에 남고(§4.8), 모델은 자기가 보낸 것을 안다.
 
@@ -531,6 +531,8 @@ Pod 안의 budeul-browser CLI ──────────────── a
 | `reason` | `sign_in`, `two_factor`, `captcha`, `payment_auth`, `other` |
 | `message` | 사람이 무엇을 해야 하는지. 1~1,000자 |
 | `request_id` | 이미 시작한 보안 입력 요청의 상태를 묻는다. 이때 `reason`과 `message`는 쓰지 않는다. |
+
+새 요청에는 `reason`과 `message`를 함께 보낸다. `{"reason":"sign_in","message":"로그인 후 제어권을 돌려주세요."}`처럼 분류와 사람에게 전할 문장을 구분한다. 진행 중인 요청에는 `request_id`만 보낸다. 도구 스키마와 실행 경로 모두 두 형태를 섞은 요청을 거절한다.
 
 효과: 제어 상태가 HELP_REQUESTED가 되고 소유자에게 알린다(`GET /v1/events`의 `help_requested` 이벤트). 호출은 사람이 오거나 한도가 될 때까지 기다린다. 도구 설명은 이것이 사람이 이 브라우저에 닿는 유일한 길이라고 말한다(§4.3의 "도구 설명").
 

@@ -75,6 +75,8 @@ Only report verified fields. A partial list is limited to observed rows. Unknown
 
 ## Human handoff
 
+When the owner must sign in, open the sign-in page and hand over before choosing an account or submitting, including one-click login. Keep passwords and verification codes out of chat.
+
 ```sh
 budeul-browser --json request-help sign_in '로그인 후 에이전트에 반환해 주세요.'
 ```
