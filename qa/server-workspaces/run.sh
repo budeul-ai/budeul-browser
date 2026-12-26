@@ -34,13 +34,18 @@ podman start "$container" >/dev/null
 
 # Reuse the desktop suite's local pages and real HTTP MCP client. The release
 # image already includes Python 3 with Openbox. No host Python environment needed.
-test_dir=/opt/budeul-server-qa
-podman exec --user root "$container" install -d -m 755 "$test_dir"
+# Preserve the source layout for desktop_mcp.py's comparison of the advertised
+# icon with the packaged PNG. Both files live only in the disposable container.
+suite=/opt/budeul-server-qa
+test_dir="$suite/qa/desktop"
+assets="$suite/packaging/desktop"
+podman exec --user root "$container" install -d -m 755 "$test_dir" "$assets"
+podman cp "$root/packaging/desktop/icon-32.png" "$container:$assets/"
 for file in "$root/qa/desktop/"{desktop_mcp,installed,smoke,workspace_isolation}.py \
             "$root/qa/server-workspaces/server.py"; do
   podman cp "$file" "$container:$test_dir/"
 done
-podman exec --user root "$container" chmod -R a+rX "$test_dir"
+podman exec --user root "$container" chmod -R a+rX "$suite"
 
 # Only the owner launches workspaces. Run the fixture at an independent UID.
 phase() {
