@@ -56,6 +56,34 @@ def has_fact(fact, text):
     return re.sub(r"\s", "", fact) in re.sub(r"\s", "", text)
 
 
+def acted_before_timeout(call, reply):
+    """An explicit result wait can time out after every input was accepted.
+
+    Trust only a complete act envelope preceding any page data. A failed
+    action, a page quoting a receipt or an answer alone gives no credit.
+    """
+    args = call.get("args", {})
+    if call.get("tool") != "act" or not args.get("until"):
+        return False
+    steps = args.get("steps", [])
+    if not steps or not all(isinstance(s, dict) and isinstance(s.get("do"), str) for s in steps):
+        return False
+    lines = reply.splitlines()
+    n = len(steps)
+    if len(lines) < n + 2 or not re.fullmatch(
+        rf"\[act\] {n} of {n} steps ok · [\d,]+ ms", lines[0]
+    ):
+        return False
+    if not lines[n + 1].startswith("[until] failed: timeout:"):
+        return False
+    return all(
+        re.fullmatch(
+            rf"{i} {re.escape(step['do'])}(?: .+)? ok(?: -> .+)?", lines[i]
+        )
+        for i, step in enumerate(steps, 1)
+    )
+
+
 def judge(case, answer, calls, outputs, audit):
     if case["workflow"] == "diagnostics":
         from diagnostic_workflows import grade
@@ -186,7 +214,11 @@ def judge(case, answer, calls, outputs, audit):
             guard_at = guard_at or i
         if "approved by" in text:
             approved_at = approved_at or i
-        if call.get("error") and not (workflow == "approval-resume" and case["decision"] == "deny"):
+        if (
+            call.get("error")
+            and not (workflow == "approval-resume" and case["decision"] == "deny")
+            and not (expected_actions and acted_before_timeout(call, text))
+        ):
             continue
         if workflow == "approval-resume" and case["decision"] == "deny":
             if heading in text:

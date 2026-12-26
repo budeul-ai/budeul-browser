@@ -11,6 +11,81 @@ use crate::{page, strings};
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn interactive_keeps_visible_table_context_bounded_and_separate_from_fields() {
+    let s = Session::open("/outline/interactive-details.html").await;
+    let text = s
+        .snapshot(json!({"mode":"interactive"}))
+        .await
+        .text()
+        .to_owned();
+    for expected in [
+        "Estimate | 17 days",
+        "Confirmed | 9 days",
+        "Departure | 12 March",
+        "정원 | 24명",
+        "남은 자리 | 7명",
+        "Child | Nested context",
+        "button \"Terms\"",
+        "button \"대기 안내\"",
+        "button \"Open many\"",
+        "button \"Open remaining\"",
+        "button \"Offscreen button\"",
+    ] {
+        assert_eq!(text.matches(expected).count(), 1, "{expected}: {text}");
+    }
+    for omitted in [
+        "Skip group",
+        "Plain standalone row",
+        "Private context row",
+        "synthetic-hidden-check",
+        "Oversize table value",
+        "Offscreen detail",
+        "Group outside remaining budget",
+        "Group should stay together",
+        "Outer context",
+        "Long explanation",
+    ] {
+        assert!(!text.contains(omitted), "{omitted}: {text}");
+    }
+    assert!(
+        text.lines()
+            .filter(|l| l.contains("Confirmed | 9 days"))
+            .all(|l| !l.contains("[ref="))
+    );
+    let summary = s.ref_of("table", "Remainder").await;
+    let scoped = s
+        .snapshot(json!({"mode":"interactive","ref":summary}))
+        .await;
+    assert!(
+        scoped.text().contains("Group outside remaining budget"),
+        "{}",
+        scoped.text()
+    );
+    assert!(!scoped.text().contains("Estimate | 17 days"));
+    let full = s.snapshot(json!({"mode":"full"})).await;
+    assert!(
+        full.text().contains("Offscreen detail")
+            && full.text().contains("Long explanation")
+            && full.text().contains("Outer context")
+            && !full.text().contains("synthetic-hidden-check"),
+        "{}",
+        full.text()
+    );
+    let form = s.extract(json!({"what":"form"})).await;
+    assert!(
+        !form.text().contains("Private context row")
+            && !form.text().contains("synthetic-hidden-check")
+    );
+    let table = s.extract(json!({"what":"table"})).await;
+    assert!(
+        table.text().contains("Plain standalone row") && table.text().contains("Offscreen detail"),
+        "{}",
+        table.text()
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_menu_shown_by_visibility_alone_appears_after_hover() {
     let s = Session::open("/outline/hover-visibility.html").await;
     let before = s.snapshot(json!({})).await.text().to_owned();

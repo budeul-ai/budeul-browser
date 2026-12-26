@@ -129,6 +129,7 @@ Python 3.11 이상, Podman, 인증된 Codex CLI와 사용 모델에 대한 접�
 ```sh
 qa/run.sh build
 qa/run.sh eval --tier local --model gpt-6.1-terra --model gpt-6-luna --repeat 3 --image localhost/budeul-browser:dev --out qa/results/workflows-local
+qa/run.sh eval --task submit-inquiry-delayed --task submit-inquiry-long --model gpt-6.1-terra --model gpt-6-luna --repeat 1 --image localhost/budeul-browser:dev --out qa/results/late-navigation
 qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/workflows-smoke
 ```
 

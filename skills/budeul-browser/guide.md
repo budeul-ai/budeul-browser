@@ -29,6 +29,8 @@ budeul-browser extract links
 ```
 
 - Submit once, by Enter or by a named button like `act --until-text '검색 결과' click --role button --name '검색'`.
+- If a navigation response is pending, read `snapshot --tab "$tab"` immediately. It waits for that response. Never resubmit.
+- Verify amounts, dates and quantities on the detail page. If the interactive view omits them, use a viewport snapshot or extract the table.
 - Follow popup IDs in `[events]`. Use `act --tab "$tab" click "$ref"` for a specific tab.
 - Ambiguous target? Compare hints with `find '저장' --role button --ref "$panel"`. For stale or obscured targets, check overlays and refresh the snapshot.
 - Wait for one control with `--until-role` and `--until-name`. Use `act wait text '완료'` to avoid repeating a step. See `act --help` for batch syntax.
