@@ -142,7 +142,7 @@ Regular profiles support these operations over stdio MCP, HTTP MCP and the CLI. 
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `extract` | `{"what":"performance"}` | Navigation timing, paint timing and up to 20 slow resources from the current document's performance buffer. |
+| `extract` | `{"what":"performance"}` | Navigation and paint timing, up to five long animation frames and 20 slow resources from this document. |
 | `act` | `{"steps":[{"do":"diagnostics","op":"start"}]}` | Start a fresh recording for the current web tab and its top-level origin. |
 | `act` | `{"steps":[{"do":"diagnostics","op":"reload_no_cache"}]}` | Reload once without the HTTP cache. The usual POST protection applies. |
 | `extract` | `{"what":"requests"}` | HTTP status and failure, redirects, pending work, duration, response timing, transfer size and cache information as available. |
@@ -154,6 +154,8 @@ Regular profiles support these operations over stdio MCP, HTTP MCP and the CLI. 
 Pass `tab` to choose a tab in the connected workspace. For example, `{"tab":"t2","what":"requests","max_chars":4000}` returns one page. Continue with `offset` while the list is stable. A navigation within the same origin keeps the recording. Use `start_verbose` in place of `start` only if you need log, info and debug messages from a trusted site. The tab retains at most 256 requests and 100 console groups in memory. Recording ends on stop, origin change, handoff, pause, tab closure, restart or the one-hour limit. Page timings can include activity before recording started. Unavailable durations are omitted. Connection and TLS times overlap.
 
 The CLI also accepts `budeul-browser act diagnostics start`, `start_verbose`, `clear`, `stop` and `reload_no_cache`. Request and console offsets such as `+125ms` use the same clock from the beginning of recording or the last clear. A request with `from=#3` follows a redirect from request 3. Each recording starts its own sequence. Compare `wait` (end of send to first response headers), `headers` (request start to end of headers) and `download` (remaining time to completion). These intervals overlap. A pending request's total is its age so far.
+
+For a slow interaction, inspect `performance` again after the screen updates. Frame timestamps start at document navigation. The browser's [Long Animation Frames API](https://developer.chrome.com/docs/web-platform/long-animation-frames) supplies the observed frame duration, input blocking time, render duration and the longest attributed script with its forced style and layout time when available. Intervals can overlap. The buffer can be incomplete, especially in a background tab. Neither a zero count nor an unsupported metric rules out a stall.
 
 Cookie edits affect the profile's shared cookie jar. They can sign the user out or change behavior in another conversation. Verify intent, tab, exact origin including any non-default port, and scope first. The daemon serializes tool edits across the profile. A second delete returns `not_found`. A site can still change cookies independently. The following examples are for a disposable site already open on `https://demo.example`.
 

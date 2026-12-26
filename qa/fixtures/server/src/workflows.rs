@@ -184,7 +184,7 @@ fn handle(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
     if req.method != Method::POST {
         return Ok(Reply::method_not_allowed());
     }
-    if matches!(event, "lab_refresh" | "lab_check") {
+    if matches!(event, "lab_refresh" | "lab_check" | "lab_render") {
         if !req.body.is_empty() {
             return Ok(Reply::bad_request());
         }
@@ -285,6 +285,7 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
         "/workflows/member" => "member",
         "/workflows/receipt" => "receipt",
         "/workflows/diagnostic-refresh" => "lab_refresh",
+        "/workflows/diagnostic-render" => "lab_render",
         "/workflows/diagnostic-check" => "lab_check",
         _ => return None,
     };

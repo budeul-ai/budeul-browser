@@ -163,7 +163,8 @@ pub(super) async fn list(page: &Page, args: &ExtractArgs) -> Result<String, ApiE
     }
     jar.sort_by(|a, b| (&a.domain, &a.path, &a.name).cmp(&(&b.domain, &b.path, &b.name)));
     let mut out = format!(
-        "- {} cookies applicable to {} · shared profile · values omitted\n",
+        "- {} cookies applicable to {} · shared profile · values omitted\n\
+         - To verify one non-secret preference, pass cookie_name and the exact origin above.\n",
         jar.len(),
         page.url.origin().ascii_serialization()
     );

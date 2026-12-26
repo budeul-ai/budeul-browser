@@ -4,6 +4,34 @@ function diagnosticTimings() {
   const resources = performance.getEntriesByType('resource');
   const paints = performance.getEntriesByType('paint');
   const paint = name => paints.find(e => e.name === name)?.startTime ?? null;
+  // Read the document's existing buffer. Do not attach an observer to
+  // every page, inspect page objects or turn on browser-wide tracing.
+  const stalls = () => {
+    const type = 'long-animation-frame';
+    if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes(type)) return null;
+    const frames = performance.getEntriesByType(type);
+    const rows = frames.sort((a, b) =>
+      b.blockingDuration - a.blockingDuration || b.duration - a.duration
+    ).slice(0, 5).map(frame => {
+      let longest;
+      for (const script of frame.scripts ?? []) {
+        if (!longest || script.duration > longest.duration) longest = script;
+      }
+      const url = longest?.sourceURL;
+      return {
+        start: frame.startTime,
+        total: frame.duration,
+        blocking: frame.blockingDuration,
+        render: frame.renderStart > 0 ? duration(frame.renderStart, frame.startTime + frame.duration) : null,
+        script: longest && {
+          url: url && url.length <= 4096 ? url : '',
+          duration: longest.duration,
+          forced: longest.forcedStyleAndLayoutDuration
+        }
+      };
+    });
+    return {count: frames.length, rows};
+  };
   return {
     origin: location.origin,
     state: document.readyState,
@@ -22,6 +50,7 @@ function diagnosticTimings() {
       first_contentful_paint: paint('first-contentful-paint')
     },
     count: resources.length,
+    stalls: stalls(),
     slowest: resources.sort((a,b) => b.duration - a.duration).slice(0,20).map(e => ({
       name: e.name.length <= 4096 ? e.name : '',
       duration: e.duration, transfer: e.transferSize, initiator: e.initiatorType,

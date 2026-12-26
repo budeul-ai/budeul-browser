@@ -664,6 +664,37 @@ async fn diagnostics_verbose_adds_progress_without_exposing_credentials() {
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_expose_render_blocking_after_a_slow_update_without_recording() {
+    let _s = Session::open("/nav/render-stall.html").await;
+    let mut m = Mcp::start().await;
+    let view = diagnostic_call(
+        &mut m,
+        1,
+        ToolName::Act,
+        json!({"steps":[{"do":"click","role":"button","name":"Update chart"}],
+               "until":{"text":"Chart updated"}}),
+    )
+    .await;
+    assert!(view.contains("Chart updated"), "{view}");
+    let data = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"performance"})).await;
+    assert!(!data.contains("query-marker-private"), "{data}");
+    assert!(
+        data.lines().any(|line| {
+            line.starts_with("- frame +")
+                && line.contains("/nav/render-work.js")
+                && line.contains("longest_script=")
+                && line
+                    .split_once("blocking=")
+                    .and_then(|(_, tail)| tail.split_once("ms"))
+                    .and_then(|(value, _)| value.parse::<f64>().ok())
+                    .is_some_and(|ms| ms > 30.0)
+        }),
+        "{data}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn diagnostics_mcp_edits_one_cookie_without_disclosing_its_value() {
     let _s = Session::open("/nav/diagnostics.html").await;
     let mut m = Mcp::start().await;
@@ -679,6 +710,8 @@ async fn diagnostics_mcp_edits_one_cookie_without_disclosing_its_value() {
         assert!(
             cookies.contains("lab_theme")
                 && cookies.contains("sameSite=Lax")
+                && cookies.contains("values omitted")
+                && cookies.contains("cookie_name")
                 && !cookies.contains(value),
             "{cookies}"
         );

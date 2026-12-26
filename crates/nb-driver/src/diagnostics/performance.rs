@@ -15,6 +15,7 @@ struct Snapshot {
     count: usize,
     metrics: BTreeMap<String, Option<f64>>,
     slowest: Vec<Resource>,
+    stalls: Option<Stalls>,
 }
 #[derive(Deserialize)]
 struct Resource {
@@ -23,6 +24,60 @@ struct Resource {
     wait: Option<f64>,
     transfer: u64,
     initiator: String,
+}
+
+#[derive(Deserialize)]
+struct Stalls {
+    count: usize,
+    rows: Vec<SlowFrame>,
+}
+
+#[derive(Deserialize)]
+struct SlowFrame {
+    start: f64,
+    total: f64,
+    blocking: f64,
+    render: Option<f64>,
+    script: Option<LongScript>,
+}
+
+#[derive(Deserialize)]
+struct LongScript {
+    url: String,
+    duration: f64,
+    forced: Option<f64>,
+}
+
+fn write_stalls(out: &mut String, stalls: Option<&Stalls>, origin: &str) {
+    let Some(stalls) = stalls else {
+        out.push_str("- long animation frames unavailable\n");
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "- {} long animation frames buffered · highest blocking first · document clock",
+        stalls.count,
+    );
+    for frame in stalls.rows.iter().take(5) {
+        let _ = write!(
+            out,
+            "- frame +{:.1}ms total={:.1}ms blocking={:.1}ms",
+            frame.start, frame.total, frame.blocking
+        );
+        if let Some(render) = frame.render {
+            let _ = write!(out, " render={render:.1}ms");
+        }
+        if let Some(script) = &frame.script {
+            let _ = write!(out, " longest_script={:.1}ms", script.duration);
+            if let Some(forced) = script.forced {
+                let _ = write!(out, " forced_layout={forced:.1}ms");
+            }
+            if !script.url.is_empty() {
+                let _ = write!(out, " {}", redact::address(&script.url, origin));
+            }
+        }
+        out.push('\n');
+    }
 }
 
 pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
@@ -60,7 +115,9 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
             let _ = write!(out, " {label}={ms:.1}ms");
         }
     }
-    out.push_str("\n- slowest resources · unavailable fields omitted\n");
+    out.push('\n');
+    write_stalls(&mut out, data.stalls.as_ref(), &data.origin);
+    out.push_str("- slowest resources · unavailable fields omitted\n");
     for r in data.slowest {
         let _ = write!(
             out,
@@ -78,4 +135,31 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
         out.push('\n');
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_timings_distinguish_missing_data_and_scrub_script_urls() {
+        let mut text = String::new();
+        let origin = "https://app.example";
+        write_stalls(&mut text, None, origin);
+        assert_eq!(text, "- long animation frames unavailable\n");
+        text.clear();
+        let data: Stalls = serde_json::from_value(serde_json::json!({
+            "count":2, "rows":[
+                {"start":100.0, "total":120.0, "blocking":70.0,
+                 "script":{"url":"https://app.example/calc.js?q=private","duration":112.0}},
+                {"start":280.0, "total":80.0, "blocking":10.0,
+                 "script":{"url":"https://cdn.example/private.js","duration":40.0}}
+            ]
+        }))
+        .unwrap();
+        write_stalls(&mut text, Some(&data), origin);
+        assert!(text.contains("blocking=70.0ms longest_script=112.0ms"));
+        assert!(text.contains("/calc.js"));
+        assert!(!text.contains("private") && !text.contains("forced_layout"));
+    }
 }
