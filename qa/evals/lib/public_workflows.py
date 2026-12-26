@@ -4,7 +4,7 @@ import ast
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import parse_qs, unquote, urlsplit
 
 REF = re.compile(r"\[ref=(e?\d+)(?:\]|,)")
@@ -113,6 +113,26 @@ def public_text(raw):
         s = re.sub(r"\s*\[ref=e?\d+[^\]]*\]", "", s)
         lines.append(s.replace(" · ", " ").replace("**", "").strip())
     return "\n".join(lines)
+
+
+def place_panel(raw):
+    """Keep only a single named place frame, before public_text removes indentation."""
+    lines = raw.splitlines()
+    starts = [
+        i
+        for i, line in enumerate(lines)
+        if (m := NODE.match(line)) and m[1].lower() == "iframe" and m[2] == "장소 상세"
+    ]
+    if len(starts) != 1:
+        return ""
+    start = starts[0]
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = []
+    for line in lines[start + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        body.append(line)
+    return public_text("\n".join(body))
 
 
 def parse_fields(answer):
@@ -284,6 +304,7 @@ class View:
     steps: tuple
     error: bool
     title: str = ""
+    place_panel: str = ""
 
 
 class Journey(list):
@@ -415,6 +436,7 @@ def history(run, trace):
                 title[1]
                 if title
                 else state.get("title") or (native_title[1] if native_title else ""),
+                place_panel(out) if not err and "장소 상세" in out else "",
             )
         )
     return views
@@ -522,11 +544,15 @@ def page_name(text, name):
     )
 
 
-def newest_price(views, *, label=None):
+def newest_price(views, *, label=None, edition=False):
     """Only the last price-bearing observation can attest a current price; ignore points, shipping and crossed-out prices."""
     for v in reversed(views):
         candidates = []
         for line in v.text.splitlines():
+            # A percentage relative to the list price is not itself a second
+            # price. Only remove that qualifier from an explicit sale row.
+            if edition and re.match(r'^(?:-?\s*row\s+")?(?:판매가|소장가)\s*\|', line):
+                line = re.sub(r"정가\s*대비\s*\d+(?:\.\d+)?%\s*할인", "", line)
             if not vals(line) or MONEY_BAD.search(line):
                 continue
             if label and not re.search(label, line, re.IGNORECASE):
@@ -535,6 +561,52 @@ def newest_price(views, *, label=None):
         if candidates:
             return v.no, set(candidates)
     raise Unproven("No current sale price shown in a qualifying observation")
+
+
+def place_views(t, views, start):
+    check = t["check"]
+    current = final_on(views, start, check)[-1]
+    url = urlsplit(current.url)
+    if t.get("surface") != "kakao-map" or url.hostname != "map.kakao.com":
+        return final_on(views, start, check, detail=True)
+    # The in-map route embeds the detail frame alongside the search list.
+    # Never read the surrounding list or a neighboring venue as the primary contact.
+    need(
+        url.scheme == "https"
+        and url.netloc == "map.kakao.com"
+        and re.fullmatch(r"/place/[1-9]\d*/?", url.path),
+        "No individual in-map place URL",
+    )
+    lines = current.place_panel.splitlines()
+    names = [line for line in lines if re.match(r'^-?\s*heading "장소명 ', line)]
+    categories = [
+        line for line in lines if re.match(r'^-?\s*text "장소 카테고리 ', line)
+    ]
+    need(
+        len(names) == 1
+        and NODE.match(names[0])[2] == "장소명 " + check["target"]
+        and len(categories) == 1
+        and NODE.match(categories[0])[2] == "장소 카테고리 " + check["category"],
+        "Detail frame does not identify just the selected venue",
+    )
+    section = None
+    contacts = {}
+    for line in lines:
+        if m := re.search(r'heading "([^"]+)" \[level=(\d+)\]', line):
+            if section is not None and int(m[2]) <= 4:
+                break
+            if m[1] == "장소 기본 정보" and m[2] == "4":
+                section = ""
+            elif section is not None:
+                section = m[1]
+        elif section in ("주소", "전화"):
+            pattern = ADDRESS if section == "주소" else PHONE
+            if pattern.search(line):
+                need(section not in contacts, "Ambiguous primary contact")
+                contacts[section] = line
+    need(len(contacts) == 2, "The venue frame lacks an address or phone section")
+    body = "\n".join([*names, *contacts.values()])
+    return [replace(current, text=body)]
 
 
 def place(t, v, f):
@@ -553,7 +625,7 @@ def place(t, v, f):
         "No click on the requested place distinct from the search field",
     )
     v.trigger = n
-    detail = final_on(v, n, c, detail=True)
+    detail = place_views(t, v, n)
     name, address, phone = (field(f, k) for k in ("NAME", "ADDRESS", "PHONE"))
     need(compact(name) == compact(c["target"]), "Place identity does not match target")
     want_phone = PHONE.search(phone)
@@ -585,7 +657,7 @@ def place(t, v, f):
     need(identity, "Opened detail does not identify the selected venue")
     need(
         latest_address
-        and has(latest_address, want_addr[0])
+        and compact(latest_address) == compact(want_addr[0])
         and latest_phone == want_phone.groups(),
         "Reported contact does not match the latest observed primary venue details",
     )
@@ -1083,6 +1155,37 @@ def packs(t, v, f):
     )
 
 
+def publisher_byline(view, check, publisher):
+    if view.title and has(view.title, check["author"]):
+        parts = re.sub(r"\s*[-–]\s*예스24\s*$", "", view.title).split("|")
+        if len(parts) >= 3:
+            return compact(parts[-1]) == compact(publisher)
+    # An empty tab title can accompany a fully rendered product page.
+    # Require consecutive author, credit and publisher in the book header.
+    lines = view.text.splitlines()
+    for i, line in enumerate(lines):
+        heading = NODE.match(line)
+        if (
+            not heading
+            or heading[1] != "heading"
+            or compact(heading[2]) != compact(check["query"])
+        ):
+            continue
+        header = []
+        for row in lines[i + 1 : i + 10]:
+            node = NODE.match(row)
+            if not node or node[1] in ("heading", "table", "row", "list", "listitem"):
+                break
+            header.append((node[1], node[2]))
+            if header[-3:] == [
+                ("link", check["author"]),
+                ("text", "저"),
+                ("link", publisher),
+            ]:
+                return True
+    return False
+
+
 def editions(t, v, f):
     c = t["check"]
     start = after_search(t, v)
@@ -1157,20 +1260,20 @@ def editions(t, v, f):
                 continue
             pub = field(f, key + "_PUBLISHER")
             text = "\n".join(x.text for x in candidates)
-            byline = any(
-                has(x.title, c["author"]) and has(x.title, pub) for x in candidates
-            )
+            byline = any(publisher_byline(x, c, pub) for x in candidates)
             need(
                 byline
                 or re.search(
-                    r"(?:출판사|출판|발행처)\s*[:：]?\s*" + re.escape(pub),
+                    r"(?:출판사|출판|발행처)\s*[:：]?\s*" + re.escape(pub) + r"(?!\w)",
                     text,
                     re.IGNORECASE,
                 ),
                 "Publisher does not match this edition",
             )
             idx, amounts = newest_price(
-                candidates, label=r"판매가|소장가" if digital else r"판매가"
+                candidates,
+                label=r"판매가|소장가" if digital else r"판매가",
+                edition=True,
             )
             need(
                 amounts == {price(f, key + "_PRICE")},
