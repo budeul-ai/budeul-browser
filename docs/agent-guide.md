@@ -124,7 +124,9 @@ budeul-browser act wait --role button --name '상세 보기'
 
 Use the first command to act once and wait. Use the second on its own if the page is already changing. In MCP, use `"until":{"role":"button","name":"상세 보기"}` or a step like `{"do":"wait","role":"button","name":"상세 보기"}`. If the condition matches in a popup, read the reported tab ID before acting there.
 
-On `approval_required`, stop and ask the person to review the pending step. If an action times out, check its result before retrying.
+On `approval_required`, stop and ask the person to review the pending step. Check the outcome of a timed-out action before considering any retry.
+
+If a submitted page is waiting for an answer, call `snapshot` on the indicated tab immediately. Each read has a limit. If the first read still shows the waiting note, read that tab once more. Confirm the result on the new page. If both reads are still waiting, report that confirmation is pending. Never submit again to obtain a receipt.
 
 ### Screenshots and files
 

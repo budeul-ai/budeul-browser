@@ -29,7 +29,7 @@ budeul-browser extract links
 ```
 
 - Submit once, by Enter or by a named button like `act --until-text '검색 결과' click --role button --name '검색'`.
-- If a navigation response is pending, read `snapshot --tab "$tab"` immediately. It waits for that response. Never resubmit.
+- If a navigation response is pending, read `snapshot --tab "$tab"` immediately. If that read is still waiting, read once more. After two pending reads, report that confirmation is pending. Never resubmit.
 - Verify amounts, dates and quantities on the detail page. If the interactive view omits them, use a viewport snapshot or extract the table.
 - Follow popup IDs in `[events]`. Use `act --tab "$tab" click "$ref"` for a specific tab.
 - Ambiguous target? Compare hints with `find '저장' --role button --ref "$panel"`. For stale or obscured targets, check overlays and refresh the snapshot.

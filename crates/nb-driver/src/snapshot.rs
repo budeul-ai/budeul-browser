@@ -102,8 +102,13 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    /// An observation of a tab that could not be read: its head and nothing below.
-    fn unread(data: SnapshotData) -> Self {
+    /// A pending page or dialog keeps the last viewport position, never the old body.
+    fn unread(mut data: SnapshotData, last: Option<&Capture>) -> Self {
+        if let Some(last) = last {
+            data.view.top = last.view.top();
+            data.view.bottom = last.view.bottom();
+            data.view.page_height = last.view.page_height();
+        }
         Self {
             data,
             body: String::new(),
@@ -263,20 +268,16 @@ impl Inner {
         let blocked = tab_state.blocked_note();
         let capture = match captured {
             Captured::Page(capture) => capture,
-            // Nothing can be read from the page while a dialog or a navigation holds it; say
-            // where it was.
             held => {
-                if let Some(last) = &tab_state.capture {
-                    data.view.top = last.view.top();
-                    data.view.bottom = last.view.bottom();
-                    data.view.page_height = last.view.page_height();
-                }
                 match (held, blocked) {
                     (_, Some(blocked)) => data.notes.push(blocked),
-                    (Captured::Loading(url), None) => data.notes.push(loading_note(tab, &url)),
+                    (Captured::Loading(url), None) => {
+                        data.notes
+                            .push(loading_note(tab, &url, self.options.step_timeout));
+                    }
                     _ => {}
                 }
-                return Ok(Observation::unread(data));
+                return Ok(Observation::unread(data, tab_state.capture.as_ref()));
             }
         };
         // A popup may have already changed the opener's title while CDP
@@ -644,10 +645,13 @@ pub(crate) const SECRET_NOTE: &str =
 const SIGN_IN_NOTE: &str = "If the owner must sign in, call request_help with reason=sign_in and a message before clicking login. Continue public tasks without signing in.";
 
 /// What an observation says of a tab that cannot be read because it waits for an answer.
-fn loading_note(tab: TabId, url: &str) -> String {
+fn loading_note(tab: TabId, url: &str, limit: Duration) -> String {
+    let seconds = limit.as_secs_f64();
     format!(
-        "the tab is waiting for {url} to answer. Call snapshot with {{\"tab\":\"{tab}\"}} now. \
-         It waits for the response. Check the new page before acting. Do not resubmit or wait a fixed time."
+        "the tab is waiting for {url} to answer. Use snapshot with {{\"tab\":\"{tab}\"}} now. \
+         Each read waits up to {seconds} s. If the first snapshot is still waiting, call snapshot once more. \
+         Check the new page. After two pending reads, report the outcome as unconfirmed. \
+         Do not resubmit or wait a fixed time."
     )
 }
 
@@ -1683,8 +1687,14 @@ mod tests {
             text,
             "[browser] tab t1 of 1 · http://127.0.0.1:18080/forms/form-post.html · \"문의 양식 (POST)\"\n\
              [view] 0-713 of 926 px · snapshot s2 · control: agent\n\
-             [note] the tab is waiting for https://example.com/slow to answer. Call snapshot with {\"tab\":\"t1\"} now. \
-             It waits for the response. Check the new page before acting. Do not resubmit or wait a fixed time.\n"
+             [note] the tab is waiting for https://example.com/slow to answer. Use snapshot with {\"tab\":\"t1\"} now. \
+             Each read waits up to 10 s. If the first snapshot is still waiting, call snapshot once more. \
+             Check the new page. After two pending reads, report the outcome as unconfirmed. \
+             Do not resubmit or wait a fixed time.\n"
+        );
+        assert!(
+            super::loading_note(nb_api::TabId(1), slow, Duration::from_millis(700))
+                .contains("0.7 s")
         );
         let found = recorded.find(json!({"text": "이름"})).await;
         let error = found.error.unwrap();
