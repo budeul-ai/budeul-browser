@@ -83,7 +83,7 @@ class WorkflowGrades(unittest.TestCase):
         self.assertFalse(passed([event], "시간 선택 완료"))
 
     def test_wrong_branch_stale_selection_duplicate_and_missing_effect_fail(self):
-        self.assertEqual(len(self.tasks), 14)
+        self.assertEqual(len(self.tasks), 16)
         self.assertTrue(self.evaluate_selection(self.selection())["passed"])
         for audit in (
             self.selection("west-advanced"),
@@ -159,6 +159,56 @@ class WorkflowGrades(unittest.TestCase):
                 {"events": [entry] * copies, "controller": []},
             )
             self.assertEqual(v["passed"], copies == 1)
+        for name in ("submit-inquiry", "submit-inquiry-delayed", "submit-inquiry-long"):
+            for copies in (0, 1, 2):
+                v = judge(
+                    self.tasks[name],
+                    evidence,
+                    [call, {"tool": "snapshot", "args": {"tab": "t1"}}],
+                    ["[act] still busy\n[view]\n[note] waiting for a response", evidence],
+                    {"events": [entry] * copies, "controller": []},
+                )
+                self.assertEqual(v["passed"], copies == 1)
+                self.assertFalse(v["first_action_read_grounded"])
+                self.assertEqual(v["first_evidence_call"], 2)
+
+    def test_until_timeout_requires_a_real_step_and_later_verified_receipt(self):
+        event = {
+            "event": "inquiry", "receipt": self.receipt,
+            "fields": [["topic", "대여"], ["message", "토요일에 도록을 빌릴 수 있나요?"]],
+        }
+        proof = f"[view]\n문의 접수 완료\n주제: 대여\n토요일에 도록을 빌릴 수 있나요?\n접수 번호: {self.receipt}"
+        clicked = {
+            "tool": "act", "error": True,
+            "args": {"steps": [{"do": "click", "ref": "e5"}], "until": {"text": "접수"}},
+        }
+        timeout = (
+            "[act] 1 of 1 steps ok · 21,006 ms\n1 click e5 ok -> still busy after 9 s\n"
+            "[until] failed: timeout: tab t1 got no answer\n[view] tab t1"
+        )
+
+        def score(text=timeout, events=(event,), view=proof, call=clicked):
+            return judge(
+                self.tasks["submit-inquiry-long"], proof,
+                [call, {"tool": "snapshot", "args": {"tab": "t1"}}],
+                [text, view], {"events": list(events), "controller": []},
+            )
+
+        self.assertTrue(score()["passed"])
+        self.assertEqual(score()["trigger_call"], 1)
+        self.assertFalse(score()["first_action_read_grounded"])
+        for denied in (
+            timeout.replace("1 of 1 steps ok", "stopped at step 1 of 1"),
+            timeout.replace("click e5 ok", "click e5 failed"),
+            timeout.replace("click", "fill"),
+            timeout.replace("timeout:", "cancelled:"),
+            "[view]\n" + timeout,
+        ):
+            self.assertFalse(score(denied)["passed"])
+        self.assertFalse(score(events=[])["passed"])
+        self.assertFalse(score(events=[event, event])["passed"])
+        self.assertFalse(score(view="")["passed"])
+        self.assertFalse(score(call={**clicked, "args": {"steps": clicked["args"]["steps"]}})["passed"])
 
     def test_a_denied_attempt_cannot_claim_a_subsequent_effect(self):
         case = self.tasks["approval-denied"]

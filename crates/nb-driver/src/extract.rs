@@ -37,7 +37,7 @@ use nb_api::tools::{ExtractArgs, ExtractData, ExtractWhat};
 use nb_api::{ApiError, Ref, ToolName};
 
 use crate::render::{
-    NAME_CHARS, push_page_char, push_page_line, push_quoted, write_line, write_picked,
+    NAME_CHARS, Pick, push_page_char, push_page_line, push_quoted, write_line, write_picked,
 };
 use crate::roles::Kind;
 use crate::snapshot::{binding, bot_check_note};
@@ -357,11 +357,7 @@ fn tables_of(tree: &Tree, range: Range<usize>, issue: &mut dyn FnMut(&Node) -> R
 }
 
 fn form_of(tree: &Tree, range: Range<usize>, issue: &mut dyn FnMut(&Node) -> Ref) -> String {
-    let fields = |node: &Node| node.kind.is(Kind::FIELD) && node.has(flag::REFABLE);
-    if !tree.nodes[range.clone()].iter().any(fields) {
-        return String::new();
-    }
-    write_picked(tree, range, &fields, true, &mut |_, node| issue(node))
+    write_picked(tree, range, Pick::Form, &mut |_, node| issue(node))
 }
 
 /// What `what` finds in a range of the outline.

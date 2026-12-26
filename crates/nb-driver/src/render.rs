@@ -180,7 +180,7 @@ pub(crate) fn outline(
             }
         }
         SnapshotMode::Interactive => Outline {
-            text: write_interactive(tree, range, issue),
+            text: write_picked(tree, range, Pick::Interactive, issue),
             more_button_labels: false,
             above: None,
             below: None,
@@ -225,38 +225,85 @@ fn write_lines(
     out
 }
 
-/// Only what a person can act on, each under the landmarks, groups and rows that hold it and
-/// after the heading it follows.
-fn write_interactive(
-    tree: &Tree,
-    range: Range<usize>,
-    issue: &mut dyn FnMut(usize, &Node) -> Ref,
-) -> String {
-    // A picture that answers clicks and has neither a name nor a hint, such as the signs a
-    // map draws, is nothing a reader can choose by: it is a line of the other modes only.
-    let says_nothing =
-        |node: &Node| node.role == "img" && node.name.is_empty() && node.hint.is_none();
-    write_picked(
-        tree,
-        range,
-        &|node| node.has(flag::CONTROL) && !says_nothing(node),
-        false,
-        issue,
-    )
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    Interactive,
+    Form,
 }
 
-/// The nodes of `range` that `wanted` picks, each under the landmarks, groups and rows of the
-/// range that hold it and after the heading it follows. With `options`, a select is followed
-/// by its options.
+impl Pick {
+    fn wants(self, node: &Node) -> bool {
+        match self {
+            // An unnamed image without a hint offers nothing to choose by.
+            Self::Interactive => {
+                node.has(flag::CONTROL)
+                    && !(node.role == "img" && node.name.is_empty() && node.hint.is_none())
+            }
+            Self::Form => node.kind.is(Kind::FIELD) && node.has(flag::REFABLE),
+        }
+    }
+}
+
+/// A small table can have a control only on a secondary row (e.g. a help
+/// button). Keep its visible label/value pairs together or omit the group.
+/// This never adds a ref or selects a table that had no controls.
+fn include_pairs(nodes: &[Node], marked: &mut [bool], remaining: &mut usize) {
+    const LIMIT: usize = 4;
+    if *remaining == 0 || nodes.len() > 128 {
+        return;
+    }
+    let mut indices = [0; LIMIT];
+    let mut pairs = 0;
+    let mut rows = 0;
+    let mut has_control = false;
+    for (i, node) in nodes.iter().enumerate().skip(1) {
+        if node.has(flag::SECRET) || matches!(&*node.role, "table" | "grid" | "treegrid" | "iframe")
+        {
+            return;
+        }
+        if node.role == "row" {
+            rows += 1;
+            if rows > 8 {
+                return;
+            }
+        }
+        if node.place != Place::InView {
+            continue;
+        }
+        has_control |= marked[i] && node.has(flag::CONTROL);
+        if !marked[i]
+            && node.has(flag::CELL_PAIR)
+            && !node.has(flag::REFABLE | flag::CONTROL)
+            && node.said().chars().count() <= SUMMARY_CHARS
+        {
+            if pairs == LIMIT.min(*remaining) {
+                return;
+            }
+            indices[pairs] = i;
+            pairs += 1;
+        }
+    }
+    if has_control {
+        for &index in &indices[..pairs] {
+            marked[index] = true;
+        }
+        *remaining -= pairs;
+    }
+}
+
+/// The selected nodes under their landmarks, groups, rows and headings.
+/// Only the form extraction includes the options of a select.
 pub(crate) fn write_picked(
     tree: &Tree,
     range: Range<usize>,
-    wanted: &dyn Fn(&Node) -> bool,
-    options: bool,
+    pick: Pick,
     issue: &mut dyn FnMut(usize, &Node) -> Ref,
 ) -> String {
     let start = range.start;
     let nodes = &tree.nodes[range];
+    if pick == Pick::Form && !nodes.iter().any(|node| pick.wants(node)) {
+        return String::new();
+    }
     // A node's parent within the range: parents come before their children.
     let parent_of = |node: &Node| {
         (node.parent as usize)
@@ -264,12 +311,16 @@ pub(crate) fn write_picked(
             .filter(|_| node.parent != NO_NODE)
     };
     let mut marked = vec![false; nodes.len()];
+    let mut tables = Vec::new();
     let mut heading: Option<usize> = None;
     for (index, node) in nodes.iter().enumerate() {
+        if pick == Pick::Interactive && node.role == "table" {
+            tables.push(index);
+        }
         if node.kind.is(Kind::HEADING) {
             heading = Some(index);
         }
-        if !wanted(node) {
+        if !pick.wants(node) {
             continue;
         }
         marked[index] = true;
@@ -285,9 +336,30 @@ pub(crate) fn write_picked(
             marked[heading] = true;
         }
     }
+    // Ancestor row summaries must see all marked descendants, including
+    // those in a nested table that comes later in the outline.
+    let mut remaining_pairs = 6;
+    for index in tables {
+        if marked[index] {
+            let end = (nodes[index].end as usize)
+                .saturating_sub(start)
+                .min(nodes.len());
+            include_pairs(
+                &nodes[index..end],
+                &mut marked[index..end],
+                &mut remaining_pairs,
+            );
+        }
+        if remaining_pairs == 0 {
+            break;
+        }
+    }
     let mut depths = vec![0usize; nodes.len()];
     let mut out = String::new();
     for (index, node) in nodes.iter().enumerate() {
+        if !marked[index] {
+            continue;
+        }
         let mut at = parent_of(node);
         let mut depth = 0;
         while let Some(ancestor) = at {
@@ -298,9 +370,6 @@ pub(crate) fn write_picked(
             at = parent_of(&nodes[ancestor]);
         }
         depths[index] = depth;
-        if !marked[index] {
-            continue;
-        }
         let reference = node.has(flag::REFABLE).then(|| issue(start + index, node));
         // A row or an item without a name says what it holds besides the lines below it, so
         // that "삭제" has a subject. So does a box that takes clicks: what it holds is what
@@ -314,7 +383,7 @@ pub(crate) fn write_picked(
             node.said()
         };
         write_line(&mut out, node, depth, reference, name, [0; 3]);
-        if options && node.options > 0 {
+        if pick == Pick::Form && node.options > 0 {
             let end = (node.end as usize).saturating_sub(start).min(nodes.len());
             for option in &nodes[index + 1..end] {
                 let below = usize::from(option.depth.saturating_sub(node.depth));
