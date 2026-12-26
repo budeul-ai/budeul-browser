@@ -116,6 +116,22 @@ class DiagnosticWorkflows(unittest.TestCase):
         outputs[1] = "lab_theme"
         self.assertFalse(grade(case, answer, calls, outputs, audit)["passed"])
 
+    def test_rendering_requires_the_frame_and_distinct_metrics_after_the_update(self):
+        case = {"id": "diagnostics-render"}
+        calls = [step(do="click"), extract("performance")]
+        audit = {"events": [{"event": "lab_render"}]}
+        outputs = [
+            "[view] Chart updated",
+            "- frame +206.1ms total=137.2ms blocking=87.0ms longest_script=125.0ms https://local/nav/render-work.js",
+        ]
+        answer = "/nav/render-work.js 전체 137.2ms 입력 차단 87ms"
+        self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        swapped = "/nav/render-work.js 전체 87ms 입력 차단 137.2ms"
+        self.assertFalse(grade(case, swapped, calls, outputs, audit)["passed"])
+        self.assertFalse(grade(case, answer, calls, [""] + outputs[1:], audit)["passed"])
+        self.assertFalse(grade(case, answer, calls, outputs, {"events": []})["passed"])
+        self.assertFalse(grade(case, answer, calls[::-1], outputs[::-1], audit)["passed"])
+
     def test_general_ui_trials_cannot_read_or_mutate_debug_state(self):
         backend = object.__new__(BudeulBackend)
         backend.invoke = Mock()

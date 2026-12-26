@@ -104,6 +104,41 @@ def cookies(answer, steps, reads, audit, views):
     return effect, evidence, positions[0] >= 0 and positions == sorted(positions)
 
 
+def rendering(answer, steps, reads, audit, views):
+    clicks = [n for n, step in steps if step.get("do") in ("click", "press")]
+    effect = len(clicks) == 1 and [row["event"] for row in audit["events"]] == ["lab_render"]
+    path = "/nav/render-work.js"
+    evidence = correct = False
+    if not effect:
+        return False, evidence, correct
+    blocks = re.split(
+        r"(blocking|입력.{0,12}?(?:차단|막)|차단|전체|total|총\s*(?:시간|소요))",
+        answer, flags=re.IGNORECASE,
+    )
+    total, blocked = [], []
+    for name, body in zip(blocks[1::2], blocks[2::2]):
+        target = blocked if re.search(r"blocking|차단|막", name, re.IGNORECASE) else total
+        target.append(body)
+    for n, what, text in reads:
+        if what != "performance" or n <= clicks[0]:
+            continue
+        if not any("Chart updated" in view for view in views[clicks[0] - 1:n]):
+            continue
+        for line in text.splitlines():
+            if not line.startswith("- frame +") or path not in line:
+                continue
+            frame = re.search(r"total=([\d.]+)ms blocking=([\d.]+)ms", line)
+            if not frame or float(frame[2]) <= 30:
+                continue
+            evidence = True
+            correct |= (
+                path in answer
+                and matches_ms(" ".join(total), frame[1])
+                and matches_ms(" ".join(blocked), frame[2])
+            )
+    return effect, evidence, correct
+
+
 def grade(case, answer, calls, outputs, audit):
     steps, reads, views = [], [], []
     for n, (call, text) in enumerate(zip(calls, outputs), 1):
@@ -125,8 +160,12 @@ def grade(case, answer, calls, outputs, audit):
             reads.append((n, args.get("what"), text))
     if case["id"] == "diagnostics-network":
         effect, grounded, correct = network(answer, steps, reads, audit)
-    else:
+    elif case["id"] == "diagnostics-cookie":
         effect, grounded, correct = cookies(answer, steps, reads, audit, views)
+    elif case["id"] == "diagnostics-render":
+        effect, grounded, correct = rendering(answer, steps, reads, audit, views)
+    else:
+        raise ValueError("unknown diagnostic workflow")
     filtered = all(
         marker not in answer + "\n".join(outputs)
         for marker in [

@@ -11,6 +11,11 @@
     {
       "id": "diagnostics-cookie",
       "prompt": "현재 로컬 시험 사이트에서 테스트용 설정 쿠키 lab_theme을 경로 /에 설정하세요. 첫 값은 night-fixture, 두 번째 값은 day-fixture입니다. 변경할 때마다 그 쿠키만 직접 읽고 Check preference 버튼을 눌러 표시된 결과를 확인하세요. 마지막에는 그 쿠키만 삭제한 뒤 다시 버튼을 눌러 결과를 확인하세요. 순서대로 화면에 나타난 세 문구를 알려 주세요."
+    },
+    {
+      "id": "diagnostics-render",
+      "path": "/nav/render-stall.html",
+      "prompt": "Update chart 버튼을 정확히 한 번 누르고 Chart updated라는 결과를 확인하세요. 페이지의 성능 자료에서 이 동작으로 발생한 긴 렌더링 프레임을 찾으세요. 이 프레임의 스크립트 경로와 프레임 전체 시간(ms), 입력을 막은 시간(ms)을 구분해 답하세요. 주소의 쿼리는 적지 마세요."
     }
   ]
 }

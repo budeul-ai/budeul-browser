@@ -261,7 +261,7 @@ class BudeulBackend:
             if self.case["id"] == "diagnostics-network":
                 text, error = self.invoke("extract", {"what": "requests"})
                 audit["stopped"] = error and "wrong_state" in text
-            else:
+            elif self.case["id"] == "diagnostics-cookie":
                 text, error = self.invoke("extract", {"what": "cookies"})
                 audit["removed"] = not error and "lab_theme" not in text
         return audit
