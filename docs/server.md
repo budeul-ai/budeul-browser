@@ -18,7 +18,7 @@ Start a multi-workspace server with a regular profile. As the daemon owner insid
 ```sh
 budeul-browser plugin install git+ssh://git@git.example.com/team/tools.git --package erp --ref v1.0.0
 ws=$(budeul-browser --run-dir /run/budeul-browser workspace ensure --thread-id orders-7)
-budeul-browser --run-dir /run/budeul-browser workspace open "$ws" --plugins acme-erp
+budeul-browser --run-dir /run/budeul-browser workspace open "$ws"
 budeul-browser --run-dir /run/budeul-browser --workspace "$ws" plugin run acme_erp_get_order --args '{"order_id":"ORD-77"}'
 ```
 
@@ -41,10 +41,10 @@ podman exec --user 65534:65534 budeul-browser-dev budeul-browser snapshot
 
 The [release packages](https://github.com/budeul-ai/budeul-browser/releases) include standalone CLI archives for macOS arm64 and Linux amd64 and arm64. The Linux archives also include the daemon.
 
-For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.1.2 from a checkout, run the following in place of the build and start commands above.
+For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.2.0 from a checkout, run the following in place of the build and start commands above.
 
 ```sh
-version=0.1.2
+version=0.2.0
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"
