@@ -28,10 +28,12 @@ function shield() {
       return animation
     }
   }
-  const glow = {}
+  const glow = { hidden: false }
+  const parts = { assistant: { dataset: {} }, tool: {}, action: {}, speech: {} }
   const document = {
     getElementById(id) {
       if (id === 'glow') return glow
+      if (Object.hasOwn(parts, id)) return parts[id]
       assert.equal(id, 'surface-fade')
       return surface
     }
@@ -48,7 +50,8 @@ function shield() {
     document, matchMedia: () => motion, requestAnimationFrame: callback => frames.push(callback)
   })
   return {
-    ready, motion, glow,
+    ready, motion, glow, parts,
+    show(cue) { ipc.emit('agent-control', {}, true, cue) },
     frame() { for (const callback of frames.splice(0)) callback() },
     start(id) {
       ipc.emit('workspace-fade', {}, 'reveal', id)
@@ -114,4 +117,33 @@ test('reducing motion tells the host to finish immediately without playing an ef
   view.start(6)
   view.frame()
   assert.deepEqual(view.ready.map(request => request.id), [5, 6])
+})
+
+test('activity labels never echo unknown text, interfere with a reveal or survive takeover', async () => {
+  const { assistantCue } = require('../../packaging/desktop/app/assistant')
+  const labels = require('../../packaging/desktop/ko.json')
+  const view = shield()
+  const reveal = view.start(41)
+  view.show(assistantCue('act.click', false, labels))
+  assert.equal(view.parts.speech.hidden, false)
+  assert.equal(view.parts.action.textContent, '화면 요소 클릭')
+  assert.equal(view.parts.tool.textContent, 'act.click')
+  assert.equal(view.parts.assistant.dataset.pose, 'work')
+  view.frame()
+  view.frame()
+  view.show(assistantCue('snapshot', false, labels))
+  view.ready[0].resolve(true)
+  await flush()
+  assert.equal(reveal.playState, 'running')
+  assert.equal(view.parts.assistant.dataset.pose, 'review')
+  view.show(assistantCue('https://private.invalid/', true, labels))
+  assert.equal(view.parts.speech.hidden, true)
+  assert.equal(view.parts.action.textContent, '')
+  assert.equal(view.parts.tool.textContent, '')
+  view.show(assistantCue('find', false, {}))
+  assert.equal(view.parts.action.textContent, 'Find an element')
+  view.take()
+  assert.equal(view.glow.hidden, true)
+  assert.equal(view.parts.speech.hidden, true)
+  assert.equal(view.parts.tool.textContent, '')
 })

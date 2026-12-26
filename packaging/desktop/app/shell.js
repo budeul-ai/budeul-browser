@@ -460,12 +460,14 @@ function submitAddress() {
 address.addEventListener('input', () => {
   if (draft) draft.submitted = null
   submission = null
+  greeting()
 })
 address.addEventListener('blur', () => {
   if (draft) {
     resetDraft()
     render()
   } else if (!submission) address.value = actualAddress()
+  greeting()
 })
 address.addEventListener('keydown', e => {
   if (e.isComposing) return
@@ -1014,6 +1016,12 @@ function workspaceCard(p, visit) {
     else if (p.open && !p.error && p.control === 'agent') {
       message = ['globe', text(visit.loading && visit.eligible.has(p.profile) ? 'Loading preview…' : 'No preview')]
     }
+    if (p.control === 'help_requested') {
+      const assistant = node('span', 'sora')
+      assistant.dataset.pose = 'review'
+      assistant.setAttribute('aria-hidden', 'true')
+      preview.append(assistant)
+    }
     preview.append(icon(message[0]), node('span', '', message[1]))
   }
   const footer = node('footer')
@@ -1143,7 +1151,7 @@ function renderCards() {
   if (!count) {
     const empty = group ? 'No workspaces yet' : 'No profiles yet'
     const missing = group ? 'No matching workspaces' : 'No matching profiles'
-    setLabel($('empty-list'), text(filtered ? missing : empty))
+    setLabel($('empty-list').querySelector('p'), text(filtered ? missing : empty))
   }
   if (focused && focused !== document.activeElement) {
     if (count) focusBoard(focused.dataset.key)
@@ -1272,6 +1280,7 @@ function renderCopy() {
   const success = copied === sessionKey(current)
   if (painted.copy === success) return
   painted.copy = success
+  greeting()
   $('copy').replaceChildren(icon(success ? 'check' : 'copy'), node('span', '', text(success ? 'Copied' : 'Copy MCP Command')))
   $('more').replaceChildren(icon(success ? 'check' : 'more'))
   hint($('more'), text(success ? 'Copied' : 'Workspace menu'))
@@ -1331,6 +1340,13 @@ function answer(accept) {
   })
 }
 
+function greeting() {
+  const art = $('greeting')
+  const typing = document.activeElement === address && address.value.length > 0
+  const pose = copied === sessionKey(current) ? 'done' : typing ? 'listen' : 'hello'
+  if (art.dataset.pose !== pose) art.dataset.pose = pose
+}
+
 function renderStart() {
   const start = $('start')
   start.hidden = !(canDisplay() && tab?.start && !current.dialog)
@@ -1344,6 +1360,7 @@ function renderStart() {
     profileBusy || !current ? 'Opening workspace…' : 'Loading page…')
   $('loading').firstElementChild.hidden = Boolean(current?.error)
   if (start.hidden) return
+  greeting()
   $('start-name').textContent = current.profileId + ' · ' + displayName(current)
   const button = $('start-action')
   button.hidden = !access.canControl

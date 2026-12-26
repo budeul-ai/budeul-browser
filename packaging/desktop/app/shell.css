@@ -133,7 +133,7 @@ input::placeholder { color: var(--muted); opacity: .88; }
 #page { position: relative; flex: 1; min-height: 0; overflow: auto; isolation: isolate; display: grid; }
 .empty { display: flex; align-self: center; justify-self: center; align-items: center; gap: 10px; color: var(--muted); }
 #closed { flex-direction: column; max-width: 90%; gap: 8px; }
-#closed .glyph { width: 32px; height: 32px; margin-bottom: 5px; }
+#closed .sora { width: min(21vh, 158px); }
 #closed strong { color: var(--ink); font-size: 17px; }
 #closed-name { max-width: 100%; }
 #reopen { margin-top: 10px; min-height: 36px; }
@@ -141,6 +141,10 @@ input::placeholder { color: var(--muted); opacity: .88; }
 .notice .message { flex: 1; max-height: 72px; }
 #error { color: var(--danger); background: var(--danger-bg); padding-block: 5px; }
 #error > button { min-height: 26px; }
+.notice .portrait { width: 30px; flex: none; border-radius: 50%; background-color: var(--base);
+  background-size: 218%; background-position: 57% 9%; box-shadow: 0 0 0 1px var(--line); }
+#help { padding-block: 5px; }
+.status.agent { color: var(--accent); background: color-mix(in srgb, var(--selected) 68%, transparent); }
 
 /* Vertical and horizontal tabs share one keyboard and focus order. */
 #sidebar { grid-area: sidebar; display: flex; flex-direction: column; padding: 12px 12px 10px; gap: 11px;
@@ -232,6 +236,24 @@ input::placeholder { color: var(--muted); opacity: .88; }
 .art::before { top: 100%; left: 0; transform: translate(-52%, -48%); }
 .art::after { bottom: 100%; right: 0; transform: translate(50%, 53%); }
 #start { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 19px; padding: 26px; }
+#greeting {
+  width: clamp(96px, 24vh, 190px); position: relative; margin-bottom: -10px;
+  background-image: var(--pose, var(--still)), radial-gradient(ellipse 48% 45% at 50% 55%, var(--selected), transparent);
+}
+#help:not([hidden]) ~ #page #greeting, body:has(#error:not([hidden])) #greeting { display: none; }
+#greeting::before { content: ""; position: absolute; width: 31%; height: 5%; left: 38%; bottom: 5%; z-index: -1;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 24%, transparent), transparent 70%); }
+#greeting::after { content: ""; position: absolute; left: 21%; top: 23%; width: 8%; aspect-ratio: 1;
+  background: #17c887; clip-path: polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%); }
+#greeting[data-pose=listen]::after { display: none; }
+#greeting[data-pose=done]::after { background: #f6b43b; left: 77%; top: 10%; width: 11%; }
+@media (prefers-reduced-motion: no-preference) {
+  #greeting { --pose: var(--motion); }
+  #greeting::after { animation: glint 1.6s ease-in-out 2; }
+  #greeting[data-pose=done]::after { animation: cheer .8s ease-out 2; }
+}
+@keyframes glint { 0%, 100% { scale: 1; } 50% { scale: .45; rotate: 45deg; } }
+@keyframes cheer { from { scale: .3; translate: 0 8px; } to { scale: 1.2; rotate: 90deg; translate: 0 -5px; } }
 .brand { display: flex; align-items: center; gap: 11px; letter-spacing: -.035em; font-size: 43px; font-weight: 710; }
 .brand img { width: 1.14em; height: 1.14em; }
 .identity { max-width: 80%; font-size: 13px; padding: 5px 12px; margin-top: -8px; }
@@ -271,7 +293,11 @@ input::placeholder { color: var(--muted); opacity: .88; }
   min-height: 0; grid-auto-rows: max-content; padding: 8px; margin: -8px; overflow: auto;
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #cards:empty { display: none; }
-#empty-list { text-align: center; color: var(--muted); padding: 40px 0; }
+#empty-list { text-align: center; color: var(--muted); padding: 12px 0; }
+#empty-list .sora { width: min(18vh, 140px); margin: 0 auto 6px; }
+.card.help_requested .preview { flex-direction: column; gap: 3px; background: color-mix(in srgb, var(--warning-bg) 54%, var(--base)); }
+.card.help_requested .sora { height: 64%; background-image: var(--still); }
+.card.help_requested .preview .glyph { display: none; }
 .board-footer { flex: none; justify-content: space-between; padding: 17px 0 0; margin-top: 27px; border-top: 1px solid var(--line); }
 #overview-current { color: var(--muted); gap: 9px; }
 #current-label { flex: none; font-size: 12px; }
@@ -361,7 +387,7 @@ dialog::backdrop { background: #0a27172b; }
   .board { padding-block: 16px; }
   .board header, .board-tools { margin-bottom: 12px; }
   .board-footer { margin-top: 18px; padding-top: 12px; }
-  #start { gap: 12px; }
+  #start { gap: 12px; padding-block: 14px; }
   #start .shortcuts { display: none; }
   #picker .choice { min-height: 50px; }
 }

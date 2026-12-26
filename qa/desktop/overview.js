@@ -76,8 +76,10 @@
   async function exercise() {
     const logos = document.querySelectorAll('.brand img')
     check(logos.length === 2, 'missing start or overview icon')
-    await Promise.all([...logos].map(img => img.decode()))
-    check([...logos].every(img => img.getAttribute('src') === 'icon.svg' && img.naturalWidth > 0), 'brand icon')
+    for (const img of logos) {
+      check(img.complete && img.getAttribute('src') === 'icon.svg' && img.naturalWidth > 0,
+        'brand icon failed to load in ' + img.closest('main').id)
+    }
     tabSearch()
     const web = { tabs: [{ id: 't1', active: true, document: 1, title: 'Example', url: 'https://example.invalid/' }] }
     const local = row('default', 'default', web)
@@ -131,6 +133,7 @@
     check(document.activeElement === card('work') && !calls.length && !previews.length, 'filter switched workspace')
     card('work').click()
     check(count('.card') === 1 && card('work/beta') && !previews.length, 'help filter or preview')
+    check(card('work/beta').querySelector('.sora')?.dataset.pose === 'review', 'missing help illustration')
     check(!card('work/beta').title.includes('private notice'), 'private message in tooltip')
     check(find('#board-matches').textContent.includes('1/3'), 'filtered count')
     show(rows.map(r => r.control === 'help_requested' ? { ...r, control: 'agent' } : r))
@@ -168,7 +171,7 @@
     find('#confirm').click()
     check(calls.length === 1 && calls[0].op === 'createWorkspace' && calls[0].profile === 'work', 'creation target')
   }
-  window.addEventListener('DOMContentLoaded', async () => {
+  window.addEventListener('load', async () => {
     try {
       await exercise()
       document.title = 'Overview QA passed'

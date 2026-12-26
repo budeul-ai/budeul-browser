@@ -77,7 +77,11 @@ Press **⌘⇧A** or **Ctrl+Shift+A** and type part of a title or host. Combine 
 | Paste | ⌘V | Ctrl+V |
 | Toggle full screen | ⌃⌘F | F11 |
 
-The green border marks a tab under agent control. The system’s reduced motion setting stops the animation while keeping the status visible.
+The green border follows the edges of the tab while the agent has control. Sora shows the current or most recent action in a small bubble. For example, `snapshot` reads the screen and `act.click` attempts a click. The bubble shows the operation, never the target or the typed value. A short action can stay visible for one second. Fast batches show the latest step. Check the page or the tool result to confirm success.
+
+Hover over Sora to see the content beneath her. Taking control hides the overlay. The system’s reduced motion setting keeps the border and assistant still. The Linux server image runs without Electron or these character assets.
+
+On a new tab Sora waves, listens as you type an address, and celebrates a successful **Copy MCP Command**. Different poses mark help requests, errors, closed workspaces and empty search results.
 
 ## Background startup
 

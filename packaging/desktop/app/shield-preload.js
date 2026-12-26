@@ -13,9 +13,15 @@ function stop() {
 async function covered(id) {
   return ipcRenderer.invoke('surface-covered', id).catch(() => false)
 }
-ipcRenderer.on('agent-control', (_, active) => {
-  stop()
-  document.getElementById('glow').hidden = active !== true
+ipcRenderer.on('agent-control', (_, active, cue) => {
+  const glow = document.getElementById('glow')
+  // An activity change is cosmetic. It must never interrupt a pending cover.
+  if (active !== true || glow.hidden) stop()
+  glow.hidden = active !== true
+  document.getElementById('assistant').dataset.pose = cue?.pose || 'think'
+  document.getElementById('tool').textContent = cue?.tool || ''
+  document.getElementById('action').textContent = cue?.label || ''
+  document.getElementById('speech').hidden = !cue?.label || glow.hidden
 })
 ipcRenderer.on('workspace-fade', (_, action, id) => {
   stop()
