@@ -9,6 +9,7 @@ import re
 import subprocess
 import uuid
 
+GUIDE_VERSION = "2.3.1"
 CANONICAL = "http://127.0.0.1:18080"
 SPACE_ID = None
 SPACE_NAME = None
@@ -29,7 +30,7 @@ def stop_for_space():
 
 
 def check_space_diagnostics(output):
-    # Ego 2.2.1 emits its hard-stop guidance even if the submitted JS catches the
+    # Ego emits its hard-stop guidance even if the submitted JS catches the
     # exception and exits successfully. Page/model output is framed separately.
     for line in output.splitlines():
         if line.startswith(MARK):
@@ -39,7 +40,7 @@ def check_space_diagnostics(output):
             r"Benchmark space is no longer under agent control$|"
             r"This task space is no longer assigned to the agent: its task has ended|"
             r"Control of this task space is with the user, either through task\.handOff\(\)|"
-            r"EGO_TASK_SPACE_(?:USER_IN_CONTROL|INACTIVE)\b)",
+            r"EGO_TASK_SPACE_(?:USER_IN_CONTROL|INACTIVE|NOT_FOUND)\b)",
             line.strip(),
         ):
             stop_for_space()
@@ -65,7 +66,7 @@ def space_script():
     if SPACE_ID is None:
         raise RuntimeError("initialize the benchmark TaskSpace first")
     return (
-        f"const task=await taskSpace({int(SPACE_ID)});"
+        f"const task=await useTaskSpace({int(SPACE_ID)});"
         f"if(task.ownership!=='agent'||task.name!=={json.dumps(SPACE_NAME)})"
         "throw Error('Benchmark space is no longer under agent control');\n"
     )
@@ -91,13 +92,14 @@ def benchmark_space(stack):
     ):
         raise ValueError("bad benchmark space identity")
     key = int(resume) if resume else SPACE_NAME
+    operation = "useTaskSpace" if resume else "createTaskSpace"
     info = ego(
-        "const task=await taskSpace(" + json.dumps(key) + ");"
+        f"const task=await {operation}(" + json.dumps(key) + ");"
         "console.log("
         + json.dumps(MARK)
         + "+JSON.stringify({id:task.spaceId,name:task.name,owner:task.ownership}));"
     )
-    if info["name"] != SPACE_NAME or info["owner"] != "agent":
+    if info["name"] != SPACE_NAME or info["owner"] != "agent" or (resume and info["id"] != key):
         stop_for_space()
     SPACE_ID = info["id"]
 
@@ -122,7 +124,7 @@ class Backend:
         self.origin = None
         self.ledger = None
         self.task = task
-        self.versions = {"browser": "ego lite", "space": "agent-owned", "guide": "2.2.1"}
+        self.versions = {"browser": "ego lite", "space": "agent-owned", "guide": GUIDE_VERSION}
         if task.get("fixture"):
             repo = Path(qa.REPO)
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
@@ -174,9 +176,9 @@ class Backend:
         ego(
             space_script()
             + """
-const pages=await task.pages();
+const pages=await task.tabs();
 for (const p of pages) {
-  if (p.label !== 'p1' && p.openedBy === 'agent') await p.close();
+  if (p.label && p.label !== 'p1' && p.openedBy === 'agent') await task.page(p.label).close();
 }
 const first=pages.find(p=>p.label==='p1');
 if (!first || first.openedBy !== 'agent') throw Error('Missing owned benchmark page');

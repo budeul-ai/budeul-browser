@@ -119,6 +119,9 @@ def install_fixture(podman: str, container: str, target: str) -> None:
     run([podman, "exec", "--user", "root", container, "mkdir", "-p", where])
     run([podman, "cp", binary, f"{container}:{where}/budeul-browser-fixture"])
     run([podman, "cp", os.path.join(QA_DIR, "fixtures", "site"), f"{container}:{where}/site"])
+    # Cargo inherits the evaluator's private umask. Only the disposable
+    # copy must be executable by the fixture's unprivileged container UID.
+    run([podman, "exec", "--user", "root", container, "chmod", "-R", "a+rX", where])
     run(
         [
             podman,
@@ -463,7 +466,7 @@ def load_budget_left(task: dict) -> tuple:
     return used + budget["per_run"] <= budget["per_hour"], used, budget["per_hour"]
 
 
-def build_fixture_tools() -> int:
+def build_fixture_tools(*, server_only=False) -> int:
     podman = which("podman")
     target = container_target(podman)
     env = dict(os.environ, CARGO_TARGET_DIR=QA_TARGET_DIR)
@@ -475,10 +478,10 @@ def build_fixture_tools() -> int:
         "--target",
         target,
         "-p",
-        "nb-cli",
-        "-p",
         "nb-fixture",
     ]
+    if not server_only:
+        cmd.extend(["-p", "nb-cli"])
     log(" ".join(cmd) + f"  (CARGO_TARGET_DIR={QA_TARGET_DIR})")
     return subprocess.call(cmd, cwd=REPO, env=env)
 

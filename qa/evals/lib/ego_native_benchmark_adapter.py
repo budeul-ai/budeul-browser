@@ -24,7 +24,7 @@ CAP = 20_000
 TOOL = {
     "name": "ego_nodejs",
     "description": (
-        "Run native ego-browser v2.2.1 Page JavaScript. Supply an async function body; "
+        f"Run native ego-browser v{bounded.GUIDE_VERSION} Page JavaScript. Supply an async function body; "
         "task is your dedicated Task Space, page is task.page('p1'), startUrl is the task URL "
         "on its assigned origin. Start navigation with await page.goto(startUrl). Use native "
         "page.snapshot(), page.click('@N'), page.fill(selector,value), page.press(selector,key), "

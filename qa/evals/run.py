@@ -118,6 +118,15 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def fixture_digest(root):
+    """Detect changes to served pages or grading endpoints across a resumed cohort."""
+    return digest({
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not path.name.startswith(".")
+    })
+
+
 def pin_cohort(out, cases, base, developer, backends, earlier_rows):
     """Persist compatibility before dispatching or skipping a cell in a resumed run."""
     path = out / "cohort.json"
@@ -134,6 +143,13 @@ def pin_cohort(out, cases, base, developer, backends, earlier_rows):
         "backends": backends,
         "tasks": {case["id"]: digest(case) for case in cases},
     }
+    if any(case["fixture"] for case in cases):
+        fixtures = fixture_digest(HERE.parent / "fixtures")
+        if any(row.get("tier") == "local" for row in earlier_rows) and "fixtures" not in saved:
+            raise ValueError("This local cohort has no fixture fingerprint. Choose a new --out.")
+        if saved.get("fixtures", fixtures) != fixtures:
+            raise ValueError("Cannot resume: local fixture sources changed. Choose a new --out.")
+        saved["fixtures"] = fixtures
     for group, values in incoming.items():
         for name, value in values.items():
             if name in saved[group] and saved[group][name] != value:
@@ -340,6 +356,11 @@ def replace_jsonl(path, records):
     temporary.replace(path)
 
 
+def median_recorded(rows, field):
+    values = [r[field] for r in rows if r.get(field) is not None]
+    return statistics.median(values) if values else None
+
+
 def write_summary(out, regrade=False):
     cells = collections.defaultdict(list)
     for row in scored_records(out, regrade):
@@ -349,7 +370,7 @@ def write_summary(out, regrade=False):
         attempted = [r for r in group if r.get("started_at")]
         results = collections.Counter(r["verdict"]["status"] for r in group)
         answers = [r for r in group if isinstance(r["verdict"].get("first_action_read_grounded"), bool)]
-        walls = [r["wall_s"] for r in attempted if r.get("wall_s") is not None]
+        metered = [r["usage"] for r in attempted if "totalTokens" in r.get("usage", {})]
         summary.append(
             {
                 "tier": tier,
@@ -362,7 +383,12 @@ def write_summary(out, regrade=False):
                 "results": dict(results),
                 "pass": results["pass"],
                 "grounded_no_result": results["no_result"],
-                "wall_median_s": statistics.median(walls) if walls else None,
+                "wall_median_s": median_recorded(attempted, "wall_s"),
+                "tool_wait_median_s": median_recorded(attempted, "tool_wait_s"),
+                "other_wall_median_s": median_recorded(attempted, "other_wall_s"),
+                "review_wait_s": sum(r.get("review_wait_s", 0) for r in attempted),
+                "tool_errors": sum(c.get("error", False) is True for r in group for c in r["calls"]),
+                "visual_results": sum(c.get("image", False) is True for r in group for c in r["calls"]),
                 "tool_calls": sum(len(r["calls"]) for r in group),
                 "model_rounds": sum(r["model_rounds"] for r in group),
                 "first_action_reads": len(answers),
@@ -371,6 +397,12 @@ def write_summary(out, regrade=False):
                 ),
                 "successful_side_effect_checks": sum(
                     r["verdict"].get("effect_ok") is True for r in group
+                ),
+                "metered": len(metered),
+                "total_tokens": sum(u["totalTokens"] for u in metered),
+                "mean_total_tokens": statistics.mean(u["totalTokens"] for u in metered) if metered else None,
+                "uncached_input_tokens": sum(
+                    u["inputTokens"] - u.get("cachedInputTokens", 0) for u in metered
                 ),
                 "input_tokens": sum(r["usage"].get("inputTokens", 0) for r in group),
                 "cached_input_tokens": sum(r["usage"].get("cachedInputTokens", 0) for r in group),
@@ -482,6 +514,10 @@ def main():
     if options.podman:
         options.image = qa.image_id(options.podman, options.image)
         options.target = qa.container_target(options.podman)
+        # The host pages and the copied server must come from the same
+        # checkout. A normal scripts/build.sh writes to a different target.
+        if any(c["fixture"] for c in cases) and qa.build_fixture_tools(server_only=True):
+            parser.error("could not build the local fixture server")
 
     def expire(*_):
         raise TimeoutError("evaluation deadline exceeded")
