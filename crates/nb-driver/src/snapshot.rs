@@ -15,7 +15,7 @@ use crate::capture::{self, Capture, Plan};
 use crate::model::State;
 use crate::refs::Binding;
 use crate::render::{self, Slice};
-use crate::tree::{Node, Place, Tree, flag};
+use crate::tree::{FormHint, Node, Place, Tree, flag};
 use crate::wait::Check;
 use crate::{Cancel, Inner, cdp_error, max_chars};
 
@@ -621,8 +621,12 @@ fn capture_notes(capture: &Capture, more_button_labels: bool) -> Vec<String> {
             capture.tree.nodes.len()
         ));
     }
-    if capture.tree.asks_for_a_secret() {
-        notes.push(SECRET_NOTE.to_owned());
+    match capture.tree.form_hint() {
+        Some(FormHint::Secret) => notes.push(SECRET_NOTE.to_owned()),
+        Some(FormHint::SignIn) if capture.tree.check().is_none() => {
+            notes.push(SIGN_IN_NOTE.to_owned());
+        }
+        _ => {}
     }
     notes
 }
@@ -632,10 +636,12 @@ fn capture_notes(capture: &Capture, more_button_labels: bool) -> Vec<String> {
 pub(crate) use nb_api::tools::bot_check_note;
 
 /// What an observation says when a secret field is in view outside the page's header, menus,
-/// sidebars and footer ([`crate::tree::Tree::asks_for_a_secret`]). A condition, so that a
+/// sidebars and footer ([`crate::tree::Tree::form_hint`]). A condition, so that a
 /// page that merely offers a sign-in does not send the reader to a person.
 pub(crate) const SECRET_NOTE: &str =
     "fields marked secret are for a person; if the task needs them filled, call request_help";
+
+const SIGN_IN_NOTE: &str = "If the owner must sign in, call request_help with reason=sign_in and a message before clicking login. Continue public tasks without signing in.";
 
 /// What an observation says of a tab that cannot be read because it waits for an answer.
 fn loading_note(url: &str) -> String {

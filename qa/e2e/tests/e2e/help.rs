@@ -15,6 +15,36 @@ use nb_e2e::live::{RETURN, Rfb, TAB, click_and_type};
 use nb_e2e::{Reply, Session, env};
 use serde_json::{Value, json};
 
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn only_a_visible_sign_in_submit_in_the_content_suggests_owner_help() {
+    let s = Session::open("/nav/account-links.html").await;
+    let hint = "call request_help with reason=sign_in";
+    for mode in ["viewport", "full", "interactive"] {
+        let public = s.snapshot(json!({"mode":mode})).await;
+        assert!(
+            public.is_ok() && !public.text().contains(hint),
+            "{}",
+            public.text()
+        );
+    }
+    s.goto("/workflows/human-handoff.html").await;
+    for mode in ["viewport", "full", "interactive"] {
+        let page = s.snapshot(json!({"mode":mode})).await;
+        assert!(page.is_ok(), "{}", page.text());
+        assert_eq!(page.text().matches(hint).count(), 1, "{}", page.text());
+    }
+    s.click("link", "운영 시간 보기").await;
+    let public = s.snapshot(json!({})).await;
+    assert!(
+        public.is_ok()
+            && public.text().contains("마루 회관 운영 시간")
+            && !public.text().contains(hint),
+        "{}",
+        public.text()
+    );
+}
+
 fn help_arguments(message: &str) -> Value {
     json!({"reason": "sign_in", "message": message})
 }

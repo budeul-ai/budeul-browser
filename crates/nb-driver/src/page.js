@@ -962,6 +962,7 @@
   // A script can queue work, remove itself and leave a convincing shell.
   // A late attachment cannot establish the document's history either.
   let mayBeStatic = document.readyState === 'loading';
+  let verifyAfterScan = false;
   let earlyRead = false;
   let timer = 0;
   let last = -1000;
@@ -1278,6 +1279,7 @@
       }
     }
     if (previous !== pendingState()) note(CLASSIFIED);
+    if (verifyAfterScan && !(pendingState() & UI_CHECKING)) verifyStaticPage();
     if (dirtyUI.size || recheck || discovery.size) scheduleChecks();
   }
 
@@ -1714,8 +1716,9 @@
     // A mutation after the first-read hint invalidates the shortcut even
     // when it changes only an attribute, not visible content.
     const revoke = earlyRead ? UNCERTAIN : 0;
-    if (mayBeStatic && (earlyRead || records.some(r => r.removedNodes.length ||
+    if (mayBeStatic && (earlyRead || verifyAfterScan || records.some(r => r.removedNodes.length ||
         (r.attributeName && /^on/i.test(r.attributeName))))) mayBeStatic = false;
+    verifyAfterScan = false;
     structuralChanges(records);
     for (const record of records) {
       for (const node of record.addedNodes) {
@@ -1764,14 +1767,31 @@
           !document.getAnimations().length) note(LARGE_PAGE);
       return;
     }
+    if (!mayBeStatic || document.scripts.length) return;
+    // A parser batch can exhaust the synchronous scan budget even on a
+    // small form. Once at most, let the already scheduled checks finish.
+    if (pendingState() & UI_CHECKING) {
+      verifyAfterScan = true;
+      return;
+    }
+    verifyStaticPage();
+  }
+
+  function verifyStaticPage() {
+    verifyAfterScan = false;
     if (!mayBeStatic || document.scripts.length ||
         pendingState() !== UI_CHECKED || pendingUI.size || sparseDeadline > performance.now()) return;
     const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
     let main, title = false, content = false, count = 0;
     for (let el = walker.nextNode(); el; el = walker.nextNode()) {
       if (++count > 160 || el.localName.includes('-') || el.shadowRoot || el.attributes.length > 32) return;
-      if (el.matches('script,iframe,frame,object,embed,meta[http-equiv="refresh" i],progress,[role="progressbar"],[aria-busy="true" i]')) return;
-      for (const attr of el.attributes) if (/^on/i.test(attr.name)) return;
+      if (el.matches('script,iframe,frame,object,embed,[is],meta[http-equiv="refresh" i],progress,[role="progressbar"],[aria-busy="true" i]')) return;
+      for (const attr of el.attributes) {
+        if (/^on/i.test(attr.name)) return;
+        // A link or form can run code without any script element.
+        if (/^(href|action|formaction)$/i.test(attr.localName) &&
+            (attr.value.length > 2048 || /^javascript:/i.test(attr.value.replace(/[\t\n\r]/g, '').trimStart()))) return;
+      }
       if (el.matches('main,[role="main"]')) {
         if (main) return;
         main = el;
@@ -1786,6 +1806,8 @@
     }
     if (!title || !content || document.getAnimations().length) return;
     if (timer) clearTimeout(timer);
+    // Preserve an uncertain report and its original fallback deadline.
+    if (bits & UNCERTAIN) send();
     bits |= STATIC_PAGE;
     send();
     earlyRead = true;

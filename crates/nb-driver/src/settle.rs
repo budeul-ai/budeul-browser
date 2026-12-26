@@ -554,6 +554,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn late_static_evidence_does_not_cancel_parse_uncertainty() {
+        let page = Page::open().await;
+        let initial = page
+            .between(RESULT, async {
+                page.started(NEXT);
+                page.committed(NEXT);
+                world(&page, &page.frame, 2);
+                page.loaded();
+                report_in(&page, 2, 585); // uncertain parser batch, checking UI
+                after(20).await;
+                report_in(&page, 2, 3080); // complete scan of the unchanged document
+            })
+            .await;
+        assert!(initial.after >= QUIET_AFTER_NAVIGATION);
+        let toggle = page
+            .between(RESULT, async {
+                report_in(&page, 2, 5129);
+            })
+            .await;
+        assert_eq!(toggle, ended(End::Observable, None, 20));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_native_change_needs_a_static_document_and_a_new_checked_report_for_each_action() {
         let page = Page::open().await;
         report_in(&page, 1, 3080); // classified, checked, static

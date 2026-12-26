@@ -452,6 +452,26 @@ async fn native_control_results_show_the_current_state_without_a_no_change_warni
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn deferred_scan_does_not_lose_the_static_form_control_change() {
+    // Formatted source has enough text nodes to exceed the first parser
+    // batch's synchronous scan budget even though the tree is small.
+    let s = Session::open("/workflows/reading-list.html").await;
+    let reply = s
+        .steps(json!([{"do":"click","role":"radio","name":"바다 산책"}]))
+        .await;
+    let text = reply.text();
+    assert!(
+        reply.is_ok()
+            && text.lines().any(|line| {
+                line.contains("radio \"바다 산책\"") && line.contains(" checked")
+            }),
+        "{text}"
+    );
+    assert!(!text.contains("no change seen yet"), "{text}");
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_live_status_replacement_can_still_be_an_intermediate_result() {
     let s = Session::open("/index.html").await;
     for variant in ["", "click-route", "locked", "aria-locked"] {
