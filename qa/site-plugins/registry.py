@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from fixture import Mirror, sign
+from fixture import Mirror, fixture_digest, official_dir, sign
 
 
 def publisher(binary, root):
@@ -63,8 +63,9 @@ def publisher(binary, root):
             binary,
             "--serial",
             "1",
-            repo / "plugins/navermap.json",
-            repo / "plugins/navershopping.json",
+            official_dir() / "navermap/plugin.json",
+            official_dir() / "navershopping/plugin.json",
+            official_dir() / "examples/erp",
         ],
         check=True,
     )
@@ -77,8 +78,13 @@ def publisher(binary, root):
     assert cli("registry", "--source", directory, "--root", first)["root_version"] == 1
     for site in ["navermap", "navershopping"]:
         assert cli("install", site + "@latest")["plugins"][0]["search"] == "enabled"
+    erp = cli("install", "acme-erp", "--approve-scope", fixture_digest(directory, "acme-erp"))["plugins"][0]
+    assert erp["tools"] == ["acme_erp_search_orders", "acme_erp_get_order"]
+    assert erp["permissions"]["session"] == "authenticated"
+    packed = (directory / (erp["sha256"] + ".json")).read_bytes()
+    assert b'"action":' not in packed and b'"steps":' in packed
     assert not any(p.suffix == ".pem" for p in directory.iterdir())
-    print("PASS production publisher → fresh signed registry → install both official packages", flush=True)
+    print("PASS production publisher → fresh signed registry → install official packages and a bundled ERP workflow", flush=True)
 
 
 def test(binary, root):
@@ -117,9 +123,9 @@ def test(binary, root):
     registry(True)
     registry(False)
     cmd("install", "navermap@latest", ok=False)
-    cmd("install", "navermap@latest", "--approve-scope")
+    cmd("install", "navermap@latest", "--approve-scope", fixture_digest(mirror.root, "navermap"))
     assert describe()["version"] == "1.1.0"
-    cmd("install", "navershopping@latest", "--approve-scope")
+    cmd("install", "navershopping@latest", "--approve-scope", fixture_digest(mirror.root, "navershopping"))
     print("PASS signature verification, trust-once and scope expansion", flush=True)
     tamper()
     cmd("refresh", ok=False)

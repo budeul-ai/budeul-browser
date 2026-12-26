@@ -33,6 +33,10 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 
 Open **budeul Browser** from the applications menu. The package puts `budeul-browser` on your `PATH`.
 
+## Add site tools
+
+Use matching desktop, CLI and daemon builds. Git and OpenSSH are required for Git-based installation over SSH. The Ubuntu package declares these dependencies. On macOS verify that `git --version` succeeds. [Install a site plugin](../plugins/README.md) as the desktop owner and use `workspace open <id> --plugins <id>` to grant its tools in a named workspace. A regular profile keeps its login and default tools. Use a separate public-search profile for Naver Map and Shopping.
+
 ## Choose a profile and workspace
 
 The app starts in the `default` workspace of the `default` profile. Press **⌘1** on macOS or **Ctrl+1** on Ubuntu to open **All profiles**. The screenshots show the current source build. Releases up to v0.1.2 use the earlier workspace overview.
@@ -77,7 +81,7 @@ Press **⌘⇧A** or **Ctrl+Shift+A** and type part of a title or host. Combine 
 | Paste | ⌘V | Ctrl+V |
 | Toggle full screen | ⌃⌘F | F11 |
 
-The green border follows the edges of the tab while the agent has control. Sora shows the current or most recent action in a small bubble. For example, `snapshot` reads the screen and `act.click` attempts a click. The bubble shows the operation, never the target or the typed value. A short action can stay visible for one second. Fast batches show the latest step. Check the page or the tool result to confirm success.
+The green border follows the edges of the tab while the agent has control. Sora shows the current or most recent action in a small bubble. For example, `snapshot` reads the screen and `act.click` attempts a click. The bubble shows the operation, never the target or the typed value. Place and product lookups distinguish search from detail. Other plugins show `plugin.run` to keep custom names and internal steps private. A short action can stay visible for one second. Fast batches show the latest step. Check the page or the tool result to confirm success.
 
 Hover over Sora to see the content beneath her. Taking control hides the overlay. The system’s reduced motion setting keeps the border and assistant still. The Linux server image runs without Electron or these character assets.
 

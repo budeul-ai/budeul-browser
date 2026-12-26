@@ -8,7 +8,8 @@
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_MULTI_WORKSPACE` | off | Manage isolated workspaces on a shared server Chromium, without whole-display live access |
 //! | `BUDEUL_BROWSER_PROFILE_KIND` | `regular` | `public_search` isolates the visitor profile |
-//! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first public desktop workspace |
+//! | `BUDEUL_BROWSER_INTRANET_ORIGINS` | empty | Exact HTTPS origins for explicitly granted authenticated plugins |
+//! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first named desktop workspace |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token for this workspace’s allowed tools |
 //! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
@@ -96,6 +97,7 @@ pub struct Config {
     pub engine: Engine,
     pub dev_cdp: bool,
     pub allow_loopback: bool,
+    intranet: nb_driver::Intranet,
     /// Shared by all workspaces backed by this profile's cookie jar.
     pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     pub tab_limit: usize,
@@ -265,6 +267,9 @@ impl ConfigError {
 pub struct ToolPolicy {
     pub public_search: bool,
     pub site_tools: Option<nb_api::site::SiteTools>,
+    pub intranet: nb_driver::Intranet,
+    // A name cannot be taken over by a later installation, even with identical bytes.
+    grants: std::collections::HashMap<nb_api::ToolName, (nb_api::site::Site, String)>,
 }
 impl ToolPolicy {
     fn read(
@@ -298,16 +303,20 @@ impl ToolPolicy {
             && (dev_cdp
                 || !(matches!(mode, Mode::SharedServer(_))
                     || matches!(engine, Engine::Native) && !workspace.is_default()))
-            || site_tools.is_some() != (public_search && !workspace.is_default())
+            || public_search && !workspace.is_default() && site_tools.is_none()
+            || site_tools.is_some()
+                && (dev_cdp || workspace.is_default() || !matches!(engine, Engine::Native))
         {
             return Err(ConfigError::new(
                 kind,
-                "public search needs isolated named workspaces, an explicit tool policy and no development CDP",
+                "plugin tools require a named workspace, an explicit policy and no development CDP",
             ));
         }
         Ok(Self {
             public_search,
             site_tools,
+            grants: std::collections::HashMap::new(),
+            intranet: nb_driver::Intranet::default(),
         })
     }
 }
@@ -346,6 +355,12 @@ impl Config {
         }
         let time_zone = time_zone(or("TZ", DEFAULT_TIME_ZONE))?;
         let dev_cdp = switch(&get, "BUDEUL_BROWSER_DEV_CDP", false)?;
+        let intranet_key = "BUDEUL_BROWSER_INTRANET_ORIGINS";
+        let intranet = get(intranet_key)
+            .map(|value| value.parse::<nb_driver::Intranet>())
+            .transpose()
+            .map_err(|error| ConfigError::new(intranet_key, error))?
+            .unwrap_or_default();
         let allow_loopback = switch(&get, "BUDEUL_BROWSER_ALLOW_LOOPBACK", false)?;
         // The setting this one replaced also opened private ranges, through which a container
         // reaches the machine it runs on. A deployment that still turns it on must not start
@@ -412,6 +427,7 @@ impl Config {
             time_zone,
             dev_cdp,
             allow_loopback,
+            intranet,
             cookie_edits: Arc::default(),
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
             step_timeout: Duration::from_secs(step_timeout),
@@ -433,27 +449,140 @@ impl Config {
         };
         nb_plugin::Store::new(base.join("plugins"), self.allow_loopback)
     }
-    pub fn allowed(&self, tool: nb_api::ToolName) -> bool {
-        if self.policy.public_search {
-            self.policy
-                .site_tools
-                .as_ref()
-                .is_some_and(|list| list.names().contains(&tool))
+    pub fn grant_plugins(&mut self) -> Result<(), &'static str> {
+        let store = self.plugins();
+        let selected = if let Some(tools) = &self.policy.site_tools {
+            if self.workspace.is_default() || self.dev_cdp {
+                return Err(
+                    "explicit plugin selection requires a named workspace without development CDP",
+                );
+            }
+            if tools.names().len() > 64 {
+                return Err("select at most 64 plugin tools");
+            }
+            if self.policy.public_search && tools.names().is_empty() {
+                return Err("public workspaces require an explicit public tool");
+            }
+            store
+                .resolve(tools.names())
+                .map(|(name, held)| held.map(|p| (name, p)))
+                .collect::<Result<Vec<_>, _>>()?
         } else {
-            tool.site().is_none()
+            if self.policy.public_search {
+                return if self.workspace.is_default() {
+                    Ok(())
+                } else {
+                    Err("public workspaces require --plugins or --tools")
+                };
+            }
+            if self.dev_cdp {
+                return Ok(());
+            }
+            let Ok(enabled) = store.active_tools() else {
+                tracing::warn!("cannot read plugin inventory, opening without plugin grants");
+                return Ok(());
+            };
+            if enabled.is_empty() {
+                return Ok(());
+            }
+            self.policy.site_tools = Some(
+                nb_api::site::SiteTools::try_from(
+                    enabled.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                )
+                .map_err(|_| "conflicting plugin tool names")?,
+            );
+            enabled
+        };
+        for (tool, held) in selected {
+            let id = held.manifest.id();
+            if self.policy.public_search && !held.manifest.public() {
+                return Err("an authenticated plugin requires a regular profile");
+            }
+            if matches!(held.manifest, nb_plugin::Manifest::Search(_))
+                && tool.detail()
+                && !self
+                    .policy
+                    .site_tools
+                    .as_ref()
+                    .is_some_and(|s| s.names().contains(&id.action(false)))
+            {
+                return Err("detail requires the matching search tool");
+            }
+            if !held.manifest.public()
+                && let nb_plugin::Manifest::Workflow(w) = &held.manifest
+            {
+                self.policy
+                    .intranet
+                    .grant(&self.intranet, &w.permissions.origins);
+            }
+            self.policy
+                .grants
+                .insert(tool, (id, held.installation.clone()));
+        }
+        Ok(())
+    }
+
+    pub fn allowed(&self, tool: nb_api::ToolName) -> bool {
+        if tool.is_plugin() {
+            self.policy.grants.contains_key(&tool)
+        } else {
+            !self.policy.public_search
         }
     }
+
+    pub fn permitted(&self, tool: nb_api::ToolName, held: &nb_plugin::Pinned) -> bool {
+        self.policy
+            .grants
+            .get(&tool)
+            .is_some_and(|(id, installation)| {
+                *id == held.manifest.id()
+                    && *installation == held.installation
+                    && (!self.policy.public_search || held.manifest.public())
+                    && (!matches!(held.manifest, nb_plugin::Manifest::Search(_))
+                        || !tool.detail()
+                        || self.allowed(id.action(false)))
+            })
+    }
+
+    fn visible<T>(
+        &self,
+        render: impl Fn(nb_api::ToolName, &nb_plugin::Pinned) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        if !self.policy.public_search && self.policy.site_tools.is_none() {
+            return None;
+        }
+        let names = self
+            .policy
+            .site_tools
+            .as_ref()
+            .map_or(&[][..], nb_api::site::SiteTools::names);
+        let store = self.plugins();
+        Some(
+            store
+                .resolve(names)
+                .filter_map(|(tool, pin)| {
+                    let held = pin.ok()?;
+                    if self.permitted(tool, &held) {
+                        render(tool, &held)
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+        )
+    }
+
     pub fn available(&self) -> Option<Vec<nb_api::ToolName>> {
-        self.policy.public_search.then(|| {
-            let store = self.plugins();
-            self.policy
-                .site_tools
-                .iter()
-                .flat_map(|s| s.names().iter().copied())
-                .filter(|t| store.pin(*t).is_ok())
-                .collect()
+        self.visible(|tool, _| Some(tool))
+    }
+
+    pub fn plugin_catalog(&self) -> Option<nb_api::mcp::PluginCatalog> {
+        Some(nb_api::mcp::PluginCatalog {
+            public: self.policy.public_search,
+            tools: self.visible(|tool, p| p.manifest.spec(tool))?,
         })
     }
+
     pub fn desktop(&self) -> bool {
         matches!(self.mode, Mode::Desktop(_))
     }
@@ -543,6 +672,8 @@ impl Config {
             policy: ToolPolicy {
                 public_search: self.policy.public_search,
                 site_tools: None,
+                grants: std::collections::HashMap::new(),
+                intranet: nb_driver::Intranet::default(),
             },
             engine: self.engine.clone(),
             workspace: id.clone(),
@@ -556,6 +687,7 @@ impl Config {
             time_zone: self.time_zone.clone(),
             dev_cdp: self.dev_cdp,
             allow_loopback: self.allow_loopback,
+            intranet: self.intranet.clone(),
             cookie_edits: Arc::clone(&self.cookie_edits),
             tab_limit: self.tab_limit,
             step_timeout: self.step_timeout,

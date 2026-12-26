@@ -51,12 +51,12 @@ def one(call, site, q, detail, origin, kind):
 
     start = time.monotonic_ns()
     if kind == "site":
-        result = ask(site, "search", q, "--limit", "1")["data"]
+        result = ask("plugin", "run", f"{site}_search", "--args", json.dumps({"query": q, "limit": 1}))["data"]
         assert result["status"] == "ok" and result["query"] == q and result["ads_skipped"] == 1
         first = result["items"][0]
         assert first["label"] == ("모의 식당" if site == "navermap" else "무선 마우스 M")
         if detail:
-            answer = ask(site, "detail", first["item_id"])["data"]
+            answer = ask("plugin", "run", f"{site}_detail", "--args", json.dumps({"item_id": first["item_id"]}))["data"]
             assert answer["item_id"] == first["item_id"] and answer["label"] == first["label"]
             if site == "navermap":
                 assert answer["address"] == "예시로 10"

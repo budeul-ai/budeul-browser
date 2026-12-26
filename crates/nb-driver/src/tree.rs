@@ -103,6 +103,9 @@ pub(crate) mod flag {
     /// A folded row made from two nonempty, plain cells. Preserve its
     /// structure instead of trying to infer it from the rendered separator.
     pub const CELL_PAIR: u32 = 1 << 30;
+    /// Only real cells with unambiguous separators can be unpacked by a
+    /// plugin. A row's accessible label alone is never structured data.
+    pub const FOLDED_CELLS: u32 = 1 << 31;
 }
 
 /// Where a node is relative to the viewport.
@@ -1370,15 +1373,19 @@ fn fold_row(build: &mut Build, name: &mut String) {
     if build.children.is_empty() || chars > ROW_CHARS {
         return;
     }
+    let visible = |node: &Node| !node.name.is_empty() && !node.has(flag::SECRET | flag::UNDRAWN);
     if let [Piece::Node(label), Piece::Node(value)] = build.children.as_slice()
         && matches!(&*label.node.role, "rowheader" | "cell" | "gridcell")
         && matches!(&*value.node.role, "cell" | "gridcell")
-        && !label.node.name.is_empty()
-        && !value.node.name.is_empty()
-        && !label.node.has(flag::SECRET | flag::UNDRAWN)
-        && !value.node.has(flag::SECRET | flag::UNDRAWN)
+        && visible(&label.node)
+        && visible(&value.node)
     {
         build.node.flags |= flag::CELL_PAIR;
+    }
+    if build.children.iter().all(|piece| {
+        matches!(piece, Piece::Node(cell) if visible(&cell.node) && !cell.node.name.contains(ROW_BAR))
+    }) {
+        build.node.flags |= flag::FOLDED_CELLS;
     }
     name.clear();
     build.node.shown = None;

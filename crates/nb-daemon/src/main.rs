@@ -109,7 +109,7 @@ fn init_logging() {
     }
 }
 
-async fn run(config: Config) -> Result<(), Error> {
+async fn run(mut config: Config) -> Result<(), Error> {
     // Take both leases before unlinking any stale Unix socket or touching the
     // browser. Alternate run directories cannot attach to a profile twice.
     let _leases = if config.desktop() || config.multi_server() {
@@ -145,6 +145,13 @@ async fn run(config: Config) -> Result<(), Error> {
             }
         }
     }
+    // A desktop launcher has already handled startup before taking its lease.
+    if !config.desktop() && !config.policy.public_search && !config.dev_cdp {
+        let plugins = config.plugins();
+        tokio::task::spawn_blocking(move || plugins.renew_expired())
+            .await
+            .map_err(io::Error::other)?;
+    }
     if config.policy.public_search {
         let plugins = config.plugins();
         tokio::spawn(async move {
@@ -171,6 +178,7 @@ async fn run(config: Config) -> Result<(), Error> {
         } else if config.native() {
             profile::run(config, None, stop).await
         } else {
+            config.grant_plugins().map_err(io::Error::other)?;
             WorkspaceRuntime::bind(config)
                 .await?
                 .run(workspace::Host::Dedicated(client), stop)

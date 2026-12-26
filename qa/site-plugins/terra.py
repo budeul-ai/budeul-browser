@@ -14,7 +14,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from fixture import Mirror
+from fixture import Mirror, fixture_digest, official_dir
 from terra_pages import ORIGIN, TASKS, make_case
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +42,9 @@ def timeout(*_):
 
 
 class Connection:
-    """A fresh profile whose only model-facing channel is its actual stdio MCP server."""
+    """A fresh profile with a scoped CLI or an actual stdio MCP connection."""
 
-    def __init__(self, stack, image, case, plugin):
+    def __init__(self, stack, image, case, plugin, *, cli_only=False):
         name = self.name = "budeul-browser-qa-terra-" + uuid.uuid4().hex[:16]
         opts = [
             "--network",
@@ -58,7 +58,7 @@ class Connection:
             "--env",
             "BUDEUL_BROWSER_STEP_TIMEOUT=5",
         ]
-        if plugin:
+        if plugin and not cli_only:
             opts += ["--env", "BUDEUL_BROWSER_PROFILE_KIND=public_search"]
         qa.run(
             ["podman", "run", "--pull=never", "--detach", "--volume", "/data", "--name", name, *opts, image]
@@ -93,6 +93,9 @@ class Connection:
             if plugin:
                 stamp = int(command("date", "+%s").stdout)
                 Mirror(folder / "registry", ORIGIN, clock=lambda: stamp)
+                approved = {
+                    name: fixture_digest(folder / "registry", name) for name in ("navermap", "navershopping")
+                }
             qa.run(["podman", "cp", str(folder), name + ":/opt/"])
         qa.run(["podman", "exec", "--user", "root", name, "chmod", "-R", "a+rX", "/opt/experiment"])
         qa.run(
@@ -126,14 +129,24 @@ class Connection:
                 "/opt/experiment/registry/1.root.json",
             )
             for package in ("navermap", "navershopping"):
-                owner("plugin", "install", package + "@latest", "--approve-scope")
+                owner("plugin", "install", package + "@latest", "--approve-scope", approved[package])
         ws = owner(*MANAGER, "workspace", "ensure", "--thread-id", "paired-model-test")["workspace"]
+        self.workspace = ws
+        if cli_only:
+            return
         owner(*MANAGER, "workspace", "open", ws, *(["--tools", ",".join(SITE)] if plugin else []))
-        target = [*MANAGER, "--workspace", ws]
+        self.connect_mcp(stack)
+        if {t["name"] for t in self.tools} != (set(SITE) if plugin else TOOLS):
+            raise RuntimeError("unexpected MCP inventory")
+
+    def connect_mcp(self, stack):
+        target = [*MANAGER, "--workspace", self.workspace]
         # The named socket belongs to the launcher. The model gets only the
         # discovered tools, with no shell, bridge credentials or raw client.
         uid = "1000:1000"
-        self.wire = JsonLines(["podman", "exec", "-i", "--user", uid, name, "budeul-browser", *target, "mcp"])
+        self.wire = JsonLines(
+            ["podman", "exec", "-i", "--user", uid, self.name, "budeul-browser", *target, "mcp"]
+        )
         stack.callback(self.wire.close)
         self.handshake = self.wire.rpc(
             "initialize",
@@ -146,8 +159,6 @@ class Connection:
         )
         self.wire.send(jsonrpc="2.0", method="notifications/initialized")
         self.tools = self.wire.rpc("tools/list", {}, mcp=True)["tools"]
-        if {t["name"] for t in self.tools} != (set(SITE) if plugin else TOOLS):
-            raise RuntimeError("unexpected MCP inventory")
 
     def audit(self):
         logs = qa.run(["podman", "exec", self.name, "cat", "/tmp/site-model-audit.jsonl"]).stdout
@@ -167,13 +178,16 @@ class Browser:
             for t in conn.tools:
                 self.by_tool[t["name"]] = conn
 
+    def reject(self, _name, message):
+        return message, True
+
     def call(self, name, args):
         if name == "request_help":
-            return "로그인이나 사용자 인계가 필요 없는 공개 조회 과제입니다.", True
+            return self.reject(name, "로그인이나 사용자 인계가 필요 없는 공개 조회 과제입니다.")
         if name == "act":
             for step in args.get("steps", []) or []:
                 if not isinstance(step, dict):
-                    return "잘못된 단계입니다.", True
+                    return self.reject(name, "잘못된 단계입니다.")
                 if (
                     step.get("do") in ("upload", "pointer", "dialog", "diagnostics", "cookie")
                     or step.get("do") == "tab"
@@ -181,13 +195,21 @@ class Browser:
                     or "url" in step
                     and step["url"] != self.case["start"]
                 ):
-                    return "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요.", True
-        if name == "extract" and args.get("what") in ("downloads", "requests", "performance", "console", "cookies"):
-            return "이 과제에서는 공개 화면의 내용만 확인하세요.", True
+                    return self.reject(
+                        name, "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요."
+                    )
+        if name == "extract" and args.get("what") in (
+            "downloads",
+            "requests",
+            "performance",
+            "console",
+            "cookies",
+        ):
+            return self.reject(name, "이 과제에서는 공개 화면의 내용만 확인하세요.")
         result = self.by_tool[name].wire.rpc("tools/call", {"name": name, "arguments": args}, mcp=True)
         text, images = qa.result_text(result["content"])
         if images:
-            return "텍스트로 확인하세요.", True
+            return self.reject(name, "텍스트로 확인하세요.")
         return text, bool(result.get("isError"))
 
 
@@ -350,10 +372,10 @@ def main():
             HERE / "terra_pages.py",
             HERE / "fixture.py",
             HERE.parent / "evals/lib/model_session.py",
-            *sorted((HERE.parents[1] / "plugins").glob("*.json")),
+            *sorted(official_dir().glob("*/plugin.json")),
         ]
         guidance = (
-            (HERE.parents[1] / "skills/budeul-browser/mcp-public.md").read_text().strip()
+            (HERE.parents[1] / "skills/budeul-browser/mcp-sites.md").read_text().strip().replace("{tools}", ", ".join(SITE))
             if args.use_instructions
             else None
         )
@@ -362,7 +384,7 @@ def main():
             "image": image,
             "model": MODEL,
             "instructions": digest([BASE, DEVELOPER]),
-            "files": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sources},
+            "files": {f"{f.parent.name}/{f.name}": hashlib.sha256(f.read_bytes()).hexdigest() for f in sources},
         }
         pin = out / "cohort.json"
         if pin.exists() and json.loads(pin.read_text()) != cohort:

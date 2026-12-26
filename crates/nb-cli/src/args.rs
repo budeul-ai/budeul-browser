@@ -119,8 +119,8 @@ pub enum Command {
     /// List, create, open, or close workspaces.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
-    /// Install, inspect and update the signed public site rules (owner only).
-    #[command(subcommand)]
+    /// Install, inspect, update or run a site plugin. Only the owner can manage packages.
+    #[command(subcommand, visible_alias = "plugins")]
     Plugin(PluginCommand),
     /// Search public Naver Map results or inspect one verified candidate.
     #[command(subcommand)]
@@ -185,7 +185,7 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum SkillCommand {
-    /// Install SKILL.md without overwriting custom files or modifying shell or MCP settings.
+    /// Install or update the bundled SKILL.md. Preserve custom files, links, shell and MCP settings.
     Install(SkillOptions),
     /// Check selected installations without writing files. Exits 1 if any are missing or differ.
     Status(SkillOptions),
@@ -233,7 +233,10 @@ pub enum WorkspaceCommand {
     /// Open or resume a workspace. Desktop sessions require the app to be running.
     Open {
         id: WorkspaceId,
-        /// Public profiles only. Comma-separated MCP names, e.g. `navermap_search,navermap_detail`.
+        /// Limit this named workspace to these plugins. New regular workspaces use all enabled plugins by default.
+        #[arg(long, value_delimiter = ',', conflicts_with = "tools")]
+        plugins: Vec<nb_api::site::Site>,
+        /// Limit plugin tools to this list, or use none for only the built-in tools.
         #[arg(long)]
         tools: Option<nb_api::site::SiteTools>,
         /// Serve this workspace's authenticated MCP endpoint on 127.0.0.1.
@@ -527,29 +530,54 @@ pub enum SiteCommand {
 
 #[derive(Subcommand)]
 pub enum PluginCommand {
-    /// Install navermap@latest or navershopping@latest.
+    /// Install an official name, a Git URL, `github:OWNER/REPO[/DIR]` or a local directory.
     Install {
-        package: String,
+        source: String,
+        /// Directory containing plugin.json inside the repository.
         #[arg(long)]
-        approve_scope: bool,
+        package: Option<String>,
+        /// Git ref, branch, tag or full commit (default HEAD).
+        #[arg(long = "ref")]
+        revision: Option<String>,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
-    /// Switch to the latest compatible stable release.
+    /// Show granted plugin tools in this workspace. Give a name to read its input schema.
+    Tools { name: Option<String> },
+    /// Call a qualified plugin tool with a JSON object in the selected workspace.
+    Run {
+        /// MCP tool name, e.g. `acme_erp_search_orders`, or a plugin ID followed by ACTION.
+        name: String,
+        action: Option<String>,
+        /// JSON object. Use '-' to read it from stdin.
+        #[arg(long, default_value = "{}")]
+        args: String,
+        #[command(flatten)]
+        call: Call,
+    },
+    /// Remove the package and revoke its grants.
+    Uninstall { site: nb_api::site::Site },
+    /// Refresh from the installed Git ref, directory or signed registry.
     Update {
         site: nb_api::site::Site,
-        #[arg(long)]
-        approve_scope: bool,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
     /// Restore the previous compatible, unrevoked release.
     Rollback {
         site: nb_api::site::Site,
-        #[arg(long)]
-        approve_scope: bool,
+        /// Approve only the exact package digest printed by the scope review.
+        #[arg(long, value_name = "SHA256")]
+        approve_scope: Option<String>,
     },
     /// Stop a plugin immediately on this installation.
     Disable { site: nb_api::site::Site },
     /// Re-enable an installed version after checking current policy.
     Enable { site: nb_api::site::Site },
     /// Show the active version, digest and availability.
+    #[command(visible_alias = "inspect")]
     Describe { site: nb_api::site::Site },
     /// List the installed plugins.
     List,
@@ -562,6 +590,13 @@ pub enum PluginCommand {
         #[arg(long)]
         root: PathBuf,
     },
-    /// Validate a data package without installing it.
+    /// Create one validated JSON file from a local package for offline installation.
+    Pack {
+        file: PathBuf,
+        /// New output file. An existing path is never overwritten.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Validate a local manifest or package directory without installing it.
     Check { file: PathBuf },
 }

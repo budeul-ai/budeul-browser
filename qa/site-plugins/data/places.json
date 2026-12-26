@@ -1,0 +1,55 @@
+{
+  "id": "sample-places",
+  "version": "1.0.4",
+  "engine_api": 1,
+  "start": "https://start.example/list",
+  "landing_paths": [
+    "/",
+    "/p/"
+  ],
+  "search": {
+    "binding": "frame_query_new_document",
+    "input_role": "combobox",
+    "input_names": [
+      "Search"
+    ],
+    "origin": "https://list.example",
+    "paths": [
+      "/results"
+    ],
+    "frame_title": "Results",
+    "query_key": "query",
+    "ad_labels": [
+      "광고",
+      "스폰서"
+    ],
+    "empty_labels": [],
+    "top_path": "/find/{query}"
+  },
+  "detail": {
+    "binding": "place_path_frame_match",
+    "origins": [
+      "https://entry.example"
+    ],
+    "paths": [
+      "/record/{id}"
+    ],
+    "frame_title": "Details",
+    "fields": {
+      "address": [
+        "주소"
+      ],
+      "hours": [
+        "영업시간"
+      ],
+      "group_seating": [
+        "단체 이용 가능",
+        "단체석"
+      ]
+    },
+    "top_path": "/find/{query}/view/{id}"
+  },
+  "login_origins": [
+    "https://login.example"
+  ]
+}

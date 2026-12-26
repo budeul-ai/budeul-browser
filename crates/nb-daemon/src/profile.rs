@@ -95,27 +95,11 @@ impl ProfileRuntime {
         })
     }
 
-    async fn start(&mut self, config: Config) -> Result<(), OpenError> {
+    async fn start(&mut self, mut config: Config) -> Result<(), OpenError> {
         let id = config.initial_workspace().clone();
-        if config.policy.public_search && !id.is_default() {
-            let tools = config
-                .policy
-                .site_tools
-                .as_ref()
-                .ok_or(OpenError::Conflict("public workspaces require --tools"))?;
-            let store = config.plugins();
-            let current = store.clone();
-            // If the application was asleep past the index expiry, give the
-            // registry a chance to renew it before deciding whether to open.
-            let _ = tokio::task::spawn_blocking(move || current.refresh(false, None)).await;
-            for &tool in tools.names() {
-                store.pin(tool).map_err(OpenError::Conflict)?;
-            }
-        } else if config.policy.site_tools.is_some() {
-            return Err(OpenError::Conflict(
-                "site tools require a named public workspace",
-            ));
-        }
+        // The request handler already attempted renewal outside this queue.
+        // Re-read the catalog at the point the workspace actually opens.
+        config.grant_plugins().map_err(OpenError::Conflict)?;
         let tokens = Arc::clone(&config.tokens);
         if let Some(key) = &tokens.agent
             && self.active.values().any(|entry| {
@@ -181,7 +165,7 @@ impl ProfileRuntime {
             }
             if sharing.is_some() || request.tools.is_some() || self.base.policy.public_search {
                 return Err(OpenError::Conflict(
-                    "workspace already open. Close this workspace before enabling MCP",
+                    "workspace already open. Close it before changing MCP or plugin grants",
                 ));
             }
             return Ok(());
@@ -203,11 +187,13 @@ impl ProfileRuntime {
                 row["open"] = json!(slot.is_some());
                 if self.base.policy.public_search {
                     row["public_search"] = json!(true);
-                    if let Some(slot) = slot {
-                        row["generation"] = json!(slot.generation);
-                        row["tools"] = json!(slot.config.policy.site_tools);
-                        row["available_tools"] = json!(slot.config.available());
-                    }
+                }
+                if let Some(slot) = slot
+                    && slot.config.policy.site_tools.is_some()
+                {
+                    row["generation"] = json!(slot.generation);
+                    row["tools"] = json!(slot.config.policy.site_tools);
+                    row["available_tools"] = json!(slot.config.available());
                 }
                 row["control"] = json!(slot.map(|s| s.control.state()));
                 if let Some(port) = slot.and_then(|s| s.port) {
@@ -224,7 +210,7 @@ impl ProfileRuntime {
             Action::Open(request) => {
                 let id = request.workspace.clone();
                 self.open(request).await?;
-                if self.base.policy.public_search {
+                if self.active[&id].config.policy.site_tools.is_some() {
                     let slot = &self.active[&id];
                     Ok(
                         json!({"profile":"default","workspace":id,"open":true,"tools":slot.config.policy.site_tools,"available_tools":slot.config.available(),"generation":slot.generation}),
@@ -300,7 +286,19 @@ impl ProfileRuntime {
                     let Some(Command{action,reply})=command else {return Ok(())};
                     if !reply.is_closed() {
                         let quit=matches!(action,Action::Quit);
-                        let _=reply.send(self.manage(action).await);
+                        let opening=match &action {
+                            Action::Open(request) if !self.active.contains_key(&request.workspace) => Some(request.workspace.clone()),
+                            _=>None,
+                        };
+                        let outcome=self.manage(action).await;
+                        if let Err(Ok(_))=reply.send(outcome)
+                            && let Some(id)=opening
+                            && let Some(slot)=self.active.get_mut(&id) {
+                            // The owner went away while binding listeners. Never
+                            // leave a new grant behind or close a pre-existing one.
+                            slot.closing=true;
+                            slot.quit.notify_one();
+                        }
                         if quit { return Ok(()); }
                     }
                 }
@@ -334,6 +332,7 @@ pub(super) async fn run(
         tx,
         profile.shutdown.subscribe(),
         config.multi_server(),
+        config.plugins(),
     )?;
     let mut area = JoinSet::new();
     if let (Some(input), Some(settings)) = (&profile.input, &config.input) {
@@ -391,6 +390,7 @@ mod tests {
 
     fn open(name: &str) -> OpenWorkspace {
         OpenWorkspace {
+            plugins: Vec::new(),
             tools: None,
             workspace: name.parse().unwrap(),
             mcp_port: None,

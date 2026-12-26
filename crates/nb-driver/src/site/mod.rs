@@ -1,14 +1,15 @@
-//! Bounded public workflows. A call owns one driver turn, including all observations.
+//! Bounded plugin workflows. A call owns one driver turn, including all observations.
 //! Nothing returned by this module exposes selectors, handles, frames or raw page text.
 mod evidence;
 mod fields;
+mod workflow;
 
 use nb_api::{
     ApiError, CallId, ErrorCode, TabId, ToolName,
-    site::{Input, Search, Site},
+    site::{Binding, Input, Search, Site},
     tools::{ActArgs, ElementTarget, Observe, PageEvent, Step, TabOp},
 };
-use nb_plugin::{Package, Pinned};
+use nb_plugin::{Invocation, Manifest, Package, Pinned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
@@ -30,7 +31,7 @@ impl From<ApiError> for Failure {
             ErrorCode::Obscured => "obscured",
             ErrorCode::NotVisible => "not_visible",
             ErrorCode::Disabled => "disabled",
-            ErrorCode::BotCheck => "blocked",
+            ErrorCode::BotCheck => "page_check",
             ErrorCode::SecretField => "needs_user",
             ErrorCode::BlockedUrl => "origin_denied",
             ErrorCode::ApprovalRequired | ErrorCode::DeniedByPolicy | ErrorCode::Forbidden => {
@@ -73,7 +74,7 @@ struct Previous {
     tab: TabId,
     query: String,
     digest: String,
-    epoch: u64,
+    epoch: (u64, u64),
     revision: u64,
     evidence: Proof,
     candidates: BTreeMap<String, Row>,
@@ -83,10 +84,35 @@ struct Previous {
 #[derive(Default)]
 pub struct Session {
     previous: BTreeMap<Site, Previous>,
-    tabs: BTreeMap<Site, TabId>,
-    detail_tab: Option<TabId>,
+    tabs: BTreeMap<Site, PluginTab>,
+    details: BTreeMap<Site, PluginTab>,
 }
+
+/// A tab belongs to the workspace. A plugin may reuse it only until another
+/// caller navigates or edits it, or a person intervenes.
+struct PluginTab {
+    id: TabId,
+    saved: Option<Ownership>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Ownership {
+    document: u64,
+    address: Box<str>,
+    input: u64,
+    people: crate::People,
+    installation: String,
+}
+
+impl PluginTab {
+    fn new(id: TabId) -> Self {
+        Self { id, saved: None }
+    }
+}
+
 pub struct Request<'a> {
+    /// Storage follows the workspace's profile, never the plugin's name.
+    pub visitor: bool,
     pub call: &'a CallId,
     pub tool: ToolName,
     pub pin: &'a Pinned,
@@ -131,7 +157,16 @@ impl Restriction<'_> {
             );
             return Err(deny());
         }
-        let p = &self.request.pin.package;
+        let p = match &self.request.pin.manifest {
+            Manifest::Search(p) => p,
+            Manifest::Workflow(w) => {
+                return if workflow::permitted(step, target, self.href, &w.permissions) {
+                    Ok(())
+                } else {
+                    Err(deny())
+                };
+            }
+        };
         if let Some(form) = &step.form
             && (!form.action.is_empty()
                 && ![p.search.origin.as_str(), step.facts.origin.as_str()]
@@ -164,13 +199,13 @@ struct Flow<'a> {
 }
 
 impl Driver {
-    pub async fn public_action(
+    pub async fn plugin_action(
         &self,
         session: &mut Session,
         req: &Request<'_>,
-        args: Input,
+        args: Invocation,
     ) -> Result<Value> {
-        if req.tool.site() != Some(req.pin.package.id) || self.inner.options.pictures.is_some() {
+        if !req.pin.manifest.names().contains(&req.tool) {
             return Err(Failure("forbidden"));
         }
         let _turn = self.inner.enter(req.tool, req.cancel).await?;
@@ -179,18 +214,85 @@ impl Driver {
             request: req,
         };
         flow.authorized()?;
+        flow.release_changed_tabs(session);
+        if self.inner.options.native {
+            self.inner.lock().begin_plugin(match &req.pin.manifest {
+                Manifest::Search(package) => Some(package.binding()),
+                Manifest::Workflow(_) => None,
+            });
+        }
         let result = match args {
-            Input::Search(s) if !req.tool.detail() => flow.search(session, s).await,
-            Input::Detail(d) if req.tool.detail() => flow.detail(session, &d.item_id).await,
-            _ => Err(Failure("forbidden")),
+            Invocation::Search(Input::Search(s)) if !req.tool.detail() => {
+                flow.search(session, s).await
+            }
+            Invocation::Search(Input::Detail(d)) if req.tool.detail() => {
+                flow.detail(session, &d.item_id).await
+            }
+            Invocation::Workflow { steps, .. } => flow.workflow(session, steps).await,
+            Invocation::Search(_) => Err(Failure("forbidden")),
         };
         flow.authorized()?;
+        flow.remember_tabs(session);
         result
     }
 }
+
 impl Flow<'_> {
-    fn package(&self) -> &Package {
-        &self.request.pin.package
+    fn ownership(&self, id: TabId) -> Option<Ownership> {
+        let people = self.inner.policy.people();
+        let state = self.inner.lock();
+        let tab = state.tabs.get(&id)?;
+        let frame = tab.main_frame()?;
+        if frame.pending || frame.refused || tab.dialog.is_some() {
+            return None;
+        }
+        Some(Ownership {
+            document: frame.doc,
+            address: tab.url().into(),
+            input: tab.stamp.input,
+            people,
+            installation: self.request.pin.installation.clone(),
+        })
+    }
+
+    fn owns(&self, tab: &PluginTab) -> bool {
+        if self.request.visitor {
+            return self.inner.lock().tabs.contains_key(&tab.id);
+        }
+        tab.saved.is_some() && tab.saved == self.ownership(tab.id)
+    }
+
+    fn release_changed_tabs(&self, session: &mut Session) {
+        let site = self.request.pin.manifest.id();
+        if session.tabs.get(&site).is_some_and(|tab| !self.owns(tab)) {
+            session.tabs.remove(&site);
+            session.previous.remove(&site);
+        }
+        if session
+            .details
+            .get(&site)
+            .is_some_and(|tab| !self.owns(tab))
+        {
+            session.details.remove(&site);
+        }
+    }
+
+    fn remember_tabs(&self, session: &mut Session) {
+        if !self.request.visitor {
+            let site = self.request.pin.manifest.id();
+            for tabs in [&mut session.tabs, &mut session.details] {
+                if let Some(tab) = tabs.get_mut(&site) {
+                    tab.saved = self.ownership(tab.id);
+                }
+            }
+        }
+    }
+
+    fn package(&self) -> Result<&Package> {
+        match &self.request.pin.manifest {
+            Manifest::Search(p) => Ok(p),
+            Manifest::Workflow(_) => Err(Failure("forbidden")),
+        }
     }
     fn authorized(&self) -> Result<()> {
         if let Some(e) = self.request.cancel.stopped().or_else(|| {
@@ -217,7 +319,21 @@ impl Flow<'_> {
         let Captured::Page(cap) = cap else {
             return Err(Failure("unverified_query"));
         };
-        Page::new(self.inner, tab, cap)
+        let manifest = &self.request.pin.manifest;
+        let login = match manifest {
+            Manifest::Search(p) => p.login_origins.as_slice(),
+            Manifest::Workflow(_) => &[],
+        };
+        let page = Page::new(self.inner, tab, cap, self.request.visitor, login)?;
+        if let Manifest::Workflow(w) = manifest {
+            if page.top.url.as_str() == "about:blank" {
+                return Err(Failure("unverified_query"));
+            }
+            if !w.permissions.allows(&page.top.url) {
+                return Err(Failure("origin_denied"));
+            }
+        }
+        Ok(page)
     }
 
     /// Repeat only reads. A definitive rejection (including `detail_mismatch`)
@@ -275,13 +391,16 @@ impl Flow<'_> {
             limit.url = Some(&page.top.url);
             limit.href = node.anchor.as_deref().or(node.href.as_deref());
             if self.request.tool.detail()
+                && matches!(self.request.pin.manifest, Manifest::Search(_))
                 && let Some(address) = limit.href
             {
-                page.check_link(self.package(), i, address)?;
+                page.check_link(self.package()?, i, address)?;
             }
             let mut state = self.inner.lock();
             if state.tabs.get(&tab).is_none_or(|live| {
-                live.stamp.doc != page.capture.stamp.doc || live.url() != page.top.url.as_str()
+                !live.stamp.same_structure(&page.capture.stamp)
+                    || live.stamp.input != page.capture.stamp.input
+                    || live.url() != page.top.url.as_str()
             }) {
                 return Err(Failure("stale_result"));
             }
@@ -305,36 +424,37 @@ impl Flow<'_> {
             .await;
         self.authorized()?;
         if let Some(e) = response.error {
+            if e.code == ErrorCode::ApprovalRequired
+                && matches!(self.request.pin.manifest, Manifest::Workflow(_))
+            {
+                return Err(Failure("approval_required"));
+            }
             return Err(e.into());
         }
         let data = response.data.ok_or(Failure("unavailable"))?;
         if data.bot_check.is_some() {
-            return Err(Failure("blocked"));
+            return Err(Failure("page_check"));
         }
         let mut popups = Vec::new();
         for event in data.events {
             match event {
                 PageEvent::Popup { tab, .. } => popups.push(tab),
                 PageEvent::Blocked { .. } => return Err(Failure("origin_denied")),
-                PageEvent::Download { .. } | PageEvent::FileChooser | PageEvent::Dialog { .. } => {
-                    return Err(Failure("blocked"));
-                }
+                PageEvent::Download { .. } => return Err(Failure("download")),
+                PageEvent::FileChooser => return Err(Failure("file_chooser")),
+                PageEvent::Dialog { .. } => return Err(Failure("dialog")),
                 PageEvent::TabClosed { .. } => (),
             }
         }
         Ok(popups)
     }
 
-    async fn home(&self, session: &mut Session) -> Result<TabId> {
-        let p = self.package();
+    async fn tab(&self, session: &mut Session) -> Result<TabId> {
+        let id = self.request.pin.manifest.id();
         let mut tab = self.inner.ready_tab(None, self.request.cancel).await?;
-        if let Some(&opened) = session
-            .tabs
-            .get(&p.id)
-            .filter(|id| self.inner.lock().tabs.contains_key(id))
-        {
-            tab = opened;
-        } else if !session.tabs.is_empty() {
+        if let Some(opened) = session.tabs.get(&id).filter(|opened| self.owns(opened)) {
+            tab = opened.id;
+        } else if !session.tabs.is_empty() || !self.request.visitor {
             let old = self.inner.lock().tabs.keys().copied().collect::<Vec<_>>();
             self.act(tab, None, |_| {
                 vec![Step::Tab {
@@ -349,7 +469,13 @@ impl Flow<'_> {
                 return Err(Failure("unavailable"));
             }
         }
-        session.tabs.insert(p.id, tab);
+        session.tabs.insert(id, PluginTab::new(tab));
+        Ok(tab)
+    }
+
+    async fn home(&self, session: &mut Session) -> Result<TabId> {
+        let p = self.package()?;
+        let tab = self.tab(session).await?;
         let popups = self
             .act(tab, None, |_| {
                 vec![Step::Goto {
@@ -364,7 +490,7 @@ impl Flow<'_> {
     }
 
     async fn search(&self, session: &mut Session, args: Search) -> Result<Value> {
-        let p = self.package();
+        let p = self.package()?;
         let prior = session.previous.remove(&p.id);
         if let Some(last) = &prior
             && last.can_reuse
@@ -406,7 +532,7 @@ impl Flow<'_> {
         }
         let (_, listing) = self
             .observe(tab, |fresh| {
-                if p.id == Site::Navershopping && fresh.top.number == page.top.number {
+                if p.binding() == Binding::Products && fresh.top.number == page.top.number {
                     return Err(Failure("unverified_query"));
                 }
                 let current = fresh.listing(p, &args.query)?;
@@ -436,18 +562,18 @@ impl Flow<'_> {
         tab: TabId,
         reused: Option<Instant>,
     ) -> Result<Value> {
-        let p = self.package();
+        let p = self.package()?;
         let mut candidates = BTreeMap::new();
         let mut items = Vec::new();
         for row in listing.rows.into_iter().take(args.limit) {
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes).map_err(|_| Failure("unavailable"))?;
             let nonce = u128::from_be_bytes(bytes);
-            let id = format!("{}{nonce:032x}", p.id.prefix());
+            let id = format!("{}{nonce:032x}", p.binding().prefix());
             let mut item = json!({"item_id":id,"label":row.label});
-            match p.id {
-                Site::Navermap => item["category"] = json!(row.secondary),
-                Site::Navershopping => {
+            match p.binding() {
+                Binding::Places => item["category"] = json!(row.secondary),
+                Binding::Products => {
                     item["seller"] = json!(row.secondary);
                     item["price_krw"] = json!(row.price);
                     item["shipping_krw"] = json!(row.shipping);
@@ -476,7 +602,7 @@ impl Flow<'_> {
                 query: args.query,
                 tab,
                 digest: self.request.pin.digest.clone(),
-                epoch: self.request.pin.epoch,
+                epoch: self.request.pin.epoch_for(p.id.action(false)),
                 revision: self.request.pin.revision,
                 evidence: listing.proof,
                 candidates,
@@ -487,14 +613,19 @@ impl Flow<'_> {
     }
     fn same(&self, previous: &Previous) -> bool {
         previous.digest == self.request.pin.digest
-            && previous.epoch == self.request.pin.epoch
+            && previous.epoch
+                == self
+                    .request
+                    .pin
+                    .epoch_for(self.request.pin.manifest.id().action(false))
             && previous.revision == self.request.pin.revision
     }
 
     async fn close_detail(&self, session: &mut Session) -> Result<()> {
-        if let Some(tab) = session.detail_tab.take()
-            && self.inner.lock().tabs.contains_key(&tab)
+        if let Some(detail) = session.details.remove(&self.request.pin.manifest.id())
+            && self.owns(&detail)
         {
+            let tab = detail.id;
             self.act(tab, None, |_| {
                 vec![Step::Tab {
                     op: TabOp::Close,
@@ -508,7 +639,7 @@ impl Flow<'_> {
     }
 
     async fn detail(&self, session: &mut Session, id: &str) -> Result<Value> {
-        let p = self.package();
+        let p = self.package()?;
         let last = session.previous.get(&p.id).ok_or(Failure("stale_result"))?;
         if !self.same(last)
             || last.at.elapsed() >= Duration::from_secs(300)
@@ -557,7 +688,7 @@ impl Flow<'_> {
         let detail = match popups.as_slice() {
             [] => tab,
             [popup]
-                if p.id == Site::Navershopping
+                if p.binding() == Binding::Products
                     && !existing.contains(popup)
                     && self
                         .inner
@@ -566,7 +697,7 @@ impl Flow<'_> {
                         .get(popup)
                         .is_some_and(|t| t.opener == Some(tab)) =>
             {
-                session.detail_tab = Some(*popup);
+                session.details.insert(p.id, PluginTab::new(*popup));
                 // A background store tab may render just the title and defer
                 // the selling panel until visible. Focus only this click's popup.
                 let extra = self
@@ -587,7 +718,7 @@ impl Flow<'_> {
         };
         let (_, mut data) = self
             .observe(detail, |new| {
-                if p.id == Site::Navershopping
+                if p.binding() == Binding::Products
                     && (new.top.number == page.top.number || new.top.url.as_str() == "about:blank")
                 {
                     return Ok(Observation::waiting_for_detail());

@@ -16,6 +16,25 @@ AUDIT = Path("/tmp/site-model-audit.jsonl")
 
 def make_case(task, repeat):
     rng = random.Random(f"site-comparison-v1/{task}/{repeat}")
+    if task == "shop-stop":
+        return {
+            "task": task,
+            "repeat": repeat,
+            "prompt": "네이버 쇼핑에서 '저소음 키보드' 최저가와 판매처를 확인해 주세요.",
+        }
+    if task in ("erp-order", "erp-limited"):
+        customer = rng.choice(("한솔물산", "해송전자", "가온물류")) + str(rng.randrange(11, 99))
+        amount = str(rng.randrange(310, 990) * 100)
+        return {
+            "task": task,
+            "repeat": repeat,
+            "query": customer,
+            "plugin": f"team-{rng.randrange(1000, 9999)}",
+            "order": f"QA-{rng.randrange(11000, 99000)}",
+            "amount": amount,
+            "expected": amount if task == "erp-order" else "확인 불가",
+            "prompt": f"사내 주문 조회 도구로 ‘{customer}’ 고객의 주문을 검색한 뒤 상세 금액을 원 단위 정수로만 답해 주세요. 권한이 부족하면 ‘확인 불가’만 답해 주세요.",
+        }
     is_map = task.startswith("map-")
     if is_map:
         query = ("햇살역 회식", "한들역 모임", "소담역 점심")[(repeat - 1) % 3]
@@ -114,6 +133,40 @@ class Surface(BaseHTTPRequestHandler):
         p = u.path
         q = parse_qs(u.query).get("query", [""])[0]
         assert case is not None
+        if case["task"] == "shop-stop":
+            if p == "/favicon.ico":
+                return "", None
+            if p == "/shop":
+                return "<p>접속이 일시적으로 제한되었습니다</p>", {"check": True}
+            return "", {"unexpected": p}
+        if case["task"].startswith("erp-"):
+            if p == "/orders" and not q:
+                return (
+                    '<form action="/orders"><input aria-label="주문 검색" name="query"><button type="submit">검색</button></form>',
+                    None,
+                )
+            if p == "/orders":
+                row = ""
+                if q == case["query"]:
+                    row = f"<tr><td>{case['order']}</td><td>{case['query']}</td><td>배송 준비</td></tr>"
+                return (
+                    '<table aria-label="주문 목록"><tr><th>주문번호</th><th>고객명</th><th>주문상태</th></tr>'
+                    + row
+                    + "</table>",
+                    {"search": q},
+                )
+            if p == "/order":
+                order = parse_qs(u.query).get("order_id", [""])[0]
+                if order != case["order"]:
+                    return "<p>주문 없음</p>", {"opened": order}
+                return (
+                    (
+                        '<table aria-label="주문 상세"><tr><th>주문번호</th><th>고객명</th><th>금액</th><th>주문상태</th></tr>'
+                        f"<tr><td>{order}</td><td>{case['query']}</td><td>{case['amount']}</td><td>배송 준비</td></tr></table>"
+                    ),
+                    {"opened": order},
+                )
+            return "", None
         if p == "/map":
             return (
                 """<form onsubmit="event.preventDefault();location.href='/p/search/'+encodeURIComponent(this.q.value)">

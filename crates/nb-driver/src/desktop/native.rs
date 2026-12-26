@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use nb_api::control::ControlState;
+use nb_api::site::Binding;
 use nb_api::tools::{CookieOp, DiagnosticOp, ExtractWhat, Step, TabOp};
 use nb_api::{PageText, TabId, ToolName};
 use serde::Serialize;
@@ -36,12 +37,41 @@ pub(crate) struct Activity {
 }
 
 impl Activity {
-    pub(crate) fn new(kind: &'static str) -> Self {
+    fn new(kind: &'static str) -> Self {
         Self { kind, until: None }
+    }
+
+    pub(crate) fn for_tool(tool: ToolName) -> Option<Self> {
+        Some(Self::new(match tool {
+            ToolName::Snapshot => "snapshot",
+            ToolName::Find => "find",
+            ToolName::Extract => "extract",
+            ToolName::RequestHelp => "request_help",
+            ToolName::Act | ToolName::Plugin(_) => return None,
+        }))
     }
 }
 
 impl crate::model::State {
+    pub(crate) fn begin_plugin(&mut self, binding: Option<Binding>) {
+        let Some((tool @ ToolName::Plugin(_), cancel)) = &self.call else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        // A package can choose its own tool names. Only a validated search
+        // binding distinguishes search and detail, never a workflow's name.
+        let kind = match binding {
+            Some(Binding::Places) if tool.detail() => "places.detail",
+            Some(Binding::Places) => "places.search",
+            Some(Binding::Products) if tool.detail() => "products.detail",
+            Some(Binding::Products) => "products.search",
+            None => "plugin.run",
+        };
+        self.native_activity = Some(Activity::new(kind));
+    }
+
     /// The native shell only receives fixed labels. No URL, preference
     /// name, search argument or diagnostic result goes through this path.
     pub(crate) fn begin_diagnostic_read(&mut self, what: ExtractWhat) {
@@ -305,6 +335,32 @@ mod tests {
             .await
             .unwrap();
         assert!(server.driver.inner.lock().native_activity.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plugin_activity_only_reports_a_fixed_kind_after_authorization() {
+        use nb_api::site::Binding;
+        let r = workspace(false).await;
+        let inner = &r.driver.inner;
+        for (name, binding, expected) in [
+            ("private_payroll_detail", None, "plugin.run"),
+            ("custom_search", Some(Binding::Places), "places.search"),
+            ("custom_detail", Some(Binding::Places), "places.detail"),
+            ("catalog_search", Some(Binding::Products), "products.search"),
+            ("catalog_detail", Some(Binding::Products), "products.detail"),
+        ] {
+            let cancel = Cancel::new();
+            let turn = inner.enter(name.parse().unwrap(), &cancel).await.unwrap();
+            assert!(r.driver.native_desktop().unwrap().activity.is_none());
+            inner.lock().begin_plugin(binding);
+            inner.lock().begin_step(&nb_api::tools::Step::Back {});
+            let native = r.driver.native_desktop().unwrap();
+            assert_eq!(native.activity, Some(expected));
+            assert!(!serde_json::to_string(&native).unwrap().contains(name));
+            assert!(cancel.cancel());
+            assert!(r.driver.native_desktop().unwrap().activity.is_none());
+            drop(turn);
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -11,6 +11,19 @@ Run one container per agent instance and login environment. The Rust daemon star
 | Default | One workspace | Watch or take over through [live view](#live-view). |
 | `BUDEUL_BROWSER_MULTI_WORKSPACE=1` | Multiple conversations share one Chromium process and sign-in. | Manage control per workspace. People can [sign in from the conversation](#sign-in-from-the-conversation). Full-display live view and raw CDP access are disabled. |
 
+## Enable a company plugin
+
+Start a multi-workspace server with a regular profile. As the daemon owner inside the container, run the following with a repository you trust. Use a read-only deploy credential and a previously verified SSH host key. Keep those credentials separate from browser profiles and agent tokens.
+
+```sh
+budeul-browser plugin install git+ssh://git@git.example.com/team/tools.git --package erp --ref v1.0.0
+ws=$(budeul-browser --run-dir /run/budeul-browser workspace ensure --thread-id orders-7)
+budeul-browser --run-dir /run/budeul-browser workspace open "$ws"
+budeul-browser --run-dir /run/budeul-browser --workspace "$ws" plugin run acme_erp_get_order --args '{"order_id":"ORD-77"}'
+```
+
+For private IPv4 or IPv6 unique-local destinations, set `BUDEUL_BROWSER_INTRANET_ORIGINS` to exact comma-separated HTTPS origins before starting the daemon. Only origins also declared by a granted authenticated plugin are enabled in that workspace, including for its basic tools, until the workspace closes. Use dedicated profiles, TLS trust and explicit firewall rules. The default Kubernetes policy still blocks private networks. See [plugin permissions and public profiles](../plugins/README.md).
+
 ## Run locally
 
 Use Podman, curl, OpenSSL, and the [pinned Rust toolchain](../rust-toolchain.toml). From the repository root, build and start the development container. The start script replaces any existing `budeul-browser-dev` container and reuses its data volume.
@@ -28,10 +41,10 @@ podman exec --user 65534:65534 budeul-browser-dev budeul-browser snapshot
 
 The [release packages](https://github.com/budeul-ai/budeul-browser/releases) include standalone CLI archives for macOS arm64 and Linux amd64 and arm64. The Linux archives also include the daemon.
 
-For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.1.2 from a checkout, run the following in place of the build and start commands above.
+For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.2.0 from a checkout, run the following in place of the build and start commands above.
 
 ```sh
-version=0.1.2
+version=0.2.0
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"
