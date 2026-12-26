@@ -1011,6 +1011,7 @@ pub(crate) struct State {
     pub cuts: CutStore,
     /// The call that has the browser now; it ends when the browser goes away.
     pub call: Option<(nb_api::ToolName, Cancel)>,
+    pub native_activity: Option<crate::desktop::Activity>,
     /// The element the running `act` step acts on: a dialog that opens now is its doing.
     pub acting: Option<Opener>,
     /// The screen as the last `act` left it.
@@ -1053,6 +1054,7 @@ impl State {
             next_snapshot: next_snapshot.max(1),
             cuts: CutStore::default(),
             call: None,
+            native_activity: None,
             acting: None,
             left: None,
             visual: None,
@@ -1095,6 +1097,7 @@ impl State {
     /// The browser is gone.
     pub fn detach(&mut self) {
         self.dispatch = None;
+        self.native_activity = None;
         if let Some((_, call)) = self.call.take() {
             call.browser_gone();
         }
@@ -1134,6 +1137,7 @@ impl State {
     /// not known any more. When the person `held` the browser, they may have typed into any
     /// tab that is open: no picture of it is kept until it has loaded a new page.
     pub fn person_drove(&mut self, held: bool) {
+        self.native_activity = None;
         self.visual = None;
         self.refs.forget_all();
         self.cuts.clear();

@@ -36,6 +36,8 @@ def overview_files(assets):
     for filename, mime in (("shell.js", "text/javascript"), ("workspace-model.js", "text/javascript"),
                            ("shell.css", "text/css"), ("agent-glow.css", "text/css"), ("icon.svg", "image/svg+xml")):
         files[filename] = (mime, (assets / filename).read_bytes())
+    for art in (assets / "sora").rglob("*.webp"):
+        files[art.relative_to(assets).as_posix()] = ("image/webp", art.read_bytes())
     return {"overview/" + name: value for name, value in files.items()}
 
 
@@ -426,6 +428,10 @@ def installed_test(args, root, origin):
         source = Path(__file__).resolve().parents[2] / "packaging/desktop"
         for filename in ("icon.svg", "icon-32.png"):
             assert (assets / filename).read_bytes() == (source / filename).read_bytes()
+        for pose in ("hello", "idle", "think", "work", "listen", "review", "retry", "done"):
+            for directory in ("sora", "sora/motion"):
+                path = Path(directory) / (pose + ".webp")
+                assert (assets / path).read_bytes() == (source / "app" / path).read_bytes()
         if not MAC:
             launcher = Path("/usr/share/icons/hicolor/scalable/apps/budeul-browser.svg")
             assert launcher.read_bytes() == (assets / "icon.svg").read_bytes()

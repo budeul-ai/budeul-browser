@@ -1,36 +1,75 @@
-/* This layer lives on the input shield or a workspace thumbnail. It never
-   changes the bounds of the page or intercepts the thumbnail's clicks. */
+/* The same static cue appears in cards. Only the active input shield moves. */
 .agent-glow {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  box-shadow: inset 0 0 0 1px #00765f, inset 0 0 0 3px #06bd90,
-    inset 0 0 6px 4px #50ffcb73, inset 0 0 18px 5px #0ccba545;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 2px #06bd90, inset 0 0 12px 3px #0ccba536;
 }
-.agent-glow::before, .agent-glow::after {
-  content: "";
+#glow {
+  color-scheme: light dark;
+  border-radius: 13px;
+  box-shadow: inset 0 0 14px 2px #0ccba54d;
+}
+.edge {
   position: absolute;
-  width: min(40%, 300px);
-  height: min(42%, 200px);
-  background: url("agent-leaf.svg") no-repeat 0 0 / 100% 100%;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  overflow: visible;
 }
-.agent-glow::before { top: 0; left: 0; width: min(28%, 130px); height: min(26%, 77px); }
-.agent-glow::after { bottom: 0; right: 0; transform: rotate(180deg); }
+.trails { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .trails { display: inline; animation: orbit 9s linear infinite; }
+  #assistant { transition: opacity 120ms; }
+}
+/* Half a perimeter is a complete cycle for two lights 500 units apart. */
+@keyframes orbit { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 500; } }
 
-/* Sora is fixed to the viewport, independent of the moving lights. The
-   original square drawing includes generous transparent margins. */
-#glow > img {
+.sora {
+  display: block;
+  aspect-ratio: 1;
+  background: var(--still) center / contain no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+.sora[data-pose=hello] { --still: url('sora/hello.webp'); --motion: url('sora/motion/hello.webp'); }
+.sora[data-pose=idle] { --still: url('sora/idle.webp'); --motion: url('sora/motion/idle.webp'); }
+.sora[data-pose=work] { --still: url('sora/work.webp'); --motion: url('sora/motion/work.webp'); }
+.sora[data-pose=think] { --still: url('sora/think.webp'); --motion: url('sora/motion/think.webp'); }
+.sora[data-pose=listen] { --still: url('sora/listen.webp'); --motion: url('sora/motion/listen.webp'); }
+.sora[data-pose=review] { --still: url('sora/review.webp'); --motion: url('sora/motion/review.webp'); }
+.sora[data-pose=retry] { --still: url('sora/retry.webp'); --motion: url('sora/motion/retry.webp'); }
+.sora[data-pose=done] { --still: url('sora/done.webp'); --motion: url('sora/motion/done.webp'); }
+@media (prefers-reduced-motion: no-preference) {
+  .sora { background-image: var(--motion); }
+}
+#assistant {
   position: absolute;
-  z-index: 1;
   right: 0;
   bottom: min(1.5vh, 12px);
-  width: min(22vw, 26vh, 192px);
-  user-select: none;
+  width: min(22vw, 25vh, 172px);
   pointer-events: auto;
-  filter: drop-shadow(0 1px 2px #ffffffb0) drop-shadow(0 4px 6px #092b242e);
+  filter: drop-shadow(0 1px 2px #ffffff90) drop-shadow(0 3px 5px #092b2426);
 }
-#glow > img:hover { opacity: .08; }
+#assistant:hover { opacity: .04; }
+#speech {
+  position: absolute;
+  right: 74%;
+  top: 10%;
+  width: max-content;
+  padding: 9px 13px;
+  border-radius: 15px 15px 3px;
+  font: 13px/1.35 system-ui, sans-serif;
+  color: light-dark(#173e33, #ecfff7);
+  background: light-dark(#fbfffd, #142a23);
+  box-shadow: 0 0 0 1px light-dark(#b7dfd1, #468a74);
+}
+#tool { display: block; margin-top: 3px; font: 11px/1.3 ui-monospace, monospace; color: light-dark(#096f50, #79e5be); }
+@media (max-height: 270px), (max-width: 360px) {
+  #speech { display: none; }
+}
 #surface-fade {
   position: fixed;
   inset: 0;
@@ -40,20 +79,3 @@
   color-scheme: light dark;
   background: light-dark(#f8fbf9, #14201c);
 }
-.trail {
-  position: absolute;
-  offset-path: inset(25px round 32px);
-  offset-anchor: 87% 50%;
-  transform: translateY(-23px);
-  width: min(24vw, 228px);
-  height: 4px;
-  background: linear-gradient(90deg, transparent, #2af0cd 44%, #afffa9 74%, #fff 87%, #59ffaf 95%, transparent);
-  filter: drop-shadow(0 0 5px #0aeead);
-}
-.opposite { offset-distance: 50%; }
-@media (prefers-reduced-motion: no-preference) {
-  #glow > img { transition: opacity .15s; }
-  .trail { animation: travel 16s linear infinite; }
-  .trail.opposite { animation-delay: -8s; }
-}
-@keyframes travel { from { offset-distance: 0%; } to { offset-distance: 100%; } }

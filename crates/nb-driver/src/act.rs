@@ -621,6 +621,9 @@ impl Run<'_> {
                     .or_else(|| self.tab_closed(step));
             }
             if error.is_none() {
+                if self.inner.options.native && self.restriction.is_none() {
+                    self.inner.lock().begin_step(step);
+                }
                 self.wait = StepWait::for_step(args, index);
                 let ran = self.step(index + 1, step, args).await;
                 // A person who has the browser by the time the step ended, or had it while
