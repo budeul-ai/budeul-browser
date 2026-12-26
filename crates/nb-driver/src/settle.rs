@@ -13,6 +13,8 @@
 //! Nothing here polls: the wait looks again when an event changes the model or when the quiet
 //! window can first be over.
 
+mod readiness;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +23,7 @@ use nb_cdp::SessionId;
 use nb_cdp::protocol::runtime::ReleaseObjectGroup;
 use tokio::time::Instant;
 
-use crate::model::{Commit, State, Tab};
+use crate::model::{Commit, State};
 use crate::wait::{Check, Waited};
 use crate::{Cancel, Inner};
 
@@ -36,8 +38,6 @@ pub(crate) const QUIET_BETWEEN: Duration = Duration::from_millis(100);
 /// what the action started in a later task (a timer, a frame, an answer that was on its way)
 /// has shown by then.
 pub(crate) const SECOND_LOOK: Duration = Duration::from_millis(50);
-/// Short window only for an explicitly checked, populated first screen.
-const INITIAL_PAGE_QUIET: Duration = Duration::from_millis(40);
 /// The longest wait for that quiet.
 pub(crate) const QUIET_LIMIT: Duration = Duration::from_secs(3);
 /// Time for a silent click/Enter or a route transition to start drawing its result.
@@ -116,6 +116,7 @@ pub(crate) struct Begun {
     /// the browser were noted.
     changes: u64,
     content: u64,
+    native_toggles: u64,
     plain: u64,
     noted: u64,
     pub at: Instant,
@@ -129,118 +130,11 @@ impl Begun {
             stirs: tab.map_or(0, |t| t.stirs),
             changes: tab.map_or(0, |t| t.changes),
             content: tab.map_or(0, |t| t.content_updates),
+            native_toggles: tab.map_or(0, |t| t.native_toggles),
             plain: tab.map_or(0, |t| t.plain_updates),
             noted: state.noted,
             at: Instant::now(),
         }
-    }
-}
-
-/// When the next observation can show a result without waiting for decorative activity.
-/// Navigation/URL-policy failures, pending commits and dialogs are checked by the caller.
-fn observable(
-    tab: &Tab,
-    begun: Begun,
-    nav: Option<&Commit>,
-    wait_for_answer: bool,
-    no_events: bool,
-) -> Check<End> {
-    let now = Instant::now();
-    let fresh_document = nav.is_some_and(|commit| !commit.within);
-    let busy_ui = tab.frames.values().any(|frame| {
-        frame
-            .observer
-            .is_some_and(|observer| observer.loading || observer.checking)
-    });
-    let normal_window = if fresh_document {
-        QUIET_AFTER_NAVIGATION
-    } else {
-        QUIET
-    };
-    let content = tab.content_updates != begun.content;
-    let plain = tab.plain_updates != begun.plain;
-    let window = if !fresh_document {
-        QUIET_BETWEEN
-    } else if no_events
-        && tab.last_data_request.is_none_or(|at| at < begun.at)
-        && tab.frames.len() == 1
-        && tab.route_started.is_none()
-        && tab
-            .main_frame()
-            .and_then(|frame| frame.observer)
-            .is_some_and(|o| o.initial_page)
-    {
-        INITIAL_PAGE_QUIET
-    } else {
-        QUIET_AFTER_NAVIGATION
-    };
-    let mut ready_at = tab.read_activity + window;
-    if fresh_document {
-        if plain {
-            ready_at = ready_at.max(tab.plain_at + window);
-        }
-        if !tab.loaded() || busy_ui {
-            return Check::Later;
-        }
-    } else {
-        let limit = begun.at + QUIET_LIMIT;
-        if now >= limit {
-            return Check::Done(End::Busy);
-        }
-        if busy_ui {
-            return Check::At(limit);
-        }
-        let route = tab
-            .route_started
-            .filter(|_| nav.is_some_and(|commit| commit.within));
-        if !content || route.is_some() {
-            let grace = if wait_for_answer || route.is_some() {
-                RESPONSE_GRACE
-            } else {
-                QUIET
-            };
-            // The grace is for the first response only. Once the page starts drawing
-            // new plain text, wait from its latest update, up to the same hard limit.
-            // A label from before a route does not satisfy the route.
-            let plain_since_route = plain && route.is_none_or(|at| tab.plain_at >= at);
-            let first = if plain_since_route {
-                tab.plain_at + QUIET
-            } else {
-                route.unwrap_or(begun.at) + grace
-            };
-            ready_at = ready_at.max(first);
-        }
-    }
-    // Only the transition observed during this action can extend its first read. A
-    // subsequent action on the same static text gets its usual observation timing.
-    let region_message = tab
-        .frames
-        .values()
-        .filter_map(|frame| frame.observer?.region_message)
-        .filter(|window| window.since >= begun.at)
-        .max_by_key(|window| window.until);
-    if let Some(window) = region_message {
-        ready_at = ready_at.max(window.until);
-    }
-    if let Some(unknown) = tab.unclassified_at.filter(|at| *at >= begun.at) {
-        // Wait the ordinary window from the uncertain report itself. A classified
-        // hidden tick arriving later cannot move this fallback deadline forward.
-        ready_at = ready_at.max(unknown + normal_window);
-    }
-    if let Some(at) = tab.requests_until(now, ready_at) {
-        return Check::At(if fresh_document {
-            at
-        } else {
-            at.min(begun.at + QUIET_LIMIT)
-        });
-    }
-    if region_message.is_none()
-        && (!wait_for_answer || content || plain || fresh_document)
-        && tab.busy_until(now, normal_window).is_none()
-    {
-        Check::Done(End::Quiet)
-    } else {
-        Check::Done(End::Observable)
     }
 }
 
@@ -362,7 +256,7 @@ impl Inner {
                 };
             }
             if let Pace::Adaptive { wait_for_answer } = pace {
-                return observable(
+                return readiness::observable(
                     tab,
                     begun,
                     nav.commit.as_ref(),
@@ -418,7 +312,9 @@ impl Inner {
                 || state.noted != begun.noted
                 || tab.is_none_or(|tab| {
                     if matches!(pace, Pace::Adaptive { .. }) {
-                        tab.content_updates != begun.content || tab.plain_updates != begun.plain
+                        tab.content_updates != begun.content
+                            || tab.plain_updates != begun.plain
+                            || readiness::native_response(tab, begun)
                     } else {
                         tab.changes != begun.changes
                     }
@@ -654,6 +550,54 @@ mod tests {
                 expected,
                 "{pace:?} {context} {flags}"
             );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_native_change_needs_a_static_document_and_a_new_checked_report_for_each_action() {
+        let page = Page::open().await;
+        report_in(&page, 1, 3080); // classified, checked, static
+        let toggle = page
+            .between(RESULT, async {
+                after(15).await;
+                report_in(&page, 1, 5129); // classified, checked, native change
+            })
+            .await;
+        assert_eq!(toggle, ended(End::Observable, None, 35));
+        assert!(toggle.answered);
+        let next = page.between(RESULT, async {}).await;
+        assert_eq!(next.after.as_millis(), 1_000);
+        assert!(!next.answered);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stale_unchecked_or_revoked_toggle_cannot_stand_in_for_an_answer() {
+        for (id, initial, change, revoke) in [
+            (2, 3080, 5129, false),
+            (1, 1032, 5129, false),
+            (1, 3080, 4105, false),
+            (1, 3080, 5193, false),
+            (1, 3080, 5129, true),
+        ] {
+            let page = Page::open().await;
+            report_in(&page, 1, initial);
+            let result = page
+                .between(RESULT, async {
+                    after(10).await;
+                    report_in(&page, id, change);
+                    if revoke {
+                        after(5).await;
+                        report_in(&page, 1, 1097); // uncertain
+                    }
+                    after(250).await;
+                    report_in(&page, 1, 1049);
+                })
+                .await;
+            assert!(
+                result.after.as_millis() >= 360,
+                "{id} {initial} {change} {revoke}"
+            );
+            assert!(result.answered);
         }
     }
 

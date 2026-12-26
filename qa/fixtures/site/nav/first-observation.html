@@ -34,6 +34,33 @@ if (scenario === 'after-request') {
 if (scenario === 'pending') {
   fetch('/api/delayed?ms=370&q=availability').then(response => response.json()).then(replace)
 }
+// Each page looks usable at load. None has a request or a loading cue
+// until after an observer that reads at 40 ms has already returned.
+if (scenario === 'delayed-request') {
+  addEventListener('load', () => setTimeout(() => {
+    fetch('/api/delayed?ms=170&q=availability').then(response => response.json()).then(replace)
+  }, 120))
+}
+if (scenario === 'route') {
+  addEventListener('load', () => setTimeout(() => {
+    history.replaceState(null, '', '#inventory')
+    setTimeout(replace, 175)
+  }, 150))
+}
+if (scenario === 'hydration' || scenario === 'removed-script') {
+  addEventListener('load', () => setTimeout(replace, 320))
+  if (scenario === 'removed-script') document.currentScript.remove()
+}
+if (scenario === 'filter') {
+  const label = document.createElement('label')
+  const control = document.createElement('input')
+  control.type = 'checkbox'
+  label.append(control, 'Available only')
+  inventory.before(label)
+  control.addEventListener('change', () => setTimeout(() => {
+    status.textContent = control.checked ? '8 titles' : '21 titles'
+  }, 220))
+}
 document.querySelector('#refresh').onclick = () => {
   status.textContent = 'Edition 2'
   setTimeout(() => {

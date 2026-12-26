@@ -329,7 +329,16 @@ async fn an_unfinished_visible_search_returns_its_actual_loading_state_at_the_ca
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn the_first_read_of_a_populated_screen_waits_for_the_pending_panel() {
     let s = Session::open("/index.html").await;
-    for mode in ["empty", "late", "pending", "after-request"] {
+    for mode in [
+        "empty",
+        "late",
+        "pending",
+        "after-request",
+        "hydration",
+        "removed-script",
+        "route",
+        "delayed-request",
+    ] {
         let url = nb_e2e::a(&format!("/nav/first-observation.html?{mode}"));
         let reply = s.steps(json!([{"do":"goto","url":url}])).await;
         assert!(
@@ -337,6 +346,75 @@ async fn the_first_read_of_a_populated_screen_waits_for_the_pending_panel() {
             "{mode}: {}",
             reply.text()
         );
+        assert!(
+            !reply.text().contains("Previous availability"),
+            "{mode}: {}",
+            reply.text()
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn a_control_change_is_not_the_result_of_a_scripted_filter() {
+    let s = Session::open("/index.html").await;
+    for path in [
+        "/nav/first-observation.html?filter",
+        "/nav/inline-filter.html",
+    ] {
+        let page = s.steps(json!([{"do":"goto", "url":nb_e2e::a(path)}])).await;
+        assert!(page.is_ok(), "{}", page.text());
+        if path.contains("inline") {
+            assert!(page.text().contains("Available today"), "{}", page.text());
+        }
+        let reply = s
+            .steps(json!([{"do":"click", "role":"checkbox", "name":"Available only"}]))
+            .await;
+        assert!(
+            reply.is_ok() && reply.text().contains("8 titles"),
+            "{path}: {}",
+            reply.text()
+        );
+        if path.ends_with("?filter") {
+            let reply = s.steps(json!([{"do":"check", "role":"checkbox", "name":"Available only", "checked":false}])).await;
+            assert!(
+                reply.is_ok() && reply.text().contains("21 titles"),
+                "{}",
+                reply.text()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn native_control_results_show_the_current_state_without_a_no_change_warning() {
+    let s = Session::open("/nav/static-filters.html").await;
+    for (role, name) in [
+        ("checkbox", "Available only"),
+        ("radio", "Local"),
+        ("radio", "Online"),
+    ] {
+        let reply = s
+            .steps(json!([{"do":"click", "role":role, "name":name}]))
+            .await;
+        let text = reply.text();
+        assert!(
+            reply.is_ok()
+                && text
+                    .lines()
+                    .any(|line| line.contains(name) && line.contains(" checked")),
+            "{text}"
+        );
+        assert!(!text.contains("no change seen yet"), "{text}");
+        if name == "Online" {
+            assert!(
+                !text
+                    .lines()
+                    .any(|line| line.contains("Local") && line.contains(" checked")),
+                "{text}"
+            );
+        }
     }
 }
 

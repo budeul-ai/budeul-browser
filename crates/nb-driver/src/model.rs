@@ -138,7 +138,8 @@ const REPORT_NEW_REGION_MESSAGE: u32 = 256;
 // accumulated during a report interval.
 const REPORT_UI_CHECKING: u32 = 512;
 const REPORT_UI_CHECKED: u32 = 1024;
-const REPORT_INITIAL_PAGE: u32 = 2048;
+const REPORT_STATIC_PAGE: u32 = 2048;
+const REPORT_NATIVE_TOGGLE: u32 = 4096;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
@@ -176,7 +177,7 @@ pub(crate) struct DocumentObserver {
     context: ExecutionContextId,
     pub loading: bool,
     pub checking: bool,
-    pub initial_page: bool,
+    pub static_page: bool,
     pub region_message: Option<RegionMessage>,
 }
 
@@ -434,6 +435,7 @@ pub(crate) struct Tab {
     /// A response can finish before the script publishes its data.
     pub last_data_request: Option<Instant>,
     pub content_updates: u64,
+    pub native_toggles: u64,
     pub plain_updates: u64,
     pub plain_at: Instant,
     /// Only a report which was itself uncertain extends this fallback interval.
@@ -731,9 +733,15 @@ impl Tab {
         // Only a checked load report can grant the short first-read
         // window. The next uncertain or meaningful update revokes it.
         if !checked || bits & (REPORT_UNCERTAIN | REPORT_LOADING | REPORT_UI_CHECKING) != 0 {
-            observer.initial_page = false;
-        } else if bits & (REPORT_CONTENT | REPORT_PLAIN_TEXT | REPORT_INITIAL_PAGE) != 0 {
-            observer.initial_page = bits & REPORT_INITIAL_PAGE != 0;
+            observer.static_page = false;
+        } else if bits & (REPORT_CONTENT | REPORT_PLAIN_TEXT | REPORT_STATIC_PAGE) != 0 {
+            observer.static_page = bits & REPORT_STATIC_PAGE != 0;
+        }
+        // Keep native state separate. An intervening mutation can invalidate
+        // this hint while the action is still waiting for its observation.
+        if observer.static_page && bits & REPORT_NATIVE_TOGGLE != 0 {
+            self.native_toggles += 1;
+            self.read_activity = self.read_activity.max(at);
         }
         if bits & REPORT_CONTENT != 0 && !uncertain {
             self.content_updates += 1;
@@ -1349,6 +1357,7 @@ impl State {
                         read_activity: Instant::now(),
                         last_data_request: None,
                         content_updates: 0,
+                        native_toggles: 0,
                         plain_updates: 0,
                         plain_at: Instant::now(),
                         unclassified_at: None,
@@ -1996,7 +2005,7 @@ impl State {
                             context: context.id,
                             loading: false,
                             checking: false,
-                            initial_page: false,
+                            static_page: false,
                             region_message: None,
                         });
                     }
