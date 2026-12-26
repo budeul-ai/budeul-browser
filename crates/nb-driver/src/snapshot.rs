@@ -19,6 +19,9 @@ use crate::tree::{Node, Place, Tree, flag};
 use crate::wait::Check;
 use crate::{Cancel, Inner, cdp_error, max_chars};
 
+mod prepare;
+pub(crate) use prepare::Prepared;
+
 /// How many cut outlines are kept for continuation.
 const MAX_KEPT: usize = 8;
 /// And how many bytes of text they may hold together; the oldest go first.

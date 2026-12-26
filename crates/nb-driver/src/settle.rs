@@ -118,7 +118,7 @@ pub(crate) struct Begun {
     content: u64,
     native_toggles: u64,
     plain: u64,
-    noted: u64,
+    pub noted: u64,
     pub at: Instant,
 }
 
@@ -598,6 +598,72 @@ mod tests {
                 "{id} {initial} {change} {revoke}"
             );
             assert!(result.answered);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn large_capture_never_releases_the_wait_or_skips_verification() {
+        for case in ["stable", "changed", "cancelled", "request", "old-world"] {
+            let page = Page::open().await;
+            let inner = page.inner();
+            let begun = inner.begin(page.tab);
+            let cancel = Cancel::new();
+            let deadline = begun.at + LIMIT;
+            let browser = async {
+                page.started(NEXT);
+                page.committed(NEXT);
+                world(&page, &page.frame, 2);
+                page.loaded();
+                report_in(&page, if case == "old-world" { 1 } else { 2 }, 9224);
+                if case == "request" {
+                    page.fetches("data");
+                }
+                if case == "changed" {
+                    after(380).await;
+                    report_in(&page, 2, 1049);
+                }
+            };
+            let wait = inner.settle(page.tab, begun, RESULT, deadline, &cancel);
+            tokio::pin!(wait);
+            let ((settled, prepared), ()) = tokio::join!(
+                inner.prepare_during_wait(page.tab, begun, &cancel, wait),
+                browser,
+            );
+            assert!(
+                settled.after >= QUIET_AFTER_NAVIGATION,
+                "{case}: {settled:?}"
+            );
+            assert_eq!(settled.end, End::Quiet);
+            let eligible = !matches!(case, "request" | "old-world");
+            assert_eq!(prepared.is_some(), eligible, "{case}");
+            if let Some(prepared) = prepared {
+                if case == "cancelled" {
+                    assert!(cancel.cancel());
+                }
+                let usable = prepared
+                    .revalidate(inner, page.tab, &cancel, deadline)
+                    .await;
+                assert_eq!(usable.is_some(), case == "stable", "{case}");
+            }
+            assert!(inner.lock().tabs[&page.tab].capture.is_none());
+            let count = |method| {
+                page.recorded
+                    .browser
+                    .requests()
+                    .iter()
+                    .filter(|r| r.method == method)
+                    .count()
+            };
+            assert_eq!(
+                count("Accessibility.getFullAXTree"),
+                usize::from(eligible),
+                "{case}"
+            );
+            assert_eq!(
+                count("DOMSnapshot.captureSnapshot"),
+                usize::from(eligible) + usize::from(case == "stable"),
+                "{case}"
+            );
         }
     }
 

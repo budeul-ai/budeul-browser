@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Reading room</title>
+<link rel="icon" href="data:,">
+<style>#new { display: none; }</style>
+<main>
+  <p id="shelf">Previous shelf</p>
+  <p id="new">Current shelf</p>
+  <ul></ul>
+</main>
+<script>
+if (location.search === '?property') {
+  const label = document.createElement('label')
+  label.innerHTML = '<input type="checkbox">Reading room'
+  document.querySelector('main').prepend(label)
+}
+const rows = document.createDocumentFragment()
+for (let i = 1; i <= 1600; ++i) {
+  const row = document.createElement('li')
+  const hold = document.createElement('button')
+  hold.textContent = 'Hold card ' + String(i).padStart(4, '0')
+  row.append(hold)
+  rows.append(row)
+}
+document.querySelector('ul').append(rows)
+addEventListener('load', () => setTimeout(() => {
+  if (location.search === '?property') {
+    // No change event or MutationObserver record for this property update.
+    document.querySelector('input').checked = true
+  } else if (location.search === '?style') {
+    // CSSOM changes are also silent. The fresh layout must reject the old tree.
+    const sheet = document.styleSheets[0]
+    sheet.insertRule('#shelf { display: none; }', sheet.cssRules.length)
+    sheet.insertRule('#new { display: block; }', sheet.cssRules.length)
+  } else if (location.search === '?replace') {
+    document.querySelector('#shelf').textContent = 'Current shelf'
+    document.querySelector('li').remove()
+  }
+}, 380))
+</script>
+</html>

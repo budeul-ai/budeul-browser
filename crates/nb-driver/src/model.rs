@@ -140,6 +140,7 @@ const REPORT_UI_CHECKING: u32 = 512;
 const REPORT_UI_CHECKED: u32 = 1024;
 const REPORT_STATIC_PAGE: u32 = 2048;
 const REPORT_NATIVE_TOGGLE: u32 = 4096;
+const REPORT_LARGE_PAGE: u32 = 8192;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
@@ -178,6 +179,7 @@ pub(crate) struct DocumentObserver {
     pub loading: bool,
     pub checking: bool,
     pub static_page: bool,
+    pub large_at: Option<Instant>,
     pub region_message: Option<RegionMessage>,
 }
 
@@ -737,6 +739,9 @@ impl Tab {
             return;
         };
         observer.region_message(bits, region_remaining);
+        if bits & REPORT_LARGE_PAGE != 0 {
+            observer.large_at = Some(at);
+        }
         let checked = bits & REPORT_UI_CHECKED != 0;
         // Only a checked load report can grant the short first-read
         // window. The next uncertain or meaningful update revokes it.
@@ -2014,6 +2019,7 @@ impl State {
                             loading: false,
                             checking: false,
                             static_page: false,
+                            large_at: None,
                             region_message: None,
                         });
                     }

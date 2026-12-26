@@ -26,7 +26,7 @@ use crate::model::{BotCheck, Opener, State, Tab};
 use crate::picture::{self, Traced};
 use crate::policy::{Action, Held, StepSite, TargetSite};
 use crate::settle::{Begun, End, Pace, SECOND_LOOK};
-use crate::snapshot::{Captured, Observation, tab_gone};
+use crate::snapshot::{Captured, Observation, Prepared, tab_gone};
 use crate::steps::{ConfirmedResult, ResultWatch};
 use crate::wait::{Check, Waited};
 use crate::{Cancel, Inner, address, cdp_error, failure, keys, max_chars};
@@ -182,6 +182,8 @@ pub(crate) struct Run<'a> {
     /// confirmed it after dispatch, if it beat the usual wait for quiet.
     pub(crate) result_watch: Option<ResultWatch>,
     confirmed_result: Option<ConfirmedResult>,
+    /// Work for this call's final observation only. No refs exist yet.
+    prepared: Option<Prepared>,
     /// The call's approval token, handed to the guard.
     approval: Option<&'a str>,
     /// What the guard had the step that runs now say, such as who approved it.
@@ -394,7 +396,10 @@ impl Inner {
         let (mut observation, mut bot_check) = match (shown, run.confirmed_result.take()) {
             (_, _) if cancelled => (None, None),
             (_, Some(confirmed)) => (confirmed.observation, confirmed.check),
-            (Some(tab), None) => self.page_at_the_end(tab, args, cancel).await,
+            (Some(tab), None) => {
+                let prepared = run.prepared.take().filter(|_| error.is_none());
+                self.page_at_the_end(tab, args, cancel, prepared).await
+            }
             (None, None) => (None, None),
         };
         let events = run.last_look(&mut error);
@@ -434,6 +439,7 @@ impl Inner {
         tab: TabId,
         args: &ActArgs,
         cancel: &Cancel,
+        prepared: Option<Prepared>,
     ) -> (Option<Observation>, Option<&'static str>) {
         let Some(mode) = observation_mode(args.observe) else {
             return (None, self.check_at_the_end(tab, cancel).await);
@@ -441,10 +447,15 @@ impl Inner {
         // A tab that still waits for an answer after its steps had their time gets a moment
         // more.
         let patience = Instant::now() + OBSERVE_WAIT;
-        let observation = self
-            .observe(tab, mode, None, max_chars(args.max_chars), cancel, patience)
-            .await
-            .ok();
+        let max = max_chars(args.max_chars);
+        let observation = if let Some(prepared) = prepared
+            && let Some(page) = prepared.revalidate(self, tab, cancel, patience).await
+        {
+            self.observe_captured(tab, mode, None, max, page)
+        } else {
+            self.observe(tab, mode, None, max, cancel, patience).await
+        }
+        .ok();
         let check = observation
             .as_ref()
             .and_then(|observation| observation.check);
@@ -570,6 +581,7 @@ impl<'a> Run<'a> {
             wait: StepWait::Between,
             result_watch: None,
             confirmed_result: None,
+            prepared: None,
             approval,
             passed: Mutex::new(Vec::new()),
             found: Mutex::new(Vec::new()),
@@ -1234,6 +1246,16 @@ impl Run<'_> {
                     settle.await
                 }
             }
+        } else if self.wait == StepWait::Adaptive
+            && matches!(expect, Expect::Navigation(_))
+            && self.restriction.is_none()
+        {
+            let (settled, prepared) = self
+                .inner
+                .prepare_during_wait(tab, begun, self.cancel, settle)
+                .await;
+            self.prepared = prepared;
+            settled
         } else {
             settle.await
         };

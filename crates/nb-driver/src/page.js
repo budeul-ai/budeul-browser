@@ -939,7 +939,7 @@
   // a final observation can read a result. They never authorize input or validate a ref.
   const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
   const UI_CHECKING = 512, UI_CHECKED = 1024;
-  const STATIC_PAGE = 2048, NATIVE_TOGGLE = 4096;
+  const STATIC_PAGE = 2048, NATIVE_TOGGLE = 4096, LARGE_PAGE = 8192;
   let lastInput = -Infinity;
   const textSources = new WeakMap();
   const pendingUI = new Set();
@@ -1737,7 +1737,18 @@
   // A populated heading and button alone do not predict hydration.
   // Only a small document inspected in full can signal the short path.
   function initialPage(event) {
-    if (!mayBeStatic || !event.isTrusted || window !== window.top || document.scripts.length ||
+    if (!event.isTrusted || window !== window.top) return;
+    // A bounded size hint only. Do not enumerate a huge tree or signal
+    // that this page is ready: the driver still waits and revalidates.
+    const elements = document.getElementsByTagName('*');
+    if (elements.item(2047)) {
+      // Editable properties often change with no mutation event. A second
+      // capture after revalidation would cost more than the time overlapped.
+      if (!elements.item(16384) && !document.querySelector('input,textarea,select,[contenteditable]') &&
+          !document.getAnimations().length) note(LARGE_PAGE);
+      return;
+    }
+    if (!mayBeStatic || document.scripts.length ||
         pendingState() !== UI_CHECKED || pendingUI.size || sparseDeadline > performance.now()) return;
     const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
     let main, title = false, content = false, count = 0;
