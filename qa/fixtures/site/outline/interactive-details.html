@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Session choices</title>
+<link rel="icon" href="data:,">
+<style>
+ body { font: 13px / 16px sans-serif }
+ main { display: grid; grid-template-columns: repeat(2, 500px); gap: 12px }
+ th { text-align: left }
+</style>
+<main>
+  <table aria-label="Summary">
+    <tr><th scope="row">Estimate</th><td>17 days</td></tr>
+    <tr><th scope="row">Confirmed</th><td>9 days</td></tr>
+    <tr><th scope="row">Departure</th><td>12 March</td></tr>
+    <tr><th scope="row">Policy</th><td>Long explanation that must be read in the full table and should never inflate an interactive summary</td></tr>
+    <tr><th scope="row">Membership</th><td>5 days <button>Terms</button></td></tr>
+  </table>
+  <table aria-label="Details">
+    <tr><th scope="row">정원</th><td>24명</td></tr>
+    <tr><th scope="row">남은 자리</th><td>7명</td></tr>
+    <tr><th scope="row">대기</th><td>2명 <button>대기 안내</button></td></tr>
+  </table>
+  <table aria-label="Too many pairs">
+    <tr><th>A</th><td>Skip group one</td></tr><tr><th>B</th><td>Skip group two</td></tr>
+    <tr><th>C</th><td>Skip group three</td></tr><tr><th>D</th><td>Skip group four</td></tr>
+    <tr><th>E</th><td>Skip group five</td></tr>
+    <tr><td><button>Open many</button></td></tr>
+  </table>
+  <table aria-label="No controls"><tr><th>Plain</th><td>Plain standalone row</td></tr></table>
+  <table aria-label="Private">
+    <tr><th>Account</th><td>Private context row</td></tr>
+    <tr><th>Passphrase</th><td><input type="password" value="synthetic-hidden-check"></td></tr>
+  </table>
+  <table aria-label="Too many rows">
+    <tr><th>Unrelated</th><td>Oversize table value</td></tr>
+    <tr><td><button>A1</button></td></tr><tr><td><button>A2</button></td></tr>
+    <tr><td><button>A3</button></td></tr><tr><td><button>A4</button></td></tr>
+    <tr><td><button>A5</button></td></tr><tr><td><button>A6</button></td></tr>
+    <tr><td><button>A7</button></td></tr><tr><td><button>A8</button></td></tr>
+  </table>
+  <table aria-label="Remainder">
+    <tr><th>First</th><td>Group outside remaining budget</td></tr>
+    <tr><th>Second</th><td>Group should stay together</td></tr>
+    <tr><th>Other</th><td><button>Open remaining</button></td></tr>
+  </table>
+  <table aria-label="Outer table">
+    <tr><th scope="row">Parent</th><td>Outer context</td></tr>
+    <tr><td colspan="2">
+      <table aria-label="Nested table">
+        <tr><th scope="row">Child</th><td>Nested context</td></tr>
+        <tr><td><button>Open nested</button></td></tr>
+      </table>
+    </td></tr>
+  </table>
+<table style="grid-column:1/-1; margin-top: 1500px" aria-label="Far away">
+  <tr><th>Outside</th><td>Offscreen detail</td></tr>
+  <tr><td><button>Offscreen button</button></td></tr>
+</table>
+</main>
+</html>

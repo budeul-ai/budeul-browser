@@ -100,6 +100,9 @@ pub(crate) mod flag {
     pub const BUTTON_LABEL: u32 = 1 << 28;
     /// A native form submission labeled as a sign-in.
     pub const SIGN_IN_SUBMIT: u32 = 1 << 29;
+    /// A folded row made from two nonempty, plain cells. Preserve its
+    /// structure instead of trying to infer it from the rendered separator.
+    pub const CELL_PAIR: u32 = 1 << 30;
 }
 
 /// Where a node is relative to the viewport.
@@ -1366,6 +1369,16 @@ fn fold_row(build: &mut Build, name: &mut String) {
     };
     if build.children.is_empty() || chars > ROW_CHARS {
         return;
+    }
+    if let [Piece::Node(label), Piece::Node(value)] = build.children.as_slice()
+        && matches!(&*label.node.role, "rowheader" | "cell" | "gridcell")
+        && matches!(&*value.node.role, "cell" | "gridcell")
+        && !label.node.name.is_empty()
+        && !value.node.name.is_empty()
+        && !label.node.has(flag::SECRET | flag::UNDRAWN)
+        && !value.node.has(flag::SECRET | flag::UNDRAWN)
+    {
+        build.node.flags |= flag::CELL_PAIR;
     }
     name.clear();
     build.node.shown = None;

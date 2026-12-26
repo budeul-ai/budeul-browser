@@ -38,6 +38,8 @@ If a tab is still waiting for a navigation response after a click or submission,
 
 Use the popup tab ID in `[events]`. Verify the selected option, quantity and total on the final screen. A tab title may be stale.
 
+Interactive views show controls and limited context. In a small table with a visible control, they can include nearby two-cell rows. For exact amounts, dates or quantities, verify the labeled value on the relevant detail page. If it is missing, read the viewport or extract that table before answering.
+
 ## Find a match
 
 ```sh

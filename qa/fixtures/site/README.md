@@ -28,6 +28,7 @@ The model evaluations also use the pages in `workflows/`. Each local Budeul atte
 | `workflows/delayed-inquiry.html` | An inquiry is stored immediately, then the server delays the redirect to its receipt by 12.5 seconds or 23.5 seconds with `?long`. Duplicate submissions are recorded separately. |
 | `nav/diagnostics.html` | A trusted refresh produces a redirect, two 404s, a delayed response and a JS exception. The server counts refreshes and checks the synthetic theme on each preference click. Only predefined states enter the ledger. |
 | `nav/render-stall.html` | One trusted update produces a slow rendering frame. The server counts button presses. The script address contains a synthetic query to test filtering. |
+| `outline/interactive-details.html` | A control in a secondary row shares a table with short label/value pairs. Offscreen, oversized, unselected and sensitive tables exercise the exclusion rules. |
 | `real/reservation-times.html?confirm` | The visible time distinguishes 48 controls with the same accessible name. A confirmation records the selected label and returns a receipt. Without `?confirm`, the page only updates its local selection. |
 | `workflows/approval-resume.html` | The browser guard stops the payment. Only the granted variant may create a fixture order. |
 | `workflows/human-handoff.html`, `workflows/public-hours.html` | A controller handles the fixture sign-in and returns the same session. The public-hours variant can be finished without help. |
