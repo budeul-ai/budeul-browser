@@ -91,6 +91,20 @@ class DiagnosticWorkflows(unittest.TestCase):
         )
         listed = [extract("cookies") if c["tool"] == "extract" else c for c in calls]
         self.assertFalse(grade(case, answer, listed, outputs, audit)["passed"])
+        # The interactive view omits static status lines. Reading the text
+        # after the button is just as valid as a full view in the click reply.
+        narrow = calls[:3] + [extract("text")] + calls[3:]
+        separate = outputs[:2] + [
+            "[view] Check preference",
+            "[extract] text of main\nNight view",
+        ] + outputs[3:]
+        self.assertTrue(grade(case, answer, narrow, separate, audit)["passed"])
+        for wrong in [extract("console"), extract("cookies"), {**extract("text"), "error": True}]:
+            bad = narrow[:3] + [wrong] + narrow[4:]
+            self.assertFalse(grade(case, answer, bad, separate, audit)["passed"])
+        before = calls[:2] + [extract("text"), calls[2]] + calls[3:]
+        reverse = separate[:2] + [separate[3], separate[2]] + separate[4:]
+        self.assertFalse(grade(case, answer, before, reverse, audit)["passed"])
         self.assertFalse(
             grade(case, answer, calls, outputs, {**audit, "removed": False})["passed"]
         )

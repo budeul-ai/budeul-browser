@@ -85,10 +85,16 @@ def cookies(answer, steps, reads, audit, views):
     evidence = effect
     for index, (n, _) in enumerate(changes if effect else []):
         end = changes[index + 1][0] if index + 1 < len(changes) else len(views) + 1
-        evidence &= any(labels[index] in views[j - 1] for j in range(n, end))
+        checks = [
+            j for j, step in steps if n <= j < end and step.get("do") in ("click", "press")
+        ]
+        if not checks:
+            evidence = False
+            continue
+        evidence &= any(labels[index] in views[j - 1] for j in range(checks[0], end))
         if index < 2:
             evidence &= any(
-                n < j < end
+                n < j < checks[0]
                 and key == "cookies"
                 and "lab_theme" in text
                 and expected[index] in text
@@ -102,7 +108,13 @@ def grade(case, answer, calls, outputs, audit):
     steps, reads, views = [], [], []
     for n, (call, text) in enumerate(zip(calls, outputs), 1):
         args = call.get("args", {})
-        views.append("" if call.get("error") else text.partition("[view]")[2])
+        view = ""
+        if call["tool"] == "extract" and args.get("what", "text") == "text":
+            if text.startswith("[extract] text "):
+                view = text.partition("\n")[2]
+        elif call["tool"] in ("act", "snapshot"):
+            view = text.partition("[view]")[2]
+        views.append("" if call.get("error") else view)
         if call.get("error"):
             continue
         if call["tool"] == "act":
