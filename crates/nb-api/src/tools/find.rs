@@ -19,6 +19,9 @@ pub const MAX_FIND_LIMIT: u32 = 100;
 pub struct FindArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<TabId>,
+    /// Search this element and its descendants only.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Ref>,
     /// Matched against the accessible name and the visible text, ignoring case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -61,6 +64,9 @@ pub struct FindData {
 pub struct FindMatch {
     #[serde(rename = "ref")]
     pub target: Ref,
+    /// When the ref belongs to the holder of a text or option, the holder's role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_role: Option<String>,
     pub role: String,
     pub name: String,
     /// The nearest heading or landmark, such as `heading "배송 정보"`.
@@ -117,6 +123,9 @@ impl FindArgs {
                 if let Some(role) = role {
                     let comma = if text.is_some() { ", " } else { "" };
                     write!(f, "{comma}role {role}")?;
+                }
+                if let Some(scope) = self.0.scope {
+                    write!(f, " within {scope}")?;
                 }
                 Ok(())
             }
@@ -188,6 +197,7 @@ mod tests {
     fn found(context: Option<&str>, position: Position) -> FindMatch {
         FindMatch {
             target: Ref(31),
+            ref_role: None,
             role: "button".to_owned(),
             name: "전체 보기".to_owned(),
             context: context.map(str::to_owned),

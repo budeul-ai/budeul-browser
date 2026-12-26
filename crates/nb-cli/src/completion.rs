@@ -18,7 +18,7 @@ use crate::{Exit, Failure};
 pub const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 const ENV: &str = "BUDEUL_BROWSER_COMPLETE";
 const BIN: &str = "budeul-browser";
-// Examples for find, not an exhaustive list of roles a browser can expose.
+// Suggestions only. Web content may expose other roles.
 const COMMON_ROLES: &[&str] = &[
     "button",
     "cell",
@@ -119,16 +119,18 @@ fn model(words: &mut [OsString], shell: &str) -> Command {
             c.mut_arg("step", |a| a.value_parser(PossibleValuesParser::new(forms)))
         });
     }
-    command = command.mut_subcommand("find", |c| {
-        c.mut_arg("role", |a| {
-            a.add(ArgValueCandidates::new(|| {
-                COMMON_ROLES
-                    .iter()
-                    .map(|&role| CompletionCandidate::new(role))
-                    .collect::<Vec<_>>()
-            }))
-        })
-    });
+    for (verb, field) in [("find", "role"), ("act", "until_role")] {
+        command = command.mut_subcommand(verb, |c| {
+            c.mut_arg(field, |a| {
+                a.add(ArgValueCandidates::new(|| {
+                    COMMON_ROLES
+                        .iter()
+                        .map(|&role| CompletionCandidate::new(role))
+                        .collect::<Vec<_>>()
+                }))
+            })
+        });
+    }
     if let Some(profile) = profile {
         let workspaces = ArgValueCandidates::new(move || {
             Profile::existing(&profile)
@@ -211,7 +213,7 @@ fn step_tail(prefix: &[OsString]) -> Option<Command> {
         ("scroll", []) => &["top", "bottom", "by"],
         ("scroll", [target]) if target != "by" => &["in"],
         ("scroll", [by, pixels]) if by == "by" && pixels.parse::<i64>().is_ok() => &["in"],
-        ("wait", []) => &["text", "gone"],
+        ("wait", []) => &["text", "gone", "--role", "--name"],
         ("dialog", []) => &["accept", "dismiss"],
         _ => return Some(command),
     };

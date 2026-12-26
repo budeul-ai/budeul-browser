@@ -2,7 +2,7 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { build, capabilities, destination } = require('../../packaging/desktop/app/workspace-model')
+const { build, capabilities, destination, tabMatches, boardMatches } = require('../../packaging/desktop/app/workspace-model')
 
 function row(profileId, workspace = 'default', fields = {}) {
   const profile = workspace === 'default' ? profileId : profileId + '/' + workspace
@@ -73,4 +73,40 @@ test('empty and stopped visitor profiles remain listed but cannot be opened', ()
   assert.equal(destination(groups.get('map')), undefined)
   assert.equal(destination(groups.get('shop'), named.profile), undefined)
   assert.equal(capabilities(named).canReopen, false)
+})
+
+test('tab search combines normalized title words and a host without indexing private URL parts', () => {
+  const tabs = [
+    { id: 't1', title: '버들 Docs', url: 'https://user:secret@guide.example/path?query#fragment' },
+    { id: 't2', title: '버들', url: 'https://shop.example/' },
+    { id: 't3', title: 'New tab', start: true, url: 'https://start.example/' },
+    { id: 't4', title: 'Archive', url: 'file://private/archive' },
+    { id: 't5', title: 'Loading', url: 'invalid' }
+  ]
+  const search = input => tabMatches(tabs, tab => tab.title, input)
+  assert.deepEqual(search('  GUIDE   버들  '.normalize('NFD')), [
+    { tab: tabs[0], title: '버들 Docs', host: 'guide.example' }
+  ])
+  assert.deepEqual(search('example').map(m => m.tab.id), ['t1', 't2'])
+  assert.equal(search('Loading').length, 1)
+  for (const term of ['user', 'secret', 'path', 'query', 'fragment', 'start', 'private', 'invalid']) {
+    assert.deepEqual(search(term), [], term)
+  }
+})
+
+test('the workspace filter uses only catalog names, ids and the matching row’s help state', () => {
+  const regular = row('work', 'seoul', { name: '숙소 찾기', thread_id: 'hidden-thread' })
+  const pending = row('work', 'busan', {
+    name: '좌석 찾기', control: 'help_requested', help: 'hidden-message',
+    tabs: [{ title: 'hidden-title', url: 'https://hidden.example/' }]
+  })
+  const { groups } = model([regular, pending, row('visitor', 'default', { public_search: true })])
+  const matches = (query, help = false, profile = 'work') =>
+    boardMatches(groups.get(profile), query, help, r => r.name)
+  assert.deepEqual(matches('WORK  찾기'.normalize('NFD'), true).rows, [pending])
+  assert.deepEqual(matches('seoul').rows, [regular])
+  assert.equal(matches('숙소', true).visible, false)
+  assert.equal(matches('hidden').visible, false)
+  assert.equal(matches('visitor', false, 'visitor').visible, true)
+  assert.equal(matches('default', false, 'visitor').visible, false)
 })

@@ -34,9 +34,8 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use nb_api::tools::{ExtractArgs, ExtractData, ExtractWhat};
-use nb_api::{ApiError, ErrorCode, Ref, ToolName};
+use nb_api::{ApiError, Ref, ToolName};
 
-use crate::refs::Binding;
 use crate::render::{
     NAME_CHARS, push_page_char, push_page_line, push_quoted, write_line, write_picked,
 };
@@ -445,30 +444,10 @@ impl Inner {
     ) -> Result<(ExtractData, String), ApiError> {
         let _turn = self.enter(ToolName::Extract, cancel).await?;
         let tab = self.ready_tab(args.tab, cancel).await?;
-        let bound: Option<Binding> = match args.scope {
-            Some(scope) => Some(self.lock().refs.resolve(scope, tab)?.clone()),
-            None => None,
-        };
-        let capture = self.readable(tab, cancel).await?;
+        let (capture, root) = self.readable_in(tab, args.scope, cancel).await?;
         let tree = &capture.tree;
         let all = 0..tree.nodes.len();
-        let scope = match (&bound, args.scope) {
-            (Some(bound), Some(written)) => {
-                let found = tree.index_of(bound.node, bound.doc);
-                if found.is_none() {
-                    self.keep_capture(tab, *capture);
-                    // Its document may have been replaced while the page was read: then the
-                    // ref is stale like any other ref into a document that is gone.
-                    self.lock().refs.resolve(written, tab)?;
-                    return Err(ApiError::new(
-                        ErrorCode::NotFound,
-                        format!("{written} ({}) is no longer on the page", bound.role),
-                    ));
-                }
-                found
-            }
-            _ => main_content(tree),
-        };
+        let scope = root.or_else(|| main_content(tree));
         let range_of = |scope: Option<usize>| match scope {
             Some(index) => index..(tree.nodes[index].end as usize).max(index + 1),
             None => all.clone(),
@@ -479,7 +458,7 @@ impl Inner {
             let mut scope = scope;
             let mut whole = content(tree, range_of(scope), args.what, &mut issue);
             // Nothing of the kind in the main content: the rest of the page may have it.
-            if whole.is_empty() && bound.is_none() && scope.is_some() {
+            if whole.is_empty() && root.is_none() && scope.is_some() {
                 scope = None;
                 whole = content(tree, all.clone(), args.what, &mut issue);
             }

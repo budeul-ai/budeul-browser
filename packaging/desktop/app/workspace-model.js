@@ -58,7 +58,44 @@ const workspaceModel = (() => {
     return choices.find(row => row.profile === previous) || choices.find(row => row.open) || choices[0]
   }
 
-  return { capabilities, build, destination }
+  // Search the display title and host only. Never index a raw address
+  // (including its credentials, path, query or fragment) as a fallback.
+  function tabMatches(tabs, titleOf, input) {
+    const query = input.trim().normalize().toLowerCase()
+    const words = query ? query.split(/\s+/) : []
+    const matches = []
+    for (const tab of tabs) {
+      const title = titleOf(tab)
+      let host = ''
+      if (query) {
+        if (!tab.start && URL.canParse(tab.url)) {
+          const url = new URL(tab.url)
+          if (url.protocol === 'https:' || url.protocol === 'http:') host = url.host
+        }
+        const label = title.normalize().toLowerCase()
+        if (!words.every(word => label.includes(word) || host.includes(word))) continue
+      }
+      matches.push({ tab, title, host })
+    }
+    return matches
+  }
+
+  // Keep catalog rows intact. A matching title and a help request on
+  // different workspaces must never make the group a match.
+  function boardMatches(group, input, helpOnly, nameOf) {
+    const words = input.trim().normalize().toLowerCase().split(/\s+/)
+    const profile = group.id.toLowerCase()
+    const terms = words.filter(word => !profile.includes(word))
+    const rows = group.rows.filter(row => {
+      if (helpOnly && row.control !== 'help_requested') return false
+      if (!terms.length) return true
+      const name = nameOf(row).normalize().toLowerCase()
+      return terms.every(term => name.includes(term) || row.workspace.toLowerCase().includes(term))
+    })
+    return { rows, visible: rows.length > 0 || (!helpOnly && !terms.length) }
+  }
+
+  return { capabilities, build, destination, tabMatches, boardMatches }
 })()
 
 if (typeof module !== 'undefined') module.exports = workspaceModel

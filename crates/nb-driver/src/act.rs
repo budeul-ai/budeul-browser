@@ -14,7 +14,7 @@ use std::time::Duration;
 use nb_api::control::{GuardedStep, PictureSkipped, StepFacts, TargetFacts};
 use nb_api::tools::{
     ActArgs, ActData, DialogOp, Observe, OpenDialog, PageEvent, Receipt, SnapshotMode, Step,
-    StepOutcome, StepStatus, ToolResponse, Until, UntilOutcome,
+    StepOutcome, StepStatus, TabOp, ToolResponse, Until, UntilOutcome,
 };
 use nb_api::{ApiError, CallId, ErrorCode, Quoted, TabId, ToolName};
 use nb_cdp::protocol::target::GetTargetInfo;
@@ -27,7 +27,7 @@ use crate::picture::{self, Traced};
 use crate::policy::{Action, Held, StepSite, TargetSite};
 use crate::settle::{Begun, End, Pace, SECOND_LOOK};
 use crate::snapshot::{Captured, Observation, tab_gone};
-use crate::steps::{ConfirmedText, TextWatch};
+use crate::steps::{ConfirmedResult, ResultWatch};
 use crate::wait::{Check, Waited};
 use crate::{Cancel, Inner, address, cdp_error, failure, keys, max_chars};
 
@@ -102,6 +102,64 @@ pub(crate) enum Expect<'s> {
     Navigation(&'s str),
 }
 
+/// What the caller wants to observe at the end of this step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepWait {
+    Between,
+    Full,
+    Adaptive,
+    Load { confirmed: bool },
+}
+
+impl StepWait {
+    fn for_step(args: &ActArgs, index: usize) -> Self {
+        if index + 1 != args.steps.len() {
+            return Self::Between;
+        }
+        if args
+            .until
+            .as_ref()
+            .is_some_and(|until| until.load == Some(true))
+        {
+            return Self::Load { confirmed: false };
+        }
+        if args.until.is_none()
+            && args.observe != Observe::None
+            && matches!(
+                args.steps[index],
+                Step::Click { .. }
+                    | Step::Press { .. }
+                    | Step::Goto { .. }
+                    | Step::Tab {
+                        op: TabOp::New,
+                        url: Some(_),
+                        ..
+                    }
+                    | Step::Fill { .. }
+                    | Step::Type { .. }
+                    | Step::Check { .. }
+                    | Step::Select { .. }
+            )
+        {
+            Self::Adaptive
+        } else {
+            Self::Full
+        }
+    }
+
+    fn pace(self, expect: Expect<'_>) -> Pace {
+        match self {
+            Self::Load { .. } => Pace::Load,
+            Self::Adaptive => Pace::Adaptive {
+                wait_for_answer: matches!(expect, Expect::Answer),
+            },
+            Self::Full => Pace::Full,
+            Self::Between if matches!(expect, Expect::Little) => Pace::Skip,
+            Self::Between => Pace::Brief,
+        }
+    }
+}
+
 /// One `act` call while it runs.
 pub(crate) struct Run<'a> {
     restriction: Option<&'a crate::site::Restriction<'a>>,
@@ -119,14 +177,11 @@ pub(crate) struct Run<'a> {
     pub began: Instant,
     pub deadline: Instant,
     batch_deadline: Instant,
-    /// The step that runs now is the last of the call: the page is read or handed back after
-    /// it, so it gets the full wait.
-    last: bool,
-    adaptive: bool,
+    wait: StepWait,
     /// A condition known to be absent before the final input, and the exact capture that
     /// confirmed it after dispatch, if it beat the usual wait for quiet.
-    pub(crate) text_watch: Option<TextWatch>,
-    confirmed_text: Option<ConfirmedText>,
+    pub(crate) result_watch: Option<ResultWatch>,
+    confirmed_result: Option<ConfirmedResult>,
     /// The call's approval token, handed to the guard.
     approval: Option<&'a str>,
     /// What the guard had the step that runs now say, such as who approved it.
@@ -321,12 +376,12 @@ impl Inner {
                     | ErrorCode::Paused
             )
         });
-        if !cancelled && run.confirmed_text.is_none() {
+        if !cancelled && run.confirmed_result.is_none() {
             run.popups_known().await;
         }
         // The batch's tab, or when the page closed it the tab the browser shows instead.
         let shown = run
-            .confirmed_text
+            .confirmed_result
             .as_ref()
             .map(|confirmed| confirmed.tab)
             .or_else(|| {
@@ -336,7 +391,7 @@ impl Inner {
                     .or_else(|| state.pick_tab(None).ok())
             });
         // A cancelled call ends at once; the page is looked at by whoever comes next.
-        let (mut observation, mut bot_check) = match (shown, run.confirmed_text.take()) {
+        let (mut observation, mut bot_check) = match (shown, run.confirmed_result.take()) {
             (_, _) if cancelled => (None, None),
             (_, Some(confirmed)) => (confirmed.observation, confirmed.check),
             (Some(tab), None) => self.page_at_the_end(tab, args, cancel).await,
@@ -512,10 +567,9 @@ impl<'a> Run<'a> {
             began: started,
             deadline: started,
             batch_deadline: started + inner.options.batch_timeout,
-            last: false,
-            adaptive: false,
-            text_watch: None,
-            confirmed_text: None,
+            wait: StepWait::Between,
+            result_watch: None,
+            confirmed_result: None,
             approval,
             passed: Mutex::new(Vec::new()),
             found: Mutex::new(Vec::new()),
@@ -525,6 +579,10 @@ impl<'a> Run<'a> {
 }
 
 impl Run<'_> {
+    pub(crate) fn waits_for_load(&self) -> bool {
+        matches!(self.wait, StepWait::Load { .. })
+    }
+
     pub(crate) fn options(&self) -> &crate::Options {
         &self.inner.options
     }
@@ -551,20 +609,7 @@ impl Run<'_> {
                     .or_else(|| self.tab_closed(step));
             }
             if error.is_none() {
-                self.last = index + 1 == steps.len();
-                self.adaptive = self.last
-                    && args.until.is_none()
-                    && args.observe != Observe::None
-                    && matches!(
-                        step,
-                        Step::Click { .. }
-                            | Step::Press { .. }
-                            | Step::Goto { .. }
-                            | Step::Fill { .. }
-                            | Step::Type { .. }
-                            | Step::Check { .. }
-                            | Step::Select { .. }
-                    );
+                self.wait = StepWait::for_step(args, index);
                 let ran = self.step(index + 1, step, args).await;
                 // A person who has the browser by the time the step ended, or had it while
                 // it ran: what the step says it caused, and why it failed, may be of the
@@ -609,7 +654,18 @@ impl Run<'_> {
 
     /// Waits for what the call's `until` names, and says how that went.
     async fn waited_for(&mut self, condition: &Until) -> UntilOutcome {
-        if let Some(confirmed) = &self.confirmed_text {
+        if let StepWait::Load { confirmed } = self.wait {
+            // The step already spent its budget waiting for this exact navigation.
+            let error = self.page().err().or_else(|| {
+                (!confirmed).then(|| self.timeout_error("the destination did not finish loading"))
+            });
+            return UntilOutcome {
+                waited_ms: millis(self.began.elapsed()),
+                error,
+                tab: None,
+            };
+        }
+        if let Some(confirmed) = &self.confirmed_result {
             return UntilOutcome {
                 waited_ms: confirmed.waited_ms,
                 error: None,
@@ -620,7 +676,9 @@ impl Run<'_> {
         let (held_in, failed) = match self.until(condition).await {
             Ok(held_in) => (held_in, None),
             Err(mut failed) => {
-                if failed.code == ErrorCode::Timeout && condition.text.is_some() {
+                if failed.code == ErrorCode::Timeout
+                    && (condition.text.is_some() || condition.role.is_some())
+                {
                     failed.message.push_str(
                         ". The steps already ran; inspect their result before repeating any input",
                     );
@@ -734,23 +792,8 @@ impl Run<'_> {
             let tab = self.page()?;
             self.no_bot_check(tab).await?;
         }
-        if self.last
-            && matches!(
-                step,
-                Step::Click { .. } | Step::Press { .. } | Step::Goto { .. }
-            )
-            && let Some(text) = args
-                .until
-                .as_ref()
-                .and_then(|condition| condition.text.as_deref())
-        {
-            let started = Instant::now();
-            self.text_watch = self.text_to_watch(self.page()?, step, text, args).await;
-            tracing::debug!(
-                elapsed_us = started.elapsed().as_micros(),
-                eligible = self.text_watch.is_some(),
-                "until text before action"
-            );
+        if self.wait == StepWait::Full && args.until.is_some() {
+            self.result_watch = self.result_to_watch(step, args).await;
         }
         match step {
             Step::Tab { op, id, url } => {
@@ -816,10 +859,7 @@ impl Run<'_> {
                 let tab = self.page()?;
                 self.reload(tab, number, step).await
             }
-            Step::Wait { text, gone, ms } => {
-                let tab = self.page()?;
-                self.wait_step(tab, text.as_deref(), *gone, *ms).await
-            }
+            Step::Wait { .. } => self.wait_step(self.page()?, step).await,
         }
     }
 
@@ -1157,14 +1197,7 @@ impl Run<'_> {
         expect: Expect<'_>,
     ) -> Stepped {
         let also = at.map(Site::frame_and_session);
-        let pace = match expect {
-            _ if self.adaptive => Pace::Adaptive {
-                wait_for_answer: matches!(expect, Expect::Answer),
-            },
-            _ if self.last => Pace::Full,
-            Expect::Little => Pace::Skip,
-            Expect::Anything | Expect::Answer | Expect::Navigation(_) => Pace::Brief,
-        };
+        let pace = self.wait.pace(expect);
         self.inner
             .barrier(tab, also, self.deadline, self.cancel)
             .await;
@@ -1186,15 +1219,15 @@ impl Run<'_> {
             .inner
             .settle(tab, begun, pace, self.deadline, self.cancel);
         tokio::pin!(settle);
-        let settled = if let Some(before) = self.text_watch.take() {
+        let settled = if let Some(before) = self.result_watch.take() {
             tokio::select! {
                 biased;
                 settled = &mut settle => settled,
-                match_result = self.new_text(tab, &before, begun.mark) => {
+                match_result = self.new_result(tab, &before, begun.mark) => {
                     if let Some(mut confirmed) = match_result {
                         receipts.extend(confirmed.navigation.take());
-                        self.confirmed_text = Some(confirmed);
-                        // The requested text is visible in the capture returned to the caller.
+                        self.confirmed_result = Some(confirmed);
+                        // The requested result is present in the capture returned to the caller.
                         // No quiet interval was observed, so there is no settled receipt.
                         return Ok(receipts);
                     }
@@ -1221,6 +1254,9 @@ impl Run<'_> {
                 }
             }
             End::Observable => {
+                if let StepWait::Load { confirmed } = &mut self.wait {
+                    *confirmed = true;
+                }
                 if matches!(expect, Expect::Answer) && !settled.answered {
                     receipts.push(Receipt::NoChange);
                 }

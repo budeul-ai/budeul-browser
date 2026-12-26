@@ -25,6 +25,15 @@ budeul-browser act --tab t2 click e4
 budeul-browser act --help
 ```
 
+If the label also appears as plain text, wait for one enabled control by exact role and name. Use the second form on its own when the action already ran.
+
+```sh
+budeul-browser act --until-role button --until-name '상세 보기' click --role button --name '목록 열기'
+budeul-browser act wait --role button --name '상세 보기'
+```
+
+For a first look right after load, use `budeul-browser act --until-load goto "$url"`. Later updates may be missing. Use the default wait for dynamic results.
+
 Use the popup tab ID in `[events]`. Verify the selected option, quantity and total on the final screen. A tab title may be stale.
 
 ## Find a match
@@ -32,9 +41,10 @@ Use the popup tab ID in `[events]`. Verify the selected option, quantity and tot
 ```sh
 budeul-browser snapshot --ref e12 --mode full
 budeul-browser find '오후 7:00' --role button
+budeul-browser find '저장' --role button --ref e12
 ```
 
-For repeated button names, compare `hint` with the requested value. Reveal hidden choices with the list's next button. Verify date, time and party size after applying filters. When a candidate fails a requirement, check another. Report any unresolved condition.
+Use `find --ref` to search just that panel. For repeated button names, compare `hint` with the requested value. Reveal hidden choices with the list's next button. Verify date, time and party size after applying filters. When a candidate fails a requirement, check another. Report any unresolved condition.
 
 ## Images and files
 

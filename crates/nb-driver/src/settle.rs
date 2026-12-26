@@ -46,6 +46,8 @@ pub(crate) const HANDLES: &str = "budeul-browser-step";
 /// How much quiet a step waits for when it brought no new document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pace {
+    /// Explicit first look after a navigation. No wait for background activity.
+    Load,
     /// The last step of a call: the page is read or handed back next. [`QUIET`].
     Full,
     /// Final observation with no explicit condition. Only a result-producing input (a
@@ -333,6 +335,14 @@ impl Inner {
             if let Some((url, reason)) = nav.failed {
                 return Check::Done(End::Failed { url, reason });
             }
+            if pace == Pace::Load {
+                return if nav.commit.is_some() && tab.main_frame().is_some_and(|frame| frame.loaded)
+                {
+                    Check::Done(End::Observable)
+                } else {
+                    Check::Later
+                };
+            }
             if let Pace::Adaptive { wait_for_answer } = pace {
                 return observable(tab, begun, nav.commit.as_ref(), wait_for_answer);
             }
@@ -347,7 +357,7 @@ impl Inner {
                 };
             }
             let window = match pace {
-                Pace::Full | Pace::Adaptive { .. } => QUIET,
+                Pace::Full | Pace::Load | Pace::Adaptive { .. } => QUIET,
                 Pace::Brief if tab.stirs != begun.stirs => QUIET_BETWEEN,
                 Pace::Brief | Pace::Skip => return Check::Done(End::Quiet),
             };
@@ -557,6 +567,38 @@ mod tests {
             "Runtime.bindingCalled",
             json!({"name": crate::model::BINDING, "payload": payload, "executionContextId": 1}),
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn explicit_load_needs_the_new_document_and_ignores_unrelated_activity() {
+        let page = Page::open().await;
+        let result = page
+            .between(Pace::Load, async {
+                after(100).await;
+                page.started(NEXT);
+                after(120).await;
+                page.committed(NEXT);
+                page.fetches("R1");
+                after(200).await;
+                page.loaded();
+            })
+            .await;
+        assert_eq!(
+            result,
+            ended(End::Observable, Some(commit(NEXT, false)), 420)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_without_load_does_not_satisfy_the_condition() {
+        let page = Page::open().await;
+        let result = page
+            .between(Pace::Load, async {
+                page.started(NEXT);
+                page.committed(NEXT);
+            })
+            .await;
+        assert_eq!(result, ended(End::Busy, Some(commit(NEXT, false)), 10_000));
     }
 
     const RESULT: Pace = Pace::Adaptive {

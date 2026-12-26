@@ -6,6 +6,7 @@ const host = window.budeul
 const $ = id => document.getElementById(id)
 const address = $('address')
 const search = $('search')
+const boardSearch = $('board-search')
 const menu = $('menu')
 const create = $('create')
 const picker = $('picker')
@@ -498,7 +499,7 @@ function syncRows(list, rows) {
   })
 }
 
-function tabRow(t, existing) {
+function tabRow({ tab: t, title, host }, existing) {
   const row = existing || node('div', 'tab')
   if (!existing) {
     const pick = node('button', 'pick')
@@ -510,14 +511,20 @@ function tabRow(t, existing) {
     row.append(pick, close)
   }
   const [pick, close] = row.children
-  const title = titleOf(t)
   const glyph = t.loading ? 'spinner' : t.start ? 'new' : 'globe'
   if (row.dataset.glyph !== glyph) {
     row.dataset.glyph = glyph
-    pick.replaceChildren(t.loading ? node('span', 'spinner') : icon(glyph), node('bdi', 'clip', title))
-  } else if (pick.lastChild.textContent !== title) pick.lastChild.textContent = title
+    const label = node('span', 'tab-label')
+    label.append(node('bdi', 'clip'), node('small', 'clip'))
+    pick.replaceChildren(t.loading ? node('span', 'spinner') : icon(glyph), label)
+  }
+  const [name, site] = pick.lastChild.children
+  setLabel(name, title)
+  setLabel(site, host)
+  site.hidden = !host
   row.classList.toggle('active', t.active)
-  hint(pick, t.active ? text('Active tab, {0}', title) : title)
+  const label = host ? title + ' · ' + host : title
+  hint(pick, t.active ? text('Active tab, {0}', label) : label)
   if (t.active) pick.setAttribute('aria-current', 'true')
   else pick.removeAttribute('aria-current')
   hint(close, text('Close tab, {0}', title), t.active ? keys('⌘W', 'Ctrl+W') : '')
@@ -525,31 +532,54 @@ function tabRow(t, existing) {
   return row
 }
 
+let candidate
 function matchingTabs() {
-  const query = search.value.trim().normalize().toLowerCase()
-  return (current?.tabs || []).filter(t => !query || titleOf(t).normalize().toLowerCase().includes(query))
+  return workspaceModel.tabMatches(current?.tabs || [], titleOf, search.value)
+}
+
+function highlightMatch(matches) {
+  const index = matches.findIndex(({ tab }) => tab.id === candidate)
+  const list = $('tabs')
+  const row = list.children[index]
+  list.querySelector('.candidate')?.classList.remove('candidate')
+  let message = ''
+  if (document.activeElement === search) {
+    if (row) {
+      row.classList.add('candidate')
+      row.scrollIntoView({ block: 'nearest' })
+      message = (index + 1) + ' / ' + matches.length + ' · ' + row.firstChild.getAttribute('aria-label')
+    } else if (!matches.length) message = list.textContent
+  }
+  setLabel($('search-status'), message)
 }
 
 function renderTabs() {
   const tabs = matchingTabs()
   const count = current?.tabs.length || 0
-  $('tab-count').textContent = String(count)
-  $('clear-search').hidden = !search.value
-  $('new-tab').disabled = !interactive()
-  const key = JSON.stringify([sessionKey(current), search.value, collapsed, Boolean(interactive()),
-    tabs.map(t => [t.id, t.active, titleOf(t), t.loading, t.start])])
+  const filtering = Boolean(search.value.trim())
+  const key = JSON.stringify([sessionKey(current), search.value, count, collapsed, Boolean(interactive()),
+    tabs.map(({ tab: t, title, host }) => [t.id, t.active, title, host, t.loading, t.start])])
   if (key === painted.tabs) return
   painted.tabs = key
+  setLabel($('tab-count'), filtering ? tabs.length + '/' + count : String(count))
+  $('clear-search').hidden = !search.value
+  $('new-tab').disabled = !interactive()
   const list = $('tabs')
   const scope = JSON.stringify([state.selected, current?.generation])
   const sameWorkspace = painted.scope === scope
   const previous = sameWorkspace ? painted.tabIds : null
   const nodes = new Map()
   if (sameWorkspace) for (const row of list.children) nodes.set(row.dataset.id, row)
-  const rows = tabs.map(t => tabRow(t, nodes.get(t.id)))
+  const rows = tabs.map(match => tabRow(match, nodes.get(match.tab.id)))
   syncRows(list, rows.length ? rows : [node('span', 'no-tabs', text(count ? 'No matching tabs' : 'No open tabs'))])
-  if (!search.value) revealActiveTab()
-  else list.scrollTop = 0
+  if (!sameWorkspace || !tabs.some(({ tab }) => tab.id === candidate)) {
+    candidate = filtering ? tabs[0]?.tab.id : undefined
+  }
+  if (!filtering) {
+    candidate = undefined
+    revealActiveTab()
+  }
+  highlightMatch(tabs)
   if (previous?.size && !gallery) {
     for (const row of rows) {
       const id = row.dataset.id
@@ -592,12 +622,28 @@ function toggleSidebar() {
   enter($('sidebar'), collapsed ? 'strip' : 'sidebar', collapsed ? 'translateY(-4px)' : 'translateX(-6px)', 170)
 }
 
-search.oninput = renderTabs
+search.oninput = () => {
+  candidate = undefined
+  renderTabs()
+}
+search.onfocus = search.onblur = () => highlightMatch(matchingTabs())
 search.onkeydown = event => {
-  if (event.isComposing) return
-  if (event.key === 'Enter') {
-    const match = matchingTabs()[0]
-    if (match) pageAction('focus', { target: match.id })
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    const matches = matchingTabs()
+    if (!matches.length) return
+    const index = matches.findIndex(({ tab }) => tab.id === candidate)
+    const down = event.key === 'ArrowDown'
+    const start = index < 0 && !down ? 0 : index
+    candidate = matches[(start + (down ? 1 : -1) + matches.length) % matches.length].tab.id
+    highlightMatch(matches)
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    if (event.repeat) return
+    const matches = matchingTabs()
+    const match = matches.find(({ tab }) => tab.id === candidate) || matches[0]
+    if (match) pageAction('focus', { target: match.tab.id })
   } else if (event.key === 'Escape') {
     event.stopPropagation()
     if (search.value) clearSearch()
@@ -835,7 +881,7 @@ function showGallery() {
   search.value = ''
   nativeFade = null
   clearBoard()
-  gallery = { detail: null, scrollTop: 0 }
+  gallery = { detail: null, scrollTop: 0, helpOnly: false }
   // Making the browser inert releases the field editor. Remember the
   // control, never a copy of the user's reply, for this exact dialog only.
   if (dialogKey && human()) {
@@ -875,8 +921,13 @@ function browseProfile(id) {
   $('cards').scrollTop = 0
   focusBoard(destination(group)?.profile)
   enter($('cards'), 'workspaces', 'translateX(6px)')
-  if (!visit.eligible.size) return
-  host.perform({ op: 'overview', profile: id }).then(images => {
+  if (!gallery.helpOnly) loadPreviews(visit)
+}
+
+function loadPreviews(visit) {
+  if (visit.requested || !visit.eligible.size) return
+  visit.requested = true
+  host.perform({ op: 'overview', profile: visit.id }).then(images => {
     if (gallery?.detail !== visit) return
     for (const [key, expected] of visit.eligible) {
       const row = workspaces.get(key)
@@ -916,6 +967,11 @@ function backToProfiles() {
 }
 
 function backFromGallery() {
+  if (document.activeElement === boardSearch && (boardSearch.value || gallery.helpOnly)) {
+    gallery.helpOnly = false
+    clearBoardSearch()
+    return
+  }
   if (gallery.detail) backToProfiles()
   else leaveGallery()
 }
@@ -925,6 +981,7 @@ function leaveGallery(focus = true, destination = current) {
   const dialog = gallery.dialog
   discardDetail()
   gallery = null
+  boardSearch.value = ''
   preparePageFade(destination)
   changeScreen()
   if (focus) render(true)
@@ -974,7 +1031,7 @@ function workspaceCard(p, visit) {
   footer.append(workspaceDetails(p, tabCount(p)), meta)
   card.append(preview, footer)
   card.setAttribute('aria-label', [p.profileId, displayName(p), tabCount(p), status.label].join(' · '))
-  card.title = [displayName(p), caption, p.help || (t ? titleOf(t) : status.label)].join(' · ')
+  card.title = [displayName(p), caption, status.label].join(' · ')
   card.disabled = !workspaceAction(p)
   card.onclick = () => choose(p)
   return card
@@ -1023,9 +1080,6 @@ function renderBoardHeader(group) {
   const scope = group?.publicSearch ? text('Public search only') + ' · ' + text('Guest session') :
     text('Workspaces in the same profile share sign-ins.')
   setLabel($('board-hint'), group ? scope : '')
-  $('empty-list').hidden = group ? group.rows.length > 0 : groups.size > 0
-  if (!$('empty-list').hidden) setLabel($('empty-list'), text(group ? 'No workspaces yet' : 'No profiles yet'))
-
   $('overview-current').hidden = !current
   if (current) {
     setLabel($('current-label'), text(access.canSelect ? 'Current workspace' : 'Last selection'))
@@ -1053,8 +1107,14 @@ function renderCards() {
     cardKeys.set(card, version)
     return card
   }
+  const query = boardSearch.value.trim()
+  const filtered = Boolean(query || gallery.helpOnly)
+  const matches = g => workspaceModel.boardMatches(g, query, gallery.helpOnly, workspaceName)
+  $('clear-board').hidden = !boardSearch.value
+  $('help-only').setAttribute('aria-pressed', String(gallery.helpOnly))
   if (!visit) {
-    syncRows(list, [...groups.values()].map(g => {
+    const shown = [...groups.values()].filter(g => !filtered || matches(g).visible)
+    syncRows(list, shown.map(g => {
       const inUse = current?.profileId === g.id && access.canSelect
       const closed = g.rows.length > 0 && g.rows.every(row => !row.open && !row.error)
       return reuse(g.id, [g.color, g.agent, g.publicSearch, g.rows.length, g.requests, inUse, closed],
@@ -1068,15 +1128,61 @@ function renderCards() {
         visit.images.delete(key)
       }
     }
-    syncRows(list, group.rows.map(p => {
+    const rows = filtered ? matches(group).rows : group.rows
+    syncRows(list, rows.map(p => {
       const t = active(p)
-      return reuse(p.profile, [sessionKey(p), displayName(p), p.open, p.error, p.help, p.control, p.tabs.length,
-        t?.id, t?.title, t?.start, p === current, p.public_search,
+      return reuse(p.profile, [sessionKey(p), displayName(p), p.open, p.error, p.control, p.tabs.length,
+        t?.id, t?.start, p === current, p.public_search,
         visit.loading && visit.eligible.has(p.profile), visit.images.has(p.profile)], () => workspaceCard(p, visit))
     }))
   }
-  if (focused && focused !== document.activeElement) focusBoard(focused.dataset.key)
+  const count = list.childElementCount
+  const total = group ? group.rows.length : groups.size
+  setLabel($('board-matches'), filtered ? text('{0} shown', count + '/' + total) : '')
+  $('empty-list').hidden = count > 0
+  if (!count) {
+    const empty = group ? 'No workspaces yet' : 'No profiles yet'
+    const missing = group ? 'No matching workspaces' : 'No matching profiles'
+    setLabel($('empty-list'), text(filtered ? missing : empty))
+  }
+  if (focused && focused !== document.activeElement) {
+    if (count) focusBoard(focused.dataset.key)
+    else boardSearch.focus()
+  }
 }
+
+function filterBoard() {
+  if (!gallery) return
+  renderCards()
+  $('cards').scrollTop = 0
+  if (gallery.detail && !gallery.helpOnly) loadPreviews(gallery.detail)
+}
+
+function clearBoardSearch() {
+  boardSearch.value = ''
+  boardSearch.focus()
+  filterBoard()
+}
+
+boardSearch.oninput = filterBoard
+$('clear-board').onclick = clearBoardSearch
+$('help-only').onclick = () => {
+  gallery.helpOnly = !gallery.helpOnly
+  filterBoard()
+}
+overview.addEventListener('keydown', event => {
+  if (!gallery || event.isComposing || event.repeat || event.altKey || event.metaKey || event.ctrlKey) return
+  if (event.target === boardSearch) {
+    if (event.key === 'ArrowDown' || event.key === 'Enter') {
+      event.preventDefault()
+      $('cards').querySelector('button:enabled')?.focus()
+    }
+  } else if (event.key === '/') {
+    event.preventDefault()
+    boardSearch.focus()
+    boardSearch.select()
+  }
+})
 
 // A missing profile ID must never default to the active workspace's parent.
 function newEntry(profileId) {

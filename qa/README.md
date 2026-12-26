@@ -190,13 +190,14 @@ qa/run.sh bench fx-widget --image localhost/budeul-browser:dev --label local --o
 ```sh
 cargo build --locked -p nb-fixture
 qa/run.sh bench workspace --bin-dir "/Applications/Budeul Browser.app/Contents/MacOS"
+qa/run.sh desktop --macos-archive target/desktop-dist/budeul-browser-desktop-macos-arm64.zip --bench --new-tab
 # Ubuntu
 qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 ```
 
-`nav/busy.html`은 200ms마다 장식을 바꾼다. CLI의 `act`로 이동해 ‘눌러 보기’ 버튼을 찾고, 그 버튼을 누른 뒤 같은 탭에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 기본 대기(`default`)와 명시적 문구 대기(`until`)를 각각 7회 측정한다. `--repeat`로 횟수를 지정할 수 있다. 두 조건의 실행 순서는 회차마다 바뀐다.
+`nav/busy.html`은 200ms마다 장식을 바꾼다. CLI의 `act`로 이동해 ‘눌러 보기’ 버튼을 찾고, 그 버튼을 누른 뒤 같은 탭에 ‘버튼을 눌렀습니다’가 보이는지 확인한다. 기본 대기(`default`)와 명시적 문구 대기(`until`)를 각각 7회 측정한다. `--repeat`로 횟수를 지정할 수 있다. 두 조건의 실행 순서는 회차마다 바뀐다. `--new-tab`을 주면 매회 새 탭을 만들고 결과 검증 후 닫는다. 새 탭을 여는 시간은 측정에 포함하고 닫는 시간은 제외한다. `--include-load`로 문서 로드 직후 버튼을 찾고 클릭 결과는 문구로 기다리는 `load` 모드를 추가한다. `--warmup 1`로 모드별 예열 한 회를 측정에서 제외할 수 있다.
 
-결과는 경로와 대기 조건별로 JSON 한 줄씩 출력한다. `load_ms`는 이동과 버튼 확인, `click_ms`는 클릭과 결과 확인, `total_ms`는 두 CLI 실행을 포함한 전체 시간이다. 각 값은 개별 회차에서 잰 뒤 중앙값을 낸다. 앱 시작과 검증용 메타데이터 조회 시간은 제외한다.
+결과는 경로와 대기 조건별로 JSON 한 줄씩 출력한다. `load_ms`는 이동과 버튼 확인, `click_ms`는 클릭과 결과 확인, `total_ms`는 두 CLI 실행을 포함한 전체 시간이다. 각 값은 개별 회차에서 잰 뒤 중앙값과 95백분위수(올림 순위)를 낸다. 앱 시작과 검증용 메타데이터 조회 시간은 제외한다.
 
 창을 표시하는 검사에서는 페이지 쪽의 `render_ms`도 잰다. 임시 fixture의 스크립트가 브라우저가 전달한 실제 클릭부터 두 번째 `requestAnimationFrame` 콜백까지 시간을 잰다. 결과 문구가 뷰포트 안에 있고 문서가 보이는 상태에서만 탭 제목에 회차와 측정값을 기록한다. 데몬의 `/v1/desktop/native` 응답에서 CLI와 같은 활성 탭·주소·회차를 확인한다. 이는 그리기 기회를 포함한 페이지 내부 지연이며 물리적인 디스플레이 출력 시각은 포함하지 않는다. 시작 전 `/v1/desktop/frame`이 404를 반환하는지 한 번 확인하고, 측정 중에는 JPEG 프레임을 요청하지 않는다.
 
@@ -205,6 +206,24 @@ qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 ```sh
 qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser --chromium /absolute/path/to/chromium --frames 20
 ```
+
+**새 탭과 첫 화면 측정 기록.** 2026-12-26 macOS arm64에서 `724d3f9`와 변경 후 릴리스 빌드를 각각 비표시 창으로 실행했다. 두 ZIP에 같은 fixture와 측정 스크립트를 쓰고 조건마다 1회 예열 후 9회 측정했다. 아래 값은 이동, 첫 관찰, 버튼 클릭, 결과 확인까지 걸린 전체 시간의 중앙값이다.
+
+| 시작 위치 | 대기 조건 | 변경 전 | 변경 후 |
+| --- | --- | ---: | ---: |
+| 새 탭 | 기본 | 1,390.08 ms | 726.71 ms |
+| 새 탭 | 이동과 클릭 모두 문구 | 1,243.44 ms | 120.61 ms |
+| 새 탭 | 이동은 load, 클릭은 문구 | 지원 전 | 121.59 ms |
+| 기존 탭 | 기본 | 688.03 ms | 685.23 ms |
+| 기존 탭 | 이동과 클릭 모두 문구 | 70.20 ms | 71.57 ms |
+| 기존 탭 | 이동은 load, 클릭은 문구 | 지원 전 | 75.29 ms |
+
+```sh
+qa/run.sh desktop --macos-archive "$zip" --bench --repeat 9 --warmup 1 --include-load
+qa/run.sh desktop --macos-archive "$zip" --bench --repeat 9 --warmup 1 --include-load --new-tab
+```
+
+이전 ZIP에는 `--include-load`를 빼고 실행한다. 같은 페이지에서 ego lite 0.6.5.39는 기존 탭 기준 226.11 ms였다. 한 Node.js 세션에서 `goto`, `snapshot`, ref 클릭, `waitForFunction`으로 본문 문구 확인, `snapshot`까지 1회 예열 후 9회 측정했다. 실행 환경과 조건 확인 방식이 다르다. 이 사례에서 기본 대기는 더 느렸다. 결과가 늦게 채워지는 페이지의 정확도는 별도 검사로 확인한다. 첫 화면만 필요한 경우 `--until-load`를 쓸 수 있다.
 
 **직접 렌더링 측정 기록.** 2026-12-13 macOS arm64용 배포 빌드를 임시 프로필에서 조건별로 7회 측정했다. 각 열은 해당 항목의 중앙값이다. 결과 문구를 아는 작업은 해당 문구를 기다리면 페이지의 다른 변화가 멎을 때까지 기다리는 시간을 줄일 수 있다.
 

@@ -2181,7 +2181,7 @@ mod tests {
         );
         assert_eq!(usize::from(tree.nodes[0].options), MAX_OPTIONS + 2);
         let query = Query::new(&serde_json::from_value(json!({"role":"option"})).unwrap());
-        let matches = search(&tree, &query, MAX_OPTIONS + 2);
+        let matches = search(&tree, None, &query, MAX_OPTIONS + 2);
         assert_eq!(matches.hits.len(), MAX_OPTIONS);
         for hit in matches.hits {
             assert_eq!(hit.target, 0);

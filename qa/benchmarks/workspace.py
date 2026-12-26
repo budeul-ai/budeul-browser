@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -58,11 +59,10 @@ def rendered_interval(workspace, tab, url, sample):
     return float(match[1])
 
 
-def action_sample(cli, env, origin, sample, explicit, workspace):
+def action_sample(cli, env, origin, sample, mode, workspace, new_tab=False):
     url = f"{origin}/nav/busy.html?sample={sample}"
 
-    def act(until, *step):
-        flags = ["--until-text", until] if explicit else []
+    def act(flags, *step):
         result = checked_json(env, cli, "--profile", "default", "--json", "act", *flags, *step)
         if not result["ok"]:
             raise RuntimeError(result["text"])
@@ -71,13 +71,16 @@ def action_sample(cli, env, origin, sample, explicit, workspace):
             raise RuntimeError("The action observed a different page")
         return page["tab"], result["text"].split("[view]")[-1]
 
+    initial = {"default": [], "until": ["--until-text", "눌러 보기"], "load": ["--until-load"]}
+    completion = [] if mode == "default" else ["--until-text", "버튼을 눌렀습니다"]
     start = time.perf_counter()
-    tab, first = act("눌러 보기", "goto", url)
+    navigation = ("tab", "new") if new_tab else ("goto",)
+    tab, first = act(initial[mode], *navigation, url)
     target = re.search(r'button "눌러 보기".*?\[ref=(e[0-9]+)\]', first)
     if not target or "움직이는 중" not in first or "버튼을 눌렀습니다" in first:
         raise RuntimeError("The page was not in its initial state")
     click = time.perf_counter()
-    after, text = act("버튼을 눌렀습니다", "click", target[1])
+    after, text = act(completion, "click", target[1])
     if after != tab or "버튼을 눌렀습니다" not in text:
         raise RuntimeError("Click result was not visible on the original tab")
     end = time.perf_counter()
@@ -85,6 +88,8 @@ def action_sample(cli, env, origin, sample, explicit, workspace):
               "total_ms": (end - start) * 1000}
     if workspace is not None:
         timing["render_ms"] = rendered_interval(workspace, tab, url, sample)
+    if new_tab:
+        checked_json(env, cli, "--profile", "default", "--json", "act", "tab", "close", tab)
     return timing
 
 
@@ -165,11 +170,15 @@ def measure(args):
                 origin = match[1]
                 with browser(args, helper, env) as workspace:
                     results = {"default": [], "until": []}
-                    for index in range(args.repeat):
-                        order = ("until", "default") if index % 2 == 0 else ("default", "until")
-                        for mode in order:
-                            sample = f"{index}-{mode}"
-                            results[mode].append(action_sample(cli, env, origin, sample, mode == "until", workspace))
+                    if args.include_load:
+                        results["load"] = []
+                    modes = list(reversed(results))
+                    for index in range(-args.warmup, args.repeat):
+                        offset = index % len(modes)
+                        for mode in modes[offset:] + modes[:offset]:
+                            timing = action_sample(cli, env, origin, f"{index}-{mode}", mode, workspace, args.new_tab)
+                            if index >= 0:
+                                results[mode].append(timing)
                     if args.chromium is not None:
                         checked_json(env, cli, "--profile", "default", "--json", "act", "goto",
                                      origin + "/real/result-list.html")
@@ -186,10 +195,15 @@ if __name__ == "__main__":
     parser.add_argument("--show-window", action="store_true",
                         help="On macOS, show the test window and measure visible render_ms")
     parser.add_argument("--fixture", type=Path, default=QA.parent / "target/debug/budeul-browser-fixture")
+    parser.add_argument("--new-tab", action="store_true", help="Open each sample in a fresh tab instead of navigating")
+    parser.add_argument("--include-load", action="store_true", help="Also test --until-load followed by --until-text")
+    parser.add_argument("--warmup", type=int, default=0, help="Extra rounds per mode to exclude from the results")
     parser.add_argument("--repeat", type=int, default=7)
     parser.add_argument("--chromium", type=Path, help="Use the compatibility path with this absolute executable path")
     parser.add_argument("--frames", type=int, help="Frame pairs for --chromium only (default 20)")
     args = parser.parse_args()
+    if args.warmup < 0:
+        parser.error("warmup must be nonnegative")
     if args.repeat < 1 or (args.frames is not None and args.frames < 1):
         parser.error("repeat and frames must be positive")
     if args.frames is not None and args.chromium is None:
@@ -200,5 +214,8 @@ if __name__ == "__main__":
     samples = measure(args)
     for label, rows in samples.items():
         medians = {key: round(statistics.median(row[key] for row in rows), 2) for key in rows[0]}
+        rank = math.ceil(.95 * len(rows)) - 1
+        p95 = {key: round(sorted(row[key] for row in rows)[rank], 2) for key in rows[0]}
         print(json.dumps({"engine": "chromium" if args.chromium else "electron",
-                          "mode": label, "n": len(rows), "median": medians}))
+                          "navigation": "tab new" if args.new_tab else "goto", "mode": label,
+                          "n": len(rows), "median": medians, "p95": p95}))

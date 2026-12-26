@@ -506,3 +506,71 @@ async fn goto_until_text_confirms_the_loaded_destination_and_keeps_navigation() 
         .await;
     refused.failed(ErrorCode::BlockedUrl);
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn new_tab_until_confirms_the_loaded_destination_without_spinner_delay() {
+    let s = Session::open("/index.html").await;
+    let destination = a("/nav/busy.html");
+    for condition in [
+        json!({"load":true}),
+        json!({"text":"움직이는 중"}),
+        json!({"role":"button","name":"눌러 보기"}),
+    ] {
+        let opened = s
+            .act(json!({
+                "steps":[{"do":"tab","op":"new","url":destination}], "until":condition
+            }))
+            .await;
+        assert!(opened.text().contains("움직이는 중"), "{}", opened.text());
+        let data = opened.ok();
+        let page = &data.observation.as_ref().unwrap().page;
+        assert_eq!(page.url, destination);
+        assert_eq!(
+            navigation(&data.steps[0]),
+            Some((destination.as_str(), false))
+        );
+        assert_eq!(unsettled(&data.steps[0]), None);
+        assert!(data.elapsed_ms < 5_000, "{data:#?}");
+        s.run(json!([{"do":"tab","op":"close","id":page.tab}]))
+            .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn explicit_load_observes_the_destination_even_without_a_known_label() {
+    let s = Session::open("/index.html").await;
+    for path in [
+        "/nav/busy.html",
+        "/nav/busy.html#next",
+        "/redirect?to=%2Fnav%2Fredirect-done.html",
+    ] {
+        let reply = s
+            .act(json!({
+                "steps":[{"do":"goto","url":a(path)}], "until":{"load":true}
+            }))
+            .await;
+        assert!(reply.is_ok(), "{}", reply.text());
+        let data = reply.ok();
+        assert!(data.elapsed_ms < 5_000, "{data:#?}");
+        assert!(data.until.unwrap().error.is_none());
+        assert!(navigation(&data.steps[0]).is_some());
+        assert!(
+            !data.steps[0]
+                .receipts
+                .iter()
+                .any(|receipt| matches!(receipt, Receipt::Settled { .. }))
+        );
+        let expected = if path.starts_with("/redirect") {
+            "/nav/redirect-done.html"
+        } else {
+            path
+        };
+        assert_eq!(data.observation.unwrap().page.url, a(expected));
+    }
+    let blocked = s
+        .act(json!({"steps":[{"do":"goto","url":"file:///denied"}],"until":{"load":true}}))
+        .await;
+    blocked.failed(ErrorCode::BlockedUrl);
+}

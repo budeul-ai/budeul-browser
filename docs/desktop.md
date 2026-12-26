@@ -39,6 +39,8 @@ The app starts in the `default` workspace of the `default` profile. Press **⌘1
 2. Choose a profile to see its workspaces, including closed ones. Use [New Workspace](images/desktop-create-workspace.png) to start another task with the same sign-in. The dialog names the profile before you create anything.
 3. Choose a workspace to switch tabs. The app remembers your last selection in each profile. When names repeat, use the workspace ID to tell them apart.
 
+To find a conversation, press **/** in All profiles. Search by profile ID, workspace name or workspace ID. **Needs help** shows workspaces waiting for someone. Your filters stay in place as you browse profiles. Press Enter in the search field to focus the first available card, then Enter again to open it. Esc in the field clears your filters.
+
 You can also use the [profile menu](images/desktop-profile-picker.png) at the bottom of the sidebar or the [workspace menu](images/desktop-workspace-picker.png) at the top. Switching views preserves control and MCP connections.
 
 **Shared state matters.** Signing out or updating a cart in one workspace can affect other workspaces in that profile. Use a separate profile for each account or trust boundary.
@@ -50,6 +52,10 @@ If a launcher marks a profile **Public search only**, it uses a guest session. Y
 When the agent [asks for help](images/desktop-help.png), choose **Take Control**, complete the step, and choose **Return to Agent**. The agent reads the page again before continuing. Other workspaces keep running. The overview hides page previews while you have control.
 
 Closing the last tab or choosing **Close Workspace** ends that workspace’s session. Reopening starts a fresh session with its name, thread association, and profile sign-in intact. On macOS, closing the window keeps the app available in the Dock. Quitting with **⌘Q** or closing the Ubuntu window stops all connected workspaces.
+
+## Find an open tab
+
+Press **⌘⇧A** or **Ctrl+Shift+A** and type part of a title or host. Combine words to narrow the results, for example `tickets busan`. The sidebar shows matches in the current workspace. Use ↑ and ↓ to choose one. With direct control, press Enter to switch to it. Esc clears the search. A second Esc leaves the field.
 
 ## Keyboard shortcuts
 

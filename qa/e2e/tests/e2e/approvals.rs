@@ -148,7 +148,21 @@ async fn a_payment_waits_for_a_person_and_runs_once_with_the_token() {
     else {
         unreachable!()
     };
-    assert_eq!((asked_for, *event_facts), (first, facts.clone()));
+    // The agent receives a masked hidden input. Only the reviewer sees
+    // its bound amount. The rest of the approval must still match exactly.
+    let mut expected = facts;
+    let amount = expected
+        .bound
+        .form
+        .as_mut()
+        .unwrap()
+        .values
+        .iter_mut()
+        .find(|field| field.name == "amount")
+        .expect("checkout amount");
+    assert_eq!(amount.value, nb_api::tools::HIDDEN);
+    "129000".clone_into(&mut amount.value);
+    assert_eq!((asked_for, *event_facts), (first, expected));
     s.sees("주문서를 확인하세요").await;
 
     // A second approval of the same step replaces the first one's token.

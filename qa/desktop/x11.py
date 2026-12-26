@@ -160,9 +160,9 @@ def check_switchers(app, acknowledgements, origin):
         window.key("alt+s")
         window.focused("thread/peer")
         # The live workspace belongs to default. Browse work and move
-        # from its first card to New Workspace without switching first.
+        # from search to New Workspace without switching first.
         browse_profile("work")
-        window.key("Home")
+        window.key("slash")
         window.key("shift+Tab")
         window.key("Return")
         window.type_text("overview-check")

@@ -309,6 +309,9 @@ def installed_test(args, root, origin):
             personal.page(origin + "/native/restored")
             key("ctrl+1")
             key("ctrl+t")  # The overview must not forward this to a hidden browser.
+            key("slash")
+            type_text("work")
+            key("Escape")  # Clear the filter before returning to the same page.
             key("Escape")
             focused("native/restored")
             key("alt+s")
@@ -323,7 +326,9 @@ def installed_test(args, root, origin):
             page("work", "Typing fixture")
             focused("typing")
             key("ctrl+shift+a")
-            type_text("extra")
+            # Both "Work fixture" and "Extra work tab" match on this host.
+            type_text("work 127.0.0.1")
+            key("Down")
             key("Return")
             page("work", "Extra work tab")
             focused("extra")

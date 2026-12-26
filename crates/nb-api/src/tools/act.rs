@@ -197,8 +197,20 @@ pub enum Step {
     Back {},
     Forward {},
     Reload {},
-    /// Exactly one of the three.
+    /// Text, a disappearing ref, a duration, or an exact role/name pair.
     Wait {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        role: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -281,10 +293,29 @@ impl<'de> Deserialize<'de> for ScrollTo {
     }
 }
 
-/// A condition to wait for: exactly one of the three.
+/// One condition after the last step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Until {
+    /// Observe immediately after a final navigation commits and loads.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub load: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub role: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub name: Option<String>,
     /// Text that appears on the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -298,7 +329,29 @@ pub struct Until {
 
 impl Until {
     /// Model-facing example used for both an unparseable condition and an ambiguous one.
-    pub const GUIDANCE: &'static str = r#"until needs an object with exactly one of text, url or gone, for example {"until":{"text":"Results"}}"#;
+    pub const GUIDANCE: &'static str = r#"until needs text, url, gone, load=true, or a role and name pair, for example {"until":{"text":"Results"}}"#;
+}
+
+/// The two fields form one condition. A partial pair must never silently
+/// fall back to another condition or to an unconditional wait.
+fn named_condition(role: Option<&str>, name: Option<&str>) -> Result<bool, ApiError> {
+    match (role, name) {
+        (None, None) => Ok(false),
+        (Some(role), Some(name)) if !role.trim().is_empty() && !name.trim().is_empty() => Ok(true),
+        _ => Err(ApiError::invalid_argument(
+            "supply both role and name (non-empty)",
+        )),
+    }
+}
+
+fn nonblank(value: Option<&str>, field: &str) -> Result<(), ApiError> {
+    if value.is_some_and(|s| s.trim().is_empty()) {
+        Err(ApiError::invalid_argument(format!(
+            "{field} must not be blank"
+        )))
+    } else {
+        Ok(())
+    }
 }
 
 impl Arguments for ActArgs {
@@ -327,13 +380,35 @@ impl Arguments for ActArgs {
             })?;
         }
         if let Some(until) = &self.until {
+            if let Some(load) = until.load
+                && !(load
+                    && matches!(
+                        self.steps.last(),
+                        Some(
+                            Step::Goto { .. }
+                                | Step::Tab {
+                                    op: TabOp::New,
+                                    url: Some(_),
+                                    ..
+                                }
+                        )
+                    ))
+            {
+                return Err(ApiError::invalid_argument(
+                    "use load=true only after a final goto or tab new with a URL",
+                ));
+            }
+            nonblank(until.text.as_deref(), "until.text")?;
+            nonblank(until.url.as_deref(), "until.url")?;
             exactly_one(
                 "until",
-                "text, url and gone",
+                "text, url, gone, load or a role and name pair",
                 &[
+                    until.load.is_some(),
                     until.text.is_some(),
                     until.url.is_some(),
                     until.gone.is_some(),
+                    named_condition(until.role.as_deref(), until.name.as_deref())?,
                 ],
             )
             .map_err(|_| ApiError::invalid_argument(Until::GUIDANCE))?;
@@ -397,7 +472,15 @@ impl Step {
                 op: *op,
                 text: text.as_deref().map(written),
             },
-            Step::Wait { text, gone, ms } => Step::Wait {
+            Step::Wait {
+                text,
+                gone,
+                ms,
+                role,
+                name,
+            } => Step::Wait {
+                role: role.as_deref().map(cut),
+                name: name.as_deref().map(cut),
                 text: text.as_deref().map(cut),
                 gone: *gone,
                 ms: *ms,
@@ -441,11 +524,25 @@ impl Step {
                     r#"scroll needs exactly one of to and by, for example {"do":"scroll","to":"bottom"}"#,
                 ))
             }
-            Step::Wait { text, gone, ms } => exactly_one(
-                "wait",
-                "text, gone and ms",
-                &[text.is_some(), gone.is_some(), ms.is_some()],
-            ),
+            Step::Wait {
+                text,
+                gone,
+                ms,
+                role,
+                name,
+            } => {
+                nonblank(text.as_deref(), "wait.text")?;
+                exactly_one(
+                    "wait",
+                    "text, gone, ms or a role and name pair",
+                    &[
+                        text.is_some(),
+                        gone.is_some(),
+                        ms.is_some(),
+                        named_condition(role.as_deref(), name.as_deref())?,
+                    ],
+                )
+            }
             Step::Tab {
                 op: TabOp::Focus,
                 id: None,
@@ -502,7 +599,14 @@ impl fmt::Display for Step {
             Step::Back {} => f.write_str("back"),
             Step::Forward {} => f.write_str("forward"),
             Step::Reload {} => f.write_str("reload"),
-            Step::Wait { text, gone, ms } => match (text, gone, ms) {
+            Step::Wait {
+                role: Some(role),
+                name: Some(name),
+                ..
+            } => {
+                write!(f, "wait for {} {}", PageText(role), Quoted(name))
+            }
+            Step::Wait { text, gone, ms, .. } => match (text, gone, ms) {
                 (Some(text), _, _) => write!(f, "wait for {}", Quoted(text)),
                 (None, Some(gone), _) => write!(f, "wait until {gone} is gone"),
                 (None, None, Some(ms)) => write!(f, "wait {ms} ms"),
@@ -943,7 +1047,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error.message,
-            "step 2: wait needs exactly one of text, gone and ms"
+            "step 2: wait needs exactly one of text, gone, ms or a role and name pair"
         );
     }
 

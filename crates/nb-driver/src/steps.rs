@@ -1,11 +1,13 @@
 //! The steps of `act`, one function each.
 
+mod conditions;
+
+pub(crate) use conditions::{ConfirmedResult, ResultWatch};
+
 use std::time::Duration;
 
-use nb_api::tools::{
-    ActArgs, DialogOp, ElementTarget, Receipt, ScrollTo, SnapshotMode, Step, TabOp, Until,
-};
-use nb_api::{ApiError, Elapsed, ErrorCode, PageText, Quoted, Ref, TabId};
+use nb_api::tools::{DialogOp, ElementTarget, ScrollTo, Step, TabOp};
+use nb_api::{ApiError, ErrorCode, PageText, Quoted, Ref, TabId};
 use nb_cdp::CdpError;
 use nb_cdp::protocol::page::{
     BringToFront, GetNavigationHistory, HandleJavaScriptDialog, Navigate, NavigateToHistoryEntry,
@@ -15,23 +17,14 @@ use nb_cdp::protocol::target::{CloseTarget, CreateTarget};
 use serde_json::json;
 use tokio::time::Instant;
 
-use crate::act::{
-    Expect, Halt, Run, Stepped, Stop, dialog_open, millis, observation_mode, refused, seconds,
-};
+use crate::act::{Expect, Halt, Run, Stepped, Stop, dialog_open, seconds};
 use crate::element::{Chosen, Element, Focus, Named, Reached, Scrolled, Shape, Site};
-use crate::model::{BotCheck, NavSince, State};
-use crate::settle::{End, Pace};
-use crate::snapshot::{Captured, Observation, still_loading, tab_gone};
-use crate::tree::{Needle, Tree};
+use crate::model::{BotCheck, State};
+use crate::snapshot::{Captured, still_loading, tab_gone};
+use crate::tree::Tree;
 use crate::wait::{Check, Waited};
 use crate::{address, keys};
 
-/// A wait for a text or for an element to go looks at the page again after this long even
-/// when no event said it changed: some changes send none (see `crate::capture`).
-const LOOK_AGAIN: Duration = Duration::from_millis(500);
-/// And not sooner than this after the last look, however often the page says it changed: a
-/// look reads the whole page.
-const LOOK_APART: Duration = Duration::from_millis(100);
 /// How long a `goto` that ran out of time waits for the browser to say the load has stopped.
 const STOP_WAIT: Duration = Duration::from_secs(1);
 
@@ -62,89 +55,6 @@ struct Aimed {
 
 fn error(code: ErrorCode, message: String) -> Stop {
     ApiError::new(code, message).into()
-}
-
-/// A condition a `wait` step or an `until` waits for.
-enum Condition<'c> {
-    /// The text as written, and what to look for.
-    Text(&'c str, Needle),
-    Url(&'c str),
-    Gone(Ref),
-}
-
-/// Which page may supply the final result. Clicks and keys need a trustworthy negative
-/// baseline. A goto needs a different top document, committed and loaded after dispatch.
-enum ResultDocument {
-    Unchanged(u64),
-    Destination(Option<String>),
-}
-
-pub(crate) struct TextWatch {
-    text: String,
-    document: ResultDocument,
-    since: u64,
-    noted: u64,
-    mode: Option<SnapshotMode>,
-    max_chars: u32,
-}
-
-/// The final observation built in the same synchronous operation that confirmed the text.
-pub(crate) struct ConfirmedText {
-    pub tab: TabId,
-    pub observation: Option<Observation>,
-    pub check: Option<&'static str>,
-    pub navigation: Option<Receipt>,
-    pub waited_ms: u64,
-}
-
-impl TextWatch {
-    /// The document whose outline may satisfy the condition. None ends the shortcut;
-    /// Later waits only for an explicitly requested destination to commit and load.
-    fn ready(&self, state: &State, id: TabId, action_mark: u64) -> Check<Option<u64>> {
-        let Some(tab) = state.tabs.get(&id) else {
-            return Check::Done(None);
-        };
-        if state.noted != self.noted || tab.dialog.is_some() {
-            return Check::Done(None);
-        }
-        match &self.document {
-            ResultDocument::Unchanged(doc) => {
-                let same =
-                    tab.stamp.doc == *doc && tab.nav_since(self.since) == NavSince::default();
-                Check::Done(same.then_some(*doc))
-            }
-            ResultDocument::Destination(None) => Check::Done(None),
-            ResultDocument::Destination(Some(loader)) => {
-                let nav = tab.nav_since(action_mark);
-                if nav.failed.is_some() || nav.refused.is_some() {
-                    return Check::Done(None);
-                }
-                if nav.pending {
-                    return Check::Later;
-                }
-                let Some(commit) = nav.commit else {
-                    return Check::Later;
-                };
-                if commit.within {
-                    return Check::Done(None);
-                }
-                let Some(frame) = tab.main_frame() else {
-                    return Check::Later;
-                };
-                if frame.loader.as_ref() != loader || frame.url != commit.url {
-                    return Check::Done(None);
-                }
-                if !frame.loaded {
-                    return Check::Later;
-                }
-                Check::Done(Some(tab.stamp.doc))
-            }
-        }
-    }
-
-    fn same_document(&self, state: &State, tab: TabId, mark: u64, doc: u64) -> bool {
-        matches!(self.ready(state, tab, mark), Check::Done(Some(current)) if current == doc)
-    }
 }
 
 /// Why a field cannot be filled, as the page script names the reason.
@@ -246,13 +156,9 @@ impl Run<'_> {
         let failed = match answer {
             Ok(navigated) => {
                 // Only the loader this Page.navigate actually requested can satisfy a
-                // destination-text watch. A fragment-only navigation has no new loader.
-                if let Some(TextWatch {
-                    document: ResultDocument::Destination(loader),
-                    ..
-                }) = &mut self.text_watch
-                {
-                    *loader = navigated.loader_id;
+                // destination watch. A fragment-only navigation has no new loader.
+                if let Some(watch) = &mut self.result_watch {
+                    watch.destination(navigated.loader_id);
                 }
                 navigated
                     .error_text
@@ -1019,376 +925,6 @@ impl Run<'_> {
             .await
     }
 
-    pub(crate) async fn wait_step(
-        &mut self,
-        tab: TabId,
-        text: Option<&str>,
-        gone: Option<Ref>,
-        ms: Option<u32>,
-    ) -> Stepped {
-        let condition = match (text, gone, ms) {
-            (Some(text), _, _) => Condition::Text(text, Needle::new(text)),
-            (None, Some(gone), _) => Condition::Gone(gone),
-            (None, None, ms) => {
-                // Counted from the step's start, like its limit: a wait as long as a step
-                // may take is over just in time.
-                let until = self.began + Duration::from_millis(u64::from(ms.unwrap_or(0)));
-                tokio::select! {
-                    () = tokio::time::sleep_until(until.min(self.deadline)) => {}
-                    () = self.cancel.cancelled() => return Err(self.cancel.error().into()),
-                }
-                if until > self.deadline {
-                    let limit = seconds(self.options().batch_timeout);
-                    return Err(error(
-                        ErrorCode::Timeout,
-                        format!("the call reached its limit of {limit} s during this wait"),
-                    ));
-                }
-                return Ok(Vec::new());
-            }
-        };
-        let began = Instant::now();
-        self.wait_for(tab, &condition).await?;
-        Ok(vec![Receipt::Settled {
-            after_ms: millis(began.elapsed()),
-        }])
-    }
-
-    /// The newest tab a page opened during the call that is still open: where a person
-    /// would look for what a click caused that opened it (a payment window, a place's page).
-    fn popup(&self) -> Option<TabId> {
-        let state = self.inner.lock();
-        state.noted_popups().map(|tab| tab.id).last()
-    }
-
-    /// A speculative read may use at most 50 ms of the step, before target and approval
-    /// checks. An inconclusive or pre-existing match always takes the usual wait.
-    pub(crate) async fn text_to_watch(
-        &self,
-        tab: TabId,
-        step: &Step,
-        text: &str,
-        args: &ActArgs,
-    ) -> Option<TextWatch> {
-        let baseline = {
-            let state = self.inner.lock();
-            let current = state.tabs.get(&tab)?;
-            if current.waiting_for().is_some()
-                || current.dialog.is_some()
-                || state.noted_popups().next().is_some()
-            {
-                return None;
-            }
-            let document = match step {
-                Step::Click { .. } | Step::Press { .. } => {
-                    ResultDocument::Unchanged(current.stamp.doc)
-                }
-                Step::Goto { .. } => ResultDocument::Destination(None),
-                _ => return None,
-            };
-            TextWatch {
-                text: text.to_owned(),
-                document,
-                since: state.seq,
-                noted: state.noted,
-                mode: observation_mode(args.observe),
-                max_chars: crate::max_chars(args.max_chars),
-            }
-        };
-        let ResultDocument::Unchanged(doc) = baseline.document else {
-            return Some(baseline);
-        };
-        let deadline = self
-            .deadline
-            .min(Instant::now() + Duration::from_millis(50));
-        let found =
-            tokio::time::timeout_at(deadline, self.inner.capture(tab, self.cancel, deadline))
-                .await
-                .ok()?
-                .ok()?;
-        let Captured::Page(capture) = found else {
-            return None;
-        };
-        let absent = !capture.unstable
-            && !capture.tree.truncated
-            && !Needle::new(text).shown_by(&capture.tree)
-            && {
-                let state = self.inner.lock();
-                baseline.same_document(&state, tab, baseline.since, doc)
-                    && state
-                        .tabs
-                        .get(&tab)
-                        .is_some_and(|tab| tab.stamp == capture.stamp && tab.held_frames() == 0)
-            };
-        self.inner.keep_capture(tab, *capture);
-        (absent && Instant::now() < deadline).then_some(baseline)
-    }
-
-    /// Only a match from the expected document can finish the step ahead of quiet.
-    /// The watcher shares the normal wait's deadline, cancellation and text semantics.
-    pub(crate) async fn new_text(
-        &self,
-        tab: TabId,
-        before: &TextWatch,
-        mark: u64,
-    ) -> Option<ConfirmedText> {
-        let started = Instant::now();
-        let ready = self
-            .inner
-            .wait(Some(self.deadline), self.cancel, |state| {
-                before.ready(state, tab, mark)
-            })
-            .await
-            .ok()?;
-        let Waited::Done(Some(doc)) = ready else {
-            return None;
-        };
-        let condition = Condition::Text(&before.text, Needle::new(&before.text));
-        self.wait_for(tab, &condition).await.ok()?;
-        // From final validation through rendering there is no suspension point. Never
-        // carry a capture across a popup wait, or look it up under a replacement tab.
-        let capture = {
-            let mut state = self.inner.lock();
-            if !before.same_document(&state, tab, mark, doc) || self.cancel.is_cancelled() {
-                return None;
-            }
-            let current = state.tabs.get_mut(&tab)?;
-            let capture = current.capture.as_ref()?;
-            if capture.unstable
-                || capture.stamp != current.stamp
-                || !Needle::new(&before.text).shown_by(&capture.tree)
-            {
-                return None;
-            }
-            current.capture.take()?
-        };
-        let stamp = capture.stamp;
-        let check = capture.tree.check();
-        let observation = if let Some(mode) = before.mode {
-            Some(
-                self.inner
-                    .observe_captured(
-                        tab,
-                        mode,
-                        None,
-                        before.max_chars,
-                        Captured::Page(Box::new(capture)),
-                    )
-                    .ok()?,
-            )
-        } else {
-            self.inner.keep_capture(tab, capture);
-            None
-        };
-        let state = self.inner.lock();
-        let current = state.tabs.get(&tab)?;
-        if !before.same_document(&state, tab, mark, doc)
-            || current.stamp != stamp
-            || self.cancel.is_cancelled()
-        {
-            return None;
-        }
-        let navigation = current
-            .nav_since(mark)
-            .commit
-            .map(|commit| Receipt::Navigation {
-                url: commit.url,
-                within_document: commit.within,
-            });
-        Some(ConfirmedText {
-            tab,
-            observation,
-            check,
-            navigation,
-            waited_ms: millis(started.elapsed()),
-        })
-    }
-
-    /// The call's `until`: waits for the condition, then for the page it holds on. A text or
-    /// an address is also looked for in a tab the call's page opened; `Some` says it held
-    /// there and not in the call's own tab.
-    pub(crate) async fn until(&mut self, condition: &Until) -> Result<Option<TabId>, ApiError> {
-        self.deadline = (Instant::now() + self.options().step_timeout).min(self.deadline_of_call());
-        let tab = self.current()?;
-        let condition = match (&condition.text, &condition.url, condition.gone) {
-            (Some(text), _, _) => Condition::Text(text, Needle::new(text)),
-            (None, Some(url), _) => Condition::Url(url),
-            (None, None, Some(gone)) => Condition::Gone(gone),
-            (None, None, None) => return Ok(None),
-        };
-        let begun = self.inner.begin_watching(tab);
-        // A ref is of the call's own tab.
-        let popup = self
-            .popup()
-            .filter(|popup| *popup != tab && !matches!(condition, Condition::Gone(_)));
-        if let Some(popup) = popup {
-            let here = self.wait_for(tab, &condition);
-            let there = self.wait_for(popup, &condition);
-            tokio::pin!(here, there);
-            // What the popup's wait ends with says nothing of the call's tab: it may close,
-            // or show a dialog of its own.
-            let mut there_ended = false;
-            loop {
-                tokio::select! {
-                    held = &mut here => match held {
-                        Ok(()) => break,
-                        Err(mut error) => {
-                            if error.code == ErrorCode::Timeout {
-                                let also = format_args!(
-                                    "; tab {popup}, which opened during the call, was looked \
-                                     at too"
-                                );
-                                error.message = format!("{}{also}", error.message);
-                            }
-                            return Err(error);
-                        }
-                    },
-                    held = &mut there, if !there_ended => match held {
-                        Ok(()) => return Ok(Some(popup)),
-                        Err(_) => there_ended = true,
-                    },
-                }
-            }
-        } else {
-            self.wait_for(tab, &condition).await?;
-        }
-        // The condition may have held the moment a new page committed: let that page load,
-        // and say so when it does not.
-        let has_new_document = {
-            let state = self.inner.lock();
-            let nav = state.tabs.get(&tab).map(|tab| tab.nav_since(begun.mark));
-            nav.is_some_and(|nav| {
-                nav.pending
-                    || nav.failed.is_some()
-                    || nav.commit.is_some_and(|commit| !commit.within)
-            })
-        };
-        if !has_new_document {
-            return Ok(None);
-        }
-        self.inner
-            .barrier(tab, None, self.deadline, self.cancel)
-            .await;
-        let settled = self
-            .inner
-            .settle(tab, begun, Pace::Full, self.deadline, self.cancel)
-            .await;
-        match settled.end {
-            End::Quiet | End::Busy | End::Observable => Ok(None),
-            End::Pending => Err(self.halted(tab, Halt::Timeout)),
-            End::Failed { url, reason } => Err(ApiError::new(
-                ErrorCode::NavigationFailed,
-                format!("{url} could not be loaded ({reason})"),
-            )),
-            End::Refused { url, why } => Err(refused(tab, &url, &why)),
-            End::Dialog => Err(self.halted(tab, Halt::Dialog)),
-            End::Closed => Err(tab_gone(tab)),
-            End::Cancelled => Err(self.cancel.error()),
-        }
-    }
-
-    /// Waits until `condition` holds, looking when the page changes. Errors: `timeout` at the
-    /// step's deadline, `dialog_open` when a dialog takes the page, `cancelled`.
-    async fn wait_for(&self, tab: TabId, condition: &Condition<'_>) -> Result<(), ApiError> {
-        let began = Instant::now();
-        loop {
-            // What the model says now; what is seen is kept for the message of a timeout.
-            let (stamp, url, title, going) = {
-                let state = self.inner.lock();
-                let tab_state = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
-                if let Some(dialog) = &tab_state.dialog {
-                    return Err(dialog_open(tab, &dialog.open));
-                }
-                (
-                    tab_state.stamp,
-                    tab_state.url().to_owned(),
-                    tab_state.title.clone(),
-                    tab_state.waiting_for().map(str::to_owned),
-                )
-            };
-            let looked = Instant::now();
-            let on_its_way = going.is_some();
-            let waiting_for = match condition {
-                // A tab on its way elsewhere does not show the page the condition is about
-                // (design §5.6), and answers nothing either: the wait is for it to arrive.
-                _ if on_its_way => {
-                    let going = going.unwrap_or_default();
-                    format!("tab {tab} got no answer from {going}")
-                }
-                Condition::Url(glob) => {
-                    if address::glob(glob, &url) {
-                        return Ok(());
-                    }
-                    format!("the address did not match {}", Quoted(glob))
-                }
-                Condition::Text(written, needle) => {
-                    if self.reads(tab, |tree| needle.shown_by(tree)).await? {
-                        return Ok(());
-                    }
-                    format!("{} did not appear", Quoted(written))
-                }
-                Condition::Gone(target) => {
-                    let bound = self.inner.lock().refs.resolve(*target, tab).cloned();
-                    let binding = match bound {
-                        Ok(binding) => binding,
-                        // Its document is gone, and the element with it.
-                        Err(stale) if stale.code == ErrorCode::StaleRef => return Ok(()),
-                        Err(unknown) => return Err(unknown),
-                    };
-                    let there = |tree: &Tree| tree.index_of(binding.node, binding.doc).is_some();
-                    if !self.reads(tab, there).await? {
-                        return Ok(());
-                    }
-                    format!(
-                        "{target} ({} {}) did not go away",
-                        binding.role,
-                        Quoted(&binding.name)
-                    )
-                }
-            };
-            let by_address = matches!(condition, Condition::Url(_));
-            let changed = |state: &mut State| {
-                let Some(tab) = state.tabs.get(&tab) else {
-                    return Check::Done(());
-                };
-                if tab.dialog.is_some() {
-                    return Check::Done(());
-                }
-                let leaving = tab.waiting_for().is_some();
-                if on_its_way || by_address {
-                    let moved = leaving != on_its_way || tab.url() != url;
-                    return if moved { Check::Done(()) } else { Check::Later };
-                }
-                // A page that keeps changing is read at most every `LOOK_APART`; one that
-                // says nothing is read again after `LOOK_AGAIN`.
-                let moved = leaving || !tab.stamp.same_structure(&stamp);
-                let at = looked + if moved { LOOK_APART } else { LOOK_AGAIN };
-                if Instant::now() >= at {
-                    Check::Done(())
-                } else {
-                    Check::At(at)
-                }
-            };
-            match self
-                .inner
-                .wait(Some(self.deadline), self.cancel, changed)
-                .await?
-            {
-                Waited::Done(()) => {}
-                Waited::TimedOut => {
-                    let waited = Elapsed(millis(began.elapsed()));
-                    return Err(ApiError::new(
-                        ErrorCode::Timeout,
-                        format!(
-                            "{waiting_for} within {waited}; the page is {} at {url}",
-                            Quoted(&title)
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-
     /// Refuses a step that would put something into a bot check or a block page, or into a
     /// page that shows a check: that is for a person. The steps it is asked for are those of
     /// [`puts_into_page`], in `act` and in a preflight alike. Reading such a page and leaving it
@@ -1545,7 +1081,9 @@ impl Run<'_> {
                 let tab = self.open_tab().await?;
                 self.tab = Some(tab);
                 match url {
-                    Some(url) if url != address::BLANK => self.load(tab, &url).await,
+                    Some(url) if url != address::BLANK || self.waits_for_load() => {
+                        self.load(tab, &url).await
+                    }
                     _ => Ok(Vec::new()),
                 }
             }

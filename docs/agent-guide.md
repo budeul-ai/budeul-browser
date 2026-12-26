@@ -74,6 +74,10 @@ On regular profiles, MCP, the CLI, and the server’s `POST /v1/tools/<name>` AP
 
 ### Target an element
 
+To inspect the first document before late content arrives, use `budeul-browser act --until-load goto "$url"` or `budeul-browser act --until-load tab new "$url"`. MCP accepts `"until":{"load":true}` after either navigation. Use the default wait for dynamic content or specify the expected text or control when you know it.
+
+When several panels have the same button, limit the search to a panel from your current snapshot. For example, `budeul-browser find '저장' --role button --ref e59` searches only e59 and its descendants. MCP accepts `{"text":"저장","role":"button","ref":"e59"}`. If a match has `ref_role`, its ref points to the containing element, such as a combobox that owns the matching option.
+
 Use the latest reference from `snapshot` or a unique role and accessible name. For example, on the [sample trail page](images/desktop-agent.png), first check whether saving requires approval, then act if authorized.
 
 ```sh
@@ -89,6 +93,15 @@ The equivalent MCP `act` arguments for the click are below.
 ```json
 {"steps":[{"do":"click","role":"button","name":"Save trail"}],"until":{"text":"Saved"}}
 ```
+
+If the expected label also appears in instructions, wait for the control itself. The condition requires one enabled, drawn control with that exact role and name, including offscreen controls. It checks the outline. The subsequent action still verifies the target, hit point and approvals.
+
+```sh
+budeul-browser act --until-role button --until-name '상세 보기' click --role button --name '목록 열기'
+budeul-browser act wait --role button --name '상세 보기'
+```
+
+Use the first command to act once and wait. Use the second on its own if the page is already changing. In MCP, use `"until":{"role":"button","name":"상세 보기"}` or a step like `{"do":"wait","role":"button","name":"상세 보기"}`. If the condition matches in a popup, read the reported tab ID before acting there.
 
 On `approval_required`, stop and ask the person to review the pending step. If an action times out, check its result before retrying.
 

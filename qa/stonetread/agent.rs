@@ -43,7 +43,7 @@ impl AgentResolver for Sessions {
                         async move { Ok(Some(token)) }
                     })
                     .timeout(Duration::from_secs(60))
-                    .gate(|tool, _| match tool.name() {
+                    .gate(|tool, _, _| match tool.name() {
                         "snapshot" | "find" | "act" | "extract" | "request_help" => {
                             PermissionDecision::Open
                         }

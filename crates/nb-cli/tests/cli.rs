@@ -197,7 +197,9 @@ fn tool_reply(ok: bool, text: &str) -> String {
 async fn a_tool_prints_the_daemons_text_unchanged() {
     let text = "[find] 1 match for \"제출\"\n- button \"제출\" [ref=e31] in view\n";
     let fake = Fake::start(StatusCode::OK, &tool_reply(true, text)).await;
-    let run = fake.run(&["find", "제출", "--role", "button"]).await;
+    let run = fake
+        .run(&["find", "제출", "--role", "button", "--ref", "e5"])
+        .await;
     assert_eq!(
         (run.code, run.stdout.as_str(), run.stderr.as_str()),
         (0, text, "")
@@ -210,7 +212,7 @@ async fn a_tool_prints_the_daemons_text_unchanged() {
     assert_eq!(seen.body["caller"], "cli");
     assert_eq!(
         seen.body["arguments"],
-        json!({"text": "제출", "role": "button"})
+        json!({"text": "제출", "role": "button", "ref":"e5"})
     );
     let call_id = seen.body["call_id"].as_str().unwrap();
     assert!(call_id.starts_with("cli-"), "{call_id}");
@@ -387,6 +389,33 @@ async fn act_takes_short_forms_json_words_and_stdin() {
 }
 
 #[tokio::test]
+async fn wait_and_until_share_named_steps_with_mcp() {
+    let fake = Fake::start(StatusCode::OK, &tool_reply(true, "ok\n")).await;
+    let run = fake
+        .run(&[
+            "act",
+            "--until-role",
+            "link",
+            "--until-name",
+            "다음",
+            "wait",
+            "--role",
+            "button",
+            "--name",
+            "상세 보기",
+        ])
+        .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        fake.only().body["arguments"],
+        json!({
+            "steps":[{"do":"wait","role":"button","name":"상세 보기"}],
+            "until":{"role":"link","name":"다음"}
+        })
+    );
+}
+
+#[tokio::test]
 async fn json_prints_the_whole_answer() {
     let body = tool_reply(true, "[find] 0 matches\n");
     let fake = Fake::start(StatusCode::OK, &body).await;
@@ -402,6 +431,28 @@ async fn bad_arguments_exit_2_without_calling() {
     for args in [
         &["act", "fill", "e7"][..],
         &["act", "fly", "e1"],
+        &["act", "--until-load", "tab", "new"],
+        &["act", "--until-load", "click", "e7"],
+        &[
+            "act",
+            "--until-load",
+            "--until-text",
+            "x",
+            "goto",
+            "https://example.com",
+        ],
+        &["act", "--until-role", "button", "back"],
+        &[
+            "act",
+            "--until-name",
+            "ok",
+            "--until-role",
+            "button",
+            "--until-text",
+            "ok",
+            "back",
+        ],
+        &["act", "wait", "--role", "button", "--name", "  "],
         &["act", "--until-text", "a", "--until-url", "b", "back"],
         &["find", "x", "--call-id", "not a call id"],
         &["snapshot", "--mode", "everything"],
