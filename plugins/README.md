@@ -1,3 +1,5 @@
+<a href="../README.md"><img src="../packaging/desktop/icon.svg" alt="budeul Browser 홈" width="36" height="36"></a>
+
 # 사이트 플러그인
 
 [공식 패키지](https://github.com/budeul-ai/budeul-browser-plugins) · [사내 ERP 예제](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp) · [개발 가이드](https://github.com/budeul-ai/budeul-browser-plugins/blob/main/AUTHORING.md) · [검증 절차](../qa/site-plugins/README.md)

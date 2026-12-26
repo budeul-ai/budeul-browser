@@ -1,8 +1,16 @@
+<div align="center">
+
+<img src="packaging/desktop/icon.svg" alt="" width="80" height="80">
+
 # budeul Browser
 
-You and your AI agent share a Chromium tab. The agent can follow links, fill out forms, and check the result through the CLI or Model Context Protocol (MCP). Take over to sign in, then hand the same tab back.
+**Share a Chromium tab with your AI agent.**
 
 [Download](https://github.com/budeul-ai/budeul-browser/releases) · [Desktop](docs/desktop.md) · [CLI and MCP](docs/agent-guide.md) · [Server](docs/server.md) · [Site plugins](plugins/README.md) · [Official plugins](https://github.com/budeul-ai/budeul-browser-plugins)
+
+</div>
+
+The agent can follow links, fill out forms, and check the result through the CLI or Model Context Protocol (MCP). Take over to sign in, then hand the same tab back.
 
 ![An agent comparing three hikes in the Day hikes workspace. Take Control is available beside the address bar.](docs/images/desktop-agent.png)
 

@@ -1,6 +1,8 @@
 //! The input listener's routes. Nothing else is served there: no control API, no tools, no
 //! file of a site.
 
+use std::sync::LazyLock;
+
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -20,7 +22,13 @@ pub(crate) const PAGE_PATH: &str = "/input/v1/";
 /// done in the tab in pieces of at most 4 KB.
 pub const MAX_BODY: usize = 8 * 1024;
 
-const PAGE: &str = include_str!("../page/index.html");
+// Inline the bundled mark so this page needs neither an image endpoint nor an img-src exception.
+static PAGE: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../page/index.html").replace(
+        "<!-- browser-icon -->",
+        include_str!("../../../packaging/desktop/icon.svg"),
+    )
+});
 const JS: &str = "text/javascript; charset=utf-8";
 const FILES: [(&str, &str, &str); 6] = [
     ("app.js", JS, include_str!("../page/app.js")),
@@ -103,7 +111,7 @@ async fn page(State(input): State<Input>) -> Result<Response, Refused> {
         ),
         (header::CONTENT_SECURITY_POLICY, policy),
     ];
-    Ok((headers, PAGE).into_response())
+    Ok((headers, PAGE.as_str()).into_response())
 }
 
 async fn file(Path(name): Path<String>) -> Response {
