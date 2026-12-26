@@ -1,14 +1,37 @@
 """Negative grading controls: a plausible answer alone cannot manufacture a fixture effect."""
 
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from local_workflows import active_login_page, has_fact, judge, load_tasks, parse_audit
+from local_workflows import (
+    LocalController,
+    active_login_page,
+    has_fact,
+    judge,
+    load_tasks,
+    parse_audit,
+)
 
 
 class WorkflowGrades(unittest.TestCase):
     tasks = load_tasks()
     receipt = "R-AA11-1"
+
+    def test_slow_fixture_audit_only_retries_the_read_and_reports_double_timeout(self):
+        controller = LocalController(self.tasks["archive-card"], "test", "podman")
+        delay = subprocess.TimeoutExpired("read", 10)
+        with patch.object(controller, "_exec", side_effect=[delay, ""]) as read:
+            self.assertEqual(controller.audit(), {"events": [], "controller": []})
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(*read.call_args_list)
+            self.assertEqual(read.call_args.args[0][-2], "audit")
+        with (
+            patch.object(controller, "_exec", side_effect=delay),
+            self.assertRaisesRegex(RuntimeError, "timed out twice"),
+        ):
+            controller.audit()
 
     def test_login_handoff_identifies_one_active_tab_among_inactive_tabs(self):
         url = self.tasks["human-sign-in"]["url"]

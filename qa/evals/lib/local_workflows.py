@@ -268,7 +268,18 @@ class LocalController:
         return json.loads(self._exec(["budeul-browser", "--json", *args]))
 
     def audit(self):
-        text = self._exec(["sh", "-c", 'if test -f "$1"; then cat "$1"; fi', "audit", AUDIT_PATH])
+        import subprocess
+
+        # The engine can stall after a completed model turn. Only repeat the
+        # independent read of this same journal. Never replay a browser input.
+        command = ["sh", "-c", 'if test -f "$1"; then cat "$1"; fi', "audit", AUDIT_PATH]
+        try:
+            text = self._exec(command)
+        except subprocess.TimeoutExpired:
+            try:
+                text = self._exec(command)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("fixture effect audit timed out twice") from exc
         return {**parse_audit(text), "controller": self.history.copy()}
 
     def _take_decision(self, text, args):
