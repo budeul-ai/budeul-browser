@@ -16,7 +16,7 @@ const TOGGLE_QUIET: Duration = Duration::from_millis(20);
 fn static_for_step(tab: &Tab, begun: Begun) -> bool {
     tab.frames.len() == 1
         && tab.last_data_request.is_none_or(|at| at < begun.at)
-        && tab.route_started.is_none()
+        && tab.route_started.is_none_or(|at| at < begun.at)
         && tab
             .main_frame()
             .and_then(|frame| frame.observer)
@@ -25,6 +25,53 @@ fn static_for_step(tab: &Tab, begun: Begun) -> bool {
 
 pub(super) fn native_response(tab: &Tab, begun: Begun) -> bool {
     tab.native_toggles != begun.native_toggles && static_for_step(tab, begun)
+}
+
+/// Earliest acceptable first answer on the existing page. Content quiet,
+/// loading indicators, in-flight requests and the hard limit apply separately.
+fn first_answer(
+    tab: &Tab,
+    begun: Begun,
+    route: Option<Instant>,
+    wait_for_answer: bool,
+    content: bool,
+    plain: bool,
+) -> Instant {
+    let mut earliest = begun.at;
+    if wait_for_answer
+        && tab.frames.values().any(|frame| {
+            frame
+                .observer
+                .and_then(|o| o.disabled_since)
+                .is_some_and(|at| at >= begun.at)
+        })
+    {
+        earliest = earliest.max(begun.at + QUIET_AFTER_NAVIGATION);
+    }
+    if let Some(route) = route {
+        // A synchronous status and a route can arrive in either order.
+        // Earlier content (or content in another frame) cannot satisfy a
+        // new route. Preserve the full grace period in that case.
+        let panel = tab.main_frame().and_then(|f| f.observer?.last_content);
+        if let Some(at) = panel.filter(|&at| content && at >= route) {
+            return if at < route + QUIET_BETWEEN {
+                earliest.max(route + QUIET_AFTER_NAVIGATION)
+            } else {
+                earliest
+            };
+        }
+    } else if content {
+        return earliest;
+    }
+    // A label from before a route does not satisfy the route.
+    let first = if plain && route.is_none_or(|at| tab.plain_at >= at) {
+        tab.plain_at + QUIET
+    } else if wait_for_answer || route.is_some() {
+        route.unwrap_or(begun.at) + RESPONSE_GRACE
+    } else {
+        begun.at + QUIET
+    };
+    earliest.max(first)
 }
 
 /// When the next observation can show a result without waiting for decorative activity.
@@ -79,23 +126,14 @@ pub(super) fn observable(
         let route = tab
             .route_started
             .filter(|_| nav.is_some_and(|commit| commit.within));
-        if !content || route.is_some() {
-            let grace = if wait_for_answer || route.is_some() {
-                RESPONSE_GRACE
-            } else {
-                QUIET
-            };
-            // The grace is for the first response only. Once the page starts drawing
-            // new plain text, wait from its latest update, up to the same hard limit.
-            // A label from before a route does not satisfy the route.
-            let plain_since_route = plain && route.is_none_or(|at| tab.plain_at >= at);
-            let first = if plain_since_route {
-                tab.plain_at + QUIET
-            } else {
-                route.unwrap_or(begun.at) + grace
-            };
-            ready_at = ready_at.max(first);
-        }
+        ready_at = ready_at.max(first_answer(
+            tab,
+            begun,
+            route,
+            wait_for_answer,
+            content,
+            plain,
+        ));
     }
     // Only the transition observed during this action can extend its first read. A
     // subsequent action on the same static text gets its usual observation timing.

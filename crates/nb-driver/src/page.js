@@ -940,7 +940,9 @@
   const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
   const UI_CHECKING = 512, UI_CHECKED = 1024;
   const STATIC_PAGE = 2048, NATIVE_TOGGLE = 4096, LARGE_PAGE = 8192;
+  const CONTROL_DISABLED = 16384;
   let lastInput = -Infinity;
+  let activatedButton;
   const textSources = new WeakMap();
   const pendingUI = new Set();
   const blockingUI = new Set();
@@ -969,7 +971,9 @@
     if (now) {
       const age = Math.max(0, Math.round(last - changed));
       const sparse = structuralReport(last);
-      const flags = now | CLASSIFIED | pendingState() | sparse.flags;
+      const button = last - lastInput < 1000 && activatedButton?.deref();
+      const pending = button?.isConnected && disabled(button) ? CONTROL_DISABLED : 0;
+      const flags = now | CLASSIFIED | pendingState() | sparse.flags | pending;
       try { report(`${flags},${age}${sparse.remaining ? ',' + sparse.remaining : ''}`); } catch (error) { /* the binding is gone with its document */ }
     }
   };
@@ -997,12 +1001,21 @@
   // reads what an action did right after it; this report must be there by then.
   // Set further down: looks for shadow roots that were attached late.
   let search = () => {};
-  fresh = () => {
+  fresh = (event) => {
     lastInput = performance.now();
     checkAfterInput = true;
     if (timer) {
       clearTimeout(timer);
       send();
+    }
+    // The page may disable the initiating control while showing an interim
+    // status. A disabled neighbor has no bearing on this action.
+    activatedButton = undefined;
+    if (event?.isTrusted && (event.type === 'pointerdown' ||
+        (event.type === 'keydown' && (event.key === 'Enter' || event.key === ' ')))) {
+      const target = elementOf(event.composedPath()[0]);
+      const button = target?.closest('button,[role="button"],input[type="submit"],input[type="button"]');
+      if (button && !disabled(button)) activatedButton = new WeakRef(button);
     }
     last = -1000;
     search();

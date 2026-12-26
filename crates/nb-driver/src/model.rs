@@ -141,6 +141,7 @@ const REPORT_UI_CHECKED: u32 = 1024;
 const REPORT_STATIC_PAGE: u32 = 2048;
 const REPORT_NATIVE_TOGGLE: u32 = 4096;
 const REPORT_LARGE_PAGE: u32 = 8192;
+const REPORT_CONTROL_DISABLED: u32 = 16384;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
@@ -180,6 +181,8 @@ pub(crate) struct DocumentObserver {
     pub checking: bool,
     pub static_page: bool,
     pub large_at: Option<Instant>,
+    pub disabled_since: Option<Instant>,
+    pub last_content: Option<Instant>,
     pub region_message: Option<RegionMessage>,
 }
 
@@ -442,7 +445,7 @@ pub(crate) struct Tab {
     pub plain_at: Instant,
     /// Only a report which was itself uncertain extends this fallback interval.
     pub unclassified_at: Option<Instant>,
-    /// A same-document route whose panel has not changed yet.
+    /// The most recent same-document navigation in this document.
     pub route_started: Option<Instant>,
     /// How often they did; a step compares the number with the one before its action.
     pub stirs: u64,
@@ -742,6 +745,12 @@ impl Tab {
         if bits & REPORT_LARGE_PAGE != 0 {
             observer.large_at = Some(at);
         }
+        if bits & REPORT_CONTROL_DISABLED != 0 {
+            observer.disabled_since.get_or_insert(at);
+        } else if observer.disabled_since.take().is_some() {
+            // Re-enabling can precede the update of the result panel.
+            self.read_activity = self.read_activity.max(at);
+        }
         let checked = bits & REPORT_UI_CHECKED != 0;
         // Only a checked load report can grant the short first-read
         // window. The next uncertain or meaningful update revokes it.
@@ -759,7 +768,7 @@ impl Tab {
         if bits & REPORT_CONTENT != 0 && !uncertain {
             self.content_updates += 1;
             self.read_activity = self.read_activity.max(at);
-            self.route_started = None;
+            observer.last_content = Some(at);
         }
         if bits & REPORT_PLAIN_TEXT != 0 && !uncertain {
             self.plain_updates += 1;
@@ -2020,6 +2029,8 @@ impl State {
                             checking: false,
                             static_page: false,
                             large_at: None,
+                            disabled_since: None,
+                            last_content: None,
                             region_message: None,
                         });
                     }

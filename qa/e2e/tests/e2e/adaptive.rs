@@ -421,15 +421,20 @@ async fn native_control_results_show_the_current_state_without_a_no_change_warni
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn a_live_status_replacement_can_still_be_an_intermediate_result() {
-    let s = Session::open("/nav/first-observation.html").await;
-    let reply = s
-        .steps(json!([{"do":"click","role":"button","name":"Refresh"}]))
-        .await;
-    assert!(
-        reply.is_ok()
-            && reply.text().contains("Edition 3")
-            && reply.text().contains("Available today"),
-        "{}",
-        reply.text()
-    );
+    let s = Session::open("/index.html").await;
+    for variant in ["", "click-route", "locked", "aria-locked"] {
+        s.goto(&format!("/nav/first-observation.html?{variant}"))
+            .await;
+        let reply = s
+            .steps(json!([{"do":"click","role":"button","name":"Refresh"}]))
+            .await;
+        assert!(
+            reply.is_ok()
+                && reply.text().contains("Edition 3")
+                && reply.text().contains("Available today")
+                && !reply.text().contains("Edition 2"),
+            "{variant}: {}",
+            reply.text()
+        );
+    }
 }

@@ -12,7 +12,7 @@
 <script>
 const inventory = document.querySelector('#inventory')
 const status = document.querySelector('#status')
-const scenario = location.search.slice(1)
+const scenario = new URLSearchParams(location.search).get('case') ?? location.search.slice(1)
 function replace() {
   inventory.replaceChildren('Available today')
   inventory.removeAttribute('aria-busy')
@@ -61,12 +61,18 @@ if (scenario === 'filter') {
     status.textContent = control.checked ? '8 titles' : '21 titles'
   }, 220))
 }
-document.querySelector('#refresh').onclick = () => {
+const refresh = document.querySelector('#refresh')
+refresh.onclick = () => {
   status.textContent = 'Edition 2'
+  if (scenario === 'click-route') history.replaceState(null, '', '#latest')
+  if (scenario === 'locked') refresh.disabled = true
+  if (scenario === 'aria-locked') refresh.setAttribute('aria-disabled', 'true')
   setTimeout(() => {
     status.textContent = 'Edition 3'
     replace()
-  }, 80)
+    refresh.disabled = false
+    refresh.removeAttribute('aria-disabled')
+  }, scenario === 'unmarked' ? 160 : scenario ? 340 : 80)
 }
 </script>
 </html>

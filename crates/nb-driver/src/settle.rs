@@ -984,6 +984,58 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_status_before_or_with_a_route_is_not_the_new_panel() {
+        let url = "https://example.test/collection";
+        for before in [true, false] {
+            let page = Page::open().await;
+            let result = page
+                .between(RESULT, async {
+                    if before {
+                        reports(&page, "1049,0");
+                    }
+                    after(30).await;
+                    page.emit(
+                        "Page.navigatedWithinDocument",
+                        json!({"frameId":page.frame,"url":url}),
+                    );
+                    if !before {
+                        reports(&page, "1049,0");
+                    }
+                    after(if before { 680 } else { 340 }).await;
+                    reports(&page, "1049,0");
+                })
+                .await;
+            let at = if before { 810 } else { 470 };
+            assert_eq!(result, ended(End::Observable, Some(commit(url, true)), at));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disabled_button_protects_interim_text_for_only_its_own_action() {
+        let page = Page::open().await;
+        let held = page
+            .between(RESULT, async {
+                reports(&page, "17433,0"); // disabled initiating button and live status
+            })
+            .await;
+        assert_eq!(held.after.as_millis(), 500);
+        let other = page
+            .between(RESULT, async {
+                reports(&page, "1049,0");
+            })
+            .await;
+        assert_eq!(other.after.as_millis(), 100);
+        let ready = page
+            .between(RESULT, async {
+                reports(&page, "17433,0");
+                after(230).await;
+                reports(&page, "1049,0");
+            })
+            .await;
+        assert_eq!(ready.after.as_millis(), 330);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_route_alone_does_not_beat_its_later_panel() {
         let page = Page::open().await;
         let url = "https://example.test/new";
