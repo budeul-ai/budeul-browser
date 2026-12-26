@@ -273,7 +273,7 @@ impl Inner {
                 }
                 match (held, blocked) {
                     (_, Some(blocked)) => data.notes.push(blocked),
-                    (Captured::Loading(url), None) => data.notes.push(loading_note(&url)),
+                    (Captured::Loading(url), None) => data.notes.push(loading_note(tab, &url)),
                     _ => {}
                 }
                 return Ok(Observation::unread(data));
@@ -644,10 +644,10 @@ pub(crate) const SECRET_NOTE: &str =
 const SIGN_IN_NOTE: &str = "If the owner must sign in, call request_help with reason=sign_in and a message before clicking login. Continue public tasks without signing in.";
 
 /// What an observation says of a tab that cannot be read because it waits for an answer.
-fn loading_note(url: &str) -> String {
+fn loading_note(tab: TabId, url: &str) -> String {
     format!(
-        "the tab is waiting for {url} to answer and cannot be read until it does; wait for it \
-         with a wait step, or go elsewhere"
+        "the tab is waiting for {url} to answer. Call snapshot with {{\"tab\":\"{tab}\"}} now. \
+         It waits for the response. Check the new page before acting. Do not resubmit or wait a fixed time."
     )
 }
 
@@ -1683,8 +1683,8 @@ mod tests {
             text,
             "[browser] tab t1 of 1 · http://127.0.0.1:18080/forms/form-post.html · \"문의 양식 (POST)\"\n\
              [view] 0-713 of 926 px · snapshot s2 · control: agent\n\
-             [note] the tab is waiting for https://example.com/slow to answer and cannot be read until it does; \
-             wait for it with a wait step, or go elsewhere\n"
+             [note] the tab is waiting for https://example.com/slow to answer. Call snapshot with {\"tab\":\"t1\"} now. \
+             It waits for the response. Check the new page before acting. Do not resubmit or wait a fixed time.\n"
         );
         let found = recorded.find(json!({"text": "이름"})).await;
         let error = found.error.unwrap();
