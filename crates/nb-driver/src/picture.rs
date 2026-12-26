@@ -299,13 +299,21 @@ pub(crate) struct Screen {
 pub(crate) fn changed() -> ApiError {
     ApiError::new(
         ErrorCode::PageChanged,
-        "take a fresh visual snapshot of the active tab",
+        "the active tab requires a new visual snapshot",
     )
 }
 
 impl Inner {
     fn visual_state(&self, tab: TabId, id: nb_api::SnapshotId) -> Result<Screen, ApiError> {
-        let state = self.lock();
+        self.visual_state_locked(&self.lock(), tab, id)
+    }
+
+    pub(crate) fn visual_state_locked(
+        &self,
+        state: &State,
+        tab: TabId,
+        id: nb_api::SnapshotId,
+    ) -> Result<Screen, ApiError> {
         let page = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
         if state.front != Some(tab)
             || state.active != Some(tab)
@@ -408,6 +416,129 @@ mod tests {
         let before = inner.picture_before(&cdp, tab).await.1.unwrap();
         assert_eq!(before.jpeg_base64().await, after.jpeg_base64().await);
         assert_eq!(recorded.sent(CAPTURE), 1);
+    }
+
+    // Change the browser state while a screenshot is in flight, before
+    // the old frame reaches the driver. Each reply identifies its attempt.
+    async fn visual_page(
+        mut change: impl FnMut(&mut crate::model::State, TabId, usize) + Send + 'static,
+    ) -> Recorded {
+        let (recorded, _, tab) = page().await;
+        recorded.browser.answer(
+            "Page.getLayoutMetrics",
+            Answer::Result(json!({"cssLayoutViewport":{
+                "pageX":0,"pageY":0,"clientWidth":1280,"clientHeight":713
+            }})),
+        );
+        let inner = Arc::downgrade(&recorded.driver.inner);
+        let mut count = 0;
+        recorded.browser.respond(CAPTURE, move |_: &Request| {
+            count += 1;
+            change(&mut inner.upgrade().unwrap().lock(), tab.unwrap(), count);
+            (
+                Vec::new(),
+                Answer::Result(json!({"data":format!("picture-{count}")})),
+            )
+        });
+        recorded
+    }
+
+    fn visual_args() -> nb_api::tools::SnapshotArgs {
+        nb_api::tools::SnapshotArgs {
+            visual: true,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn visual_read_publishes_only_the_final_stable_frame() {
+        let recorded = visual_page(|state, tab, attempt| {
+            if attempt == 1 {
+                state.tabs.get_mut(&tab).unwrap().stamp.dom += 1;
+            }
+        })
+        .await;
+        let before = recorded.driver.counters();
+        let result = recorded
+            .driver
+            .snapshot(&visual_args(), &crate::Cancel::new())
+            .await;
+        assert!(result.ok, "{}", result.text);
+        assert_eq!(
+            result.attachment,
+            Some(nb_api::tools::Attachment::Image {
+                base64: "picture-2".into()
+            })
+        );
+        let published = result.data.unwrap().view.snapshot_id;
+        assert_eq!(published.0, before.next_snapshot);
+        assert_eq!(
+            recorded.driver.counters().next_snapshot,
+            before.next_snapshot + 1
+        );
+        assert_eq!(recorded.sent(CAPTURE), 2);
+        assert_eq!(recorded.sent("Accessibility.getFullAXTree"), 2);
+        assert_eq!(
+            recorded.driver.inner.lock().visual.as_ref().unwrap().id,
+            published
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn visual_read_never_retries_input_navigation_or_authority_changes() {
+        for (case, expected) in [
+            ("continuous", 2),
+            ("input", 1),
+            ("document", 1),
+            ("reconnect", 1),
+            ("person", 1),
+            ("inactive", 1),
+            ("popup", 1),
+        ] {
+            let recorded = visual_page(move |state, tab, _| {
+                let page = state.tabs.get_mut(&tab).unwrap();
+                page.stamp.dom += 1;
+                match case {
+                    "continuous" => (),
+                    "input" => page.stamp.input += 1,
+                    "document" => page.stamp.doc += 1,
+                    "reconnect" => state.generation += 1,
+                    "person" => page.person_typed = true,
+                    "inactive" => state.active = None,
+                    "popup" => state.noted += 1,
+                    _ => unreachable!(),
+                }
+            })
+            .await;
+            let before = recorded.driver.counters();
+            let result = recorded
+                .driver
+                .snapshot(&visual_args(), &crate::Cancel::new())
+                .await;
+            assert!(!result.ok && result.attachment.is_none(), "{case}");
+            let code = result.error.unwrap().code;
+            assert_eq!(
+                code,
+                if matches!(case, "person" | "inactive") {
+                    ErrorCode::DeniedByPolicy
+                } else {
+                    ErrorCode::PageChanged
+                },
+                "{case}"
+            );
+            assert_eq!(recorded.sent(CAPTURE), expected, "{case}");
+            assert_eq!(
+                recorded.driver.counters().next_snapshot,
+                before.next_snapshot,
+                "{case}"
+            );
+            assert_eq!(
+                recorded.driver.counters().next_ref,
+                before.next_ref,
+                "{case}"
+            );
+            assert!(recorded.driver.inner.lock().visual.is_none(), "{case}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

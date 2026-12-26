@@ -5,6 +5,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { assistantCue } = require('./assistant')
+const { backgroundPicture } = require('./capture')
 const { Profiles } = require('./profiles')
 const { launchMode, presentation, windowSystem } = require('./launch')
 const { privateDir, pagePreferences } = require('./targets')
@@ -174,15 +175,15 @@ function prepareFrame(page) {
   return true
 }
 
-// Explicit Linux captures share the surface, never the input or focus.
+// Background captures share the surface, never the input or focus.
 async function capture(page, params) {
-  if (mounted === page && !waitingForCover) return page.wc.debugger.sendCommand('Page.captureScreenshot', params)
+  if ((mounted === page && !waitingForCover) || (mac && !page.frameTimer)) {
+    return page.wc.debugger.sendCommand('Page.captureScreenshot', params)
+  }
   attachBackground(page)
   page.captures = (page.captures || 0) + 1
   try {
-    const image = await page.wc.capturePage(undefined, { stayHidden: true, stayAwake: false })
-    if (image.isEmpty()) throw new Error('No page picture')
-    return { data: image.toJPEG(params.quality).toString('base64') }
+    return await backgroundPicture(page, params)
   } finally {
     page.captures--
     detachBackground(page)

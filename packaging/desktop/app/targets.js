@@ -187,14 +187,17 @@ class Targets {
       this.events.changed()
       return {}
     }
-    if (method === 'Page.captureScreenshot' && process.platform === 'linux' &&
+    if (method === 'Page.captureScreenshot' &&
         params.format === 'jpeg' && page.id === id && this.events.capture) {
       return this.events.capture(page, params)
     }
     const send = () => page.wc.debugger.sendCommand(method, params, page.id === id ? undefined : id)
-    if (method.startsWith('Input.') && this.events.prepareFrame(page) &&
-        method === 'Input.dispatchMouseEvent' && (params.type === 'mouseMoved' || params.type === 'mouseWheel')) {
-      return backgroundPointer(page.wc, send)
+    if (method.startsWith('Input.')) {
+      page.captureEpoch++
+      if (this.events.prepareFrame(page) && method === 'Input.dispatchMouseEvent' &&
+          (params.type === 'mouseMoved' || params.type === 'mouseWheel')) {
+        return backgroundPointer(page.wc, send)
+      }
     }
     return send()
   }
@@ -214,7 +217,7 @@ class Targets {
     // In the pinned Electron runtime the default modal handler answers
     // independently of CDP. Only the daemon may answer a page dialog.
     wc.removeAllListeners('-run-dialog')
-    const page = { id: randomUUID(), view, wc, start, opener, announced: false }
+    const page = { id: randomUUID(), view, wc, start, opener, announced: false, captureEpoch: 0 }
     // Reserve the slot before a popup can open another popup. Attaching the
     // debugger and reading the target id are asynchronous.
     this.pending.add(page)
@@ -233,6 +236,7 @@ class Targets {
       } }
     })
     wc.on('did-start-navigation', (_e, _url, _inPage, main) => {
+      if (main) page.captureEpoch++
       if (main && page.target) page.start = false
     })
     wc.on('did-navigate', (_event, url) => {

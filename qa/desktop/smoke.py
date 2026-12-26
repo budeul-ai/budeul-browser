@@ -480,6 +480,10 @@ def installed_test(args, root, origin):
                 assert result["open"]
         work = workspace("work")
         assert work.run != personal.run
+        if args.check_pictures:
+            from pictures import check_pictures
+
+            check_pictures(args.check_pictures, app.home, call, origin, Fixture.overview)
         call("work", "act", "goto", origin + "/company")
         company = work.page(origin + "/company")
         assert home["target"] != company["target"]
@@ -654,8 +658,12 @@ if __name__ == "__main__":
                         help="show the macOS app and verify its Dock window (default: run in the background)")
     parser.add_argument("--native-input", action="store_true", help="exercise OS keyboard, wheel and click events on X11")
     parser.add_argument("--no-trace", action="store_true", help="check that input works with trace recording disabled")
+    parser.add_argument("--check-pictures", type=int, metavar="N",
+                        help="verify before, after and visual JPEGs on N background pages (requires Pillow)")
     parser.add_argument("--private-bus", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.check_pictures is not None and (args.no_trace or args.check_pictures < 1):
+        parser.error("--check-pictures needs a positive count and trace recording")
     if not MAC and not args.private_bus:
         os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__,
                                       "--private-bus", *sys.argv[1:]])

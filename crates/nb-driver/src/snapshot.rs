@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nb_api::control::ControlState;
 use nb_api::tools::{Cut, PageHeader, SnapshotArgs, SnapshotData, SnapshotMode, View};
 use nb_api::{ApiError, ErrorCode, Ref, SnapshotId, TabId, ToolName};
 
@@ -20,6 +21,7 @@ use crate::wait::Check;
 use crate::{Cancel, Inner, cdp_error, max_chars};
 
 mod prepare;
+mod visual;
 pub(crate) use prepare::Prepared;
 
 /// How many cut outlines are kept for continuation.
@@ -101,6 +103,48 @@ pub(crate) struct Observation {
     pub check: Option<&'static str>,
 }
 
+#[derive(Clone, Copy)]
+struct Outline {
+    tab: TabId,
+    mode: SnapshotMode,
+    scope: Option<Ref>,
+    max_chars: u32,
+}
+
+impl Outline {
+    fn header(
+        self,
+        tab_state: &crate::model::Tab,
+        id: SnapshotId,
+        control: ControlState,
+        tabs: u32,
+    ) -> SnapshotData {
+        SnapshotData {
+            scope: self.scope,
+            page: PageHeader {
+                tab: self.tab,
+                tabs,
+                url: tab_state.url().to_owned(),
+                title: tab_state.title.clone(),
+                dialog: tab_state.dialog.as_ref().map(|dialog| dialog.open.clone()),
+                file_chooser: tab_state.file_chooser,
+            },
+            view: View {
+                top: 0,
+                bottom: 0,
+                page_height: 0,
+                snapshot_id: id,
+                control,
+            },
+            above: None,
+            below: None,
+            beside: None,
+            cut: None,
+            notes: Vec::new(),
+        }
+    }
+}
+
 impl Observation {
     /// A pending page or dialog keeps the last viewport position, never the old body.
     fn unread(mut data: SnapshotData, last: Option<&Capture>) -> Self {
@@ -169,39 +213,13 @@ impl Inner {
                 .await?;
             return Ok((observation, None));
         }
-        let captured = self
-            .capture_with_trust(tab, cancel, patience, Duration::ZERO)
-            .await?;
-        let Captured::Page(page) = &captured else {
-            return Err(crate::picture::changed());
+        let outline = Outline {
+            tab,
+            mode: args.mode,
+            scope: args.scope,
+            max_chars: max,
         };
-        if page.unstable
-            || page.tree.truncated
-            || page
-                .tree
-                .nodes
-                .iter()
-                .any(|node| node.has(flag::SECRET) && node.has(flag::FILLED))
-        {
-            return Err(ApiError::new(
-                ErrorCode::DeniedByPolicy,
-                "cannot capture an incomplete page or a filled secret field",
-            ));
-        }
-        let stamp = page.stamp;
-        let mut observation = self.observe_captured(tab, args.mode, args.scope, max, captured)?;
-        if observation.check.is_some() {
-            return Err(ApiError::new(
-                ErrorCode::BotCheck,
-                "visual snapshot unavailable during a human check",
-            ));
-        }
-        let (screen, bytes, info) = self.visual(tab, observation.data.view.snapshot_id).await?;
-        if screen.stamp != stamp {
-            return Err(crate::picture::changed());
-        }
-        self.lock().visual = Some(screen);
-        observation.body.insert_str(0, &format!("{info}\n"));
+        let (observation, bytes) = self.visual_snapshot(outline, cancel, patience).await?;
         Ok((observation, Some(bytes)))
     }
 
@@ -230,7 +248,33 @@ impl Inner {
         captured: Captured,
     ) -> Result<Observation, ApiError> {
         let control = self.policy.control();
-        let mut state = self.lock();
+        self.render_locked(
+            &mut self.lock(),
+            control,
+            Outline {
+                tab,
+                mode,
+                scope,
+                max_chars,
+            },
+            captured,
+        )
+    }
+
+    /// Only final observations allocate snapshot IDs, references or continuation data.
+    fn render_locked(
+        &self,
+        state: &mut State,
+        control: ControlState,
+        outline: Outline,
+        captured: Captured,
+    ) -> Result<Observation, ApiError> {
+        let Outline {
+            tab,
+            mode,
+            scope,
+            max_chars,
+        } = outline;
         let id = SnapshotId(state.next_snapshot);
         state.next_snapshot += 1;
         let tabs = u32::try_from(state.tabs.len()).unwrap_or(u32::MAX);
@@ -239,32 +283,10 @@ impl Inner {
             refs,
             cuts,
             ..
-        } = &mut *state;
+        } = state;
         let tab_state = all.get_mut(&tab).ok_or_else(|| tab_gone(tab))?;
         let bound = scope.map(|root| refs.resolve(root, tab)).transpose()?;
-        let mut data = SnapshotData {
-            scope,
-            page: PageHeader {
-                tab,
-                tabs,
-                url: tab_state.url().to_owned(),
-                title: tab_state.title.clone(),
-                dialog: tab_state.dialog.as_ref().map(|dialog| dialog.open.clone()),
-                file_chooser: tab_state.file_chooser,
-            },
-            view: View {
-                top: 0,
-                bottom: 0,
-                page_height: 0,
-                snapshot_id: id,
-                control,
-            },
-            above: None,
-            below: None,
-            beside: None,
-            cut: None,
-            notes: Vec::new(),
-        };
+        let mut data = outline.header(tab_state, id, control, tabs);
         let blocked = tab_state.blocked_note();
         let capture = match captured {
             Captured::Page(capture) => capture,
