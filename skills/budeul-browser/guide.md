@@ -4,7 +4,7 @@ Keep the assigned workspace and connection. Check authorization before submittin
 
 ## Site tools
 
-For site tasks, run `plugin tools` before `snapshot`. Visitors can use only granted site tools. Choose a match, read its schema and pass a JSON object.
+For site tasks, run `plugin tools` before `snapshot`. Visitors can use only granted site tools and must stop at login. Choose a match, read its schema and pass a JSON object.
 
 ```sh
 budeul-browser plugin tools
@@ -31,9 +31,9 @@ budeul-browser extract links
 - Submit once, by Enter or by a named button like `act --until-text '검색 결과' click --role button --name '검색'`.
 - Follow popup IDs in `[events]`. Use `act --tab "$tab" click "$ref"` for a specific tab.
 - Ambiguous target? Compare hints with `find '저장' --role button --ref "$panel"`. For stale or obscured targets, check overlays and refresh the snapshot.
-- Wait for one control with `--until-role` and `--until-name`. Use `act wait` to avoid repeating a step. See `act --help` for batch syntax.
+- Wait for one control with `--until-role` and `--until-name`. Use `act wait text '완료'` to avoid repeating a step. See `act --help` for batch syntax.
 
-## Human handoff
+## Human handoff (regular profiles)
 
 On `approval_required`, show the action to the user. Never self-approve or repeat completed steps. For login or verification, keep secrets out of chat and use `request-help` with `sign_in`, `two_factor`, `captcha` or `payment_auth`.
 

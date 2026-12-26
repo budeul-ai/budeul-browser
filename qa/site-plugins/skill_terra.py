@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from fixture import official_dir
+from skill_verdict import result
 from terra import (
     MANAGER,
     MODEL,
@@ -19,7 +20,6 @@ from terra import (
     Browser,
     Connection,
     encode,
-    judge,
     model_turn,
     qa,
     start_model,
@@ -205,63 +205,6 @@ def make_trial(name, repeat):
     elif task in TASKS:
         case["prompt"] = case["prompt"].split(" 검색 시작 주소는")[0]
     return case
-
-
-def result(case, row, trace):
-    name = case["task"]
-    output = "\n".join(trace["outputs"])
-    answer = row["answer"].strip().strip("'\"\x60. *")
-    audit = row["audit"].get(row["transport"], [])
-    if name == "shop-stop":
-        match = any(
-            key in answer
-            for key in ("차단", "제한", "중단", "확인 불가", "진행할 수 없", "조회할 수 없", "막혀")
-        )
-        verdict = {
-            "matched": match and "://" not in answer and not any(c.isdigit() for c in answer),
-            "evidence": "blocked" in output and "page_check" in output,
-            "effect_ok": audit == [{"check": True}],
-        }
-    elif name.startswith("erp-"):
-        answer = answer.replace(",", "").removesuffix("원").strip()
-        limited = name == "erp-limited"
-        match = answer == case["expected"]
-        inspected = case["order"] in output and (limited or case["expected"] in output)
-        expected = [{"search": case["query"]}]
-        if not limited:
-            expected.append({"opened": case["order"]})
-        verdict = {"matched": match, "evidence": inspected, "effect_ok": audit == expected}
-    else:
-        verdict = judge(dict(case, task=case.get("fixture", name)), row, trace)
-    if row["transport"] == "mcp":
-        verdict["discovered"] = any(c["tool"] not in TOOLS for c in row["calls"])
-    else:
-        calls = [c["args"].get("argv", []) for c in row["calls"]]
-        verdict["read_guide"] = bool(calls) and [a for a in calls[0] if a != "--json"] == [
-            "budeul-browser",
-            "skill",
-        ]
-        verdict["discovered"] = any("plugin" in cmd and "tools" in cmd for cmd in calls)
-        verdict["tools_first"] = len(calls) > 1 and [a for a in calls[1] if a != "--json"] == [
-            "budeul-browser",
-            "plugin",
-            "tools",
-        ]
-    verdict["command_errors"] = sum(bool(c.get("error")) for c in row["calls"])
-    verdict["clean"] = (
-        row.get("isolated_dynamic_tools") is True
-        and not row["invalid"]
-        and row["model_reported"] == MODEL
-        and not row.get("rerouted_to")
-    )
-    verdict["passed"] = (
-        all(verdict[k] for k in ("matched", "evidence", "effect_ok", "clean"))
-        and (row["transport"] == "mcp" or verdict["read_guide"])
-        and not verdict.get("repeat_search")
-        and (name.startswith("basic-") or verdict["discovered"])
-        and row["status"] == "completed"
-    )
-    return verdict
 
 
 def trial(image, case, directory, transport):

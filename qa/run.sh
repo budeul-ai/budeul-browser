@@ -99,6 +99,7 @@ case "$command" in
   build) exec python3 -I -B "$here/evals/lib/qa.py" "$@" ;;
   selftest)
     cd "$repo"
+    python3 -I -B -m unittest discover -s qa/site-plugins -p 'test_*.py' -v
     exec python3 -I -B -m unittest discover -s qa/evals/lib -p 'test_*.py' -v ;;
   *) usage >&2; exit 2 ;;
 esac

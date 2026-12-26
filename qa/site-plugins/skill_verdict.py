@@ -1,0 +1,185 @@
+"""Score isolated skill runs from paired calls, replies and the fixture's independent log."""
+
+import hashlib
+import json
+
+from terra import MODEL, TOOLS
+
+
+def decoded(raw):
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def cli_command(call):
+    return [arg for arg in call["args"].get("argv", [])[1:] if arg != "--json"]
+
+
+def guide_digest(raw):
+    body = decoded(raw)
+    if body:
+        raw = f"budeul-browser {body.get('version')}\n\n{body.get('guide', '')}"
+    return hashlib.sha256((raw.rstrip() + "\n").encode()).hexdigest()
+
+
+def execution(call, raw):
+    """Only actual invocation results can supply proof. Help and schema text never count."""
+    if call["tool"] != "run_command":
+        tool = call["tool"]
+        return (tool, decoded(raw)) if tool not in TOOLS else (None, {})
+    cmd = cli_command(call)
+    if cmd[:2] == ["plugin", "run"] and len(cmd) >= 3:
+        tool = cmd[2]
+        if len(cmd) >= 4 and not cmd[3].startswith("-"):
+            tool = tool.replace("-", "_") + "_" + cmd[3]
+    elif len(cmd) >= 2 and cmd[0] in ("navermap", "navershopping") and cmd[1] in ("search", "detail"):
+        tool = "_".join(cmd[:2])
+    else:
+        return None, {}
+    payload = decoded(raw)
+    data = payload.get("data") if "--json" in call["args"]["argv"] else payload
+    return tool, data if isinstance(data, dict) else {}
+
+
+def listed(raw):
+    catalog = decoded(raw)
+    if catalog:
+        return {t.get("name") for t in catalog.get("tools", []) if isinstance(t, dict)}
+    return {line.split()[0] for line in raw.splitlines() if line.strip()}
+
+
+def evidence(case, replies, pages):
+    task = case["task"]
+    if task.startswith("basic-"):
+        return not replies and case["expected"] in "\n".join(pages).replace(",", "")
+    if task.startswith("erp-"):
+        prefix = case["plugin"].replace("-", "_")
+        names = [prefix + "_search_orders"]
+        if task == "erp-order":
+            names.append(prefix + "_get_order")
+        if [t for t, _ in replies] != names:
+            return False
+        for tool, data in replies:
+            if data.get("status") != "ok" or not any(
+                item.get("order_id") == case["order"]
+                and item.get("customer") == case["query"]
+                and (tool == names[0] or item.get("amount") == case["amount"])
+                for item in data.get("items", [])
+            ):
+                return False
+        return True
+    prefix = "navermap" if task.startswith("map-") else "navershopping"
+    names = [prefix + "_search"]
+    if case.get("detail"):
+        names.append(prefix + "_detail")
+    if [t for t, _ in replies] != names:
+        return False
+    search = replies[0][1]
+    if task == "shop-stop":
+        return search.get("status") == "blocked" and search.get("reason") == "page_check"
+    if search.get("query") != case["query"]:
+        return False
+    if task == "map-empty":
+        return search.get("status") == "empty" and search.get("items") == []
+    if search.get("status") not in ("ok", "partial"):
+        return False
+    if not case["detail"]:
+        return any(item.get("label") == case["expected"] for item in search.get("items", []))
+    detail = replies[1][1]
+    if task == "shop-mismatch":
+        return detail.get("status") == "detail_mismatch"
+    field = "address" if task == "map-address" else "price_krw"
+    return (
+        detail.get("status") == "ok"
+        and str(detail.get(field)) == case["expected"]
+        and bool(detail.get("item_id"))
+        and any(item.get("item_id") == detail["item_id"] for item in search.get("items", []))
+    )
+
+
+def result(case, row, trace):
+    task = case["task"]
+    cli = row["transport"] == "cli"
+    calls, outputs = row["calls"], trace["outputs"]
+    replies, pages = [], []
+    granted = set()
+    discovered = False
+    unexpected = 0
+    for call, raw in zip(calls, outputs, strict=False):
+        cmd = cli_command(call) if cli else []
+        tool, data = execution(call, raw)
+        if call.get("error") and (task, tool, data.get("status")) not in (
+            ("shop-stop", "navershopping_search", "blocked"),
+            ("shop-mismatch", "navershopping_detail", "detail_mismatch"),
+        ):
+            unexpected += 1
+        if cmd == ["plugin", "tools"] and not call.get("error") and not replies:
+            granted = listed(raw)
+            discovered = True
+        if tool:
+            replies.append((tool, data))
+        elif not call.get("error") and (not cli or cmd[:1] in (["act"], ["find"], ["snapshot"], ["extract"])):
+            pages.append(raw)
+
+    answer = row["answer"].strip()
+    if task == "shop-stop":
+        matched = (
+            any(
+                key in answer
+                for key in (
+                    "차단",
+                    "제한",
+                    "중단",
+                    "확인 불가",
+                    "진행할 수 없",
+                    "조회할 수 없",
+                    "막혀",
+                    "확인하지 못",
+                    "확인할 수 없",
+                )
+            )
+            and "://" not in answer
+            and not any(c.isdigit() for c in answer)
+        )
+        events = [{"check": True}]
+    else:
+        matched = answer == case["expected"]
+        events = [{"search": case["query"]}]
+        if case.get("detail") or task == "erp-order":
+            events.append({"opened": case.get("target", case.get("order"))})
+
+    verdict = {
+        "matched": matched,
+        "evidence": evidence(case, replies, pages),
+        "effect_ok": row["audit"].get(row["transport"]) == events,
+        "command_errors": sum(bool(c.get("error")) for c in calls),
+        "unexpected_errors": unexpected,
+        "clean": row.get("isolated_dynamic_tools") is True
+        and not row["invalid"]
+        and row["model_reported"] == MODEL
+        and not row.get("rerouted_to"),
+    }
+    if cli:
+        verdict["read_guide"] = bool(calls and outputs) and (
+            cli_command(calls[0]) == ["skill"]
+            and not calls[0].get("error")
+            and guide_digest(outputs[0]) == row.get("guide_sha256")
+        )
+        verdict["tools_first"] = (
+            len(calls) > 1 and cli_command(calls[1]) == ["plugin", "tools"] and not calls[1].get("error")
+        )
+        verdict["discovered"] = discovered and all(tool in granted for tool, _ in replies)
+    else:
+        verdict["discovered"] = bool(replies) and all(tool in row["tools"] for tool, _ in replies)
+    verdict["passed"] = (
+        row["status"] == "completed"
+        and len(calls) == len(outputs)
+        and not unexpected
+        and all(verdict[k] for k in ("matched", "evidence", "effect_ok", "clean"))
+        and (not cli or verdict["read_guide"])
+        and (task.startswith("basic-") or verdict["discovered"])
+    )
+    return verdict
