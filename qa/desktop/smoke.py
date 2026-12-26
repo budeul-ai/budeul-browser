@@ -48,6 +48,10 @@ class FixtureServer(ThreadingHTTPServer):
 
 class Fixture(BaseHTTPRequestHandler):
     alpha_request = threading.Event()
+    start_navigation = threading.Event()
+    receipt_requested = threading.Event()
+    send_headers = threading.Event()
+    send_result = threading.Event()
     overview = {}
     personal = threading.Event()
     observed = threading.Event()
@@ -70,6 +74,11 @@ class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.strip("/")
         cookie = self.headers.get("Cookie", "")
+        if path == "receipt":
+            self.receipt_requested.set()
+            if not self.send_headers.wait(10):
+                self.send_error(503)
+                return
         self.send_response(200)
         if path in self.overview:
             mime, data = self.overview[path]
@@ -108,7 +117,19 @@ class Fixture(BaseHTTPRequestHandler):
         if path == "reload/wait":
             self.wfile.write(b"received" if self.alpha_request.wait(timeout=5) else b"timeout")
             return
-        if path.startswith("thread/"):
+        if path == "receipt/start":
+            body = """<title>Waiting</title><script>
+            fetch('/receipt/arm').then(r => r.text()).then(() => location.replace('/receipt'))
+            </script>"""
+        elif path == "receipt/arm":
+            self.start_navigation.wait(10)
+            body = "go"
+        elif path == "receipt":
+            self.wfile.write(b"<!doctype html><title>Orders</title><body><header>Orders</header>" + b" " * 4096)
+            if self.send_result.wait(10):
+                self.wfile.write(b"<p>Receipt T528 confirmed</p>")
+            return
+        elif path.startswith("thread/"):
             body = thread_page(path[7:], cookie)
         elif path in signals:
             signals[path].set()
@@ -203,6 +224,28 @@ class Fixture(BaseHTTPRequestHandler):
             });</script>"""
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             self.wfile.write(("<!doctype html><meta charset=utf-8>" + body).encode())
+
+
+def check_pending_snapshot(call, cli, env, work, origin):
+    """Hold headers until a read is pending and the final bytes until the new document commits."""
+    call("work", "act", "--until-load", "--observe", "none", "goto", origin + "/receipt/start")
+    start = work.page(origin + "/receipt/start")
+    Fixture.start_navigation.set()
+    assert Fixture.receipt_requested.wait(10)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(mcp_snapshot, cli, env, "work")
+        try:
+            wait(lambda: work.read().get("activity") == "snapshot", "pending MCP read", seconds=5)
+            Fixture.send_headers.set()
+            page = work.page(origin + "/receipt", tab=start["id"])
+            assert page["document"] != start["document"]
+        finally:
+            Fixture.send_headers.set()
+            Fixture.send_result.set()
+        reply = result.result()
+    text = reply["content"][0]["text"]
+    assert not reply["isError"] and "Receipt T528 confirmed" in text.partition("[view]")[2], text
+    print("The pending MCP snapshot read the receipt from the new document", flush=True)
 
 
 def installed_test(args, root, origin):
@@ -480,6 +523,7 @@ def installed_test(args, root, origin):
                 assert result["open"]
         work = workspace("work")
         assert work.run != personal.run
+        check_pending_snapshot(call, cli, env, work, origin)
         if args.check_pictures:
             from pictures import check_pictures
 

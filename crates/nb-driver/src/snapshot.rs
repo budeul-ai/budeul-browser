@@ -384,11 +384,14 @@ impl Inner {
         let mut attempt = 0;
         loop {
             let held = self
-                .until(Some(patience), cancel, |state| match state.tabs.get(&tab) {
-                    None => Check::Done(Held::Gone),
-                    Some(tab) if tab.dialog.is_some() => Check::Done(Held::Dialog),
-                    Some(tab) if tab.waiting_for().is_some() => Check::Later,
-                    Some(_) => Check::Done(Held::Nothing),
+                .until(Some(patience), cancel, |state| {
+                    match state.tabs.get_mut(&tab) {
+                        None => Check::Done(Held::Gone),
+                        Some(tab) if tab.dialog.is_some() => Check::Done(Held::Dialog),
+                        Some(tab) => tab
+                            .wait_to_read(patience)
+                            .map_or(Check::Done(Held::Nothing), Check::At),
+                    }
                 })
                 .await?;
             match held {
@@ -398,9 +401,11 @@ impl Inner {
                 None => {
                     let state = self.lock();
                     let tab_state = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
-                    return Ok(Captured::Loading(
-                        tab_state.waiting_for().unwrap_or_default().to_owned(),
-                    ));
+                    if let Some(url) = tab_state.waiting_for() {
+                        return Ok(Captured::Loading(url.to_owned()));
+                    }
+                    // The commit raced the last deadline check. Read what is available.
+                    continue;
                 }
             }
             attempt += 1;
@@ -1693,6 +1698,51 @@ mod tests {
         let gone = recorded.driver.snapshot(&arguments, &Cancel::new()).await;
         assert_eq!(gone.error.unwrap().code, nb_api::ErrorCode::NotFound);
     }
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_read_needs_the_new_document_not_just_its_address() {
+        let recorded = Recorded::open("form-post").await;
+        let frame = recorded.frame().to_owned();
+        let url = "https://example.com/result";
+        let emit = |name: &'static str, message| recorded.browser.emit(Some("page"), name, message);
+        emit(
+            "Page.frameStartedNavigating",
+            json!({"frameId":frame,"url":url,"loaderId":"N","navigationType":"differentDocument"}),
+        );
+        emit(
+            "Network.requestWillBeSent",
+            json!({"frameId":frame,"requestId":"N","loaderId":"N","type":"Document"}),
+        );
+        settle().await;
+        let browser = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            emit(
+                "Page.frameNavigated",
+                json!({"frame":{"id":frame,"loaderId":"N","url":url},"type":"Navigation"}),
+            );
+            for (id, loader) in [("child", "N"), (frame.as_str(), "old")] {
+                emit(
+                    "Page.lifecycleEvent",
+                    json!({"frameId":id,"loaderId":loader,"name":"DOMContentLoaded","timestamp":0.0}),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(320)).await;
+            assert_eq!((recorded.sent(AX), recorded.sent(LAYOUT)), (0, 0));
+            emit(
+                "Page.lifecycleEvent",
+                json!({"frameId":frame,"loaderId":"N","name":"DOMContentLoaded","timestamp":0.0}),
+            );
+        };
+        let began = tokio::time::Instant::now();
+        let (result, ()) = tokio::join!(recorded.snapshot(json!({})), browser);
+        assert_eq!(began.elapsed(), Duration::from_millis(350));
+        assert!(
+            result.contains(url) && result.contains("textbox"),
+            "{result}"
+        );
+        assert_eq!((recorded.sent(AX), recorded.sent(LAYOUT)), (1, 1));
+        assert_eq!(recorded.sent("Page.stopLoading"), 0);
+    }
+
     /// Chromium holds a page's commands while its top frame waits for a navigation's answer
     /// (measured on 156), so the driver does not ask: it waits for the answer as long as a
     /// step may take, and then says what the tab waits for.
@@ -1755,6 +1805,13 @@ mod tests {
             recorded
                 .browser
                 .emit(Some("page"), "Page.frameNavigated", navigated);
+            recorded.browser.emit(
+                Some("page"),
+                "Page.lifecycleEvent",
+                json!({
+                    "frameId":frame, "loaderId":"L2", "name":"DOMContentLoaded", "timestamp":0.0
+                }),
+            );
         };
         let began = tokio::time::Instant::now();
         let (after, ()) = tokio::join!(recorded.snapshot(json!({})), browser);
