@@ -63,6 +63,13 @@ if (scenario === 'filter') {
 }
 const refresh = document.querySelector('#refresh')
 refresh.onclick = () => {
+  if (scenario === 'locked-done' || scenario === 'route-done') {
+    if (scenario === 'locked-done') refresh.disabled = true
+    else history.replaceState(null, '', '#latest')
+    status.textContent = 'Edition 3'
+    replace()
+    return
+  }
   status.textContent = 'Edition 2'
   if (scenario === 'click-route') history.replaceState(null, '', '#latest')
   if (scenario === 'locked') refresh.disabled = true
