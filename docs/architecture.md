@@ -18,6 +18,8 @@ budeul Browser는 에이전트가 실제 웹 화면을 조작하고 결과를 �
 
 Electron 앱 한 창에서 여러 프로필을 관리한다. **프로필마다 Rust 데몬 하나와 Chromium 세션 하나를 두고, 데몬 안에서 대화별 작업 공간을 독립적으로 실행한다.** 각 탭은 `WebContentsView`가 직접 그린다. 스크린샷은 전체보기의 미리보기, 명시적 화면 조회, 허용된 추적 기록에 사용한다. 탐색 중에는 화면 이미지를 주기적으로 전송하지 않는다.
 
+입력이나 탐색으로 창 밖에 연결한 백그라운드 탭의 JPEG 요청은 Electron 메인 프로세스가 처리한다. 격리된 환경의 고정 함수가 연속된 두 화면 갱신 시점을 확인한다. 첫 콜백은 실제 그리기 전일 수 있다. 콜백 대기는 메인 프로세스에서 제한하며 늦은 경우 CDP로 전환한다. 입력이나 최상위 탐색이 새로 시작되면 진행 중이던 캡처를 폐기한다. [capturePage](https://www.electronjs.org/docs/latest/api/web-contents#contentscapturepagerect-opts)는 `stayHidden`을 유지하고 새 입력용 타이머를 만들지 않는다. 마지막 캡처가 끝나고 입력용 표시가 더 이상 필요하지 않을 때 분리한다. 전면 탭과 하위 프레임, macOS에서 이미 분리된 탭은 기존 CDP 경로를 따른다.
+
 ```mermaid
 flowchart LR
     subgraph daemon["work 프로필 · Rust 데몬 1개"]
