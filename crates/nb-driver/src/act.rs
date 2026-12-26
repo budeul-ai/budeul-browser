@@ -342,9 +342,11 @@ impl Inner {
             run.deadline = started + self.options.step_timeout;
             run.front(tab).await;
         }
-        let (url, before) = self.picture_before(&run.cdp, tab).await;
-        traced.url_before = url;
-        (traced.before, traced.before_skipped) = split(before);
+        if restriction.is_none() {
+            let (url, before) = self.picture_before(&run.cdp, tab).await;
+            traced.url_before = url;
+            (traced.before, traced.before_skipped) = split(before);
+        }
         let (outcomes, mut error) = run.steps(args).await;
         // Every step ran, and the call was cancelled while the last one waited; or a person
         // took the browser meanwhile.
@@ -403,9 +405,11 @@ impl Inner {
             bot_check = None;
         }
         let events = events.unwrap_or_default();
-        let (url, after) = self.picture_at_the_end(&run.cdp, shown, error.as_ref());
-        traced.url_after = url;
-        (traced.after, traced.after_skipped) = split(after);
+        if restriction.is_none() {
+            let (url, after) = self.picture_at_the_end(&run.cdp, shown, error.as_ref());
+            traced.url_after = url;
+            (traced.after, traced.after_skipped) = split(after);
+        }
         let data = ActData {
             steps: outcomes,
             elapsed_ms: millis(started.elapsed()),

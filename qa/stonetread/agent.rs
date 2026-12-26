@@ -116,6 +116,43 @@ async fn decide(request: &ModelRequest) -> Result<Reply, &'static str> {
         .filter_map(|t| t.name.strip_prefix("browser__"))
         .collect();
     offered.sort_unstable();
+    if name == "erp" {
+        if offered
+            != [
+                "acme_erp_get_order",
+                "acme_erp_search_orders",
+                "act",
+                "extract",
+                "find",
+                "request_help",
+                "snapshot",
+            ]
+        {
+            return Err("workspace plugin tools were not discovered");
+        }
+        let (_, results) = current_turn(request)?;
+        return match results.as_slice() {
+            [] => Ok(Reply::call(
+                "browser__acme_erp_search_orders",
+                json!({"query":"김예시"}),
+            )),
+            [list] if list.contains("ORD-77") && list.contains("김예시") => {
+                let data: serde_json::Value =
+                    serde_json::from_str(list).map_err(|_| "expected structured order list")?;
+                let id = data["items"][0]["order_id"]
+                    .as_str()
+                    .ok_or("missing order ID")?;
+                Ok(Reply::call(
+                    "browser__acme_erp_get_order",
+                    json!({"order_id":id}),
+                ))
+            }
+            [_, detail] if detail.contains("ORD-77") && detail.contains("12800") => {
+                Ok(Reply::text("Verified order"))
+            }
+            _ => Err("wrong or missing structured order result"),
+        };
+    }
     if offered != ["act", "extract", "find", "request_help", "snapshot"] {
         return Err("unexpected tool listing");
     }
@@ -254,8 +291,58 @@ async fn exercise(runtime: &Runtime) -> stonetread::Result<()> {
     Ok(())
 }
 
+async fn erp(port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    let token = fs::read_to_string("mcp-token")?.trim().to_owned();
+    let tools = McpToolset::http("browser", format!("http://127.0.0.1:{port}/mcp"))
+        .account("erp")
+        .credentials(move |_| {
+            let token = token.clone();
+            async move { Ok(Some(token)) }
+        })
+        .timeout(Duration::from_secs(45))
+        .gate(|tool, _, _| match tool.name() {
+            "acme_erp_search_orders" | "acme_erp_get_order" => PermissionDecision::Open,
+            _ => PermissionDecision::deny("Only ERP calls are permitted in this test"),
+        })
+        .build()?;
+    let agent = Agent::builder(AGENT)
+        .model("scripted:erp")
+        .toolset(tools)
+        .build()?;
+    let runtime = Runtime::builder()
+        .store(MemoryStore::new())
+        .agent(agent)
+        .model_provider(Scenario)
+        .build()
+        .await?;
+    let result = runtime
+        .run(
+            RunRequest::new("erp-test", AGENT)
+                .message(Message::user("Find the order and verify the amount.")),
+        )
+        .await?
+        .wait()
+        .await?;
+    runtime.shutdown().await;
+    assert!(
+        result.outcome == Outcome::Succeeded && result.text() == "Verified order",
+        "ERP plugin test failed"
+    );
+    println!(
+        "PASS StoneTread discovered both dynamic tools and chained the returned order ID into a verified detail"
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--erp") {
+        return erp(std::env::args()
+            .nth(2)
+            .ok_or("expected ERP port")?
+            .parse()?)
+        .await;
+    }
     let mut ports = std::env::args().skip(1);
     let mut bind = |name, thread| -> Result<Browser, Box<dyn std::error::Error>> {
         Ok(Browser {

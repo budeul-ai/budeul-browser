@@ -231,13 +231,19 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 
 `skill install`의 기본 대상은 `~/.agents/skills/budeul-browser/SKILL.md`와 `~/.claude/skills/budeul-browser/SKILL.md`다. `--target codex|claude|all`은 `install`, `status`, `uninstall`에 공통이다. 선택한 경로를 먼저 검사하고 사용자 파일과 링크를 덮어쓰지 않는다. 새 파일은 같은 디렉터리 안에서 기록을 마친 뒤 공개한다. 제거할 때도 선택한 파일의 내용이 배포본과 일치하는지 확인하고 다른 파일은 남겨 둔다.
 
-### 공개 사이트 조회 경로
+### 외부 플러그인 실행 경로
 
-1. 소유자 CLI가 `nb-plugin`으로 내장 JSON 또는 서명된 규칙을 검증하고 설치한다. 읽기 전용 도구와 관리 명령은 분리한다.
+1. 소유자 CLI는 `nb-plugin`에서 Git 커밋 또는 로컬 패키지의 데이터 파일만 읽는다. 서명 저장소도 같은 규칙 검사기를 사용한다. 내용 지문, 출처, 버전, 도구 목록을 프로필 밖의 소유자 전용 디렉터리에서 관리한다. 브라우저 빌드와 에이전트 호출에는 Git 접근이 필요 없다.
+2. 런처가 작업 공간별 도구 목록을 전달하고 데몬이 세션 종류, 설치 상태와 종속 도구를 검사한다. MCP 목록은 데몬이 허용한 스키마에서 만들며 연결 간 공유 캐시를 사용하지 않는다. 기본 명령, HTTP와 stdio 호출에 같은 데몬 정책을 적용한다.
+3. 데몬은 호출 시작 시 패키지 버전을 고정한다. `nb-driver::site`는 검색·상세 또는 선언한 단계를 실행한다. 각 단계는 브라우저의 제어권, 승인과 취소 검사를 거친다. 상위 문서와 작업 대상의 출처를 검증하고 안전하게 관찰한 결과만 돌려준다. 관리자가 중지·삭제한 패키지는 진행 중이던 호출과 후속 호출에서도 차단한다.
+
+#### 공개 사이트 조회 경로
+
+1. 소유자 CLI가 `nb-plugin`으로 외부 Git 패키지 또는 서명된 규칙을 검증하고 설치한다. 읽기 전용 도구와 관리 명령은 분리한다.
 2. 데몬은 공개 검색 프로필에 이름 있는 작업 공간 한 개만 등록하고 작업 공간을 열 때 허용할 도구를 정한다. 데스크톱은 메모리 전용 Electron 세션을 사용하고 다중 작업 공간 서버는 별도 Chromium 브라우저 컨텍스트를 사용한다. 닫으면 방문자 세션을 버린다.
 3. CLI, stdio MCP와 HTTP MCP는 같은 데몬 실행 경로를 쓴다. 공개 연결에는 허가된 도구 중 현재 사용할 수 있는 항목만 노출한다. 직접 호출도 데몬이 검사한다. 일반 연결의 다섯 도구는 유지한다.
 4. `nb-driver::site`가 검색이나 상세 조회를 수행하는 동안 같은 작업 공간의 다른 조작을 대기시킨다. 출처와 접근성 트리 근거를 확인하고 후보를 작업 공간 세대와 규칙에 묶는다. 결과 필드는 `nb-api::site`가 정의한다. [사용법 및 규칙 배포](../plugins/README.md)
-5. 사이트별 판정은 `Site`를 명시적으로 분기한다. 실행기는 표시가 끝난 결과, 다시 읽을 상태, 종료할 오류를 구별한다. 재관찰 때마다 취소·권한과 대상 문서를 검사한다. 쇼핑은 새로 열린 상세 탭을 활성화하고 판매 영역이 완성될 때까지 관찰한다. 지도는 목록과 상세 프레임 전환을 별도로 확인한다.
+5. 검색 규칙이 선택한 목록·상세 검증 방식을 사용한다. 실행기는 표시가 끝난 결과, 다시 읽을 상태, 종료할 오류를 구별한다. 재관찰 때마다 취소·권한과 대상 문서를 검사한다. 쇼핑은 새로 열린 상세 탭을 활성화하고 판매 영역이 완성될 때까지 관찰한다. 지도는 목록과 상세 프레임 전환을 별도로 확인한다.
 
 ## 3. 도구
 
@@ -334,7 +340,7 @@ budeul-browser act --approval-file /tmp/approval click e12
 
 **컨테이너의 Chromium 정책.** 관리 정책이 `file://`, `view-source:`, `chrome://`(`chrome://policy`, `chrome://sandbox` 등 넷 말고), `chrome-untrusted://`, `devtools://`를 막고, 확장 설치와 전체 화면을 막고, 알림, 위치, 카메라, 마이크를 거절하고, 비밀번호 저장과 자동 완성을 끈다. 입력을 쥔 사람이 브라우저 밖의 token 파일이나 journal에 닿지 못하게 하려는 것이다. e2e가 라이브 뷰 쪽에서 이것을 본다(사람이 주소창에 친 막힌 주소와 전체 화면). 에이전트의 `goto`는 http와 https 밖의 주소를 처음부터 거절한다(design.md §9.2).
 
-**주소.** `goto`는 http와 https만 연다. 사설, link-local, CGNAT, unique-local 주소 등은 어떤 설정으로도 열지 않고, 문서가 commit한 뒤 그 주소와 응답한 IP로 다시 판단한다. 이름은 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청은 배포의 NetworkPolicy가 막는다(design.md §8.6).
+**주소.** `goto`는 http와 https만 연다. 사설, link-local, CGNAT, unique-local 주소 등은 기본 차단하고, 문서가 commit한 뒤 그 주소와 응답한 IP로 다시 판단한다. 이름은 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청은 배포의 NetworkPolicy가 막는다(design.md §8.6).
 
 **배포(예시).** `deploy/k8s/`는 클러스터에서 돌려 보지 않은 예시다. 에이전트 인스턴스마다 StatefulSet(replica 1, `/data` claim) 하나와 ClusterIP Service. `replicas: 0`이 재우고 claim은 남는다. token은 Secret 파일, `/run`에 emptyDir, liveness `/healthz`, readiness `/readyz`, grace 30초, uid 1000, capability 모두 버림, requests 500m/768Mi와 limits 2/2Gi(출발점). NetworkPolicy는 앱의 namespace에서 7310으로만 들이고, DNS와 늘 거절하는 범위를 뺀 인터넷으로만 내보낸다. 예시는 seccomp 프로필을 정하지 않는다(kubelet이 `--seccomp-default` 없이 도는 기본 K3s에서는 Unconfined). containerd의 `RuntimeDefault`는 Chromium sandbox의 user namespace를 막으므로, 굳힌 길로 runtime 기본에 그 호출을 더한 Localhost 프로필(`deploy/k8s/seccomp/`)을 component로 싣는다. arm64 프로필은 podman에서 capability 없이 한 번 돌려 sandbox가 켜졌다(n=1). 점검은 `scripts/k8s-check.sh`(오프라인, API schema 검증 아님)다(design.md §10).
 
@@ -467,7 +473,8 @@ budeul-browser act --approval-file /tmp/approval click e12
 | `BUDEUL_BROWSER_LANG` | `ko` | Chromium의 언어. `navigator.languages`도 정한다 |
 | `TZ` | `Asia/Seoul` | 브라우저의 시간대 |
 | `BUDEUL_BROWSER_CHROMIUM` | `/usr/lib/chromium/chromium` | Chromium binary |
-| `BUDEUL_BROWSER_ALLOW_LOOPBACK` | 꺼짐 | `1`이면 `goto`가 컨테이너 자신의 loopback을 연다. 시험용이다. 사설 주소는 어떤 설정으로도 열지 않는다 |
+| `BUDEUL_BROWSER_ALLOW_LOOPBACK` | 꺼짐 | `1`이면 `goto`가 컨테이너 자신의 loopback을 연다. 시험용이다. 사설망 허용과 분리한다 |
+| `BUDEUL_BROWSER_INTRANET_ORIGINS` | 비어 있음 | 쉼표로 구분한 사내 HTTPS 출처. 작업 공간을 열 때 허용한 로그인 플러그인의 출처와 교집합을 그 작업 공간의 탭에만 적용한다. IPv4 RFC 1918과 IPv6 unique-local만 예외를 둔다. [적용 범위](design.md#86-url-규칙) |
 | `BUDEUL_BROWSER_TAB_LIMIT` | `8` | 에이전트가 열 수 있는 탭 수, 1~64 |
 | `BUDEUL_BROWSER_STEP_TIMEOUT` | `10` | `act` 단계 하나의 초, 1~120 |
 | `BUDEUL_BROWSER_BATCH_TIMEOUT` | `30` | `act` 호출 하나의 초, 1~120 |

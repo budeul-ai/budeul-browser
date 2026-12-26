@@ -8,7 +8,7 @@
 //! as they are in the browser.
 //!
 //! Only http and https pass. This machine's own loopback is opened by a setting; private,
-//! link-local, shared and unspecified addresses never are.
+//! networks require explicit HTTPS grants. Link-local, shared and unspecified addresses stay blocked.
 //!
 //! The rule is asked twice. Before a `goto` or a `tab new`, of the address the step wrote:
 //! names are not resolved then, so a name that resolves to a private address passes. And
@@ -24,6 +24,101 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use nb_api::{ApiError, ErrorCode};
+
+/// Owner-approved HTTPS origins. Only the intersection with a named
+/// authenticated workspace's plugin permissions is passed to a driver.
+#[derive(Clone, Debug, Default)]
+pub struct Intranet(std::collections::BTreeSet<String>);
+
+impl std::str::FromStr for Intranet {
+    type Err = &'static str;
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        use url::{Host, Url};
+        let bad = "expected distinct exact HTTPS intranet origins without credentials, wildcards or paths";
+        let mut origins = Self::default();
+        for origin in input.split(',').map(str::trim) {
+            let u = Url::parse(origin).map_err(|_| bad)?;
+            let permitted = match u.host() {
+                Some(Host::Domain(domain)) => {
+                    domain.contains('.')
+                        && !domain.ends_with('.')
+                        && !domain.contains('*')
+                        && !matches!(domain, "host.containers.internal" | "host.docker.internal")
+                        && read_host(domain)
+                            .is_some_and(|(_, reach)| !matches!(reach, Reach::Loopback))
+                }
+                Some(Host::Ipv4(ip)) => ip.is_private(),
+                Some(Host::Ipv6(ip)) => ip.is_unique_local(),
+                None => false,
+            };
+            if !permitted
+                || u.scheme() != "https"
+                || u.origin().ascii_serialization() != origin
+                || origin.len() > 256
+                || origins.0.len() >= 64
+                || !origins.0.insert(origin.to_owned())
+            {
+                return Err(bad);
+            }
+        }
+        Ok(origins)
+    }
+}
+
+impl Intranet {
+    pub fn grant(&mut self, owner: &Self, declared: &[String]) {
+        self.0.extend(
+            declared
+                .iter()
+                .filter(|origin| owner.0.contains(*origin))
+                .cloned(),
+        );
+    }
+
+    fn allowed(&self, raw: &str) -> Option<url::Url> {
+        if self.0.is_empty()
+            || !raw.starts_with("https://")
+            || raw.contains('\\')
+            || raw.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let url = url::Url::parse(raw).ok()?;
+        (url.username().is_empty()
+            && url.password().is_none()
+            && self.0.contains(&url.origin().ascii_serialization()))
+        .then_some(url)
+    }
+
+    pub(crate) fn check(&self, written: &str, allow_loopback: bool) -> Result<String, ApiError> {
+        if let Some(url) = self.allowed(written) {
+            return Ok(url.into());
+        }
+        check(written, allow_loopback)
+    }
+
+    pub(crate) fn refused(
+        &self,
+        url: &str,
+        server: Option<&str>,
+        allow_loopback: bool,
+    ) -> Option<String> {
+        if self.allowed(url).is_none() {
+            return refused(url, allow_loopback)
+                .or_else(|| refused_server(server?, allow_loopback));
+        }
+        let address = server?;
+        if address.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private())
+            || address
+                .trim_matches(['[', ']'])
+                .parse::<Ipv6Addr>()
+                .is_ok_and(|ip| ip.is_unique_local())
+        {
+            return None;
+        }
+        refused_server(address, false)
+    }
+}
 
 /// The address a new tab shows when the step names none.
 pub(crate) const BLANK: &str = "about:blank";
@@ -476,6 +571,67 @@ pub(crate) fn glob(glob: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn intranet_needs_both_grants_and_never_allows_special_endpoints() {
+        let owner: super::Intranet =
+            "https://erp.company.internal:8443,https://10.2.3.4,https://sso.example"
+                .parse()
+                .expect("configured");
+        let mut workspace = super::Intranet::default();
+        let url = "https://erp.company.internal:8443/orders";
+        assert!(workspace.check(url, false).is_err());
+        workspace.grant(
+            &owner,
+            &[
+                "https://erp.company.internal:8443".to_owned(),
+                "https://other.internal".to_owned(),
+            ],
+        );
+        assert!(workspace.check(url, false).is_ok());
+        for server in ["10.1.2.3", "192.168.0.44", "172.23.156.10", "[fd01::9]"] {
+            assert!(workspace.refused(url, Some(server), false).is_none());
+            for other in [
+                "https://sso.example",
+                "https://erp.company.internal",
+                "https://other.internal",
+                "http://erp.company.internal:8443",
+                "https://erp.company.internal.example:8443",
+            ] {
+                assert!(workspace.refused(other, Some(server), false).is_some());
+            }
+        }
+        for address in [
+            "169.254.169.254",
+            "127.0.0.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "[fe80::1]",
+            "[::1]",
+            "[::ffff:10.1.2.3]",
+            "[ff01::2]",
+        ] {
+            assert!(
+                workspace.refused(url, Some(address), false).is_some(),
+                "{address}"
+            );
+        }
+        for bad in [
+            "https://*.example",
+            "https://localhost",
+            "https://127.1",
+            "https://[::1]",
+            "http://erp.example",
+            "https://u@erp.example",
+            "https://169.254.169.254",
+            "https://host.containers.internal",
+            "https://erp.example/path",
+            "https://erp.example/",
+            "https://0.0.0.0",
+        ] {
+            assert!(bad.parse::<super::Intranet>().is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import time
 from html import escape
 from http.server import BaseHTTPRequestHandler
@@ -143,10 +144,19 @@ def sign(role, payload, keys):
     return json.dumps({"payload": value, "signatures": signatures})
 
 
+def official_dir():
+    # A separate checkout supplies exactly the same files a Git install reads.
+    source = os.environ.get("BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR")
+    root = Path(source) if source else Path(__file__).resolve().parents[3] / "budeul-browser-plugins"
+    if not root.is_dir():
+        raise RuntimeError("clone budeul-ai/budeul-browser-plugins or set BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR")
+    return root.resolve()
+
+
 # Snapshot sources once. Long-running comparisons must use the same data at both ends.
 def packages():
     return {
-        name: (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        name: (official_dir() / name / "plugin.json").read_bytes()
         for name in ("navermap", "navershopping")
     }
 
@@ -195,7 +205,7 @@ class Mirror:
         (self.root / f"{self.version}.root.json").write_text(signed)
 
     def current_package(self, name):
-        payload = (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        payload = (official_dir() / name / "plugin.json").read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         (self.root / (digest + ".json")).write_bytes(payload)
         self.releases.append(

@@ -115,7 +115,7 @@ async fn mcp_as_nobody_serves_the_tools_and_passes_refusals_on_as_tool_errors() 
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     names.sort_unstable();
-    let mut tools: Vec<&str> = ToolName::ALL.iter().map(|tool| tool.as_str()).collect();
+    let mut tools: Vec<&str> = ToolName::ALL.iter().map(ToolName::as_str).collect();
     tools.sort_unstable();
     assert_eq!(names, tools);
 

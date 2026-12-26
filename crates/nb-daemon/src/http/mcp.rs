@@ -92,16 +92,18 @@ async fn handle(
         return StatusCode::ACCEPTED.into_response();
     };
     let result = match mcp::request(era, method, params, LEGACY) {
-        Ok(mcp::Reply::Result(result))
-            if matches!(method, "initialize" | "server/discover")
-                && app.config.policy.public_search =>
-        {
-            mcp::site_handshake(result, &app.config.available().unwrap_or_default())
+        Ok(mcp::Reply::Result(mut result)) => {
+            if matches!(method, "tools/list" | "initialize" | "server/discover")
+                && let Some(catalog) = app.config.plugin_catalog()
+            {
+                result = if method == "tools/list" {
+                    mcp::site_list(era, &catalog)
+                } else {
+                    mcp::site_handshake(result, &catalog)
+                };
+            }
+            result
         }
-        Ok(mcp::Reply::Result(_)) if method == "tools/list" && app.config.policy.public_search => {
-            mcp::site_list(era, &app.config.available().unwrap_or_default())
-        }
-        Ok(mcp::Reply::Result(result)) => result,
         Ok(mcp::Reply::Call { tool, arguments }) => {
             let stable = match mcp::site_call_id(tool, params) {
                 Ok(id) => id,

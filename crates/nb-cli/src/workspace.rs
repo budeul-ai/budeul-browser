@@ -21,7 +21,7 @@ use tokio::time::{sleep, timeout};
 use crate::args::{Global, WorkspaceCommand as Op};
 use crate::{Exit, Failure, print};
 
-pub(crate) async fn manage(global: &Global, op: Op) -> Result<Exit, Failure> {
+pub(crate) async fn manage(global: &Global, mut op: Op) -> Result<Exit, Failure> {
     if global.socket.is_some() || global.tcp.is_some() {
         return Err(Failure::usage(
             "workspace commands require a desktop profile or --run-dir",
@@ -57,6 +57,20 @@ pub(crate) async fn manage(global: &Global, op: Op) -> Result<Exit, Failure> {
         return Err(Failure::usage(
             "--mcp-token-file needs an absolute path on the daemon host",
         ));
+    }
+    if let Op::Open { plugins, tools, .. } = &mut op
+        && !plugins.is_empty()
+    {
+        let store = crate::plugin::store(global)?;
+        let mut names = Vec::new();
+        for id in plugins {
+            names.extend(
+                store
+                    .tools(*id)
+                    .map_err(|e| Failure::usage(e.to_string()))?,
+            );
+        }
+        *tools = Some(names.try_into().map_err(Failure::usage)?);
     }
     let mut result = if let Some(root) = &global.run_dir {
         timeout(Duration::from_secs(40), server(root, &op))
@@ -165,6 +179,7 @@ async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
             tools,
             mcp_port,
             mcp_token_file,
+            ..
         } => {
             helper.args(["open", profile, "--workspace", id.as_str()]);
             if let Some(names) = tools {
@@ -255,6 +270,7 @@ async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
             tools,
             mcp_port,
             mcp_token_file,
+            ..
         } => {
             let req = OpenWorkspace {
                 tools: tools.clone(),

@@ -11,7 +11,7 @@ taplo fmt --check
 cargo lint
 cargo test --workspace
 cargo deny check
-shellcheck -x scripts/*.sh qa/run.sh qa/server-workspaces/run.sh qa/secure-input/*.sh
+shellcheck -x scripts/*.sh qa/run.sh qa/server-workspaces/run.sh qa/secure-input/*.sh qa/site-plugins/intranet/*.sh
 qa/run.sh selftest
 for script in packaging/desktop/app/*.js qa/desktop/*.js crates/nb-input/page/*.js \
   crates/nb-input/vendor/*.js qa/secure-input/*.mjs; do

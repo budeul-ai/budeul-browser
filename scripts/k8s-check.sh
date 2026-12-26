@@ -54,7 +54,7 @@ for variant in ("plain", "localhost", "input"):
     env = {e["name"] for e in c.get("env", [])}
     check(picks(svc["spec"]["selector"]), f"{variant}: the Service selects the pod")
     check(picks(np_["spec"]["podSelector"]["matchLabels"]), f"{variant}: the NetworkPolicy selects the pod")
-    check(not env & {"BUDEUL_BROWSER_DEV_CDP", "BUDEUL_BROWSER_ALLOW_LOOPBACK", "BUDEUL_BROWSER_ALLOW_PRIVATE"},
+    check(not env & {"BUDEUL_BROWSER_DEV_CDP", "BUDEUL_BROWSER_ALLOW_LOOPBACK", "BUDEUL_BROWSER_ALLOW_PRIVATE", "BUDEUL_BROWSER_INTRANET_ORIGINS"},
           f"{variant}: no raw CDP, loopback or removed setting")
     check(psc["runAsNonRoot"] and psc["runAsUser"] == 1000, f"{variant}: non-root, uid 1000")
     check(csc["allowPrivilegeEscalation"] is False and csc["capabilities"]["drop"] == ["ALL"]

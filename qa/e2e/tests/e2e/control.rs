@@ -74,7 +74,7 @@ async fn a_take_stops_a_batch_at_once() {
 }
 
 /// Each tool, called while a person holds the browser, with arguments that would work.
-async fn every_tool(s: &Session) -> Vec<(&'static str, Value, Duration)> {
+async fn every_tool(s: &Session) -> Vec<(String, Value, Duration)> {
     let mut answers = Vec::new();
     for (tool, arguments) in [
         (ToolName::Snapshot, json!({})),
@@ -88,7 +88,7 @@ async fn every_tool(s: &Session) -> Vec<(&'static str, Value, Duration)> {
     ] {
         let started = Instant::now();
         let reply: Reply<Value> = s.call(tool, arguments).await;
-        answers.push((tool.as_str(), reply.raw, started.elapsed()));
+        answers.push((tool.as_str().to_owned(), reply.raw, started.elapsed()));
     }
     answers
 }

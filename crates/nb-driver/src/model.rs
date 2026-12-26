@@ -989,6 +989,7 @@ pub(crate) struct State {
     /// Whether this machine's own loopback is opened, as for `goto`
     /// ([`crate::Options::allow_loopback`]).
     allow_loopback: bool,
+    intranet: address::Intranet,
     /// The session of a tab the event just applied sent to `about:blank`.
     to_blank: Option<SessionId>,
     /// The releases the event just applied set free, with their tab's session: its dialog
@@ -1001,7 +1002,13 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub fn new(next_ref: u64, next_snapshot: u64, next_tab: u64, allow_loopback: bool) -> Self {
+    pub fn new(
+        next_ref: u64,
+        next_snapshot: u64,
+        next_tab: u64,
+        allow_loopback: bool,
+        intranet: address::Intranet,
+    ) -> Self {
         Self {
             cdp: None,
             dispatch: None,
@@ -1027,6 +1034,7 @@ impl State {
             left: None,
             visual: None,
             allow_loopback,
+            intranet,
             to_blank: None,
             to_release: None,
             unsaid: None,
@@ -2097,8 +2105,7 @@ impl State {
             .position(|answer| *answer.loader == *read.loader_id)
             .and_then(|at| tab.answered.remove(at));
         let server = answer.as_ref().and_then(|answer| answer.server.as_deref());
-        let refused = address::refused(&url, self.allow_loopback)
-            .or_else(|| address::refused_server(server?, self.allow_loopback));
+        let refused = self.intranet.refused(&url, server, self.allow_loopback);
         let old = tab.frames.insert(
             Arc::clone(&id),
             Frame {

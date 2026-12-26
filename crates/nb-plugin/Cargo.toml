@@ -12,7 +12,7 @@ publish.workspace = true
 base64.workspace = true
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 nb-api.workspace = true
-nix = { workspace = true, features = ["fs", "user"] }
+nix = { workspace = true, features = ["fs", "signal", "user"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

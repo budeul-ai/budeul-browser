@@ -56,6 +56,7 @@ sha2 = "0.10.9"
 # TCP keepalive on the daemon's accepted connections (tokio has no setter for its timings).
 socket2 = { version = "0.6.5", features = ["all"] }
 subtle = "2.6.1"
+tinystr = { version = "0.8.5", default-features = false }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
 # nb-live tests and examples: a WebSocket client; the crate axum's `ws` is built on.

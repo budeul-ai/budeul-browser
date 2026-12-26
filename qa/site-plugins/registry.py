@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from fixture import Mirror, sign
+from fixture import Mirror, official_dir, sign
 
 
 def publisher(binary, root):
@@ -63,8 +63,8 @@ def publisher(binary, root):
             binary,
             "--serial",
             "1",
-            repo / "plugins/navermap.json",
-            repo / "plugins/navershopping.json",
+            official_dir() / "navermap/plugin.json",
+            official_dir() / "navershopping/plugin.json",
         ],
         check=True,
     )

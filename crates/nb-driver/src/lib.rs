@@ -54,7 +54,7 @@ use nb_cdp::{Cdp, CdpError};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-pub use crate::address::origin;
+pub use crate::address::{Intranet, origin};
 pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind, NativeDesktop, NativeTab};
 use crate::model::State;
 pub use crate::picture::{Picture, Pictures, Traced};
@@ -88,8 +88,9 @@ pub struct Options {
     /// The desktop app renders the tabs and receives human input directly.
     pub native: bool,
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
-    /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
+    /// `localhost`, `*.localhost`).
     pub allow_loopback: bool,
+    pub intranet: Intranet,
     /// Where the browser saves downloads.
     pub downloads_dir: PathBuf,
     /// How the pictures of the screen for the trace are taken as an `act` begins and ends;
@@ -106,6 +107,7 @@ impl Default for Options {
             desktop: false,
             native: false,
             allow_loopback: false,
+            intranet: Intranet::default(),
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
         }
@@ -171,6 +173,7 @@ impl Driver {
                 counters.next_snapshot,
                 counters.next_tab,
                 options.allow_loopback,
+                options.intranet.clone(),
             )),
             changed: Notify::new(),
             turn: tokio::sync::Mutex::new(None),

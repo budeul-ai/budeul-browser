@@ -13,6 +13,7 @@ qa/run.sh desktop --bin-dir DIR [--native-input]    Test the installed app (OS i
 qa/run.sh desktop --macos-archive ZIP [options]     Test the macOS package and remove its isolated copy
 qa/run.sh desktop --macos-archive ZIP --bench       Measure actions in the isolated macOS package
 qa/run.sh desktop --macos-archive ZIP --site-plugins  Test public site tools on local fixtures
+qa/run.sh desktop --macos-archive ZIP --external-plugins  Test a private ERP Git package and workspace grants
 qa/run.sh desktop --macos-archive ZIP --stonetread DIR  Test the same package with a StoneTread checkout
 qa/run.sh bench workspace --bin-dir DIR [options]   Measure desktop actions and rendering
 qa/run.sh bench default-wait [options]              Measure default action readiness on local pages
@@ -75,6 +76,9 @@ case "$command" in
       elif [[ ${1:-} == --site-plugins ]]; then
         shift
         python3 "$here/site-plugins/desktop.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      elif [[ ${1:-} == --external-plugins ]]; then
+        shift
+        python3 -u "$here/site-plugins/external.py" --bin-dir "$bundle/Contents/MacOS" "$@"
       elif [[ ${1:-} == --stonetread ]]; then
         python3 "$here/stonetread/run.py" --bin-dir "$bundle/Contents/MacOS" "$@"
       else

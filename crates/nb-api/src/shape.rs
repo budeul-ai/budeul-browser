@@ -23,7 +23,10 @@ pub fn arguments(tool: ToolName, arguments: &Value) -> Result<(), ApiError> {
             .check(),
         ToolName::Extract => typed::<ExtractArgs>(arguments),
         ToolName::RequestHelp => typed::<RequestHelpArgs>(arguments),
-        action => crate::site::Input::parse(action, arguments).map(drop),
+        ToolName::Plugin(_) if arguments.is_object() => Ok(()),
+        ToolName::Plugin(_) => Err(ApiError::invalid_argument(
+            "plugin arguments must be an object",
+        )),
     }
 }
 

@@ -1,0 +1,82 @@
+{
+  "id": "sample-products",
+  "version": "1.0.5",
+  "engine_api": 1,
+  "start": "https://start.example/list",
+  "search": {
+    "binding": "top_query_heading_new_document",
+    "input_role": "textbox",
+    "input_names": [
+      "Search"
+    ],
+    "origin": "https://list.example",
+    "paths": [
+      "/results"
+    ],
+    "heading_suffix": " results",
+    "list_heading": "Offers",
+    "query_key": "query",
+    "product_label_suffix": " Favorite",
+    "seller_badges": [
+      "Certified"
+    ],
+    "ad_labels": [
+      "광고",
+      "광고 새 창에서 열림",
+      "스폰서",
+      "슈퍼적립 광고",
+      "플러스세일 광고"
+    ],
+    "empty_labels": []
+  },
+  "detail": {
+    "binding": "product_path_seller_match",
+    "origins": [
+      "https://brand.example",
+      "https://shop.example"
+    ],
+    "paths": [
+      "/{store}/products/{id}"
+    ],
+    "brand_routes": [
+      {
+        "store": "maker",
+        "listing_seller": "Maker Store",
+        "detail_seller": "Official",
+        "brand_names": [
+          "메이커",
+          "메이커코리아"
+        ],
+        "from_origin": "https://shop.example",
+        "to_origin": "https://brand.example",
+        "from_store": "main"
+      }
+    ],
+    "fields": {
+      "option": [
+        "선택한 옵션",
+        "선택 옵션",
+        "색상"
+      ],
+      "shipping": [
+        "배송비",
+        "무료배송"
+      ],
+      "price": [
+        "상품 가격",
+        "판매가",
+        "할인가"
+      ],
+      "sold_out": [
+        "품절",
+        "일시품절"
+      ],
+      "in_stock": [
+        "재고 있음"
+      ]
+    }
+  },
+  "login_origins": [
+    "https://login.example"
+  ]
+}

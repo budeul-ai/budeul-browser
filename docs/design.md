@@ -626,11 +626,20 @@ StoneTread에서는 이 도구를 다르게 돈다(§13.1의 5행).
 
 **[해석]** MCP에서는 `invalid_argument`가 도구 오류 결과가 된다. StoneTread는 인자를 gate 전에 스키마로 검사하므로 그 경로에서는 daemon까지 오지 않는다([ST] `tools.rs:583-585`).
 
-### 4.10 공개 사이트 플러그인
+### 4.10 사이트 플러그인
+
+**[계약]** 플러그인 작성자는 브라우저를 다시 빌드하지 않고도 독립 Git 저장소에 `plugin.json`을 배포한다. [budeul-ai 공식 플러그인](https://github.com/budeul-ai/budeul-browser-plugins)과 사내 플러그인은 같은 패키지 검사, 설치, 실행 및 중지 절차를 거친다. 브라우저는 소스 저장소의 스크립트나 hook을 실행하지 않는다. 관리 명령은 소유자 전용이다.
+
+- 소유자는 `plugin install`로 공식 이름, HTTPS·SSH Git 저장소 또는 로컬 디렉터리를 지정한다. 여러 패키지가 있는 저장소에서는 `--package`로 경로를 고르고 `--ref`로 버전을 고정할 수 있다. 설치 후에는 저장소 없이도 검증한 사본을 사용한다. 명시적 업데이트만 활성 버전을 바꾼다. 같은 버전의 내용 변경과 출처 바꿔치기를 거절한다. 권한을 넓힐 때는 소유자의 `--approve-scope`가 필요하다.
+- 패키지는 공개 검색·상세 규칙 또는 입력 스키마와 한정된 화면 조작 단계로 도구를 정의한다. 내장 도구 또는 다른 패키지와 충돌하는 이름은 거절한다. `plugin run`, stdio와 HTTP MCP는 같은 이름과 인자, 실행 결과를 쓴다. 호출 ID 재시도는 작업 공간, 도구, 검증한 인자와 버전에 묶는다.
+- 설치는 어떤 작업 공간에도 권한을 부여하지 않는다. 이름 있는 작업 공간을 열 때 소유자가 `--plugins`로 패키지의 현재 도구를 선택하거나 `--tools`로 일부만 허용한다. 일반 프로필에는 기본 다섯 도구를 유지하며 명시적으로 허용한 `authenticated` 도구만 추가한다. 이 도구는 해당 프로필의 기존 브라우저 로그인 상태를 사용한다. 방문자 전용 패키지는 공개 프로필에서만 사용한다. 탭, 쿠키, 인증 자료를 패키지에 전달하지 않는다. 종료 후에는 다시 권한을 정한다.
+- 실행기는 한 번에 한 작업 공간의 제어권을 얻는다. 허용 출처와 현재 문서, 입력 대상, 폼, 링크 및 기존 승인 정책을 확인하고, 로그인·사람 확인·권한 이탈·중지 시 다음 행동과 데이터 반환을 중단한다. 반복 관찰은 허용하지만 조작을 자동 재시도하지 않는다. 화면에서 확인한 명시적 필드만 반환한다. 원격 저장소 접근 권한과 브라우저의 로그인 상태는 분리한다.
+
+#### 공개 검색과 상세
 
 **[결정]** 일반 프로필에는 기존 다섯 도구를 제공한다. 공개 검색은 소유자가 별도 프로필을 만들고 대화 한 개에 연결한 작업 공간에서만 실행한다. 공개 프로필은 인스턴스에 귀속되지 않는다. 기본 작업 공간은 사이트를 조회할 수 없다. 이름 있는 작업 공간을 열 때 `--tools`로 검색과 상세 중 허용할 도구를 명시한다. 상세에는 같은 사이트의 검색 권한이 필요하다. 공개 연결에서는 일반 도구와 직접 입력을 거절한다.
 
-- `navermap@latest`, `navershopping@latest`는 설치·갱신할 때 해석한다. 관리자가 등록한 서명 저장소가 없으면 내장 규칙을 사용한다. 설치는 사용 권한을 부여하지 않는다. [규칙 배포와 회수](../plugins/README.md)
+- `navermap@latest`, `navershopping@latest`는 설치·갱신할 때 해석한다. 관리자가 등록한 서명 저장소가 없으면 공식 Git 저장소를 사용한다. 설치는 사용 권한을 부여하지 않는다. [규칙 배포와 회수](../plugins/README.md)
 - 검색은 현재 문서와 목록의 출처, 검색어, 구조를 확인한다. 보이는 결과 없음 문구만 빈 목록의 근거로 사용한다. 상품이나 판매자가 일치하지 않으면 상세 가격을 반환하지 않는다. 같은 검색어는 60초 안에 동일한 문서와 행을 다시 검증한 경우에만 제출을 생략한다. 확인하지 못한 결과를 빈 목록으로 보고하지 않는다.
 - 상세는 같은 작업 공간에서 마지막 검색으로 받은 후보만 허용한다. 발급 후 최대 5분이며 재검색, 규칙 변경, 작업 공간 종료로 무효화한다. 광고, 모호한 대상, 신원 불일치, 로그인 및 사람 확인 단계에서 추측하거나 거래를 진행하지 않는다. [CLI와 MCP 사용법](../plugins/README.md)
 - **쇼핑 목록**에서 행과 그 안의 배지, 상품 링크의 앞부분에 표시한 광고를 제외한다. 검색 결과에 보인 최저가로 상세 판매가를 채우지 않는다.
@@ -1195,7 +1204,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
   | `BUDEUL_BROWSER_HELP_TIMEOUT` | 600 | `request_help`가 사람을 기다리는 초, 1~86400 |
   | `BUDEUL_BROWSER_CONTROL_IDLE` | 600 | 쥔 사람이 입력 없이 둘 수 있는 초, 1~86400 |
   | `BUDEUL_BROWSER_TRACE` | 1 | `0`이면 trace를 남기지 않는다(§11) |
-- 이 컨테이너 자신의 loopback을 열 수 있는지. **[결정, 2026-12-04]** `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`이면 연다. 기본은 꺼짐이고, 끝에서 끝 시험과 fixture를 쓰는 개발 컨테이너가 켠다(§8.6, §14.3). 사설 주소를 여는 설정은 없다. 없앤 변수 `BUDEUL_BROWSER_ALLOW_PRIVATE`(loopback과 사설 주소를 열던 것)가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다(exit 2). 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
+- 이 컨테이너 자신의 loopback을 열 수 있는지. **[결정, 2026-12-04]** `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`이면 연다. 기본은 꺼짐이고, 끝에서 끝 시험과 fixture를 쓰는 개발 컨테이너가 켠다(§8.6, §14.3). 사내망 예외는 아래 §8.6에서 지정하는 정확한 HTTPS 출처만 허용한다. 없앤 변수 `BUDEUL_BROWSER_ALLOW_PRIVATE`(loopback과 사설 주소를 열던 것)가 `0`이나 `false`가 아닌 값으로 남아 있으면 daemon은 그 이름을 대며 시작하지 않는다(exit 2). 배포가 바란 것을 가졌다고 믿고 돌지 않게 하려는 것이다.
 - 개발용 raw CDP 끝점. `BUDEUL_BROWSER_DEV_CDP=1`이면 `POST /v1/dev/cdp`를 낸다. 기본은 꺼짐이다(§8.2). 데스크톱 실행기는 물려받은 이 변수를 지운다.
 
 ### 8.6 URL 규칙
@@ -1206,7 +1215,8 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 - **읽기.** 주소는 브라우저가 읽는 대로 읽는다. host를 떼어 한 형태로 만든다. 소문자로 바꾸고, percent escape를 풀고, 숫자 host를 IPv4 주소로 읽고(`2130706433`, `0x7f.1`, `0177.0.0.1`, `127.1`은 모두 127.0.0.1), 다른 문자는 `xn--` label로 쓰고, 끝의 점 하나를 뺀다. host는 마지막 `@` 뒤다. 그 형태로 판단하고, 브라우저에는 그 형태로 쓴 주소를 넘긴다.
 - **loopback.** 127.0.0.0/8, `::1`, `localhost`, `*.localhost`는 `BUDEUL_BROWSER_ALLOW_LOOPBACK=1`일 때만 연다(§8.5). 이유: podman machine에서 컨테이너는 `host.containers.internal`로 Mac의 loopback에 닿는다.
-- **늘 거절.** 어떤 설정도 열지 않는다. 사설(10/8, 172.16/12, 192.168/16), link-local(169.254/16, fe80::/10), CGNAT(100.64/10), unique-local(fc00::/7), site-local(fec0::/10), 지정 안 됨(0.0.0.0/8, `::`), multicast와 예약(224.0.0.0 이상, ff00::/8), 망 안의 NAT64(64:ff9b:1::/48). IPv6 안에 든 IPv4(mapped, compatible, NAT64 64:ff9b::/96)는 그 IPv4가 공인 주소일 때만 연다. loopback 설정도 이 형태의 127.0.0.1은 열지 않는다. 이름으로는 `.local`, `.localdomain`, `.internal`, `.svc`, `.lan`, `.home.arpa`로 끝나는 이름과 점이 없는 이름을 거절한다.
+- **사내망 예외.** 기본적으로 사설 IPv4와 IPv6 unique-local 문서를 거절한다. 운영자가 `BUDEUL_BROWSER_INTRANET_ORIGINS`에 지정한 정확한 HTTPS 출처 중 작업 공간을 열 때 허용한 `authenticated` 플러그인이 선언한 출처에 한해 RFC 1918과 IPv6 unique-local 응답을 허용한다. 이 예외는 해당 작업 공간의 일반 탭과 기본 도구에도 적용되며 작업 공간을 닫을 때 만료된다. 권한 변경 시 작업 공간을 닫고 다시 연다. 공개 프로필, 기본 작업 공간, 관련 플러그인을 허용하지 않은 다른 대화에는 적용하지 않는다. 사내 전용 프로필과 네트워크 정책을 함께 사용한다. 소유자가 승인한 출처도 링크 로컬, loopback, CGNAT, 멀티캐스트와 특수 주소에는 예외가 없다.
+- **늘 거절.** link-local(169.254/16, fe80::/10), CGNAT(100.64/10), site-local(fec0::/10), 지정 안 됨(0.0.0.0/8, `::`), multicast와 예약(224.0.0.0 이상, ff00::/8), 망 안의 NAT64(64:ff9b:1::/48). IPv6 안에 든 IPv4(mapped, compatible, NAT64 64:ff9b::/96)는 그 IPv4가 공인 주소일 때만 연다. loopback 설정도 이 형태의 127.0.0.1은 열지 않는다. 사내망 예외가 없으면 이름으로는 `.local`, `.localdomain`, `.internal`, `.svc`, `.lan`, `.home.arpa`로 끝나는 이름과 점이 없는 이름을 거절한다.
 - **이름은 풀지 않는다.** 사설 주소로 풀리는 이름은 `goto`를 지난다. 알려진 한계이고, 아래 commit 뒤 판단이 그 문서를 잡는다. pod의 NetworkPolicy가 이것을 막는 통제다(§10).
 - **commit 뒤 판단.** 문서가 commit하면 그 주소와, 응답 이벤트(`Network.responseReceived`, type `Document`)의 `remoteIPAddress`를 같은 규칙으로 다시 판단한다. redirect, 페이지가 시작한 navigation, 링크, 사설 주소로 풀리는 이름이 여기서 걸린다.
   - 최상위 문서가 걸리면 탭을 `about:blank`로 보내고, 빈 문서가 commit할 때까지 탭에서 아무것도 읽지 않는다. 돌던 단계는 `blocked_url`로 실패하고, 결과의 `[events]`가 막았다고 말한다. 그 탭의 관찰은 다른 곳으로 갈 때까지 `[note]`로 그렇다고 말한다.
@@ -1401,7 +1411,7 @@ Debian chromium의 사정:
 | 환경 변수 | `BUDEUL_BROWSER_DEV_CDP`와 `BUDEUL_BROWSER_ALLOW_LOOPBACK`을 두지 않는다(둘 다 기본 꺼짐). token은 Secret을 파일로 mount하고 `BUDEUL_BROWSER_*_TOKEN_FILE`로 가리킨다 | `POST /v1/dev/cdp`는 브라우저 전체를 넘긴다(§8.2). loopback은 시험용이다(§8.6). 없앤 `BUDEUL_BROWSER_ALLOW_PRIVATE`가 남아 있으면 daemon이 시작하지 않는다(§8.5). token 파일은 §8.4 |
 | run 디렉터리 | emptyDir를 `/run`에 mount한다. `/run/budeul-browser`에 mount하지 않는다 | daemon은 남의 것인 run 디렉터리를 거절한다(§8.4). emptyDir를 `/run/budeul-browser`에 바로 mount하면 그 디렉터리는 root의 것이라 daemon이 시작하지 않는다. `/run`에 두면 daemon이 그 안에 자기 디렉터리를 만든다. **돌려 보지 않았다** |
 | probe | liveness는 `GET /healthz`, readiness는 `GET /readyz`(TCP 7310, token 없음). 또는 exec로 `budeul-browser health`와 `health --ready` | §8.2, §8.7. 다시 띄우는 backoff 동안 readiness만 실패하고 liveness는 성공한다(§9.3) |
-| NetworkPolicy | ingress는 앱의 namespace(`budeul-prod`)에서 7310으로만. egress는 kube-dns로 가는 DNS(pod selector로), 그리고 §8.6이 늘 거절하는 범위(사설, link-local, CGNAT, unique-local 등)를 뺀 인터넷 | daemon은 이름을 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청(이미지, `fetch`)을 막는 통제는 이 정책이다(§8.6). K3s는 내장 controller로 NetworkPolicy를 기본으로 강제하지만 pod 시작 때 fail-open 구간이 있다([K3S] `netpol.go:119-143`). 도메인 단위 규칙은 다른 구성 요소 없이 안 된다. **돌려 보지 않았다** |
+| NetworkPolicy | ingress는 앱의 namespace(`budeul-prod`)에서 7310으로만. egress는 kube-dns로 가는 DNS(pod selector로), 그리고 §8.6이 기본으로 거절하는 범위(사설, link-local, CGNAT, unique-local 등)를 뺀 인터넷 | daemon은 이름을 풀지 않으므로, 사설 주소로 풀리는 이름으로 가는 요청과 문서가 아닌 요청(이미지, `fetch`)을 막는 통제는 이 정책이다(§8.6). K3s는 내장 controller로 NetworkPolicy를 기본으로 강제하지만 pod 시작 때 fail-open 구간이 있다([K3S] `netpol.go:119-143`). 도메인 단위 규칙은 다른 구성 요소 없이 안 된다. **돌려 보지 않았다** |
 | resources | request 500m CPU와 768Mi, limit 2 CPU와 2Gi | 출발점이다. amd64 노드에서 잰다 |
 | 종료 | termination grace 30초 | §9.3의 정지 예산(약 9초)이 그 안에 넉넉히 든다. **[추론]** grace가 정지 예산보다 짧으면 브라우저가 닫히기 전에 SIGKILL이 와서, 아직 디스크에 쓰지 않은 쿠키를 잃을 수 있다(§9.3의 kill 결과) |
 

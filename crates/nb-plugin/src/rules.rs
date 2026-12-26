@@ -1,6 +1,6 @@
 //! Small data language: no URLs supplied by callers, scripts, regexes or callbacks.
 use crate::invalid;
-use nb_api::site::Site;
+use nb_api::site::{Binding, Site};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -15,6 +15,8 @@ pub struct Package {
     pub start: String,
     #[serde(default)]
     pub landing_paths: Vec<String>,
+    #[serde(default)]
+    pub login_origins: Vec<String>,
     pub search: Search,
     pub detail: Detail,
 }
@@ -22,6 +24,8 @@ pub struct Package {
 #[serde(deny_unknown_fields)]
 pub struct Search {
     pub binding: String,
+    #[serde(default)]
+    pub top_path: Option<String>,
     pub input_role: String,
     pub input_names: Vec<String>,
     pub origin: String,
@@ -44,6 +48,8 @@ pub struct Search {
 #[serde(deny_unknown_fields)]
 pub struct Detail {
     pub binding: String,
+    #[serde(default)]
+    pub top_path: Option<String>,
     pub origins: Vec<String>,
     pub paths: Vec<String>,
     #[serde(default)]
@@ -56,6 +62,12 @@ pub struct Detail {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BrandRoute {
+    #[serde(default)]
+    pub from_origin: String,
+    #[serde(default)]
+    pub from_store: String,
+    #[serde(default)]
+    pub to_origin: String,
     pub store: String,
     pub listing_seller: String,
     pub detail_seller: String,
@@ -68,10 +80,17 @@ fn validate_routes(p: &Package) -> bool {
     if routes.is_empty() {
         return true;
     }
-    p.id == Site::Navershopping
+    p.binding() == Binding::Products
         && routes.len() <= 64
         && routes.iter().all(|route| {
-            legal(&route.store)
+            p.detail.origins.contains(&route.from_origin)
+                && p.detail.origins.contains(&route.to_origin)
+                && legal(&route.from_store)
+                && route
+                    .from_store
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                && legal(&route.store)
                 && route
                     .store
                     .bytes()
@@ -97,14 +116,7 @@ pub(crate) fn version(v: &str) -> io::Result<[u32; 3]> {
     v.try_into().map_err(|_| invalid("invalid stable version"))
 }
 
-pub(crate) fn bundled(id: Site) -> &'static [u8] {
-    match id {
-        Site::Navermap => include_bytes!("../../../plugins/navermap.json"),
-        Site::Navershopping => include_bytes!("../../../plugins/navershopping.json"),
-    }
-}
-
-fn legal(s: &str) -> bool {
+pub(crate) fn legal(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
 }
 fn labels(items: &[String]) -> bool {
@@ -125,19 +137,13 @@ pub fn checked_url(raw: &str, loopback: bool) -> io::Result<Url> {
         || u.password().is_some()
         || u.cannot_be_a_base()
         || u.host_str().is_none()
-        || !(u.scheme() == "https"
-            && u.port().is_none()
-            && matches!(
-                u.host_str(),
-                Some(
-                    "map.naver.com"
-                        | "pcmap.place.naver.com"
-                        | "shopping.naver.com"
-                        | "search.shopping.naver.com"
-                        | "smartstore.naver.com"
-                        | "brand.naver.com"
-                )
-            )
+        || raw.len() > 2048
+        || raw
+            .split_once("://")
+            .is_some_and(|(_, tail)| tail.split('/').next().is_some_and(|a| a.contains('@')))
+        || raw.contains('\\')
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        || !(u.scheme() == "https" && !u.host_str().is_some_and(|h| h.contains('*'))
             || loopback
                 && u.scheme() == "http"
                 && u.host_str() == Some("127.0.0.1")
@@ -147,12 +153,28 @@ pub fn checked_url(raw: &str, loopback: bool) -> io::Result<Url> {
     }
     Ok(u)
 }
+fn top_template(value: &str, detail: bool) -> bool {
+    value.split('/').filter(|v| *v == "{query}").count() == 1
+        && value.split('/').filter(|v| *v == "{id}").count() == usize::from(detail)
+        && path(&value.replace("{query}", "q").replace("{id}", "1"))
+}
+
 impl Package {
+    #[must_use]
+    pub fn binding(&self) -> Binding {
+        if self.search.binding == "frame_query_new_document" {
+            Binding::Places
+        } else {
+            Binding::Products
+        }
+    }
+
     pub fn parse(bytes: &[u8], loopback: bool) -> io::Result<Self> {
         if bytes.len() > 64 * 1024 {
             return Err(invalid("oversized rules"));
         }
-        let p: Self = serde_json::from_slice(bytes).map_err(|_| invalid("invalid site rules"))?;
+        let mut p: Self =
+            serde_json::from_slice(bytes).map_err(|_| invalid("invalid site rules"))?;
         version(&p.version)?;
         let start = checked_url(&p.start, loopback)?;
         if start.query().is_some()
@@ -161,6 +183,27 @@ impl Package {
             || p.engine_api != 1
         {
             return Err(invalid("incompatible site rules"));
+        }
+        // Previously installed v1 objects have no explicit container paths or route origins.
+        // Only the exact former release bytes may use that compatibility layout.
+        if crate::official::legacy(p.id, &crate::digest(bytes)) {
+            if p.binding() == Binding::Places {
+                p.search.top_path = Some(format!("{}/search/{{query}}", start.path()));
+                p.detail.top_path = Some(format!("{}/search/{{query}}/place/{{id}}", start.path()));
+            } else if let [to, from] = p.detail.origins.as_slice() {
+                for route in &mut p.detail.brand_routes {
+                    route.from_origin.clone_from(from);
+                    route.to_origin.clone_from(to);
+                    route.from_store = "main".into();
+                }
+            }
+        }
+        if p.login_origins.len() > 8
+            || p.login_origins.iter().any(|s| {
+                !checked_url(s, loopback).is_ok_and(|u| u.origin().ascii_serialization() == *s)
+            })
+        {
+            return Err(invalid("invalid login origin"));
         }
         let s = &p.search;
         let d = &p.detail;
@@ -203,10 +246,21 @@ impl Package {
         {
             return Err(invalid("invalid site field or path"));
         }
-        let (ok, fields, store_count): (bool, &[&str], usize) = match p.id {
-            Site::Navermap => (
+        p.validate_binding()?;
+        Ok(p)
+    }
+
+    fn validate_binding(&self) -> io::Result<()> {
+        let s = &self.search;
+        let d = &self.detail;
+        let (ok, fields, store_count): (bool, &[&str], usize) = match self.binding() {
+            Binding::Places => (
                 s.binding == "frame_query_new_document"
                     && d.binding == "place_path_frame_match"
+                    && s.top_path
+                        .as_deref()
+                        .is_some_and(|v| top_template(v, false))
+                    && d.top_path.as_deref().is_some_and(|v| top_template(v, true))
                     && s.input_role == "combobox"
                     && s.frame_title.as_deref().is_some_and(legal)
                     && d.frame_title.as_deref().is_some_and(legal)
@@ -217,9 +271,11 @@ impl Package {
                 &["address", "hours", "group_seating"],
                 0,
             ),
-            Site::Navershopping => (
+            Binding::Products => (
                 s.binding == "top_query_heading_new_document"
                     && d.binding == "product_path_seller_match"
+                    && s.top_path.is_none()
+                    && d.top_path.is_none()
                     && s.input_role == "textbox"
                     && s.heading_suffix.as_deref().is_some_and(legal)
                     && s.list_heading.as_deref().is_some_and(legal)
@@ -232,7 +288,7 @@ impl Package {
             ),
         };
         if !ok
-            || !validate_routes(&p)
+            || !validate_routes(self)
             || d.fields.len() != fields.len()
             || fields.iter().any(|f| !d.fields.contains_key(*f))
             || !d.paths.iter().all(|v| {
@@ -243,11 +299,14 @@ impl Package {
         {
             return Err(invalid("unknown binding, field, or path template"));
         }
-        Ok(p)
+        Ok(())
     }
 
     pub(crate) fn expands(&self, prior: &Self) -> bool {
         self.start != prior.start
+            || self.binding() != prior.binding()
+            || self.search.top_path != prior.search.top_path
+            || self.detail.top_path != prior.detail.top_path
             || self
                 .landing_paths
                 .iter()

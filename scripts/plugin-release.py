@@ -148,9 +148,8 @@ def main():
     releases.add_argument("--serial", required=True, type=int)
     releases.add_argument("--hours", type=int, default=48)
     releases.add_argument("--revoke", action="append", default=[])
-    tools = ["navermap_search", "navermap_detail", "navershopping_search", "navershopping_detail"]
     for option in ["--disable", "--enable"]:
-        releases.add_argument(option, action="append", choices=tools, default=[])
+        releases.add_argument(option, action="append", default=[])
     releases.add_argument("packages", nargs="+", type=Path)
     args = parser.parse_args()
     directory = args.out.resolve()

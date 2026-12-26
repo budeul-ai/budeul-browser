@@ -11,9 +11,10 @@ use std::{env, path::PathBuf};
 
 pub(super) async fn call(
     global: &Global,
-    site: Site,
+    site: &str,
     command: SiteCommand,
 ) -> Result<Exit, Failure> {
+    let site = site.parse::<Site>().map_err(Failure::usage)?;
     let mut args = Map::new();
     let (detail, call) = match command {
         SiteCommand::Search { query, limit, call } => {
@@ -29,17 +30,7 @@ pub(super) async fn call(
     tool(global, site.action(detail), call.call_id, args, None).await
 }
 
-pub(super) fn manage(global: &Global, command: PluginCommand) -> Result<Exit, Failure> {
-    use PluginCommand as C;
-    if global.tcp.is_some()
-        || global.socket.is_some()
-        || global.workspace.is_some()
-        || global.profile.is_some()
-    {
-        return Err(Failure::usage(
-            "plugin management is local to the installation, omit transport and workspace selectors",
-        ));
-    }
+pub(super) fn store(global: &Global) -> Result<Store, Failure> {
     let fail = |e: std::io::Error| Failure(Exit::ToolFailed, e.to_string());
     let root = if let Some(path) = env::var_os("BUDEUL_BROWSER_DATA_DIR") {
         PathBuf::from(path)
@@ -52,22 +43,71 @@ pub(super) fn manage(global: &Global, command: PluginCommand) -> Result<Exit, Fa
     if !root.is_absolute() {
         return Err(Failure::usage("expected absolute data root"));
     }
-    let store = Store::new(
+    Ok(Store::new(
         root.join("plugins"),
         env::var("BUDEUL_BROWSER_ALLOW_LOOPBACK").as_deref() == Ok("1"),
-    );
-    let reply = match command {
-        C::Install {
-            package,
-            approve_scope,
-        } => {
-            let id = package
-                .strip_suffix("@latest")
-                .ok_or_else(|| Failure::usage("expected navermap@latest or navershopping@latest"))?
-                .parse()
-                .map_err(Failure::usage)?;
-            store.apply(id, Operation::Install, approve_scope)
+    ))
+}
+
+fn arguments(args: &str) -> Result<Map<String, serde_json::Value>, Failure> {
+    use std::io::Read;
+    let mut input = String::new();
+    let text = if args == "-" {
+        std::io::stdin()
+            .take(65537)
+            .read_to_string(&mut input)
+            .map_err(|_| Failure::usage("cannot read JSON on stdin"))?;
+        input.as_str()
+    } else {
+        args
+    };
+    if text.len() > 65536 {
+        return Err(Failure::usage("plugin input exceeds 64 KiB"));
+    }
+    serde_json::from_str(text).map_err(|_| Failure::usage("--args expects a JSON object"))
+}
+
+pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Exit, Failure> {
+    use PluginCommand as C;
+    if let C::Run {
+        name,
+        action,
+        args,
+        call,
+    } = command
+    {
+        let tool_name = match action {
+            Some(action) => name.parse::<Site>().and_then(|id| id.tool(&action)),
+            None => name.parse().map(nb_api::ToolName::Plugin),
         }
+        .map_err(Failure::usage)?;
+        return tool(global, tool_name, call.call_id, arguments(&args)?, None).await;
+    }
+    if global.tcp.is_some()
+        || global.socket.is_some()
+        || global.workspace.is_some()
+        || global.profile.is_some()
+    {
+        return Err(Failure::usage(
+            "plugin management is local to the installation, omit transport and workspace selectors",
+        ));
+    }
+    let fail = |e: std::io::Error| Failure(Exit::ToolFailed, e.to_string());
+    let store = store(global)?;
+    let reply = match command {
+        C::Run { .. } => unreachable!("handled above"),
+        C::Install {
+            source,
+            package,
+            revision,
+            approve_scope,
+        } => store.install(
+            &source,
+            package.as_deref(),
+            revision.as_deref(),
+            approve_scope,
+        ),
+        C::Uninstall { site } => store.uninstall(site),
         C::Update {
             site,
             approve_scope,

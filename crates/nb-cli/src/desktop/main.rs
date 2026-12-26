@@ -254,10 +254,10 @@ impl Target {
             Profile::existing(&self.profile)?
         };
         let catalog = nb_api::workspace::Catalog::read(&profile.data)?;
-        if catalog.public_search != tools.is_some()
-            || catalog.public_search && workspace.is_default()
-        {
-            return Err("public profiles require a named workspace and --tools; regular profiles cannot use --tools".into());
+        if catalog.public_search && tools.is_none() || tools.is_some() && workspace.is_default() {
+            return Err(
+                "plugins require a named workspace; public profiles require explicit tools".into(),
+            );
         }
         let check_workspace = workspace.clone();
         session::open(

@@ -40,15 +40,18 @@ use crate::journal::fingerprint;
 use crate::marks;
 use crate::trace::ActTrace;
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(grants: Option<&nb_api::site::SiteTools>) -> Router<AppState> {
     let mut router = Router::new().route("/v1/cancel", post(cancel));
     router = router.route(
         "/v1/tools/_catalog",
-        axum::routing::get(
-            |State(app): State<AppState>| async move { Json(app.config.available()) },
-        ),
+        axum::routing::get(|State(app): State<AppState>| async move {
+            Json(app.config.plugin_catalog())
+        }),
     );
-    for tool in ToolName::ALL.into_iter().chain(ToolName::SITE) {
+    // Mount just this generation's granted routes. Unknown paths retain
+    // the API's usual 404 envelope and never enter dispatch.
+    let plugins = grants.into_iter().flat_map(|s| s.names().iter().copied());
+    for tool in ToolName::ALL.into_iter().chain(plugins) {
         router = router.route(
             &format!("/v1/tools/{}", tool.as_str()),
             post(move |State(app), body: Bytes| dispatch(app, tool, body)),
@@ -90,7 +93,7 @@ pub(super) async fn dispatch(app: AppState, tool: ToolName, body: Bytes) -> Resp
         }
         ToolName::Act => act(app, body).await,
         ToolName::RequestHelp => super::help::request_help(app, body).await,
-        site => super::site::run(app, site, body).await,
+        site @ ToolName::Plugin(_) => super::site::run(app, site, body).await,
     }
 }
 
@@ -140,6 +143,7 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let begun = app.calls.begin(id, args, grace, || app.control.admit(tool));
+    let plugin = tool.is_plugin();
     let tool = tool.as_str();
     match begun {
         // Whoever waits for the call holds its `outcome`; the call is cancelled when the last
@@ -150,7 +154,7 @@ where
         }
         Begin::Wait(outcome) => answer(tool, id, calls::outcome(outcome).await),
         Begin::Replay(body) => json(body),
-        Begin::Conflict if app.config.policy.public_search => super::site::stop("call_conflict"),
+        Begin::Conflict if plugin => super::site::stop("call_conflict"),
         Begin::Conflict => said(&ApiError::new(
             ErrorCode::CallConflict,
             format!(
@@ -474,7 +478,7 @@ mod tests {
             let app = AppState::open(Arc::new(config), state, Instant::now()).unwrap();
             Self {
                 calls: app.calls.clone(),
-                router: routes().with_state(app),
+                router: routes(None).with_state(app),
                 journal,
                 _browser: browser,
                 volume,

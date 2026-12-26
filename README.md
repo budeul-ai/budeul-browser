@@ -2,7 +2,7 @@
 
 You and your AI agent share a Chromium tab. The agent can follow links, fill out forms, and check the result through the CLI or Model Context Protocol (MCP). Take over to sign in, then hand the same tab back.
 
-[Download](https://github.com/budeul-ai/budeul-browser/releases) · [Desktop](docs/desktop.md) · [CLI and MCP](docs/agent-guide.md) · [Server](docs/server.md) · [Public search plugins](plugins/README.md)
+[Download](https://github.com/budeul-ai/budeul-browser/releases) · [Desktop](docs/desktop.md) · [CLI and MCP](docs/agent-guide.md) · [Server](docs/server.md) · [Site plugins](plugins/README.md) · [Official plugins](https://github.com/budeul-ai/budeul-browser-plugins)
 
 ![An agent comparing three hikes in the Day hikes workspace. Take Control is available beside the address bar.](docs/images/desktop-agent.png)
 
@@ -25,6 +25,19 @@ budeul-browser extract links
 For **Codex or Claude Code**, run `budeul-browser skill install` once. In a new chat, try “Use budeul-browser to tell me where the first link on this page leads.”
 
 For an **MCP client**, choose **Copy MCP Command** in the app to connect over stdio. To connect from another machine, [share one workspace over HTTP](docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm).
+
+## Install a site plugin
+
+Use a build where `budeul-browser plugin install --help` lists `--package` and `--ref`. Install a [budeul-ai official package](https://github.com/budeul-ai/budeul-browser-plugins) or a plugin from your own Git repository.
+
+```sh
+budeul-browser plugin install navermap
+budeul-browser plugin install navershopping
+budeul-browser plugin install git+ssh://git@git.example.com/team/browser-plugins.git --package erp --ref v1.0.0
+budeul-browser plugin list
+```
+
+The workspace owner chooses the tools to expose when opening a named workspace. Both CLI and MCP calls use that grant. See [the setup guide](plugins/README.md) and [a private ERP starter](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp).
 
 ## Profiles and workspaces
 

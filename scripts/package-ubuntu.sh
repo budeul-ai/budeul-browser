@@ -77,7 +77,7 @@ Architecture: $arch
 Maintainer: Budeul AI <budeul-ai@users.noreply.github.com>
 Section: web
 Priority: optional
-Depends: apparmor, ca-certificates, curl, xdg-utils, python3-xlib, fonts-liberation, librsvg2-common,
+Depends: apparmor, ca-certificates, curl, git, openssh-client, xdg-utils, python3-xlib, fonts-liberation, librsvg2-common,
  libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatspi2.0-0t64, libc6,
  libcairo2, libcups2t64, libdbus-1-3, libdrm2, libexpat1, libgbm1, libgcc-s1,
  libglib2.0-0t64, libgtk-3-0t64, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0,

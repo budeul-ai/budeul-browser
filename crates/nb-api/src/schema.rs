@@ -29,7 +29,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 ToolName::Find => (FIND, find_schema()),
                 ToolName::Extract => (EXTRACT, extract_schema()),
                 ToolName::RequestHelp => (REQUEST_HELP, request_help_schema()),
-                _ => unreachable!("site tools have a separate catalog"),
+                ToolName::Plugin(_) => unreachable!("plugin tools have a separate catalog"),
             };
             ToolSpec {
                 name,

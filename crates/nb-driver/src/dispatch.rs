@@ -350,7 +350,7 @@ mod tests {
 
         let (cdp, browser) = FakeBrowser::connect(&CdpOptions::default());
         let mut events = cdp.subscribe_all();
-        let mut state = crate::model::State::new(1, 1, 1, false);
+        let mut state = crate::model::State::new(1, 1, 1, false, crate::Intranet::default());
         for (session, window) in [("left", 1), ("right", 2), ("right-new-tab", 2)] {
             browser.emit(None, "Target.attachedToTarget", json!({
                 "sessionId": session, "waitingForDebugger": false,

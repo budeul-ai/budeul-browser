@@ -4,9 +4,9 @@ use axum::{
     body::Bytes,
     response::{IntoResponse, Response},
 };
-use nb_api::{ApiError, ToolName, ToolRequest, site::Input};
+use nb_api::{ApiError, ToolName, ToolRequest};
 use nb_driver::site::{Request, Session};
-use nb_plugin::{Pinned, Store};
+use nb_plugin::{Invocation, Pinned, Store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
@@ -29,7 +29,7 @@ pub(super) fn stop(status: &str) -> Response {
 fn error(status: &str, pin: &Pinned, store: &Store) -> Value {
     match status {
         "layout_changed" | "unverified_query" => {
-            json!({"status":status,"plugin_version":pin.package.version,"update":store.update_status(pin)})
+            json!({"status":status,"plugin_version":pin.manifest.version(),"update":store.update_status(pin)})
         }
         "needs_user" => json!({"status":status,"reason":"sign_in"}),
         "obscured" | "disabled" | "not_visible" => {
@@ -45,10 +45,6 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
     if let Err(error) = request.check_caller() {
         return refused(error);
     }
-    let args = match Input::parse(tool, &request.arguments) {
-        Ok(args) => args,
-        Err(error) => return refused(error),
-    };
     let store = app.config.plugins();
     let check = store.clone();
     // The last verified index remains usable only until its signed expiration.
@@ -57,13 +53,21 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
         Ok(pin) => pin,
         Err(status) => return stop(status),
     };
+    if !app.config.permitted(tool, &pin) {
+        return stop("forbidden");
+    }
+    let args = match pin.manifest.invocation(tool, &request.arguments) {
+        Ok(v) => v,
+        Err(e) => return refused(e),
+    };
     if app.control.admit(tool).is_err() {
         return stop("forbidden");
     }
     let id = request.call_id;
     let Ok(bytes) = serde_json::to_vec(&(
         tool,
-        &args,
+        &request.arguments,
+        &pin.installation,
         &pin.digest,
         pin.epoch,
         pin.revision,
@@ -86,7 +90,7 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
     if let Err(status) = store.recheck(tool, &pin) {
         return stop(status);
     }
-    if !app.config.allowed(tool) || app.control.admit(tool).is_err() {
+    if !app.config.permitted(tool, &pin) || app.control.admit(tool).is_err() {
         return stop("forbidden");
     }
     reply
@@ -95,13 +99,13 @@ async fn execute(
     app: AppState,
     id: nb_api::CallId,
     tool: ToolName,
-    args: Input,
+    args: Invocation,
     pin: Pinned,
     ticket: Ticket,
 ) {
     let store = app.config.plugins();
     let authorize = || {
-        if !app.config.allowed(tool) {
+        if !app.config.permitted(tool, &pin) {
             return Err("forbidden");
         }
         app.control.admit(tool).map_err(|_| "forbidden")?;
@@ -119,7 +123,7 @@ async fn execute(
         if app.calls.cover(app.driver.counters()).is_err() {
             return json!({"status":"unavailable"});
         }
-        let result = app.driver.public_action(&mut session, &request, args).await;
+        let result = app.driver.plugin_action(&mut session, &request, args).await;
         if app.calls.cover(app.driver.counters()).is_err() {
             return json!({"status":"outcome_unknown"});
         }
@@ -129,8 +133,9 @@ async fn execute(
             Err(e) => {
                 if e.0 == "layout_changed" {
                     let copy = store.clone();
+                    let site = pin.manifest.id();
                     let _ =
-                        tokio::task::spawn_blocking(move || copy.refresh(false, tool.site())).await;
+                        tokio::task::spawn_blocking(move || copy.refresh(false, Some(site))).await;
                 }
                 if e.0 == "unexpected_session" {
                     app.workspace_quit.notify_one();

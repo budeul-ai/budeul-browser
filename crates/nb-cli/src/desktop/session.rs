@@ -210,11 +210,12 @@ fn spawn(profile: &Profile, dir: &Path, request: &OpenWorkspace) -> Result<Child
         .env_remove("BUDEUL_BROWSER_SITE_TOOLS");
     if let Some(tools) = &request.tools {
         if compatibility().is_some() {
-            return Err("public profiles require native desktop sessions".into());
+            return Err("plugin tools require native desktop sessions".into());
         }
-        child
-            .env("BUDEUL_BROWSER_PROFILE_KIND", "public_search")
-            .env("BUDEUL_BROWSER_SITE_TOOLS", tools.csv());
+        if nb_api::workspace::Catalog::read(&profile.data)?.public_search {
+            child.env("BUDEUL_BROWSER_PROFILE_KIND", "public_search");
+        }
+        child.env("BUDEUL_BROWSER_SITE_TOOLS", tools.csv());
     }
     if !request.workspace.is_default() {
         child.env(INITIAL, request.workspace.as_str());

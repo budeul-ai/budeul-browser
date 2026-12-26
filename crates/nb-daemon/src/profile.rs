@@ -95,27 +95,14 @@ impl ProfileRuntime {
         })
     }
 
-    async fn start(&mut self, config: Config) -> Result<(), OpenError> {
+    async fn start(&mut self, mut config: Config) -> Result<(), OpenError> {
         let id = config.initial_workspace().clone();
-        if config.policy.public_search && !id.is_default() {
-            let tools = config
-                .policy
-                .site_tools
-                .as_ref()
-                .ok_or(OpenError::Conflict("public workspaces require --tools"))?;
+        if config.policy.site_tools.is_some() {
             let store = config.plugins();
-            let current = store.clone();
-            // If the application was asleep past the index expiry, give the
-            // registry a chance to renew it before deciding whether to open.
-            let _ = tokio::task::spawn_blocking(move || current.refresh(false, None)).await;
-            for &tool in tools.names() {
-                store.pin(tool).map_err(OpenError::Conflict)?;
-            }
-        } else if config.policy.site_tools.is_some() {
-            return Err(OpenError::Conflict(
-                "site tools require a named public workspace",
-            ));
+            // Renew expired signed metadata before deciding whether to open.
+            let _ = tokio::task::spawn_blocking(move || store.refresh(false, None)).await;
         }
+        config.grant_plugins().map_err(OpenError::Conflict)?;
         let tokens = Arc::clone(&config.tokens);
         if let Some(key) = &tokens.agent
             && self.active.values().any(|entry| {
@@ -179,9 +166,13 @@ impl ProfileRuntime {
             if slot.stopping() {
                 return Err(OpenError::Closing);
             }
-            if sharing.is_some() || request.tools.is_some() || self.base.policy.public_search {
+            if sharing.is_some()
+                || request.tools.is_some()
+                || slot.config.policy.site_tools.is_some()
+                || self.base.policy.public_search
+            {
                 return Err(OpenError::Conflict(
-                    "workspace already open. Close this workspace before enabling MCP",
+                    "workspace already open. Close it before changing MCP or plugin grants",
                 ));
             }
             return Ok(());
@@ -203,11 +194,13 @@ impl ProfileRuntime {
                 row["open"] = json!(slot.is_some());
                 if self.base.policy.public_search {
                     row["public_search"] = json!(true);
-                    if let Some(slot) = slot {
-                        row["generation"] = json!(slot.generation);
-                        row["tools"] = json!(slot.config.policy.site_tools);
-                        row["available_tools"] = json!(slot.config.available());
-                    }
+                }
+                if let Some(slot) = slot
+                    && slot.config.policy.site_tools.is_some()
+                {
+                    row["generation"] = json!(slot.generation);
+                    row["tools"] = json!(slot.config.policy.site_tools);
+                    row["available_tools"] = json!(slot.config.available());
                 }
                 row["control"] = json!(slot.map(|s| s.control.state()));
                 if let Some(port) = slot.and_then(|s| s.port) {
@@ -224,7 +217,7 @@ impl ProfileRuntime {
             Action::Open(request) => {
                 let id = request.workspace.clone();
                 self.open(request).await?;
-                if self.base.policy.public_search {
+                if self.active[&id].config.policy.site_tools.is_some() {
                     let slot = &self.active[&id];
                     Ok(
                         json!({"profile":"default","workspace":id,"open":true,"tools":slot.config.policy.site_tools,"available_tools":slot.config.available(),"generation":slot.generation}),

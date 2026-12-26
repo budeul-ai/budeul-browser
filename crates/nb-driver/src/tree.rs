@@ -96,6 +96,9 @@ pub(crate) mod flag {
     pub const ONLY_IN_LIST: u32 = 1 << 27;
     /// Visible label distinguishing otherwise identically named buttons.
     pub const BUTTON_LABEL: u32 = 1 << 28;
+    /// Only real cells with unambiguous separators can be unpacked by a
+    /// plugin. A row's accessible label alone is never structured data.
+    pub const FOLDED_CELLS: u32 = 1 << 29;
 }
 
 /// Where a node is relative to the viewport.
@@ -1359,6 +1362,13 @@ fn fold_row(build: &mut Build, name: &mut String) {
     };
     if build.children.is_empty() || chars > ROW_CHARS {
         return;
+    }
+    if build.children.iter().all(|piece| {
+        matches!(piece,Piece::Node(cell)
+        if !cell.node.name.is_empty() && !cell.node.name.contains(ROW_BAR)
+        && !cell.node.has(flag::SECRET|flag::UNDRAWN))
+    }) {
+        build.node.flags |= flag::FOLDED_CELLS;
     }
     name.clear();
     build.node.shown = None;

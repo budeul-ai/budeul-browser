@@ -18,7 +18,7 @@ fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let one = values.next()?;
     values.next().is_none().then_some(one)
 }
-fn field<'a>(tags: &[String], nodes: &[&'a Node]) -> Option<&'a str> {
+pub(super) fn field<'a>(tags: &[String], nodes: &[&'a Node]) -> Option<&'a str> {
     unique(nodes.iter().enumerate().filter_map(|(i, n)| {
         // Control names (for example, multiple radios named "색상") are
         // not field captions for the next node.
@@ -372,14 +372,14 @@ mod tests {
     #[test]
     fn a_verified_store_shell_waits_for_price_but_a_conflicting_offer_stops() {
         let p = Package::parse(
-            include_bytes!("../../../../plugins/navershopping.json"),
+            include_bytes!("../../../../qa/site-plugins/data/products.json"),
             false,
         )
         .expect("shopping rules");
-        let url = Url::parse("https://smartstore.naver.com/demo").expect("store");
+        let url = Url::parse("https://shop.example/demo").expect("store");
         let row = Row {
             target: 0,
-            identity: "https://smartstore.naver.com/demo/products/123".into(),
+            identity: "https://shop.example/demo/products/123".into(),
             label: "마우스 M".into(),
             secondary: "모의 상점".into(),
             price: Some(12300),
@@ -417,18 +417,18 @@ mod tests {
 
     #[test]
     fn storefront_requires_the_exact_store_on_the_product_origin() {
-        let store = Url::parse("https://brand.naver.com/demo").expect("store");
+        let store = Url::parse("https://brand.example/demo").expect("store");
         assert!(storefront(
-            "https://brand.naver.com/demo/?source=header",
+            "https://brand.example/demo/?source=header",
             &store
         ));
         for other in [
-            "https://brand.naver.com/other",
-            "https://brand.naver.com/demo/products/123",
-            "https://smartstore.naver.com/demo",
-            "https://brand.naver.com.evil.example/demo",
-            "https://not-a-store@brand.naver.com/demo",
-            "https://brand.naver.com/demo-2",
+            "https://brand.example/other",
+            "https://brand.example/demo/products/123",
+            "https://shop.example/demo",
+            "https://brand.example.evil.example/demo",
+            "https://not-a-store@brand.example/demo",
+            "https://brand.example/demo-2",
         ] {
             assert!(!storefront(other, &store), "{other}");
         }
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn promotion_labels_only_match_at_a_word_boundary() {
         let p = Package::parse(
-            include_bytes!("../../../../plugins/navershopping.json"),
+            include_bytes!("../../../../qa/site-plugins/data/products.json"),
             false,
         )
         .expect("shopping rules");
@@ -477,6 +477,9 @@ mod tests {
     #[test]
     fn brand_matching_keeps_model_and_option() {
         let rule = nb_plugin::BrandRoute {
+            from_origin: "https://a.example".into(),
+            to_origin: "https://b.example".into(),
+            from_store: "main".into(),
             store: "shop".to_owned(),
             listing_seller: "Store".to_owned(),
             detail_seller: "Official Store".to_owned(),
@@ -498,7 +501,7 @@ mod tests {
     #[test]
     fn store_redirect_needs_a_model_even_when_titles_are_identical() {
         let p = Package::parse(
-            include_bytes!("../../../../plugins/navershopping.json"),
+            include_bytes!("../../../../qa/site-plugins/data/products.json"),
             false,
         )
         .expect("bundled shopping rules");
@@ -507,20 +510,20 @@ mod tests {
             .brand_routes
             .iter()
             .find(|r| {
-                r.store == "logitech"
-                    && r.listing_seller == "로지텍 공식온라인 공식우수셀러"
-                    && r.detail_seller == "로지텍코리아 브랜드 스토어"
+                r.store == "maker"
+                    && r.listing_seller == "Maker Store"
+                    && r.detail_seller == "Official"
             })
             .expect("verified public seller");
-        let list = "로지텍 로지텍G 게이밍 마우스 PRO X3 SUPERSTRIKE 정품, 블랙";
-        let detail = "로지텍코리아 공식 G PRO X3 SUPERSTRIKE 게이밍 마우스 블랙";
+        let list = "메이커 메이커G 게이밍 마우스 PRO X3 SUPERSTRIKE 정품, 블랙";
+        let detail = "메이커코리아 공식 G PRO X3 SUPERSTRIKE 게이밍 마우스 블랙";
         assert!(title_matches(detail, list, Some(route)));
         assert!(!title_matches(
             &detail.replace("블랙", "화이트"),
             list,
             Some(route)
         ));
-        let vague = "로지텍 무선 마우스";
+        let vague = "메이커 무선 마우스";
         assert!(!title_matches(vague, vague, Some(route)));
         assert!(title_matches(vague, vague, None));
     }

@@ -119,8 +119,8 @@ pub enum Command {
     /// List, create, open, or close workspaces.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
-    /// Install, inspect and update the signed public site rules (owner only).
-    #[command(subcommand)]
+    /// Install, inspect, update or run a site plugin. Only the owner can manage packages.
+    #[command(subcommand, visible_alias = "plugins")]
     Plugin(PluginCommand),
     /// Search public Naver Map results or inspect one verified candidate.
     #[command(subcommand)]
@@ -233,7 +233,10 @@ pub enum WorkspaceCommand {
     /// Open or resume a workspace. Desktop sessions require the app to be running.
     Open {
         id: WorkspaceId,
-        /// Public profiles only. Comma-separated MCP names, e.g. `navermap_search,navermap_detail`.
+        /// Grant the current tools of these installed plugin IDs in this named workspace.
+        #[arg(long, value_delimiter = ',', conflicts_with = "tools")]
+        plugins: Vec<nb_api::site::Site>,
+        /// Grant only these comma-separated plugin tool names.
         #[arg(long)]
         tools: Option<nb_api::site::SiteTools>,
         /// Serve this workspace's authenticated MCP endpoint on 127.0.0.1.
@@ -521,13 +524,32 @@ pub enum SiteCommand {
 
 #[derive(Subcommand)]
 pub enum PluginCommand {
-    /// Install navermap@latest or navershopping@latest.
+    /// Install an official name, a Git URL, github:OWNER/REPO[/DIR] or a local directory.
     Install {
-        package: String,
+        source: String,
+        /// Directory containing plugin.json inside the repository.
+        #[arg(long)]
+        package: Option<String>,
+        /// Git ref, branch, tag or full commit (default HEAD).
+        #[arg(long = "ref")]
+        revision: Option<String>,
         #[arg(long)]
         approve_scope: bool,
     },
-    /// Switch to the latest compatible stable release.
+    /// Call a qualified plugin tool with a JSON object in the selected workspace.
+    Run {
+        /// MCP tool name, e.g. `acme_erp_search_orders`, or a plugin ID followed by ACTION.
+        name: String,
+        action: Option<String>,
+        /// JSON object. Use '-' to read it from stdin.
+        #[arg(long, default_value = "{}")]
+        args: String,
+        #[command(flatten)]
+        call: Call,
+    },
+    /// Remove the package and revoke its grants.
+    Uninstall { site: nb_api::site::Site },
+    /// Refresh from the installed Git ref, directory or signed registry.
     Update {
         site: nb_api::site::Site,
         #[arg(long)]
@@ -544,6 +566,7 @@ pub enum PluginCommand {
     /// Re-enable an installed version after checking current policy.
     Enable { site: nb_api::site::Site },
     /// Show the active version, digest and availability.
+    #[command(visible_alias = "inspect")]
     Describe { site: nb_api::site::Site },
     /// List the installed plugins.
     List,

@@ -8,7 +8,7 @@
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_MULTI_WORKSPACE` | off | Manage isolated workspaces on a shared server Chromium, without whole-display live access |
 //! | `BUDEUL_BROWSER_PROFILE_KIND` | `regular` | `public_search` isolates the visitor profile |
-//! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first public desktop workspace |
+//! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first named desktop workspace |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token for this workspace’s allowed tools |
 //! | `BUDEUL_BROWSER_CONTROL_TOKEN`, `..._FILE` | none | Bearer token of the control scope (everything) |
@@ -96,6 +96,7 @@ pub struct Config {
     pub engine: Engine,
     pub dev_cdp: bool,
     pub allow_loopback: bool,
+    intranet: nb_driver::Intranet,
     pub tab_limit: usize,
     pub step_timeout: Duration,
     pub batch_timeout: Duration,
@@ -263,6 +264,9 @@ impl ConfigError {
 pub struct ToolPolicy {
     pub public_search: bool,
     pub site_tools: Option<nb_api::site::SiteTools>,
+    pub intranet: nb_driver::Intranet,
+    // A name cannot be taken over by a later installation, even with identical bytes.
+    grants: std::collections::HashMap<nb_api::ToolName, (nb_api::site::Site, String)>,
 }
 impl ToolPolicy {
     fn read(
@@ -296,16 +300,20 @@ impl ToolPolicy {
             && (dev_cdp
                 || !(matches!(mode, Mode::SharedServer(_))
                     || matches!(engine, Engine::Native) && !workspace.is_default()))
-            || site_tools.is_some() != (public_search && !workspace.is_default())
+            || public_search && !workspace.is_default() && site_tools.is_none()
+            || site_tools.is_some()
+                && (dev_cdp || workspace.is_default() || !matches!(engine, Engine::Native))
         {
             return Err(ConfigError::new(
                 kind,
-                "public search needs isolated named workspaces, an explicit tool policy and no development CDP",
+                "plugin tools require a named workspace, an explicit policy and no development CDP",
             ));
         }
         Ok(Self {
             public_search,
             site_tools,
+            grants: std::collections::HashMap::new(),
+            intranet: nb_driver::Intranet::default(),
         })
     }
 }
@@ -344,6 +352,14 @@ impl Config {
         }
         let time_zone = time_zone(or("TZ", DEFAULT_TIME_ZONE))?;
         let dev_cdp = switch(&get, "BUDEUL_BROWSER_DEV_CDP", false)?;
+        let intranet_key = "BUDEUL_BROWSER_INTRANET_ORIGINS";
+        let intranet = get(intranet_key)
+            .map(|v| {
+                v.parse::<nb_driver::Intranet>()
+                    .map_err(|error| ConfigError::new(intranet_key, error))
+            })
+            .transpose()?
+            .unwrap_or_default();
         let allow_loopback = switch(&get, "BUDEUL_BROWSER_ALLOW_LOOPBACK", false)?;
         // The setting this one replaced also opened private ranges, through which a container
         // reaches the machine it runs on. A deployment that still turns it on must not start
@@ -410,6 +426,7 @@ impl Config {
             time_zone,
             dev_cdp,
             allow_loopback,
+            intranet,
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
             step_timeout: Duration::from_secs(step_timeout),
             batch_timeout: Duration::from_secs(batch_timeout),
@@ -430,25 +447,90 @@ impl Config {
         };
         nb_plugin::Store::new(base.join("plugins"), self.allow_loopback)
     }
+    pub fn grant_plugins(&mut self) -> Result<(), &'static str> {
+        let Some(tools) = &self.policy.site_tools else {
+            return if self.policy.public_search && !self.workspace.is_default() {
+                Err("public workspaces require --plugins or --tools")
+            } else {
+                Ok(())
+            };
+        };
+        if self.workspace.is_default() || self.dev_cdp {
+            return Err("plugin tools require a named workspace without development CDP");
+        }
+        let store = self.plugins();
+        for &tool in tools.names() {
+            let held = store.pin(tool)?;
+            let id = held.manifest.id();
+            if held.manifest.public() != self.policy.public_search {
+                return Err("plugin session does not match this profile kind");
+            }
+            if matches!(held.manifest, nb_plugin::Manifest::Search(_))
+                && tool.detail()
+                && !tools.names().contains(&id.action(false))
+            {
+                return Err("detail requires the matching search tool");
+            }
+            if !self.policy.public_search
+                && let nb_plugin::Manifest::Workflow(w) = &held.manifest
+            {
+                self.policy
+                    .intranet
+                    .grant(&self.intranet, &w.permissions.origins);
+            }
+            self.policy.grants.insert(tool, (id, held.installation));
+        }
+        Ok(())
+    }
+
     pub fn allowed(&self, tool: nb_api::ToolName) -> bool {
-        if self.policy.public_search {
-            self.policy
-                .site_tools
-                .as_ref()
-                .is_some_and(|list| list.names().contains(&tool))
+        if tool.is_plugin() {
+            self.policy.grants.contains_key(&tool)
         } else {
-            tool.site().is_none()
+            !self.policy.public_search
         }
     }
+
+    pub fn permitted(&self, tool: nb_api::ToolName, held: &nb_plugin::Pinned) -> bool {
+        self.policy
+            .grants
+            .get(&tool)
+            .is_some_and(|(id, installation)| {
+                *id == held.manifest.id()
+                    && *installation == held.installation
+                    && held.manifest.public() == self.policy.public_search
+                    && (!matches!(held.manifest, nb_plugin::Manifest::Search(_))
+                        || !tool.detail()
+                        || self.allowed(id.action(false)))
+            })
+    }
+
+    fn usable(&self) -> impl Iterator<Item = (nb_api::ToolName, nb_plugin::Pinned)> + '_ {
+        let store = self.plugins();
+        self.policy
+            .site_tools
+            .iter()
+            .flat_map(|s| s.names().iter().copied())
+            .filter_map(move |t| {
+                let held = store.pin(t).ok()?;
+                self.permitted(t, &held).then_some((t, held))
+            })
+    }
+
     pub fn available(&self) -> Option<Vec<nb_api::ToolName>> {
-        self.policy.public_search.then(|| {
-            let store = self.plugins();
-            self.policy
-                .site_tools
-                .iter()
-                .flat_map(|s| s.names().iter().copied())
-                .filter(|t| store.pin(*t).is_ok())
-                .collect()
+        (self.policy.public_search || self.policy.site_tools.is_some())
+            .then(|| self.usable().map(|(t, _)| t).collect())
+    }
+
+    pub fn plugin_catalog(&self) -> Option<nb_api::mcp::PluginCatalog> {
+        (self.policy.public_search || self.policy.site_tools.is_some()).then(|| {
+            nb_api::mcp::PluginCatalog {
+                public: self.policy.public_search,
+                tools: self
+                    .usable()
+                    .filter_map(|(tool, p)| p.manifest.spec(tool))
+                    .collect(),
+            }
         })
     }
     pub fn desktop(&self) -> bool {
@@ -540,6 +622,8 @@ impl Config {
             policy: ToolPolicy {
                 public_search: self.policy.public_search,
                 site_tools: None,
+                grants: std::collections::HashMap::new(),
+                intranet: nb_driver::Intranet::default(),
             },
             engine: self.engine.clone(),
             workspace: id.clone(),
@@ -553,6 +637,7 @@ impl Config {
             time_zone: self.time_zone.clone(),
             dev_cdp: self.dev_cdp,
             allow_loopback: self.allow_loopback,
+            intranet: self.intranet.clone(),
             tab_limit: self.tab_limit,
             step_timeout: self.step_timeout,
             batch_timeout: self.batch_timeout,

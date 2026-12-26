@@ -14,7 +14,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from fixture import Mirror
+from fixture import Mirror, official_dir
 from terra_pages import ORIGIN, TASKS, make_case
 
 HERE = Path(__file__).resolve().parent
@@ -350,10 +350,10 @@ def main():
             HERE / "terra_pages.py",
             HERE / "fixture.py",
             HERE.parent / "evals/lib/model_session.py",
-            *sorted((HERE.parents[1] / "plugins").glob("*.json")),
+            *sorted(official_dir().glob("*/plugin.json")),
         ]
         guidance = (
-            (HERE.parents[1] / "skills/budeul-browser/mcp-public.md").read_text().strip()
+            (HERE.parents[1] / "skills/budeul-browser/mcp-public.md").read_text().strip().replace("{tools}", ", ".join(SITE))
             if args.use_instructions
             else None
         )
@@ -362,7 +362,7 @@ def main():
             "image": image,
             "model": MODEL,
             "instructions": digest([BASE, DEVELOPER]),
-            "files": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sources},
+            "files": {f"{f.parent.name}/{f.name}": hashlib.sha256(f.read_bytes()).hexdigest() for f in sources},
         }
         pin = out / "cohort.json"
         if pin.exists() and json.loads(pin.read_text()) != cohort:

@@ -36,21 +36,43 @@ pub const MAX_MAX_CHARS: u32 = 60_000;
 pub const MIN_MAX_CHARS: u32 = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "String", into = "String")]
 pub enum ToolName {
     Snapshot,
     Act,
     Find,
     Extract,
     RequestHelp,
-    NavermapSearch,
-    NavermapDetail,
-    NavershoppingSearch,
-    NavershoppingDetail,
+    Plugin(crate::site::PluginTool),
+}
+
+impl TryFrom<String> for ToolName {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl From<ToolName> for String {
+    fn from(value: ToolName) -> Self {
+        value.as_str().to_owned()
+    }
+}
+
+impl std::str::FromStr for ToolName {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if let Some(name) = Self::ALL.into_iter().find(|tool| tool.as_str() == value) {
+            return Ok(name);
+        }
+        value.parse().map(Self::Plugin)
+    }
 }
 
 impl ToolName {
-    /// Tools offered on ordinary workspaces. Public profiles use `ToolName::SITE` instead.
+    /// Ordinary workspaces keep the five native tools.
     pub const ALL: [ToolName; 5] = [
         ToolName::Snapshot,
         ToolName::Act,
@@ -61,18 +83,20 @@ impl ToolName {
 
     /// The bare name, also the last segment of `POST /v1/tools/{tool}`.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             ToolName::Snapshot => "snapshot",
             ToolName::Act => "act",
             ToolName::Find => "find",
             ToolName::Extract => "extract",
             ToolName::RequestHelp => "request_help",
-            Self::NavermapSearch => "navermap_search",
-            Self::NavermapDetail => "navermap_detail",
-            Self::NavershoppingSearch => "navershopping_search",
-            Self::NavershoppingDetail => "navershopping_detail",
+            Self::Plugin(name) => name.as_str(),
         }
+    }
+
+    #[must_use]
+    pub const fn is_plugin(self) -> bool {
+        matches!(self, Self::Plugin(_))
     }
 
     /// The name a model sees, such as `browser__snapshot`.

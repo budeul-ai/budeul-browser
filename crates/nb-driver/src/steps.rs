@@ -133,7 +133,10 @@ impl Run<'_> {
         step: &Step,
         written: &str,
     ) -> Stepped {
-        let url = address::check(written, self.options().allow_loopback)?;
+        let url = self
+            .options()
+            .intranet
+            .check(written, self.options().allow_loopback)?;
         self.guard(Some(tab), number, step, None)?;
         self.front(tab).await;
         self.load(tab, &url).await
@@ -1067,7 +1070,11 @@ impl Run<'_> {
         match op {
             TabOp::New => {
                 let url = url
-                    .map(|url| address::check(url, self.options().allow_loopback))
+                    .map(|url| {
+                        self.options()
+                            .intranet
+                            .check(url, self.options().allow_loopback)
+                    })
                     .transpose()?;
                 let limit = self.options().tab_limit;
                 if self.inner.lock().tabs.len() >= limit {

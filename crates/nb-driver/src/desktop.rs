@@ -478,7 +478,11 @@ impl Driver {
                 if url.len() > 16_384 {
                     return Err(ApiError::invalid_argument("the address is too long"));
                 }
-                let url = address::check(&url, self.inner.options.allow_loopback)?;
+                let url = self
+                    .inner
+                    .options
+                    .intranet
+                    .check(&url, self.inner.options.allow_loopback)?;
                 let loaded = cdp
                     .call(to, &Navigate { url: &url })
                     .await

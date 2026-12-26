@@ -94,8 +94,9 @@ fn current(app: &AppState) -> StateResponse {
         generation: app
             .config
             .policy
-            .public_search
-            .then(|| app.generation.to_string()),
+            .site_tools
+            .as_ref()
+            .map(|_| app.generation.to_string()),
         site_tools: app.config.policy.site_tools.clone(),
         available_tools: app.config.available(),
         control: view.control,
