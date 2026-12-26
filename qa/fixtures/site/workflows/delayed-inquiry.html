@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>자료실 문의</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>자료실 문의</h1>
+  <form method="post" action="/workflows/inquiry?delivery=delayed">
+    <label>주제 <select name="topic" required><option value="">선택하세요</option><option>대여</option><option>반납</option></select></label>
+    <label>문의 내용 <textarea name="message" required></textarea></label>
+    <button type="submit">문의 접수</button>
+  </form>
+</main>
+<script>
+if (location.search === '?long') document.forms[0].action = '/workflows/inquiry?delivery=long'
+</script>
+</html>

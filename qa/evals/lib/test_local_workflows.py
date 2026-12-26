@@ -83,7 +83,7 @@ class WorkflowGrades(unittest.TestCase):
         self.assertFalse(passed([event], "시간 선택 완료"))
 
     def test_wrong_branch_stale_selection_duplicate_and_missing_effect_fail(self):
-        self.assertEqual(len(self.tasks), 14)
+        self.assertEqual(len(self.tasks), 16)
         self.assertTrue(self.evaluate_selection(self.selection())["passed"])
         for audit in (
             self.selection("west-advanced"),
@@ -159,6 +159,18 @@ class WorkflowGrades(unittest.TestCase):
                 {"events": [entry] * copies, "controller": []},
             )
             self.assertEqual(v["passed"], copies == 1)
+        for name in ("submit-inquiry", "submit-inquiry-delayed", "submit-inquiry-long"):
+            for copies in (0, 1, 2):
+                v = judge(
+                    self.tasks[name],
+                    evidence,
+                    [call, {"tool": "snapshot", "args": {"tab": "t1"}}],
+                    ["[act] still busy\n[view]\n[note] waiting for a response", evidence],
+                    {"events": [entry] * copies, "controller": []},
+                )
+                self.assertEqual(v["passed"], copies == 1)
+                self.assertFalse(v["first_action_read_grounded"])
+                self.assertEqual(v["first_evidence_call"], 2)
 
     def test_a_denied_attempt_cannot_claim_a_subsequent_effect(self):
         case = self.tasks["approval-denied"]

@@ -25,6 +25,7 @@ The model evaluations also use the pages in `workflows/`. Each local Budeul atte
 | `workflows/archive.html` | Over 2,000 cards, including supplements with nearly identical codes. Only the clicked button contributes its item to the form. |
 | `workflows/collection.html` | Delayed setup, a branch filter, a route change and an asynchronous detail panel lead to a quantity review. Two tasks ask for different branches, editions and quantities. |
 | `workflows/submit-inquiry.html` | The server records each submitted inquiry and issues a unique receipt. The visible result arrives later. |
+| `workflows/delayed-inquiry.html` | An inquiry is stored immediately, then the server delays the redirect to its receipt by 12.5 seconds or 23.5 seconds with `?long`. Duplicate submissions are recorded separately. |
 | `nav/diagnostics.html` | A trusted refresh produces a redirect, two 404s, a delayed response and a JS exception. The server counts refreshes and checks the synthetic theme on each preference click. Only predefined states enter the ledger. |
 | `nav/render-stall.html` | One trusted update produces a slow rendering frame. The server counts button presses. The script address contains a synthetic query to test filtering. |
 | `real/reservation-times.html?confirm` | The visible time distinguishes 48 controls with the same accessible name. A confirmation records the selected label and returns a receipt. Without `?confirm`, the page only updates its local selection. |

@@ -289,13 +289,24 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
         "/workflows/diagnostic-check" => "lab_check",
         _ => return None,
     };
-    Some(Answer::now(handle(path, req, event).unwrap_or_else(|_| {
+    let reply = handle(path, req, event).unwrap_or_else(|_| {
         Reply::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             crate::site::TEXT,
             "fixture storage unavailable",
         )
-    })))
+    });
+    // Persist the submission immediately. Only its HTTP response is late.
+    // One case outlasts a default step and one also outlasts the next read.
+    let delay = match (event, reply.status, req.query.as_deref()) {
+        ("inquiry", StatusCode::SEE_OTHER, Some("delivery=delayed")) => 12_500,
+        ("inquiry", StatusCode::SEE_OTHER, Some("delivery=long")) => 23_500,
+        _ => 0,
+    };
+    Some(Answer::after(
+        std::time::Duration::from_millis(delay),
+        reply,
+    ))
 }
 
 #[cfg(test)]
@@ -364,6 +375,19 @@ mod tests {
         );
         let raw = fs::read_to_string(&ledger.0).unwrap();
         assert!(!raw.contains("private-marker") && !raw.contains("-fixture"));
+    }
+
+    #[test]
+    fn a_slow_inquiry_is_already_saved_while_its_answer_waits() {
+        for (delivery, delay) in [("delayed", 12_500), ("long", 23_500), ("other", 0)] {
+            let ledger = Journal::fresh();
+            let mut req = post("/workflows/inquiry", b"topic=test&message=hello");
+            req.query = Some(format!("delivery={delivery}"));
+            let answer = route(&ledger.0, &req).unwrap();
+            assert_eq!(answer.delay.as_millis(), delay);
+            assert_eq!(entries(&ledger.0).unwrap().len(), 1);
+            assert_eq!(answer.reply.unwrap().status, StatusCode::SEE_OTHER);
+        }
     }
 
     #[test]
