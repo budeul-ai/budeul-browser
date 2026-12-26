@@ -147,6 +147,7 @@ fn shell_callbacks_complete_nested_commands_flags_and_step_words_without_executi
         ("act wait g", "gone"),
         ("act dialog a", "accept"),
         ("act diagnostics rel", "reload_no_cache"),
+        ("act diagnostics reload_s", "reload_slow"),
         ("act diagnostics start_", "start_verbose"),
         ("extract cook", "cookies"),
         ("extract req", "requests"),

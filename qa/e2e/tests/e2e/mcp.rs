@@ -549,6 +549,117 @@ async fn diagnostic_call(mcp: &mut Mcp, id: u64, tool: ToolName, args: Value) ->
     text(&result).to_owned()
 }
 
+fn metric_ms(text: &str, field: &str) -> f64 {
+    text.split_once(field)
+        .and_then(|(_, value)| value.split_once("ms"))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or_else(|| panic!("missing {field} in {text}"))
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_slow_reload_applies_to_one_step_and_restores_normal_requests() {
+    let _s = Session::open("/nav/diagnostics.html").await;
+    let mut m = Mcp::start().await;
+    let slow = diagnostic_call(
+        &mut m,
+        1,
+        ToolName::Act,
+        json!({"steps":[
+            {"do":"diagnostics","op":"start"},
+            {"do":"diagnostics","op":"reload_slow","latency_ms":600}
+        ]}),
+    )
+    .await;
+    assert!(slow.contains("600ms minimum"), "{slow}");
+    let requests = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"requests"})).await;
+    assert!(requests.contains("simulated 600ms"), "{requests}");
+    let document = requests
+        .lines()
+        .find(|s| s.contains("/nav/diagnostics.html") && s.contains("Document"))
+        .expect("reload request");
+    assert!(metric_ms(document, "total=") >= 550.0, "{requests}");
+    let during = diagnostic_call(&mut m, 3, ToolName::Extract, json!({"what":"performance"})).await;
+    assert!(
+        metric_ms(&during, "response_end=") >= 550.0
+            && during.contains("simulated 600ms")
+            && during.contains("navigation type=reload"),
+        "{during}"
+    );
+    diagnostic_call(
+        &mut m,
+        4,
+        ToolName::Act,
+        json!({"steps":[
+            {"do":"diagnostics","op":"reload_no_cache"}
+        ]}),
+    )
+    .await;
+    let after = diagnostic_call(&mut m, 5, ToolName::Extract, json!({"what":"performance"})).await;
+    assert!(
+        metric_ms(&after, "response_end=") < 550.0 && !after.contains("simulated"),
+        "{after}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_slow_reload_releases_the_rule_during_handoff() {
+    async fn visits() -> usize {
+        let out = crate::exec(
+            Some(AGENT_USER),
+            &[
+                "grep",
+                "-c",
+                "lab_navigation",
+                "/tmp/budeul-browser-workflow-effects.jsonl",
+            ],
+        )
+        .await;
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+    let s = Session::open("/workflows/diagnostic-latency").await;
+    let before = visits().await;
+    let mut m = Mcp::start().await;
+    m.send(Mcp::tools_call(
+        1,
+        ToolName::Act,
+        &json!({"steps":[
+            {"do":"diagnostics","op":"reload_slow","latency_ms":1800}
+        ]}),
+    ))
+    .await;
+    // Wait for independent evidence that Chrome sent the reload under
+    // the rule. A takeover before the command would not test restoration.
+    let start = Instant::now();
+    while visits().await == before {
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "no reload received"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    nb_e2e::control::take("reviewer").await;
+    let interrupted = m.receive().await;
+    nb_e2e::control::release("reviewer", None).await;
+    assert!(
+        text(&interrupted["result"]).contains("human_in_control"),
+        "{interrupted}"
+    );
+    s.sees("측정 번호").await;
+    s.run(json!([{"do":"diagnostics","op":"reload_no_cache"}]))
+        .await;
+    let after = diagnostic_call(&mut m, 2, ToolName::Extract, json!({"what":"performance"})).await;
+    assert!(!after.contains("simulated"), "{after}");
+    assert!(metric_ms(&after, "response_end=") < 1500.0, "{after}");
+    assert_eq!(visits().await, before + 2);
+}
+
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() {
@@ -602,6 +713,7 @@ async fn diagnostics_mcp_records_only_opted_in_events_and_times_real_requests() 
     let timings = diagnostic_call(&mut m, 5, extract, json!({"what":"performance"})).await;
     assert!(
         timings.contains("ttfb=")
+            && timings.contains("navigation type=navigate")
             && timings.contains("/api/delayed")
             && !timings.contains("query-marker-private"),
         "{timings}"

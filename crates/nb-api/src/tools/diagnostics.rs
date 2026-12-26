@@ -14,15 +14,20 @@ pub enum DiagnosticOp {
     Stop,
     Clear,
     ReloadNoCache,
+    ReloadSlow,
 }
 
 impl DiagnosticOp {
+    pub const DEFAULT_LATENCY_MS: u16 = 200;
+    pub const MAX_LATENCY_MS: u16 = 2000;
+
     pub const NAMES: &[&str] = &[
         Self::Start.as_str(),
         Self::StartVerbose.as_str(),
         Self::Clear.as_str(),
         Self::Stop.as_str(),
         Self::ReloadNoCache.as_str(),
+        Self::ReloadSlow.as_str(),
     ];
 
     #[must_use]
@@ -33,6 +38,7 @@ impl DiagnosticOp {
             Self::Stop => "stop",
             Self::Clear => "clear",
             Self::ReloadNoCache => "reload_no_cache",
+            Self::ReloadSlow => "reload_slow",
         }
     }
 }

@@ -39,7 +39,7 @@ pub const FORMS: &[(&str, &str)] = &[
     ("reload", "reload"),
     (
         "diagnostics",
-        "diagnostics start|start_verbose|clear|stop|reload_no_cache",
+        "diagnostics start|start_verbose|clear|stop|reload_no_cache  or  diagnostics reload_slow [MS]",
     ),
     (
         "wait",
@@ -203,6 +203,9 @@ fn short(words: &[String]) -> Result<Value, String> {
         [verb @ ("back" | "forward" | "reload")] => json!({"do": verb}),
         ["diagnostics", op] if nb_api::tools::DiagnosticOp::NAMES.contains(op) => {
             json!({"do": "diagnostics", "op": op})
+        }
+        ["diagnostics", "reload_slow", ms] => {
+            json!({"do":"diagnostics","op":"reload_slow","latency_ms":number::<u16>(ms)?})
         }
         ["wait", "text", text] => json!({"do": "wait", "text": text}),
         ["wait", "gone", target] => json!({"do": "wait", "gone": target}),
@@ -368,14 +371,6 @@ mod tests {
             (vec!["back"], json!({"do": "back"})),
             (vec!["forward"], json!({"do": "forward"})),
             (vec!["reload"], json!({"do": "reload"})),
-            (
-                vec!["diagnostics", "start"],
-                json!({"do": "diagnostics","op":"start"}),
-            ),
-            (
-                vec!["diagnostics", "reload_no_cache"],
-                json!({"do": "diagnostics","op":"reload_no_cache"}),
-            ),
             (vec!["wait", "500"], json!({"do": "wait", "ms": 500})),
             (
                 vec!["wait", "text", "결과 3건"],
@@ -415,6 +410,22 @@ mod tests {
         for (text, step) in cases {
             assert_eq!(one(&text), step, "{text:?}");
         }
+    }
+
+    #[test]
+    fn diagnostic_steps_accept_latency_only_for_a_slow_reload() {
+        for op in nb_api::tools::DiagnosticOp::NAMES {
+            assert_eq!(
+                one(&["diagnostics", op]),
+                json!({"do":"diagnostics","op":op})
+            );
+        }
+        assert_eq!(
+            one(&["diagnostics", "reload_slow", "350"]),
+            json!({"do":"diagnostics","op":"reload_slow","latency_ms":350})
+        );
+        assert!(short(&words(&["diagnostics", "start", "350"])).is_err());
+        assert!(short(&words(&["diagnostics", "reload_slow", "fast"])).is_err());
     }
 
     #[test]

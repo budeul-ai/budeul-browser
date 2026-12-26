@@ -427,6 +427,8 @@ pub(crate) struct Tab {
     /// The id of the top frame, which is the target's id.
     pub main: Arc<str>,
     pub recording: Option<crate::diagnostics::Recording>,
+    /// Historical hint for this document's timing data, never a live rule.
+    pub simulated_latency_ms: Option<u16>,
     pub page_context: Option<ExecutionContextId>,
     requests: HashMap<Box<str>, Request>,
     pub dialog: Option<Dialog>,
@@ -1391,6 +1393,7 @@ impl State {
                         frames,
                         main,
                         recording: None,
+                        simulated_latency_ms: None,
                         page_context: None,
                         requests: HashMap::new(),
                         dialog: None,
@@ -2198,6 +2201,7 @@ impl State {
         tab.stir(Instant::now());
         if is_main {
             tab.page_context = None;
+            tab.simulated_latency_ms = None;
             tab.route_started = None;
             // A page the browser shows again comes with what its fields held.
             let restored = navigated.kind == Some("BackForwardCacheRestore")

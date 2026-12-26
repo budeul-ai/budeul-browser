@@ -117,12 +117,13 @@ impl crate::model::State {
                 CookieOp::Set => "act.cookie.set",
                 CookieOp::Delete => "act.cookie.delete",
             },
-            Step::Diagnostics { op } => match op {
+            Step::Diagnostics { op, .. } => match op {
                 DiagnosticOp::Start => "act.diagnostics.start",
                 DiagnosticOp::StartVerbose => "act.diagnostics.start_verbose",
                 DiagnosticOp::Clear => "act.diagnostics.clear",
                 DiagnosticOp::Stop => "act.diagnostics.stop",
                 DiagnosticOp::ReloadNoCache => "act.diagnostics.reload_no_cache",
+                DiagnosticOp::ReloadSlow => "act.diagnostics.reload_slow",
             },
             Step::Wait { .. } => "act.wait",
             Step::Tab { op, .. } => match op {

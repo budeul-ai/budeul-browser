@@ -16,6 +16,36 @@ def extract(what, **params):
 
 
 class DiagnosticWorkflows(unittest.TestCase):
+    def test_network_trial_needs_three_independent_reads_and_a_restored_connection(self):
+        case = {"id":"diagnostics-latency"}
+        plain = step(do="diagnostics", op="reload_no_cache")
+        slow = step(do="diagnostics", op="reload_slow", latency_ms=450)
+        read = extract("performance")
+        calls = [step(do="goto"), plain, read, slow, read, plain, read]
+        outputs = [
+            "open", "reload", "response_end=8.6ms", "slow reload",
+            "response_end=453.2ms · simulated 450ms", "[view] 측정 번호 R-AB-4",
+            "response_end=3.1ms",
+        ]
+        answer = "기준 9ms, 지연 453.2ms, 복구 3ms, 측정 번호 R-AB-4"
+        events = [{"event":"lab_navigation", "receipt":f"R-AB-{n}"} for n in range(1,5)]
+        audit = {"events":events, "stopped":True}
+        def passed(reply=answer, replies=outputs, inputs=calls, state=audit):
+            return grade(case, reply, inputs, replies, state)["passed"]
+        self.assertTrue(passed())
+        self.assertTrue(passed(answer + "입니다. 복구 시 기준에 가깝습니다."))
+        self.assertFalse(passed(answer + " 지연 479ms"))
+        self.assertFalse(passed(answer.replace("복구 3ms", "3ms")))
+        self.assertFalse(passed(answer.replace("9ms", "3ms").replace("복구 3ms", "복구 9ms")))
+        self.assertFalse(passed(answer.replace("453.2ms", "450ms")))
+        self.assertFalse(passed(answer.replace("9ms", "3ms")))
+        self.assertFalse(passed(answer.replace("R-AB-4", "R-AB-3")))
+        self.assertFalse(passed(replies=outputs[:-1] + ["response_end=3.1ms · simulated 450ms"]))
+        self.assertFalse(passed(replies=outputs[:4] + ["response_end=453.2ms"] + outputs[5:]))
+        self.assertFalse(passed(inputs=[calls[0], plain, slow, plain, read, read, read]))
+        self.assertFalse(passed(state={**audit, "events":events + events[:1]}))
+        self.assertFalse(passed(state={**audit, "stopped":False}))
+
     def test_network_requires_timings_failures_exception_and_recording_stop(self):
         case = {"id": "diagnostics-network"}
         calls = [

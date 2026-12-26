@@ -157,6 +157,7 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 오프라인 fixture의 일반 프로필에 연결한다. 시험용 URL과 지어낸 화면 설정만 사용한다.
 
 - `diagnostics-network`는 수집 시작·종료 사이에 한 번만 검색하고 404 요청 두 개, 느린 경로의 실제 대기, 페이지의 첫 바이트 시간과 예외를 확인한다.
+- `diagnostics-latency`는 첫 방문에 이어 캐시 없이 세 번 새로고침한다. 중간에만 최소 450ms 지연을 사용한다. 각 단계 사이의 실제 응답 완료 시각과 마지막 화면의 측정 번호 및 서버가 기록한 네 번의 방문을 대조한다.
 - `diagnostics-cookie`는 설정값을 두 번 바꾸고 매번 해당 쿠키와 페이지의 실제 표시를 읽은 다음 그 쿠키만 삭제한다.
 - `diagnostics-render`는 화면이 갱신된 뒤 긴 렌더링 프레임의 스크립트 경로와 프레임 전체 시간, 입력 차단 시간을 구분한다.
 

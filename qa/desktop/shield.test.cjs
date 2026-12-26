@@ -128,7 +128,8 @@ test('diagnostics use localized operation labels even when a cookie is changed',
     ['act.cookie.set', '쿠키 설정'], ['act.cookie.delete', '쿠키 삭제'],
     ['act.diagnostics.start', '진단 기록 시작'], ['act.diagnostics.stop', '진단 기록 중지'],
     ['act.diagnostics.start_verbose', '상세 기록 시작'], ['act.diagnostics.clear', '진단 기록 지우기'],
-    ['act.diagnostics.reload_no_cache', '캐시 없이 새로고침']
+    ['act.diagnostics.reload_no_cache', '캐시 없이 새로고침'],
+    ['act.diagnostics.reload_slow', '느린 연결로 새로고침']
   ]) {
     assert.equal(assistantCue(kind, false, labels).label, label)
     assert.equal(assistantCue(kind, false, {}).tool, kind)

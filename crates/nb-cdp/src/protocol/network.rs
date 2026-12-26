@@ -1,5 +1,4 @@
-//! The `Network` domain, only to know which requests are in flight and which server answered
-//! the request of a document.
+//! Request lifecycle and the single-origin latency rule used during a test reload.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +14,70 @@ pub struct Enable {
     pub max_post_data_size: u32,
 }
 protocol!(command Enable = "Network.enable" => Empty);
+
+/// Zero rules restores normal timing. The driver derives one literal origin
+/// from the tab, never a user-defined pattern or a browser-wide wildcard.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Latency {
+    offline: bool,
+    matched_network_conditions: Vec<Rule>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Rule {
+    url_pattern: String,
+    latency: u16,
+    download_throughput: i32,
+    upload_throughput: i32,
+}
+
+impl Latency {
+    #[must_use]
+    pub fn for_origin(origin: &str, latency: u16) -> Option<Self> {
+        let authority = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))?;
+        // No URLPattern metacharacters. A colon is allowed only in a literal
+        // IPv6 address or before the numeric port.
+        let host = match authority.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                port.parse::<u16>().ok()?;
+                host
+            }
+            _ => authority,
+        };
+        let ipv6 = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok());
+        if host.is_empty()
+            || (!ipv6
+                && !host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)))
+        {
+            return None;
+        }
+        Some(Self {
+            offline: false,
+            matched_network_conditions: vec![Rule {
+                url_pattern: format!("{origin}/*"),
+                latency,
+                download_throughput: -1,
+                upload_throughput: -1,
+            }],
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AppliedRules {
+    #[serde(rename = "ruleIds")]
+    pub ids: Vec<String>,
+}
+protocol!(command Latency = "Network.emulateNetworkConditionsByRule" => AppliedRules);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

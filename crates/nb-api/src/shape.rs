@@ -44,11 +44,19 @@ fn validate_act(arguments: &Value) -> Result<(), ApiError> {
         for (index, step) in steps.iter().enumerate() {
             Step::deserialize(step).map_err(|error| {
                 let number = index + 1;
-                if step.get("do").and_then(Value::as_str) == Some("upload") {
+                let verb = step.get("do").and_then(Value::as_str);
+                if verb == Some("upload") {
                     ApiError::invalid_argument(format!("step {number}: upload requires filename and content_base64 directly beside ref or role and name, no files array or paths"))
-                } else if step.get("do").and_then(Value::as_str) == Some("find") {
+                } else if verb == Some("find") {
                     ApiError::invalid_argument(format!(
                         r#"step {number}: find is a separate tool. Call find with {{"text":"Search"}}"#
+                    ))
+                } else if verb == Some("diagnostics")
+                    || verb.is_some_and(|op| crate::tools::DiagnosticOp::NAMES.contains(&op))
+                    || (verb == Some("network") && step.get("latency_ms").is_some())
+                {
+                    ApiError::invalid_argument(format!(
+                        r#"step {number}: use {{"do":"diagnostics","op":"reload_no_cache"}} or {{"do":"diagnostics","op":"reload_slow","latency_ms":300}} for one reload. The tab supplies the origin. For recording use op start, start_verbose, clear or stop"#
                     ))
                 } else {
                     ApiError::invalid_argument(format!("step {number}: {error}"))
@@ -181,6 +189,14 @@ mod tests {
     fn a_rejected_batch_explains_how_to_fix_the_specific_call() {
         let steps = json!([{"do":"press","key":"Enter"}]);
         for (args, repair) in [
+            (
+                json!({"steps":[{"do":"reload_no_cache"}]}),
+                r#"{"do":"diagnostics","op":"reload_no_cache"}"#,
+            ),
+            (
+                json!({"steps":[{"do":"diagnostics","op":"reload_slow","latency_ms":400,"origin":"private text"}]}),
+                r#"{"do":"diagnostics","op":"reload_slow","latency_ms":300}"#,
+            ),
             (
                 json!({"steps": steps, "until":"private text"}),
                 r#"{"until":{"text":"Results"}}"#,

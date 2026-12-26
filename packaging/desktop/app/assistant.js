@@ -17,6 +17,7 @@ const operations = new Map([
   ['act.diagnostics.clear', ['work', 'Clear recorded diagnostics']],
   ['act.diagnostics.stop', ['work', 'Stop recording diagnostics']],
   ['act.diagnostics.reload_no_cache', ['work', 'Reload without cache']],
+  ['act.diagnostics.reload_slow', ['work', 'Test a slow connection']],
   ['act.goto', ['work', 'Open a page']],
   ['act.click', ['work', 'Click an element']],
   ['act.drag', ['work', 'Drag on the page']],
