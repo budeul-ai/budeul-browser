@@ -52,7 +52,7 @@ const ACT: &str = "\
 Run up to 20 steps, stopping on failure. Open a page with {\"do\":\"goto\",\"url\":\"https://example.org/\"}. \
 Use current refs or a unique exact role and accessible name, even offscreen. For duplicates inspect candidates. \
 Batch known safe steps. Example: {\"steps\":[{\"do\":\"select\",\"ref\":\"e3\",\"option\":\"Blue\"},{\"do\":\"fill\",\"ref\":\"e4\",\"text\":\"hello\"}]}. \
-Upload uses flat filename and content_base64. Record requests and console with {\"do\":\"diagnostics\",\"op\":\"start\"} or op clear, stop. \
+Upload uses flat filename and content_base64. Debug with {\"do\":\"diagnostics\",\"op\":\"start\"} or op clear, stop, reload_no_cache. \
 For one uncached reload use {\"do\":\"diagnostics\",\"op\":\"reload_no_cache\"} or simulate minimum same-origin latency with {\"do\":\"diagnostics\",\"op\":\"reload_slow\",\"latency_ms\":300}. Neither starts recording. \
 Cookies affect the whole profile. Set: {\"do\":\"cookie\",\"op\":\"set\",\"origin\":\"https://example.org\",\"name\":\"theme\",\"value\":\"dark\"}. Delete: {\"do\":\"cookie\",\"op\":\"delete\",\"origin\":\"https://example.org\",\"name\":\"theme\"}. \
 Pointer requires the latest visual snapshot_id and CSS pixels. Check popup ids in events. \
