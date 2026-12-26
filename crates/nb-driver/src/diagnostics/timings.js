@@ -54,12 +54,14 @@ async function diagnosticTimings(_name, recentlyActive) {
   return {
     origin: location.origin,
     state: document.readyState,
+    navigation: nav?.type,
     elements: document.getElementsByTagName('*').length,
     metrics: {
       dns: nav && duration(nav.domainLookupStart, nav.domainLookupEnd),
       connect: nav && duration(nav.connectStart, nav.connectEnd),
       tls: nav?.secureConnectionStart > 0 ? duration(nav.secureConnectionStart, nav.connectEnd) : null,
       ttfb: nav && duration(nav.startTime, nav.responseStart),
+      response_end: nav && duration(nav.startTime, nav.responseEnd),
       request_wait: nav && duration(nav.requestStart, nav.responseStart),
       download: nav && duration(nav.responseStart, nav.responseEnd),
       dom_interactive: nav?.domInteractive || null,

@@ -594,6 +594,7 @@ impl Inner {
         // us while changing state, so do not query it to decide whether to purge.
         for tab in state.tabs.values_mut() {
             tab.recording = None;
+            tab.simulated_latency_ms = None;
         }
         if self.options.native {
             let control = self.policy.control();

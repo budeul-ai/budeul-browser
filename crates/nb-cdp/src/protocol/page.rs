@@ -93,6 +93,9 @@ protocol!(command Navigate<'_> = "Page.navigate" => Navigated);
 pub struct Reload {
     #[serde(rename = "ignoreCache", skip_serializing_if = "std::ops::Not::not")]
     pub ignore_cache: bool,
+    /// Refuse to resend a different document if another navigation won the race.
+    #[serde(rename = "loaderId", skip_serializing_if = "Option::is_none")]
+    pub loader_id: Option<Box<str>>,
 }
 protocol!(command Reload = "Page.reload" => Empty);
 

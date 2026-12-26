@@ -874,12 +874,14 @@ impl Run<'_> {
             }
             Step::Reload {}
             | Step::Diagnostics {
-                op: nb_api::tools::DiagnosticOp::ReloadNoCache,
+                op:
+                    nb_api::tools::DiagnosticOp::ReloadNoCache | nb_api::tools::DiagnosticOp::ReloadSlow,
+                ..
             } => {
                 let tab = self.page()?;
                 self.reload(tab, number, step).await
             }
-            Step::Diagnostics { op } => self.recording(self.current()?, number, step, *op),
+            Step::Diagnostics { op, .. } => self.recording(self.current()?, number, step, *op),
             Step::Cookie(edit) => self.edit_cookie(self.page()?, number, step, edit).await,
             Step::Wait { .. } => self.wait_step(self.page()?, step).await,
         }

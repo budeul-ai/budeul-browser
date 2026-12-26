@@ -3,6 +3,7 @@
 //! No tool receives a CDP session, an arbitrary command, or a script to execute.
 mod console;
 mod cookies;
+mod latency;
 mod network;
 mod performance;
 mod redact;
@@ -84,6 +85,7 @@ struct Page {
     frame: Arc<str>,
     url: Url,
     cdp: Cdp,
+    simulated_latency_ms: Option<u16>,
 }
 
 impl Page {
@@ -99,6 +101,7 @@ impl Page {
             frame: tab.main.clone(),
             url,
             cdp: state.cdp.clone().ok_or_else(unavailable)?,
+            simulated_latency_ms: tab.simulated_latency_ms,
         })
     }
 
@@ -245,6 +248,7 @@ impl Recording {
                 },
                 tab.frames.len()
             );
+            latency::write_note(&mut text, tab.simulated_latency_ms);
             data.requests.write(&mut text);
         } else {
             data.console.write(&mut text);
@@ -288,7 +292,9 @@ impl Run<'_> {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Buffer::default());
             }
-            DiagnosticOp::ReloadNoCache => unreachable!("normal guarded reload path"),
+            DiagnosticOp::ReloadNoCache | DiagnosticOp::ReloadSlow => {
+                unreachable!("normal guarded reload path")
+            }
         }
         Ok(Vec::new())
     }

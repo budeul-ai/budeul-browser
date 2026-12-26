@@ -47,6 +47,7 @@ class FixtureServer(ThreadingHTTPServer):
 
 
 class Fixture(BaseHTTPRequestHandler):
+    alpha_request = threading.Event()
     overview = {}
     personal = threading.Event()
     observed = threading.Event()
@@ -86,6 +87,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(name.encode())
             return
         if path == "thread/alpha":
+            self.alpha_request.set()
             self.send_header("Set-Cookie", "shared_thread=alpha; Max-Age=3600; Path=/; SameSite=Strict")
         if path in ("personal", "company"):
             self.send_header("Set-Cookie", f"identity={path}; Max-Age=3600; Path=/; SameSite=Strict")
@@ -98,6 +100,13 @@ class Fixture(BaseHTTPRequestHandler):
         if path.startswith("join/"):
             # Both fetches stay pending until a trusted click arrives from each tab.
             self.wfile.write(self.rendezvous.join(path[5:]).encode())
+            return
+        if path == "reload/arm":
+            self.alpha_request.clear()
+            self.wfile.write(b"armed")
+            return
+        if path == "reload/wait":
+            self.wfile.write(b"received" if self.alpha_request.wait(timeout=5) else b"timeout")
             return
         if path.startswith("thread/"):
             body = thread_page(path[7:], cookie)

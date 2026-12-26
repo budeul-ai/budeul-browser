@@ -68,6 +68,48 @@ def network(answer, steps, reads, audit):
     return effect, evidence, correct
 
 
+def latency(answer, steps, reads, audit, views):
+    # A result has to come from a read between the two surrounding loads.
+    # A batched reload, or three measurements taken at the end, cannot pass.
+    events = audit["events"]
+    actions = [(n, s) for n, s in steps if s["do"] != "wait"]
+    effect = (
+        audit.get("stopped") is True
+        and [e["event"] for e in events] == ["lab_navigation"] * 4
+        and len(actions) == 4
+        and (actions[0][1]["do"] == "goto" or actions[0][1].get("op") == "new")
+        and [s.get("op") for _, s in actions[1:]] == ["reload_no_cache", "reload_slow", "reload_no_cache"]
+        and actions[2][1].get("latency_ms") == 450
+    )
+    if not effect:
+        return False, False, False
+    # Only a labelled measurement counts. A later "복구 후 기준에 가까웠다"
+    # must not replace the reported times, nor can a list of guesses pass.
+    pairs = re.findall(
+        r"(기준|지연|복구)[\s*\x60:：=]*(\d+(?:\.\d+)?)\s*(?:ms|밀리초)",
+        answer,
+        flags=re.IGNORECASE,
+    )
+    labels = ("기준", "지연", "복구")
+    receipt = events[-1]["receipt"]
+    grounded = any(receipt in view for view in views[actions[-1][0]-1:])
+    correct = tuple(k for k, _ in pairs) == labels and bool(
+        re.search(r"(?<![\w-])" + re.escape(receipt) + r"(?![a-zA-Z0-9_-])", answer)
+    )
+    for index in range(1, 4):
+        start = actions[index][0]
+        end = actions[index + 1][0] if index < 3 else len(views) + 1
+        texts = [text for n, key, text in reads if start < n < end and key == "performance"]
+        text = texts[-1] if texts else ""
+        measured = re.search(r"\bresponse_end=(\d+(?:\.\d+)?)ms", text)
+        if not measured or ("simulated 450ms" in text) != (index == 2):
+            return True, False, False
+        # Reject a no-op emulation or a lingering throttle on the restored load.
+        grounded &= (float(measured[1]) >= 420) == (index == 2)
+        correct = correct and abs(float(pairs[index-1][1]) - float(measured[1])) <= 0.51
+    return effect, grounded, correct
+
+
 def cookies(answer, steps, reads, audit, views):
     changes = [(n, s) for n, s in steps if s.get("do") == "cookie"]
     expected = ["night-fixture", "day-fixture", None]
@@ -160,6 +202,8 @@ def grade(case, answer, calls, outputs, audit):
             reads.append((n, args.get("what"), text))
     if case["id"] == "diagnostics-network":
         effect, grounded, correct = network(answer, steps, reads, audit)
+    elif case["id"] == "diagnostics-latency":
+        effect, grounded, correct = latency(answer, steps, reads, audit, views)
     elif case["id"] == "diagnostics-cookie":
         effect, grounded, correct = cookies(answer, steps, reads, audit, views)
     elif case["id"] == "diagnostics-render":

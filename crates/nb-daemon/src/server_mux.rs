@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nb_api::workspace::WorkspaceId;
+use nb_cdp::protocol::{Command, network::Latency};
 use nb_cdp::{Cdp, CdpOptions, Transport, frame::Frame};
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
@@ -385,12 +386,19 @@ impl Hub {
             }
         }
         if let Some(session) = cmd.session_id {
-            if !self.map.has_session(owner, session)
-                || !(session_method(method)
-                    || (!self.visitor
-                        && is_cookie_method(method)
-                        && scoped_cookie_command(method, &parse(cmd.params)?)))
-            {
+            if !self.map.has_session(owner, session) {
+                return self.refuse(call);
+            }
+            let allowed = if session_method(method) {
+                true
+            } else if self.visitor {
+                false
+            } else if method == Latency::METHOD {
+                scoped_latency(&parse(cmd.params)?)
+            } else {
+                is_cookie_method(method) && scoped_cookie_command(method, &parse(cmd.params)?)
+            };
+            if !allowed {
                 return self.refuse(call);
             }
         } else {
@@ -580,6 +588,36 @@ fn parse(raw: Option<&serde_json::value::RawValue>) -> io::Result<Value> {
     raw.map_or(Ok(Value::Null), |s| {
         serde_json::from_str(s.get()).map_err(io::Error::from)
     })
+}
+
+// Only allow the driver's literal web-origin rule and its reset. No global
+// pattern, offline mode, extra fields or arbitrary emulation commands.
+fn scoped_latency(params: &Value) -> bool {
+    let rules = &params["matchedNetworkConditions"];
+    let expected = if rules.as_array().is_some_and(Vec::is_empty) {
+        Latency::default()
+    } else {
+        let Some(origin) = rules[0]["urlPattern"]
+            .as_str()
+            .and_then(|p| p.strip_suffix("/*"))
+        else {
+            return false;
+        };
+        let Some(ms) = rules[0]["latency"]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+        else {
+            return false;
+        };
+        if !(1..=nb_api::tools::DiagnosticOp::MAX_LATENCY_MS).contains(&ms) {
+            return false;
+        }
+        let Some(rule) = Latency::for_origin(origin, ms) else {
+            return false;
+        };
+        rule
+    };
+    *params == json!(expected)
 }
 
 // Only the driver, after binding a tool call to a page, may send these

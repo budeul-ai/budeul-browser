@@ -228,6 +228,7 @@
   "Clear recorded diagnostics": "진단 기록 지우기",
   "Stop recording diagnostics": "진단 기록 중지",
   "Reload without cache": "캐시 없이 새로고침",
+  "Test a slow connection": "느린 연결로 새로고침",
   "Open a page": "페이지 열기",
   "Click an element": "화면 요소 클릭",
   "Drag on the page": "화면 드래그",

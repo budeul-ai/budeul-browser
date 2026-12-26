@@ -608,6 +608,56 @@ async fn oversized_reply_fails_only_its_owner_and_preserves_the_next_frame() {
 }
 
 #[test]
+fn only_a_single_literal_origin_latency_rule_or_reset_can_reach_a_renderer() {
+    use super::scoped_latency;
+    let clear = json!({"offline":false,"matchedNetworkConditions":[]});
+    assert!(scoped_latency(&clear));
+    let mut args = clear;
+    args["matchedNetworkConditions"] = json!([{
+        "urlPattern":"http://127.0.0.1:8123/*","latency":200,
+        "downloadThroughput":-1,"uploadThroughput":-1
+    }]);
+    assert!(scoped_latency(&args));
+    for pattern in ["https://a.example/*", "http://[::1]:3210/*"] {
+        args["matchedNetworkConditions"][0]["urlPattern"] = json!(pattern);
+        assert!(scoped_latency(&args));
+    }
+    for pattern in [
+        "",
+        "*",
+        "file:///tmp/*",
+        "http://*/x",
+        "https://*.example/*",
+        "https://a:port/*",
+        "https://x.example/secret/*",
+        "http://(name)/*",
+    ] {
+        let mut invalid = args.clone();
+        invalid["matchedNetworkConditions"][0]["urlPattern"] = json!(pattern);
+        assert!(!scoped_latency(&invalid));
+    }
+    for (key, value) in [
+        ("latency", json!(2001)),
+        ("latency", json!(0)),
+        ("uploadThroughput", json!(10)),
+        ("offline", json!(true)),
+    ] {
+        let mut invalid = args.clone();
+        invalid["matchedNetworkConditions"][0][key] = value;
+        assert!(!scoped_latency(&invalid));
+    }
+    args["offline"] = json!(true);
+    assert!(!scoped_latency(&args));
+    args["offline"] = json!(false);
+    let extra = args["matchedNetworkConditions"][0].clone();
+    args["matchedNetworkConditions"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra);
+    assert!(!scoped_latency(&args));
+}
+
+#[test]
 fn only_scoped_cookie_commands_can_reach_a_regular_renderer_session() {
     use super::{is_cookie_method, scoped_cookie_command};
     let url = "https://store.example/";

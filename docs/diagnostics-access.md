@@ -10,6 +10,7 @@
 | 네트워크·콘솔 기록 | 재현 전에 `act`의 `diagnostics` 단계로 `start` 또는 `start_verbose` 실행 |
 | 수집 결과 확인 | `extract`의 `what`에 `requests` 또는 `console` 지정 |
 | 기록 지우기, 수집 끄기 | `act`의 `diagnostics` 단계로 `clear` 또는 `stop` 실행 |
+| 느린 응답 재현 | 새로고침이 안전한 탭에서 `reload_no_cache`로 잰 뒤 `reload_slow`와 비교한다. 현재 탭의 같은 출처에만 최소 응답 지연을 한시적으로 적용한다. |
 | 쿠키 속성 조회 | `extract`의 `what`에 `cookies` 지정 |
 | 페이지에 공개된 설정 하나 확인 | `cookies`에 정확한 `origin`과 `cookie_name`을 함께 지정 |
 | 쿠키 한 건 변경 | 정확한 출처를 지정하고 `act`의 `cookie` 단계로 `set` 또는 `delete` 실행 |

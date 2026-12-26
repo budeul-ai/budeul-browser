@@ -227,10 +227,16 @@ impl Run<'_> {
     pub(crate) async fn reload(&mut self, tab: TabId, number: usize, step: &Step) -> Stepped {
         // The browser reloads such a page by sending the form again, and from here without
         // the question a person is asked first: an order placed twice, a payment made twice.
-        let posted = {
+        let (posted, session, doc, loader_id) = {
             let state = self.inner.lock();
             let tab = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
-            tab.posted.then(|| tab.url().to_owned())
+            let frame = tab.main_frame().ok_or_else(|| tab_gone(tab.id))?;
+            (
+                tab.posted.then(|| tab.url().to_owned()),
+                tab.session.clone(),
+                frame.doc,
+                (!frame.loader.is_empty()).then(|| frame.loader.clone()),
+            )
         };
         if let Some(url) = posted {
             return Err(error(
@@ -245,21 +251,66 @@ impl Run<'_> {
         }
         self.guard(Some(tab), number, step, None)?;
         self.front(tab).await;
-        let session = self.top_session(tab)?;
+        if loader_id.is_none()
+            && matches!(
+                step,
+                Step::Diagnostics {
+                    op: nb_api::tools::DiagnosticOp::ReloadSlow,
+                    ..
+                }
+            )
+        {
+            return Err(error(
+                ErrorCode::PageChanged,
+                "cannot verify the document for a slow reload".into(),
+            ));
+        }
+        let slow = self.delay_reload(tab, step, &session, doc).await?;
+        self.still_ours()?;
+        {
+            let state = self.inner.lock();
+            let current = state.tabs.get(&tab).ok_or_else(|| tab_gone(tab))?;
+            if current.posted
+                || current.session != session
+                || current.main_frame().is_none_or(|f| f.doc != doc)
+            {
+                return Err(error(
+                    ErrorCode::PageChanged,
+                    "the page changed before reload".into(),
+                ));
+            }
+        }
+        let command = Reload {
+            ignore_cache: matches!(step, Step::Diagnostics { .. }),
+            loader_id,
+        };
+        let result = self.send_reload(tab, &session, &command).await;
+        match slow {
+            Some(rule) => rule.restore(self, result).await,
+            None => result,
+        }
+    }
+
+    async fn send_reload(
+        &mut self,
+        tab: TabId,
+        session: &nb_cdp::SessionId,
+        command: &Reload,
+    ) -> Stepped {
         let begun = self.inner.begin(tab);
         match self
-            .page_call(
-                tab,
-                self.cdp.call(
-                    Some(&session),
-                    &Reload {
-                        ignore_cache: matches!(step, Step::Diagnostics { .. }),
-                    },
-                ),
-            )
+            .raced(Some(tab), true, self.cdp.call(Some(session), command))
             .await
         {
             Ok(_) | Err(Halt::Dialog) => {}
+            Err(Halt::Cdp(CdpError::Protocol { message, .. }))
+                if command.loader_id.is_some() && message.contains("already navigated") =>
+            {
+                return Err(error(
+                    ErrorCode::PageChanged,
+                    "the page changed before reload".into(),
+                ));
+            }
             Err(halt) => return Err(self.halted(tab, halt).into()),
         }
         self.finish(tab, begun, None, Vec::new(), Expect::Navigation("the page"))
