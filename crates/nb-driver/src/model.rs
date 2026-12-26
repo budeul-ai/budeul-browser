@@ -664,22 +664,30 @@ impl Tab {
     }
 
     /// The frames in an order that has every parent before its children, the top frame first.
-    pub fn frames_in_order(&self) -> Vec<Arc<str>> {
-        let mut order = vec![Arc::clone(&self.main)];
+    pub fn frames_in_order(&self) -> Vec<&Arc<str>> {
+        if !self.frames.contains_key(&self.main) {
+            return Vec::new();
+        }
+        let mut children: HashMap<&str, Vec<&Arc<str>>> = HashMap::new();
+        for (id, frame) in &self.frames {
+            if id != &self.main
+                && let Some(parent) = frame.parent.as_deref()
+            {
+                children.entry(parent).or_default().push(id);
+            }
+        }
+        // Only traverse descendants of the current main frame. Detached
+        // subtrees (including transient cycles) have no place in the outline.
+        let mut order = Vec::with_capacity(self.frames.len());
+        order.push(&self.main);
         let mut next = 0;
         while next < order.len() {
-            let parent = Arc::clone(&order[next]);
-            let mut children: Vec<&Arc<str>> = self
-                .frames
-                .iter()
-                .filter(|(_, frame)| frame.parent.as_ref() == Some(&parent))
-                .map(|(id, _)| id)
-                .collect();
-            children.sort();
-            order.extend(children.into_iter().cloned());
+            if let Some(mut group) = children.remove(order[next].as_ref()) {
+                group.sort_unstable();
+                order.extend(group);
+            }
             next += 1;
         }
-        order.retain(|id| self.frames.contains_key(id));
         order
     }
 

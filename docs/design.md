@@ -710,6 +710,8 @@ Chromium 158 소스에서 확인한 사실([CR]):
 2. `viewport` 모드와 `[below]` 셈에 필요한 위치는 session마다 `DOMSnapshot.captureSnapshot`을 DOM rect와 함께 한 번 불러 얻고, backendNodeId(CDP가 DOM 노드에 붙이는 id)로 접근성 노드와 잇는다. out-of-process 프레임은 프레임의 offset을 더한다. 이 호출의 bounds는 문서 좌표이고 layout을 강제한다([CR] `inspector_dom_snapshot_agent.cc`). 호출 수가 가장 적은 길이다. 잰 비용(2026-12-04): 요소 약 12,000개인 fixture 페이지에서 91.5 ms, 같은 페이지의 `Accessibility.getFullAXTree`는 390 ms였다(raw CDP, n=7 중앙값). 큰 페이지의 비용은 접근성 트리다. 그래서 주입으로 바꾸지 않는다.
 3. 한 번에, buffer 하나에 텍스트를 쓴다.
 
+프레임은 최상위 문서에 연결된 것만 부모 우선으로 한 번씩 읽는다. 같은 부모 아래에서는 프레임 ID 순서를 유지하고, 읽을 수 없는 부모의 하위 문서는 다른 부모에 연결하지 않는다. 목록 검색은 지정한 하위 트리 안에서만 위치를 계산한다. 노출 순서·목록 내 순번·전체 일치 수는 결과 상한과 무관하다.
+
 캐시: 탭의 캡처를 변경 도장과 함께 둔다. 변경 도장은 문서 id들, DOM 변경 카운터, 그리고 viewport 조각의 경우 스크롤 위치다. `find`, `extract`, 잘린 결과 이어 읽기, 아무것도 바꾸지 않은 `act` 직후의 관찰이 캡처를 다시 쓴다. DOM 변경 카운터는 새 문서마다 isolated world(페이지 스크립트와 분리된 JavaScript 실행 공간)에 넣는 작은 observer 스크립트가 센다. 이 스크립트에는 `Runtime.enable`이 필요했다(§5.1).
 
 **[결정, 2026-12-04]** 도장만으로는 모자란다. observer는 닫힌 shadow root 안을 보지 못하고, 스크립트가 `input.value`를 바꾸면 이벤트가 없다. 그래서 캡처는 DOM snapshot의 노드, 속성, 글, 입력값 열과 상자가 있는 노드에 대한 hash(fingerprint)를 함께 둔다.
