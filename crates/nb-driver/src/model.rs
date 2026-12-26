@@ -466,6 +466,9 @@ pub(crate) struct Tab {
     failing: Option<String>,
     /// Where the top frame was last asked to go.
     going_to: String,
+    /// Number of pending-page notices for this top navigation, capped at two.
+    /// Used only to word the next observation, never to stop a load or refuse a read.
+    pending_notices: u8,
     /// How the requests of the last documents were answered, until the document commits. A
     /// handful: one per navigation under way.
     answered: VecDeque<DocumentAnswer>,
@@ -593,6 +596,16 @@ impl Tab {
         self.main_frame()
             .filter(|frame| frame.pending)
             .map(|_| &*self.going_to)
+    }
+
+    /// Advance only when returning a pending observation for the same navigation.
+    pub fn note_pending(&mut self, url: &str) -> u8 {
+        if self.waiting_for() != Some(url) {
+            return 0;
+        }
+        let prior = self.pending_notices;
+        self.pending_notices = (prior + 1).min(2);
+        prior
     }
 
     /// Why the tab is empty, for as long as it shows the empty page it was sent to.
@@ -1415,6 +1428,7 @@ impl State {
                         moved: None,
                         failing: None,
                         going_to: String::new(),
+                        pending_notices: 0,
                         answered: VecDeque::new(),
                         answer: Answered::default(),
                         blocked: None,
@@ -2129,6 +2143,7 @@ impl State {
         }
         if id == tab.main {
             url.clone_into(&mut tab.going_to);
+            tab.pending_notices = 0;
         }
         true
     }

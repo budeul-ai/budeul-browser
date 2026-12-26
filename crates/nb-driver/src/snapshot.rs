@@ -272,8 +272,9 @@ impl Inner {
                 match (held, blocked) {
                     (_, Some(blocked)) => data.notes.push(blocked),
                     (Captured::Loading(url), None) => {
+                        let prior = tab_state.note_pending(&url);
                         data.notes
-                            .push(loading_note(tab, &url, self.options.step_timeout));
+                            .push(loading_note(tab, &url, self.options.step_timeout, prior));
                     }
                     _ => {}
                 }
@@ -645,14 +646,19 @@ pub(crate) const SECRET_NOTE: &str =
 const SIGN_IN_NOTE: &str = "If the owner must sign in, call request_help with reason=sign_in and a message before clicking login. Continue public tasks without signing in.";
 
 /// What an observation says of a tab that cannot be read because it waits for an answer.
-fn loading_note(tab: TabId, url: &str, limit: Duration) -> String {
-    let seconds = limit.as_secs_f64();
-    format!(
-        "the tab is waiting for {url} to answer. Use snapshot with {{\"tab\":\"{tab}\"}} now. \
-         Each read waits up to {seconds} s. If the first snapshot is still waiting, call snapshot once more. \
-         Check the new page. After two pending reads, report the outcome as unconfirmed. \
-         Do not resubmit or wait a fixed time."
-    )
+fn loading_note(tab: TabId, url: &str, limit: Duration, prior: u8) -> String {
+    let next = match prior {
+        0 => format!(
+            "Call snapshot with {{\"tab\":\"{tab}\"}} now. It waits up to {} s. Check the new page before acting.",
+            limit.as_secs_f64()
+        ),
+        1 => format!(
+            "The first follow-up read ended before the response arrived. \
+             Call snapshot with {{\"tab\":\"{tab}\"}} one last time now to verify the outcome."
+        ),
+        _ => "The response is still pending after two follow-up reads. Report the outcome as unconfirmed.".to_owned(),
+    };
+    format!("the tab is waiting for {url} to answer. {next} Do not resubmit or wait a fixed time.")
 }
 
 /// The error of a call that needs to read a tab which waits for the answer to a navigation.
@@ -1677,7 +1683,7 @@ mod tests {
         let started = json!({"frameId": frame, "url": slow, "loaderId": "L2", "navigationType": "differentDocument"});
         recorded
             .browser
-            .emit(Some("page"), "Page.frameStartedNavigating", started);
+            .emit(Some("page"), "Page.frameStartedNavigating", started.clone());
         settle().await;
 
         let began = tokio::time::Instant::now();
@@ -1687,13 +1693,12 @@ mod tests {
             text,
             "[browser] tab t1 of 1 · http://127.0.0.1:18080/forms/form-post.html · \"문의 양식 (POST)\"\n\
              [view] 0-713 of 926 px · snapshot s2 · control: agent\n\
-             [note] the tab is waiting for https://example.com/slow to answer. Use snapshot with {\"tab\":\"t1\"} now. \
-             Each read waits up to 10 s. If the first snapshot is still waiting, call snapshot once more. \
-             Check the new page. After two pending reads, report the outcome as unconfirmed. \
+             [note] the tab is waiting for https://example.com/slow to answer. Call snapshot with {\"tab\":\"t1\"} now. \
+             It waits up to 10 s. Check the new page before acting. \
              Do not resubmit or wait a fixed time.\n"
         );
         assert!(
-            super::loading_note(nb_api::TabId(1), slow, Duration::from_millis(700))
+            super::loading_note(nb_api::TabId(1), slow, Duration::from_millis(700), 0)
                 .contains("0.7 s")
         );
         let found = recorded.find(json!({"text": "이름"})).await;
@@ -1703,6 +1708,21 @@ mod tests {
             error.message,
             "tab t1 is waiting for https://example.com/slow to answer and cannot be read until it does"
         );
+        let follow_up = recorded.snapshot(json!({"tab":"t1"})).await;
+        assert!(follow_up.contains("Call snapshot with {\"tab\":\"t1\"} one last time now"));
+        for _ in 0..2 {
+            let last = recorded.snapshot(json!({})).await;
+            assert!(last.contains("Report the outcome as unconfirmed"));
+            assert!(!last.contains("Call snapshot"));
+            assert!(last.contains("Do not resubmit"));
+        }
+        // Another top-level navigation, even to the same URL, gets its own advice.
+        recorded
+            .browser
+            .emit(Some("page"), "Page.frameStartedNavigating", started);
+        settle().await;
+        let next = recorded.snapshot(json!({})).await;
+        assert!(next.contains("It waits up to 10 s"));
         // Nothing was asked of the page meanwhile.
         assert_eq!((recorded.sent(AX), recorded.sent(LAYOUT)), (1, 1));
 
