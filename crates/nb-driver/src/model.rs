@@ -37,6 +37,9 @@ use crate::snapshot::CutStore;
 use crate::tree::{Answered, CHALLENGE_HEADER};
 use crate::wait::Cancel;
 
+mod response;
+use response::ResponseRead;
+
 /// Requests in flight remembered per tab. Past it new ones are not tracked, which can only end
 /// a wait for quiet early.
 pub(crate) const MAX_REQUESTS: usize = 512;
@@ -469,6 +472,8 @@ pub(crate) struct Tab {
     /// Number of pending-page notices for this top navigation, capped at two.
     /// Used only to word the next observation, never to stop a load or refuse a read.
     pending_notices: u8,
+    /// A read that met a pending top-level navigation may outlive its commit.
+    response_read: ResponseRead,
     /// How the requests of the last documents were answered, until the document commits. A
     /// handful: one per navigation under way.
     answered: VecDeque<DocumentAnswer>,
@@ -1429,6 +1434,7 @@ impl State {
                         failing: None,
                         going_to: String::new(),
                         pending_notices: 0,
+                        response_read: ResponseRead::Idle,
                         answered: VecDeque::new(),
                         answer: Answered::default(),
                         blocked: None,
@@ -1740,49 +1746,19 @@ impl State {
                     return false;
                 };
                 self.bump();
-                let Some(frame) = self
-                    .tabs
+                self.tabs
                     .get_mut(&tab_id)
-                    .and_then(|tab| tab.frames.get_mut(stopped.frame_id))
-                else {
-                    return false;
-                };
-                // Also the end of a navigation that brought no document: a 204, a stop.
-                frame.loaded = true;
-                frame.pending = false;
-                true
+                    .is_some_and(|tab| tab.stopped(session, stopped.frame_id))
             }
             "Page.lifecycleEvent" => {
                 let Some(lifecycle) = parsed::<LifecycleEvent<'_>>(event) else {
                     return false;
                 };
-                if lifecycle.name != "load" {
-                    return false;
-                }
-                let Some(tab) = self.tabs.get_mut(&tab_id) else {
-                    return false;
-                };
-                let Some(frame) = tab.frames.get_mut(lifecycle.frame_id) else {
-                    return false;
-                };
-                let main = lifecycle.frame_id == tab.main.as_ref();
-                let matches = &*frame.loader == lifecycle.loader_id;
-                if main
-                    && tab.session.as_str() == session
-                    && tab.landed.is_none()
-                    && !lifecycle.loader_id.is_empty()
-                    && (matches || frame.loader.is_empty())
-                {
-                    tab.initial_load = Some(lifecycle.loader_id.into());
-                }
-                if !matches {
-                    return false;
-                }
-                frame.loaded = true;
-                if main {
-                    tab.read_activity = Instant::now();
-                }
-                true
+                matches!(lifecycle.name, "load" | "DOMContentLoaded")
+                    && self
+                        .tabs
+                        .get_mut(&tab_id)
+                        .is_some_and(|tab| tab.lifecycle(session, &lifecycle))
             }
             "Page.javascriptDialogOpening" => {
                 let Some(opening) = parsed::<JavascriptDialogOpening<'_>>(event) else {
@@ -1929,6 +1905,9 @@ impl State {
                     return false;
                 };
                 if let Some(request) = tab.requests.remove(finished.request_id) {
+                    if request.document {
+                        tab.response_ended(session, &request, false);
+                    }
                     tab.stir(Instant::now());
                     if request.layout {
                         tab.stamp.layout += 1;
@@ -1947,6 +1926,9 @@ impl State {
                 let Some(request) = tab.requests.remove(failed.request_id) else {
                     return true;
                 };
+                if request.document {
+                    tab.response_ended(session, &request, true);
+                }
                 tab.stir(Instant::now());
                 if let (true, Some(frame)) = (request.document, request.frame) {
                     // An aborted navigation commits nothing; any other failure is followed by
@@ -2139,6 +2121,12 @@ impl State {
             return false;
         };
         if let Some(frame) = tab.frames.get_mut(&id) {
+            if id == tab.main
+                && !frame.pending
+                && matches!(tab.response_read, ResponseRead::Waiting)
+            {
+                tab.response_read = ResponseRead::Idle;
+            }
             frame.pending = true;
         }
         if id == tab.main {
@@ -2243,6 +2231,7 @@ impl State {
                 self.to_blank = Some(tab.session.clone());
                 blocked_url = Some(url.clone());
             }
+            tab.response_committed(session, failed.is_some());
             tab.landed = Some(Landed { seq, url, failed });
             tab.moved = None;
         }
