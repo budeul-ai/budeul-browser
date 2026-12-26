@@ -34,6 +34,15 @@ class DiagnosticWorkflows(unittest.TestCase):
             return grade(case, reply, inputs, replies, state)["passed"]
         self.assertTrue(passed())
         self.assertTrue(passed(answer + "입니다. 복구 시 기준에 가깝습니다."))
+        # A configured minimum is not a fourth measurement. It must still
+        # agree with the command and cannot replace the measured delay.
+        self.assertTrue(passed(answer + ". 최소 지연 450ms를 적용했습니다."))
+        self.assertTrue(passed("최소 응답 지연 **450.0ms**를 설정했습니다. " + answer))
+        self.assertFalse(passed(answer + ". 최소 지연 430ms를 적용했습니다."))
+        self.assertFalse(passed(answer.replace("지연 453.2ms", "최소 지연 450ms를 적용")))
+        self.assertFalse(passed(answer + " 지연 450ms"))
+        self.assertFalse(passed(answer + " 최소 지연 450ms를 관측했습니다."))
+        self.assertFalse(passed(answer.replace("453.2ms", "457ms") + " 최소 지연 450ms를 적용했습니다."))
         self.assertFalse(passed(answer + " 지연 479ms"))
         self.assertFalse(passed(answer.replace("복구 3ms", "3ms")))
         self.assertFalse(passed(answer.replace("9ms", "3ms").replace("복구 3ms", "복구 9ms")))

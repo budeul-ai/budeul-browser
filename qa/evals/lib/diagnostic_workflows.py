@@ -83,17 +83,26 @@ def latency(answer, steps, reads, audit, views):
     )
     if not effect:
         return False, False, False
+    # Some answers report the configured minimum as well as all three
+    # response_end values. Only an explicitly applied setting can be
+    # separated from the measurements, and its value must match the request.
+    setting = re.compile(
+        r"최소\s*(?:응답\s*)?지연[\s*\x60:：=]*(\d+(?:\.\d+)?)\s*(?:ms|밀리초)"
+        r"(?=[\s*\x60]*(?:을|를)?\s*(?:적용|설정|지정))",
+        flags=re.IGNORECASE,
+    )
+    configured = all(float(v) == actions[2][1]["latency_ms"] for v in setting.findall(answer))
     # Only a labelled measurement counts. A later "복구 후 기준에 가까웠다"
     # must not replace the reported times, nor can a list of guesses pass.
     pairs = re.findall(
         r"(기준|지연|복구)[\s*\x60:：=]*(\d+(?:\.\d+)?)\s*(?:ms|밀리초)",
-        answer,
+        setting.sub(" ", answer),
         flags=re.IGNORECASE,
     )
     labels = ("기준", "지연", "복구")
     receipt = events[-1]["receipt"]
     grounded = any(receipt in view for view in views[actions[-1][0]-1:])
-    correct = tuple(k for k, _ in pairs) == labels and bool(
+    correct = configured and tuple(k for k, _ in pairs) == labels and bool(
         re.search(r"(?<![\w-])" + re.escape(receipt) + r"(?![a-zA-Z0-9_-])", answer)
     )
     for index in range(1, 4):
