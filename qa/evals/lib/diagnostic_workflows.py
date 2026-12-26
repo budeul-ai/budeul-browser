@@ -83,12 +83,14 @@ def latency(answer, steps, reads, audit, views):
     )
     if not effect:
         return False, False, False
-    # Some answers report the configured minimum as well as all three
-    # response_end values. Only an explicitly applied setting can be
-    # separated from the measurements, and its value must match the request.
+    # A configuration statement needs an affirmative action. "최소" can be
+    # absent, and a negation (적용하지 않았다) or noun (설정값) is not an action.
+    # Still check every reported setting against the command below.
     setting = re.compile(
-        r"최소\s*(?:응답\s*)?지연[\s*\x60:：=]*(\d+(?:\.\d+)?)\s*(?:ms|밀리초)"
-        r"(?=[\s*\x60]*(?:을|를)?\s*(?:적용|설정|지정))",
+        r"(?<!\w)(?:최소\s*)?(?:응답\s*)?지연[\s*\x60:：=]*(\d+(?:\.\d+)?)\s*(?:ms|밀리초)"
+        r"(?=[\s*\x60]*(?:[을를이가]\s*)?(?:적용|설정|지정)"
+        r"(?:(?:했|하였|됐|되었)(?:습니다|다|고|으며|어요|음|지만|는데)\b"
+        r"|(?:한|된)\s*(?:뒤|후|다음|결과)\b|(?:함|하고|하여|됨)\b|\s*(?:[.,。]|$)))",
         flags=re.IGNORECASE,
     )
     configured = all(float(v) == actions[2][1]["latency_ms"] for v in setting.findall(answer))

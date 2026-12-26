@@ -55,6 +55,48 @@ class DiagnosticWorkflows(unittest.TestCase):
         self.assertFalse(passed(state={**audit, "events":events + events[:1]}))
         self.assertFalse(passed(state={**audit, "stopped":False}))
 
+    def test_reported_latency_settings_are_bound_to_an_action_and_checked_separately(self):
+        case = {"id": "diagnostics-latency"}
+        normal = step(do="diagnostics", op="reload_no_cache")
+        slow = step(do="diagnostics", op="reload_slow", latency_ms=450)
+        read = extract("performance")
+        calls = [step(do="goto"), normal, read, slow, read, normal, read]
+        outputs = [
+            "open", "reload", "response_end=4.2ms", "slow reload",
+            "response_end=460.9ms · simulated 450ms", "[view] 측정 번호 R-AC-4",
+            "response_end=5.6ms",
+        ]
+        audit = {
+            "events": [{"event": "lab_navigation", "receipt": f"R-AC-{n}"} for n in range(1, 5)],
+            "stopped": True,
+        }
+        values = "기준 4.2ms, 지연 460.9ms, 복구 5.6ms, 측정 번호 R-AC-4"
+        def passed(answer):
+            return grade(case, answer, calls, outputs, audit)["passed"]
+
+        for applied in [
+            "두 번째에만 출처 응답 지연 450ms를 적용했습니다.",
+            "최소 응답 지연 **450.0ms**를 설정한 뒤",
+            "지연 450 밀리초를 지정했고",
+            "응답 지연 450ms가 설정됐습니다.",
+        ]:
+            with self.subTest(applied=applied):
+                self.assertTrue(passed(applied + " " + values))
+                self.assertTrue(passed(values + ". " + applied))
+                self.assertFalse(passed(applied.replace("450", "449") + " " + values))
+                self.assertFalse(passed(applied + " " + values.replace("지연 460.9ms, ", "")))
+                self.assertFalse(passed(applied + " " + values.replace("460.9", "450")))
+        for extra in [
+            "응답 지연 450ms", "지연 450ms를 관찰했습니다.",
+            "최소 지연 450ms를 적용하지 않았습니다.",
+            "최소 지연 450ms 설정값과 다릅니다.",
+            "지연 450ms를 적용했는지 모르겠습니다.",
+            "지연 450ms를 지정한 적이 없습니다.",
+            "응답 지연 450ms를 적용했습니다. 지연 460.9ms",
+        ]:
+            with self.subTest(extra=extra):
+                self.assertFalse(passed(values + ". " + extra))
+
     def test_initial_visit_and_reload_history_cannot_replace_per_document_readings(self):
         case = {"id": "diagnostics-latency"}
         normal = step(do="diagnostics", op="reload_no_cache")
