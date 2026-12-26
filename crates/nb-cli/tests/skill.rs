@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 const CLI: &str = env!("CARGO_BIN_EXE_budeul-browser");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PREVIOUS: &[u8] = include_bytes!("../compat/skill-v0.1.txt");
 const SKILL: &[u8] = include_bytes!("../../../skills/budeul-browser/SKILL.md");
 const GUIDE: &str = include_str!("../../../skills/budeul-browser/guide.md");
 const CODEX: &str = ".agents/skills/budeul-browser/SKILL.md";
@@ -164,6 +165,54 @@ fn install_and_uninstall_are_selective_and_repeatable() {
     );
     assert!(!codex.exists());
     assert_eq!(fs::read(&notes).unwrap(), b"my notes");
+}
+
+#[test]
+fn only_unchanged_previous_launchers_are_updated() {
+    let home = Home::new();
+    let codex = home.0.join(CODEX);
+    let claude = home.0.join(CLAUDE);
+    write(&codex, PREVIOUS);
+    write(&claude, PREVIOUS);
+    let old = [("codex", "outdated", false), ("claude", "outdated", false)];
+    home.check(&["status"], 1, &old);
+    assert_eq!(fs::read(&codex).unwrap(), PREVIOUS);
+    let rows = concurrent(&home, &["install"; 4]);
+    assert_eq!(rows.iter().filter(|r| r["changed"] == true).count(), 2);
+    for path in [&codex, &claude] {
+        assert_eq!(fs::read(path).unwrap(), SKILL);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+    write(&codex, PREVIOUS);
+    home.check(
+        &["uninstall", "--target", "codex"],
+        0,
+        &[("codex", "missing", true)],
+    );
+    assert!(!codex.exists());
+    assert_eq!(fs::read(claude).unwrap(), SKILL);
+}
+
+#[test]
+fn an_edited_or_linked_legacy_file_stops_both_upgrades() {
+    let home = Home::new();
+    let codex = home.0.join(CODEX);
+    let claude = home.0.join(CLAUDE);
+    write(&codex, PREVIOUS);
+    let mut edited = PREVIOUS.to_vec();
+    edited[0] = b'!';
+    write(&claude, &edited);
+    let blocked = [("codex", "outdated", false), ("claude", "conflict", false)];
+    for command in ["install", "uninstall"] {
+        home.check(&[command], 1, &blocked);
+        assert_eq!(fs::read(&codex).unwrap(), PREVIOUS);
+        assert_eq!(fs::read(&claude).unwrap(), edited);
+    }
+    write(&claude, PREVIOUS);
+    fs::hard_link(&claude, home.0.join("other-file")).unwrap();
+    home.check(&["install"], 1, &blocked);
+    assert_eq!(fs::read(&codex).unwrap(), PREVIOUS);
+    assert_eq!(fs::metadata(&claude).unwrap().nlink(), 2);
 }
 
 #[test]

@@ -2,17 +2,17 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
 import tempfile
 import time
 import tomllib
+from pathlib import Path
 
-import qa
 from ego_benchmark_adapter import GUIDE_VERSION
 
+import qa
 
 BASE = (Path(__file__).resolve().parents[1] / "tasks" / "prompt-template.txt").read_text().strip()
 DEVELOPER = "등록된 브라우저 도구만 사용할 수 있습니다."
@@ -97,7 +97,9 @@ def codex_options():
     return [arg for setting in settings for arg in ("-c", setting)]
 
 
-def start_model(stack, model, tools, record, base_instructions, developer_instructions):
+def start_model(
+    stack, model, tools, record, base_instructions, developer_instructions, *, isolated_dynamic_tools=False
+):
     tmp = stack.enter_context(tempfile.TemporaryDirectory())
     codex = JsonLines(
         ["codex", "app-server", *codex_options()],
@@ -139,10 +141,13 @@ def start_model(stack, model, tools, record, base_instructions, developer_instru
             "allowProviderModelFallback": False,
             "selectedCapabilityRoots": [],
             "dynamicTools": dynamic,
+            **({"isolatedDynamicTools": True} if isolated_dynamic_tools else {}),
             "baseInstructions": base_instructions,
             "developerInstructions": developer_instructions,
         },
     )
+    if isolated_dynamic_tools:
+        record["isolated_dynamic_tools"] = True
     record["model_reported"] = thread["model"]
     record["provider"] = thread["modelProvider"]
     tid = thread["thread"]["id"]

@@ -1471,3 +1471,43 @@ async fn color_does_not_change_control_data_or_secrets() {
     assert_eq!((run.code, run.stdout), (0, format!("{LIVE_TOKEN}\n")));
     assert!(!run.stderr.contains(LIVE_TOKEN));
 }
+#[tokio::test]
+async fn plugin_tools_reads_only_the_assigned_agent_catalog() {
+    let spec = json!({"name":"demo_search","description":"Search the catalog","inputSchema":{"type":"object","properties":{"query":{"type":"string"}}}});
+    let fake = Fake::start(
+        StatusCode::OK,
+        &json!({"public":false,"tools":[spec]}).to_string(),
+    )
+    .await;
+    let listing = fake.run(&["plugin", "tools"]).await;
+    assert_eq!(listing.code, 0);
+    assert!(listing.stdout.contains("demo_search") && !listing.stdout.contains("inputSchema"));
+    let schema = fake.run(&["plugin", "tools", "demo_search"]).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&schema.stdout).expect("schema"),
+        spec["inputSchema"]
+    );
+    let whole = fake
+        .run(&["--json", "plugin", "tools", "demo_search"])
+        .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&whole.stdout).expect("spec"),
+        spec
+    );
+    let absent = fake.run(&["plugin", "tools", "other_get"]).await;
+    assert_eq!(absent.code, 1);
+    assert_eq!(absent.stdout, "");
+    let calls = fake.seen();
+    assert_eq!(calls.len(), 4);
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.listener == "agent" && c.method == "GET" && c.path == "/v1/tools/_catalog")
+    );
+    let basic = Fake::start(StatusCode::OK, "null").await;
+    let empty = basic.run(&["--json", "plugin", "tools"]).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&empty.stdout).expect("empty"),
+        json!({"tools":[]})
+    );
+}

@@ -1,0 +1,10 @@
+{
+  "navermap": {
+    "baseline": "144385d60c6967c6d59aa33c1d0709f2c34fffcf7c280667e73c033793fe8976",
+    "legacy": "fef7aa06027a7284bdd72ce84d2ad572f01ced0d4a235cf722f76393960325db"
+  },
+  "navershopping": {
+    "baseline": "46258a6a63eaac25e962fb9d52b796e97d163a0149acc983f99ce0f6caadeb58",
+    "legacy": "c1d278ee70cf3e146577a59564aa7706f719a1dd4b1ab34cea6b294fcab0fb03"
+  }
+}

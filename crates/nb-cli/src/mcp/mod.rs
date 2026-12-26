@@ -36,7 +36,9 @@ const CALLER: &str = "mcp";
 
 /// Where tool calls go: the daemon, or a fake in tests.
 pub trait Daemon: Send + Sync + 'static {
-    fn catalog(&self) -> impl Future<Output = Result<Option<Vec<ToolName>>, String>> + Send {
+    fn catalog(
+        &self,
+    ) -> impl Future<Output = Result<Option<protocol::PluginCatalog>, String>> + Send {
         std::future::ready(Ok(None))
     }
     fn call(
@@ -48,7 +50,7 @@ pub trait Daemon: Send + Sync + 'static {
 }
 
 impl Daemon for Endpoint {
-    async fn catalog(&self) -> Result<Option<Vec<ToolName>>, String> {
+    async fn catalog(&self) -> Result<Option<protocol::PluginCatalog>, String> {
         let reply = self
             .get("/v1/tools/_catalog")
             .await

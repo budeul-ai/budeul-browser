@@ -6,7 +6,7 @@
 
 **Share a Chromium tab with your AI agent.**
 
-[Download](https://github.com/budeul-ai/budeul-browser/releases) · [Desktop](docs/desktop.md) · [CLI and MCP](docs/agent-guide.md) · [Server](docs/server.md) · [Public search plugins](plugins/README.md)
+[Download](https://github.com/budeul-ai/budeul-browser/releases) · [Desktop](docs/desktop.md) · [CLI and MCP](docs/agent-guide.md) · [Server](docs/server.md) · [Site plugins](plugins/README.md) · [Official plugins](https://github.com/budeul-ai/budeul-browser-plugins)
 
 </div>
 
@@ -34,6 +34,19 @@ For **Codex or Claude Code**, run `budeul-browser skill install` once. In a new 
 
 For an **MCP client**, choose **Copy MCP Command** in the app to connect over stdio. To connect from another machine, [share one workspace over HTTP](docs/agent-guide.md#share-a-workspace-from-an-ubuntu-vm).
 
+## Install a site plugin
+
+With v0.2.0 or later, install a [budeul-ai official plugin](https://github.com/budeul-ai/budeul-browser-plugins) or a plugin from a Git repository you trust.
+
+```sh
+budeul-browser plugin install navermap
+budeul-browser plugin install navershopping
+budeul-browser plugin install git+ssh://git@git.example.com/team/browser-plugins.git --package erp --ref v1.0.0
+budeul-browser plugin list
+```
+
+New conversations on a regular profile automatically see the enabled plugins. Run `budeul-browser plugin tools` in the new workspace, or use MCP `tools/list`. Existing conversations keep their current tools. See [installation and optional restrictions](plugins/README.md) and the [ERP starter](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp).
+
 ## Profiles and workspaces
 
 A **profile** holds cookies and site data. Use separate profiles for different accounts. Each **workspace** has its own tabs, control, and approvals. One agent can run several workspaces in parallel, even within the same profile.
@@ -48,7 +61,7 @@ Press **⌘1** on macOS or **Ctrl+1** on Ubuntu. Choose a profile, then a worksp
 
 When [a task needs help](docs/images/desktop-help.png), select **Take Control**. Choose **Return to Agent** when you finish. Only that workspace pauses.
 
-*The screenshots show the [source build](docs/desktop.md#build-from-source). Releases through v0.1.2 use the earlier overview.*
+*The screenshots show the workspace layout available in v0.2.0.*
 
 ## Connect an agent
 

@@ -13,12 +13,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from fixture import Fixture, Mirror
+from fixture import Fixture, Mirror, fixture_digest
 from public_cases import CASES, check_detail, limit, selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from desktop_mcp import HOST, free_port, private_token
-from installed import MAC, InstalledApp
+from installed import MAC, InstalledApp, Workspace
 
 TOOLS = "navermap_search,navermap_detail,navershopping_search,navershopping_detail"
 
@@ -31,7 +31,10 @@ class DelayedListing(Fixture):
 
     @staticmethod
     def content(u):
-        if u.path == "/place/list" and parse_qs(u.query).get("query") == ["revoked-during-search"]:
+        if u.path == "/place/list" and parse_qs(u.query).get("query") in (
+            ["revoked-during-search"],
+            ["stop-other"],
+        ):
             DelayedListing.arrived.set()
             if not DelayedListing.release.wait(15):
                 return "<p>test deadline</p>"
@@ -91,7 +94,7 @@ def exercise(app, root, mirror, public, rounds=0):
             "plugin",
             "install",
             package + "@latest",
-            *(["--approve-scope"] if mirror else []),
+            *(["--approve-scope", fixture_digest(mirror.root, package)] if mirror and not public else []),
         )
     if public and mirror:
         run(
@@ -102,7 +105,7 @@ def exercise(app, root, mirror, public, rounds=0):
             "--root",
             mirror.root / "1.root.json",
         )
-        run("plugin", "update", public[0], "--approve-scope")
+        run("plugin", "update", public[0], "--approve-scope", fixture_digest(mirror.root, public[0]))
         print(
             "signed rules",
             public[0],
@@ -134,8 +137,13 @@ def exercise(app, root, mirror, public, rounds=0):
 
         app.desktop("create", "account", "--agent-instance-id", "a")
         app.desktop("open", "account")
-        measure(lambda *a: run("--profile", "account", *a), mirror.origin, "generic", rounds)
-        measure(lambda *a: run(*scope, *a), mirror.origin, "site", rounds)
+        regular = ("--profile", "account")
+        auto = run(*regular, "workspace", "ensure", "--thread-id", "bench")["workspace"]
+        run(*regular, "workspace", "open", auto)
+        target = (*regular, "--workspace", auto)
+        assert [t["name"] for t in run(*target, "plugin", "tools")["tools"]] == TOOLS.split(",")
+        measure(lambda *a: run(*regular, *a), mirror.origin, "generic", rounds)
+        measure(lambda *a: run(*target, *a), mirror.origin, "site", rounds)
         return
     run(*scope, "snapshot", ok=False)
     run(*scope, "act", "goto", "about:blank", ok=False)
@@ -174,6 +182,7 @@ def exercise(app, root, mirror, public, rounds=0):
             site,
             query,
             result["status"],
+            result.get("reason"),
             result.get("verified_by"),
             len(result.get("items", [])),
             "ads",
@@ -272,17 +281,26 @@ def exercise(app, root, mirror, public, rounds=0):
         ("twins", "partial"),
         ("onlyads", "partial"),
         ("login", "needs_user"),
+        ("blocked", "blocked"),
     ):
         res = tool("navermap", "search", term, ok=None)
         assert res["status"] == status, (term, res)
         if term == "twins":
             assert tool("navermap", "detail", res["items"][0]["item_id"], ok=False)["status"] == "ambiguous"
+        if term == "blocked":
+            assert res == {"status": "blocked", "reason": "page_check"}
         if term == "login":
             assert res == {"status": "needs_user", "reason": "sign_in"}
     print(
         "PASS stale/duplicate query, empty, duplicate locations, all ads, sign-in stop",
         flush=True,
     )
+    default = tool("navermap", "search", "default-limit", "--call-id", "retry-default")
+    implicit = {"name": "navermap_search", "arguments": {"query": "default-limit"},
+                "_meta": {"ai.budeul.browser/callId": "retry-default"}}
+    assert rpc(port, token, "tools/call", implicit)["structuredContent"] == default
+    assert stdio("tools/call", implicit)["structuredContent"] == default
+    print("PASS implicit and explicit defaults share the same journal entry across CLI and MCP", flush=True)
     run("plugin", "disable", "navermap")
     assert rpc(port, token, "tools/call", replay)["structuredContent"] == {"status": "plugin_disabled"}
     assert len(stdio("tools/list", {})["tools"]) == 2
@@ -300,10 +318,28 @@ def exercise(app, root, mirror, public, rounds=0):
     for query in ["second-term", "before-update"]:
         assert tool("navermap", "search", query, "--limit", "1")["verified_by"] == "frame_query_new_document"
     print("PASS rolled-back rules cannot revive old candidates, A → B → A uses new documents", flush=True)
-    mirror.disabled = ["navermap_detail"]
-    mirror.publish()
-    run("plugin", "refresh")
-    assert len(stdio("tools/list", {})["tools"]) == 3
+    native = Workspace(
+        next(host for host in app.desktop("hosts") if host["profile"] == profile and host["workspace"] == ws)
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        args = ("navermap", "search", "stop-other", "--call-id", "stop-sibling")
+        waiting = pool.submit(tool, *args)
+        try:
+            assert DelayedListing.arrived.wait(15)
+            assert native.read().get("activity") == "places.search"
+            mirror.disabled = ["navermap_detail"]
+            mirror.publish()
+            run("plugin", "refresh")
+            assert len(stdio("tools/list", {})["tools"]) == 3
+            assert run(*scope, "plugin", "tools")["tools"] == stdio("tools/list", {})["tools"]
+        finally:
+            DelayedListing.release.set()
+        saved = waiting.result(timeout=15)
+        assert saved["status"] == "partial"
+        assert tool(*args) == saved
+    DelayedListing.arrived.clear()
+    DelayedListing.release.clear()
+    print("PASS stopping detail preserves an in-flight search and its cached reply", flush=True)
     with ThreadPoolExecutor(max_workers=1) as pool:
         waiting = pool.submit(tool, "navermap", "search", "revoked-during-search", ok=False)
         try:

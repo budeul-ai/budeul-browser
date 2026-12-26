@@ -1,20 +1,30 @@
 //! Versioned, owner-managed rule packages. A single atomic pointer controls all workspaces.
+mod manifest;
+mod official;
 mod registry;
 mod rules;
+mod source;
+pub mod workflow;
 
-use nb_api::{ToolName, site::Site};
+pub use manifest::{Invocation, Manifest};
+use nb_api::{
+    ToolName,
+    site::{Site, SiteTools},
+};
 use registry::Registry;
+use rules::version;
 pub use rules::{BrandRoute, Detail, Package, Search, checked_url};
-use rules::{bundled, version};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use source::Source;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -81,24 +91,133 @@ struct Installed {
     highest: [u32; 3],
     disabled: bool,
     stopped: BTreeSet<String>,
+    #[serde(default)]
+    stopped_at: BTreeMap<String, u64>,
     epoch: u64,
     #[serde(default)]
     revision: u64,
+    #[serde(default)]
+    installation: String,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(deny_unknown_fields)]
 struct Pin {
     version: String,
     sha256: String,
+    #[serde(default)]
+    source: Option<Source>,
+    #[serde(default)]
+    commit: Option<String>,
+    #[serde(default)]
+    tools: Vec<ToolName>,
+}
+
+impl Installed {
+    fn check_update(&self, id: Site, next: &Pin, v: [u32; 3], op: Operation) -> io::Result<()> {
+        let active = &self.active;
+        let same = active.sha256 == next.sha256;
+        let compatible = match (&active.source, &next.source) {
+            (Some(previous), Some(new)) => previous.same_provider(new),
+            (Some(s), None) | (None, Some(s)) => s.official_for(id),
+            (None, None) => true,
+        };
+        if !compatible {
+            return Err(invalid("plugin id already belongs to a different source"));
+        }
+        if active.version == next.version && !same
+            || self
+                .previous
+                .as_ref()
+                .is_some_and(|p| p.version == next.version && p.sha256 != next.sha256)
+        {
+            return Err(invalid("same version has different content"));
+        }
+        if v < self.highest && !same && !matches!(op, Operation::Rollback) {
+            return Err(invalid("downgrade requires rollback"));
+        }
+        Ok(())
+    }
+}
+
+impl Pin {
+    fn exports(&self, id: Site) -> Vec<ToolName> {
+        if self.tools.is_empty() {
+            // Prior catalogs contained only search bindings.
+            vec![id.action(false), id.action(true)]
+        } else {
+            self.tools.clone()
+        }
+    }
+    fn provides(&self, site: Site, tool: ToolName) -> bool {
+        if self.tools.is_empty() {
+            site.action(tool.detail()) == tool
+        } else {
+            self.tools.contains(&tool)
+        }
+    }
+    fn uses_registry(&self, id: Site) -> bool {
+        self.source.as_ref().is_none_or(|s| s.official_for(id))
+    }
+}
+
+struct Artifact {
+    pin: Pin,
+    bytes: Option<Vec<u8>>,
+}
+
+impl Artifact {
+    fn from_source(source: Source, loopback: bool) -> io::Result<(Site, Self)> {
+        let data = source.read()?;
+        let package = Manifest::parse(&data.bytes, loopback)?;
+        let pin = Pin {
+            version: package.version().into(),
+            sha256: digest(&data.bytes),
+            source: Some(source),
+            commit: data.commit,
+            tools: package.names(),
+        };
+        Ok((
+            package.id(),
+            Self {
+                pin,
+                bytes: Some(data.bytes),
+            },
+        ))
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Pinned {
-    pub package: Package,
+    pub manifest: Manifest,
+    pub installation: String,
+    pin: Pin,
     pub digest: String,
-    pub epoch: u64,
+    epoch: u64,
+    stopped_at: BTreeMap<String, u64>,
     pub revision: u64,
 }
+impl Pinned {
+    /// A local package stop invalidates every tool. A signed stop carries
+    /// the monotonic index serial of this tool or its search prerequisite.
+    #[must_use]
+    pub fn epoch_for(&self, tool: ToolName) -> (u64, u64) {
+        (
+            self.epoch,
+            stop_serial(&self.manifest, tool, &self.stopped_at),
+        )
+    }
+}
+
+fn stop_serial(manifest: &Manifest, tool: ToolName, stops: &BTreeMap<String, u64>) -> u64 {
+    let serial = |t: ToolName| stops.get(t.as_str()).copied().unwrap_or_default();
+    let direct = serial(tool);
+    if matches!(manifest, Manifest::Search(_)) && tool.detail() {
+        direct.max(serial(manifest.id().action(false)))
+    } else {
+        direct
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
@@ -120,9 +239,35 @@ impl Store {
         Self { dir, loopback }
     }
     pub fn check(&self, file: &Path) -> io::Result<Value> {
-        let bytes = read_small(file, 65536)?;
-        let package = Package::parse(&bytes, self.loopback)?;
-        Ok(json!({"id":package.id,"version":package.version,"sha256":digest(&bytes),"valid":true}))
+        self.pack(file, None)
+    }
+
+    /// Validate the actual bytes used for installation. An offline mirror can
+    /// distribute the resulting self-contained JSON with the same digest.
+    pub fn pack(&self, file: &Path, out: Option<&Path>) -> io::Result<Value> {
+        let input = file.to_str().ok_or_else(|| invalid("invalid path"))?;
+        let source = Source::parse(input, None, None)?;
+        if !matches!(source, Source::Local { .. }) {
+            return Err(invalid("expected a local file or directory"));
+        }
+        let bytes = source.read()?.bytes;
+        let package = Manifest::parse(&bytes, self.loopback)?;
+        if let Some(path) = out {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .mode(0o600)
+                .create_new(true)
+                .open(path)?;
+            if let Err(e) = output.write_all(&bytes).and_then(|()| output.sync_all()) {
+                let _ = fs::remove_file(path);
+                return Err(e);
+            }
+        }
+        Ok(json!({
+            "id":package.id(), "version":package.version(), "engine_api":1,
+            "sha256":digest(&bytes), "valid":true, "tools":package.names(),
+            "permissions":package.scope(),
+        }))
     }
     fn check_dir(&self) -> io::Result<()> {
         let meta = fs::symlink_metadata(&self.dir)?;
@@ -158,6 +303,12 @@ impl Store {
         file.lock()?;
         Ok(file)
     }
+    /// Fast path for launchers on an installation with no plugin configuration.
+    #[must_use]
+    pub fn has_catalog(&self) -> bool {
+        self.dir.join("catalog.json").is_file()
+    }
+
     fn catalog(&self) -> io::Result<Catalog> {
         self.check_dir()?;
         match read_small(&self.dir.join("catalog.json"), 4 * 1024 * 1024) {
@@ -192,22 +343,49 @@ impl Store {
         c.installed = self.catalog()?.installed;
         if let Some(index) = c.registry.as_ref().and_then(|r| r.index.as_ref()) {
             for (site, item) in &mut c.installed {
-                let before = item.stopped.len();
-                for tool in ToolName::SITE
-                    .into_iter()
-                    .filter(|t| t.site() == Some(*site))
-                {
-                    if index.disabled.contains(tool.as_str()) {
-                        item.stopped.insert(tool.as_str().to_owned());
+                for tool in item.active.exports(*site) {
+                    let name = tool.as_str();
+                    if index.disabled.contains(name) && item.stopped.insert(name.to_owned()) {
+                        item.stopped_at.insert(name.to_owned(), index.serial);
                     }
-                }
-                if before != item.stopped.len() {
-                    item.epoch += 1;
                 }
             }
         }
         self.save(c)
     }
+    /// A package from a local directory or an independent Git provider is
+    /// usable without access to an unrelated signed mirror.
+    pub fn refresh_for(&self, tools: &[ToolName], layout: Option<Site>) -> io::Result<()> {
+        let catalog = self.catalog()?;
+        if catalog
+            .registry
+            .as_ref()
+            .is_some_and(|reg| reg.due(now(), layout))
+            && catalog.installed.iter().any(|(id, item)| {
+                item.active.uses_registry(*id)
+                    && tools.iter().any(|t| item.active.provides(*id, *t))
+            })
+        {
+            drop(catalog);
+            self.refresh(false, layout)?;
+        }
+        Ok(())
+    }
+    /// On automatic open, renew expired mirror metadata outside the profile
+    /// queue. A mirror outage cannot disable unrelated Git installations.
+    pub fn renew_expired(&self) {
+        let Ok(catalog) = self.catalog() else { return };
+        if catalog.registry.as_ref().is_some_and(|r| r.stale(now()))
+            && catalog
+                .installed
+                .iter()
+                .any(|(id, item)| !item.disabled && item.active.uses_registry(*id))
+        {
+            drop(catalog);
+            let _ = self.refresh(false, None);
+        }
+    }
+
     /// Refresh only metadata. No executable or rule file is downloaded here.
     pub fn refresh(&self, force: bool, layout: Option<Site>) -> io::Result<()> {
         let at = now();
@@ -234,7 +412,7 @@ impl Store {
         }
         Ok(())
     }
-    fn object(&self, id: Site, pin: &Pin) -> io::Result<Package> {
+    fn object(&self, id: Site, pin: &Pin) -> io::Result<Manifest> {
         if pin.sha256.len() != 64 || !pin.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(invalid("invalid package digest"));
         }
@@ -242,14 +420,179 @@ impl Store {
         if digest(&bytes) != pin.sha256 {
             return Err(invalid("plugin integrity check failed"));
         }
-        let package = Package::parse(&bytes, self.loopback)?;
-        if package.id != id || package.version != pin.version {
+        let package = Manifest::parse(&bytes, self.loopback)?;
+        if package.id() != id
+            || package.version() != pin.version
+            || package.names() != pin.exports(id)
+        {
             return Err(invalid("unexpected package id or version"));
         }
         Ok(package)
     }
 
-    pub fn apply(&self, id: Site, op: Operation, approve_scope: bool) -> io::Result<Value> {
+    /// Resolve an explicit owner-supplied source only during installation.
+    pub fn install(
+        &self,
+        input: &str,
+        subdir: Option<&str>,
+        revision: Option<&str>,
+        approve_scope: Option<&str>,
+    ) -> io::Result<Value> {
+        let name = input.strip_suffix("@latest").unwrap_or(input);
+        if let Ok(id) = name.parse::<Site>() {
+            if subdir.is_some() {
+                return Err(invalid("use --package only with a repository or directory"));
+            }
+            if revision.is_none() {
+                return self.apply(id, Operation::Install, approve_scope);
+            }
+            let source = Source::parse(official::REPOSITORY, Some(id.id()), revision)?;
+            return self.install_from(source, Some(id), approve_scope);
+        }
+        let source = Source::parse(input, subdir, revision)?;
+        self.install_from(source, None, approve_scope)
+    }
+
+    fn install_from(
+        &self,
+        source: Source,
+        expected: Option<Site>,
+        approve_scope: Option<&str>,
+    ) -> io::Result<Value> {
+        let (id, artifact) = Artifact::from_source(source, self.loopback)?;
+        if expected.is_some_and(|e| e != id) {
+            return Err(invalid("unexpected plugin id"));
+        }
+        let _updates = self.lock("updates.lock")?;
+        let _writer = self.lock("catalog.lock")?;
+        let mut c = self.catalog()?;
+        self.publish(&mut c, id, Operation::Install, approve_scope, artifact)
+    }
+
+    /// Only consider a digest explicitly owned by this installation. Never
+    /// sweep the directory, follow a link or remove externally changed data.
+    fn discard(&self, catalog: &Catalog, object: &Pin) -> io::Result<()> {
+        let hash = &object.sha256;
+        if hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || catalog.installed.values().any(|item| {
+                item.active.sha256 == *hash
+                    || item.previous.as_ref().is_some_and(|p| p.sha256 == *hash)
+            })
+        {
+            return Ok(());
+        }
+        let file = self.dir.join(hash);
+        if let Ok(data) = read_small(&file, source::LIMIT)
+            && digest(&data) == *hash
+        {
+            fs::remove_file(file)?;
+        }
+        Ok(())
+    }
+
+    /// The catalog pointer is always changed before releasing the previous
+    /// rollback copy. A failed validation or write preserves the old version.
+    fn publish(
+        &self,
+        catalog: &mut Catalog,
+        id: Site,
+        op: Operation,
+        approve_scope: Option<&str>,
+        artifact: Artifact,
+    ) -> io::Result<Value> {
+        let previous = catalog.installed.get(&id).and_then(|i| i.previous.clone());
+        self.activate(catalog, id, op, approve_scope, artifact)?;
+        self.save(catalog)?;
+        if let Some(pin) = previous {
+            self.discard(catalog, &pin)?;
+        }
+        self.summary(catalog, Some(id))
+    }
+
+    pub fn uninstall(&self, id: Site) -> io::Result<Value> {
+        let _updates = self.lock("updates.lock")?;
+        let _writer = self.lock("catalog.lock")?;
+        let mut catalog = self.catalog()?;
+        let removed = catalog
+            .installed
+            .remove(&id)
+            .ok_or_else(|| invalid("plugin not installed"))?;
+        self.save(&catalog)?;
+        for pin in std::iter::once(&removed.active).chain(removed.previous.iter()) {
+            self.discard(&catalog, pin)?;
+        }
+        Ok(json!({"id":id,"uninstalled":true}))
+    }
+
+    /// Expand package grants only after the metadata refresh. An explicit
+    /// tool grant is kept intact and must pass the daemon's strict check.
+    pub fn prepare_tools(
+        &self,
+        ids: &[Site],
+        explicit: Option<&SiteTools>,
+    ) -> io::Result<Option<SiteTools>> {
+        if ids.is_empty() {
+            if let Some(tools) = explicit {
+                if tools.names().len() > 64 {
+                    return Err(invalid("select at most 64 plugin tools"));
+                }
+                let _ = self.refresh_for(tools.names(), None);
+            } else {
+                self.renew_expired();
+            }
+            return Ok(explicit.cloned());
+        }
+        if explicit.is_some()
+            || ids.len() > 64
+            || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+        {
+            return Err(invalid(
+                "select distinct packages or explicit tools, not both",
+            ));
+        }
+        let before = self.catalog()?;
+        if ids.iter().any(|id| {
+            before
+                .installed
+                .get(id)
+                .is_some_and(|item| item.active.uses_registry(*id))
+        }) {
+            let _ = self.refresh(false, None);
+        }
+        let current = self.catalog()?;
+        let mut selected = Vec::new();
+        for id in ids {
+            let item = current
+                .installed
+                .get(id)
+                .ok_or_else(|| invalid("plugin not installed"))?;
+            if before.installed.get(id).is_none_or(|old| {
+                old.installation != item.installation || old.active.sha256 != item.active.sha256
+            }) {
+                return Err(invalid(
+                    "plugin changed during workspace open; review and reopen",
+                ));
+            }
+            let manifest = self.object(*id, &item.active)?;
+            let start = selected.len();
+            for tool in manifest.names() {
+                match Self::authorize(&current, &manifest, &item.active, tool) {
+                    Ok(()) => selected.push(tool),
+                    Err("plugin_disabled") => (),
+                    Err(reason) => return Err(invalid(reason)),
+                }
+            }
+            if selected.len() == start {
+                return Err(invalid("no enabled plugin tools"));
+            }
+        }
+        SiteTools::selection(selected)
+            .map(Some)
+            .map_err(|error| invalid(&error))
+    }
+
+    pub fn apply(&self, id: Site, op: Operation, approve_scope: Option<&str>) -> io::Result<Value> {
         if matches!(op, Operation::Disable) {
             let _writer = self.lock("catalog.lock")?;
             let mut c = self.catalog()?;
@@ -265,12 +608,16 @@ impl Store {
         let _updates = self.lock("updates.lock")?;
         let mut c = self.catalog()?;
         let requested_epoch = c.installed.get(&id).map(|entry| entry.epoch);
-        if let Some(reg) = &mut c.registry {
+        if c.installed
+            .get(&id)
+            .is_none_or(|e| e.active.uses_registry(id))
+            && let Some(reg) = &mut c.registry
+        {
             let result = reg.refresh(now());
             self.apply_index(&mut c)?;
             result?;
         }
-        let downloaded = Self::next_pin(&c, id, op)?;
+        let downloaded = self.next_pin(&c, id, op)?;
         let _writer = self.lock("catalog.lock")?;
         c.installed = self.catalog()?.installed;
         if matches!(op, Operation::Enable)
@@ -278,119 +625,199 @@ impl Store {
         {
             return Err(invalid("new stop during enable; review current status"));
         }
-        self.activate(&mut c, id, op, approve_scope, downloaded)?;
-        self.save(&c)?;
-        self.summary(&c, Some(id))
+        self.publish(&mut c, id, op, approve_scope, downloaded)
     }
 
-    fn next_pin(c: &Catalog, id: Site, op: Operation) -> io::Result<(Pin, Option<Vec<u8>>)> {
+    fn next_pin(&self, c: &Catalog, id: Site, op: Operation) -> io::Result<Artifact> {
         let old = c.installed.get(&id);
-        Ok(match op {
-            Operation::Enable | Operation::Rollback => {
-                let item = old.ok_or_else(|| invalid("plugin not installed"))?;
-                let pin = if matches!(op, Operation::Enable) {
-                    &item.active
-                } else {
-                    item.previous
-                        .as_ref()
-                        .ok_or_else(|| invalid("no previous version"))?
-                };
-                (pin.clone(), None)
+        if !matches!(op, Operation::Install) && old.is_none() {
+            return Err(invalid("plugin not installed"));
+        }
+        if matches!(op, Operation::Enable | Operation::Rollback) {
+            let item = old.ok_or_else(|| invalid("plugin not installed"))?;
+            let pin = if matches!(op, Operation::Enable) {
+                &item.active
+            } else {
+                item.previous
+                    .as_ref()
+                    .ok_or_else(|| invalid("no previous version"))?
+            };
+            return Ok(Artifact {
+                pin: pin.clone(),
+                bytes: None,
+            });
+        }
+        if let Some(reg) = &c.registry
+            && old.is_none_or(|v| v.active.uses_registry(id))
+        {
+            let release = reg
+                .latest(id, true)
+                .ok_or_else(|| invalid("no compatible signed release"))?;
+            let bytes = reg.fetch(&format!("{}.json", release.sha256))?;
+            if digest(&bytes) != release.sha256 {
+                return Err(invalid("package checksum mismatch"));
             }
-            _ => {
-                if let Some(reg) = &c.registry {
-                    let r = reg
-                        .latest(id, true)
-                        .ok_or_else(|| invalid("no compatible signed release"))?;
-                    let bytes = reg.fetch(&format!("{}.json", r.sha256))?;
-                    if digest(&bytes) != r.sha256 {
-                        return Err(invalid("package checksum mismatch"));
-                    }
-                    (
-                        Pin {
-                            version: r.version.clone(),
-                            sha256: r.sha256.clone(),
-                        },
-                        Some(bytes),
-                    )
-                } else {
-                    let bytes = bundled(id);
-                    let p = Package::parse(bytes, false)?;
-                    (
-                        Pin {
-                            version: p.version,
-                            sha256: digest(bytes),
-                        },
-                        Some(bytes.to_owned()),
-                    )
-                }
-            }
-        })
+            let package = Manifest::parse(&bytes, self.loopback)?;
+            let pin = Pin {
+                version: release.version.clone(),
+                sha256: release.sha256.clone(),
+                source: None,
+                commit: None,
+                tools: package.names(),
+            };
+            return Ok(Artifact {
+                pin,
+                bytes: Some(bytes),
+            });
+        }
+        let source = if matches!(op, Operation::Update) {
+            old.and_then(|v| v.active.source.clone())
+                .unwrap_or_else(|| Source::official(id))
+        } else {
+            Source::official(id)
+        };
+        let (actual, artifact) = Artifact::from_source(source, self.loopback)?;
+        if actual != id {
+            return Err(invalid("wrong plugin id at source"));
+        }
+        Ok(artifact)
     }
+
+    /// Approval is a comparison with immutable package bytes, never a
+    /// blanket permission to take whatever a moving branch returns next.
+    fn review_scope(
+        &self,
+        old: Option<&Installed>,
+        next: &Pin,
+        proposed: &Manifest,
+        approval: Option<&str>,
+    ) -> io::Result<Option<String>> {
+        if let Some(expected) = approval {
+            if expected != next.sha256 {
+                return Err(invalid(
+                    "the package differs from the approved SHA-256; review again without --approve-scope",
+                ));
+            }
+            // Approval gives new access to future conversations only. Safe
+            // changes to extraction rules can keep the current installation.
+            if let Some(prior) = old
+                && next.sha256 != prior.active.sha256
+                && proposed.expands(&self.object(proposed.id(), &prior.active)?)
+            {
+                let id = nb_api::new_call_id("install").map_err(io::Error::other)?;
+                return Ok(Some(id.as_str().to_owned()));
+            }
+            return Ok(None);
+        }
+        let id = proposed.id();
+        let prior = if let Some(item) = old {
+            if item.active.sha256 == next.sha256 {
+                return Ok(None);
+            }
+            let active = self.object(id, &item.active)?;
+            if !proposed.expands(&active) {
+                return Ok(None);
+            }
+            Some(active)
+        } else {
+            if !next.uses_registry(id) || official::trusted(id, &next.sha256) {
+                return Ok(None);
+            }
+            None
+        };
+        let describe = |manifest: &Manifest| {
+            json!({
+                "version":manifest.version(),"permissions":manifest.scope(),"tools":manifest.names()
+            })
+        };
+        let review = json!({
+            "id":id,"current":prior.as_ref().map(describe),"proposed":describe(proposed),
+            "commit":next.commit,"sha256":next.sha256,
+            "changed_tools":proposed.changed_tools(prior.as_ref()),
+        });
+        Err(invalid(&format!(
+            "review plugin scope {review} and retry only after inspection with --approve-scope {}",
+            next.sha256
+        )))
+    }
+
     fn activate(
         &self,
         c: &mut Catalog,
         id: Site,
         op: Operation,
-        approve_scope: bool,
-        downloaded: (Pin, Option<Vec<u8>>),
+        approve_scope: Option<&str>,
+        downloaded: Artifact,
     ) -> io::Result<()> {
         let old = c.installed.get(&id);
         if old.is_none() && !matches!(op, Operation::Install) {
             return Err(invalid("plugin not installed"));
         }
-        let (next, bytes) = downloaded;
+        let Artifact { pin: next, bytes } = downloaded;
         if let Some(reg) = &c.registry {
-            trusted(reg, id, &next).map_err(invalid)?;
-            if reg.index.as_ref().is_some_and(|index| {
-                index
-                    .disabled
-                    .iter()
-                    .any(|s| s.starts_with(&format!("{}_", id.id())))
-            }) {
+            verify_registry(reg, id, &next).map_err(invalid)?;
+            if !matches!(op, Operation::Enable)
+                && reg.index.as_ref().is_some_and(|index| {
+                    next.exports(id)
+                        .iter()
+                        .any(|s| index.disabled.contains(s.as_str()))
+                })
+            {
                 return Err(invalid("package has remotely disabled actions"));
             }
         }
+        if next.source.is_none() && c.registry.is_none() && !official::trusted(id, &next.sha256) {
+            return Err(invalid("unknown source"));
+        }
         let p = if let Some(bytes) = &bytes {
-            let p = Package::parse(bytes, self.loopback)?;
-            if p.id != id || p.version != next.version {
-                return Err(invalid("wrong package version or id"));
-            }
-            p
+            Manifest::parse(bytes, self.loopback)?
         } else {
             self.object(id, &next)?
         };
-        let baseline = old.map_or_else(
-            || Package::parse(bundled(id), false),
-            |o| {
-                if o.active == next || approve_scope {
-                    Ok(p.clone())
-                } else {
-                    self.object(id, &o.active)
-                }
-            },
-        )?;
-        if p.expands(&baseline) && !approve_scope {
-            return Err(invalid("scope expansion requires --approve-scope"));
+        if p.id() != id || p.version() != next.version || p.names() != next.exports(id) {
+            return Err(invalid("wrong package version, id or tools"));
         }
-        let v = version(&p.version)?;
+        for (other, installed) in &c.installed {
+            if *other != id
+                && installed
+                    .active
+                    .exports(*other)
+                    .iter()
+                    .any(|t| p.names().contains(t))
+            {
+                return Err(invalid("tool name already belongs to another plugin"));
+            }
+        }
+        let v = version(p.version())?;
         if let Some(item) = old {
-            if item.active.version == p.version && item.active != next {
-                return Err(invalid("same version has different content"));
-            }
-            if v < item.highest && item.active != next && !matches!(op, Operation::Rollback) {
-                return Err(invalid("downgrade requires rollback"));
-            }
+            item.check_update(id, &next, v, op)?;
         }
+        let replacement = self.review_scope(old, &next, &p, approve_scope)?;
         if let Some(bytes) = bytes {
             atomic(&self.dir, &self.dir.join(&next.sha256), &bytes)?;
         }
         if let Some(item) = c.installed.get_mut(&id) {
-            if matches!(op, Operation::Enable) {
-                item.disabled = false;
-                item.stopped.clear();
+            if let Some(installation) = replacement {
+                item.installation = installation;
             }
-            if next != item.active {
+            if matches!(op, Operation::Enable) {
+                if let Some(index) = c.registry.as_ref().and_then(|r| r.index.as_ref()) {
+                    let names = next.exports(id);
+                    if names.iter().all(|t| index.disabled.contains(t.as_str()))
+                        || matches!(p, Manifest::Search(_))
+                            && index.disabled.contains(id.action(false).as_str())
+                    {
+                        return Err(invalid("all package actions are remotely disabled"));
+                    }
+                    item.stopped.retain(|name| index.disabled.contains(name));
+                } else {
+                    item.stopped.clear();
+                }
+                item.disabled = false;
+            }
+            if next.sha256 == item.active.sha256 {
+                item.active = next;
+            } else {
                 item.revision = item
                     .revision
                     .checked_add(1)
@@ -407,8 +834,13 @@ impl Store {
                     highest: v,
                     disabled: false,
                     stopped: BTreeSet::new(),
+                    stopped_at: BTreeMap::new(),
                     epoch: 0,
                     revision: 0,
+                    installation: nb_api::new_call_id("install")
+                        .map_err(io::Error::other)?
+                        .as_str()
+                        .to_owned(),
                 },
             );
         }
@@ -431,108 +863,231 @@ impl Store {
             if id.is_some_and(|id| id != *site) {
                 continue;
             }
-            let intact = self.object(*site, &entry.active).is_ok();
-            let state = |t| {
-                if !intact {
-                    return "plugin_revoked";
-                }
-                Self::authorize(c, *site, &entry.active, t)
-                    .err()
-                    .unwrap_or("enabled")
+            let manifest = self.object(*site, &entry.active).ok();
+            let active = &entry.active;
+            let names = active.exports(*site);
+            let state = |tool| {
+                manifest.as_ref().map_or("plugin_revoked", |m| {
+                    Self::authorize(c, m, active, tool)
+                        .err()
+                        .unwrap_or("enabled")
+                })
             };
-            list.push(json!({"id":site,"version":entry.active.version,"sha256":entry.active.sha256,
-                "previous":entry.previous.as_ref().map(|p|&p.version),"search":state(site.action(false)),"detail":state(site.action(true)),
-                "update":update_status(c,*site,&entry.active),"latest":reg.and_then(|r|r.latest(*site,true)).map(|r|&r.version)}));
+            let by_tool = names
+                .iter()
+                .map(|t| (t.as_str(), state(*t)))
+                .collect::<BTreeMap<_, _>>();
+            let enabled = names
+                .iter()
+                .filter(|t| by_tool[t.as_str()] == "enabled")
+                .collect::<Vec<_>>();
+            let status = if enabled.is_empty() {
+                state(names[0])
+            } else if enabled.len() == names.len() {
+                "enabled"
+            } else {
+                "partial"
+            };
+            let mut info = json!({
+                "id":site, "version":active.version, "sha256":active.sha256,
+                "previous":entry.previous.as_ref().map(|p|&p.version),
+                "source":active.source, "commit":active.commit,
+                "official":active.source.as_ref().is_some_and(|v|v.official_for(*site)),
+                "tools":names, "status":status, "tool_status":by_tool,"available_tools":enabled,
+                "permissions":manifest.as_ref().map(Manifest::scope),
+                "update":update_status(c,*site,active),
+                "latest":reg.and_then(|r|r.latest(*site,true)).map(|r|&r.version),
+            });
+            if names == [site.action(false), site.action(true)] {
+                info["search"] = json!(state(names[0]));
+                info["detail"] = json!(state(names[1]));
+            }
+            if id.is_some()
+                && let Some(m) = manifest
+            {
+                info["specs"] = json!(
+                    names
+                        .into_iter()
+                        .filter_map(|tool| m.spec(tool))
+                        .collect::<Vec<_>>()
+                );
+            }
+            list.push(info);
         }
-        Ok(
-            json!({"plugins":list,"registry":reg.map_or("bundled",|_|"signed"),
+        Ok(json!({
+            "plugins":list,"registry":reg.map_or("git",|_|"signed"),
             "last_checked":reg.map(|r|r.checked),"root_version":reg.map(|r|r.root.version),
-            "expires":reg.and_then(|r|r.index.as_ref()).map(|i|i.expires)}),
-        )
+            "expires":reg.and_then(|r|r.index.as_ref()).map(|i|i.expires)
+        }))
     }
-    fn authorize(c: &Catalog, site: Site, pin: &Pin, tool: ToolName) -> Result<(), &'static str> {
+    fn authorize(
+        c: &Catalog,
+        manifest: &Manifest,
+        pin: &Pin,
+        tool: ToolName,
+    ) -> Result<(), &'static str> {
+        let site = manifest.id();
         let entry = c.installed.get(&site).ok_or("plugin_disabled")?;
+        let stopped = |name: &ToolName| {
+            entry.stopped.contains(name.as_str())
+                || c.registry
+                    .as_ref()
+                    .and_then(|r| r.index.as_ref())
+                    .is_some_and(|idx| idx.disabled.contains(name.as_str()))
+        };
         if entry.disabled
-            || entry.stopped.contains(tool.as_str())
-            || entry.stopped.contains(site.action(false).as_str())
+            || stopped(&tool)
+            || matches!(manifest, Manifest::Search(_))
+                && tool.detail()
+                && stopped(&site.action(false))
         {
             return Err("plugin_disabled");
         }
         if let Some(reg) = &c.registry {
-            trusted(reg, site, pin)?;
-        } else if pin.sha256 != digest(bundled(site)) {
+            verify_registry(reg, site, pin)?;
+        } else if pin.source.is_none() && !official::trusted(site, &pin.sha256) {
             return Err("plugin_revoked");
         }
         Ok(())
     }
-    pub fn pin(&self, tool: ToolName) -> Result<Pinned, &'static str> {
-        let site = tool.site().ok_or("forbidden")?;
-        let c = self.catalog().map_err(|_| "plugin_disabled")?;
-        let item = c.installed.get(&site).ok_or("plugin_disabled")?;
-        Self::authorize(&c, site, &item.active, tool)?;
-        let package = self
-            .object(site, &item.active)
+
+    fn provider(catalog: &Catalog, tool: ToolName) -> Result<(Site, &Installed), &'static str> {
+        let mut providers = catalog
+            .installed
+            .iter()
+            .filter(|(id, item)| item.active.provides(**id, tool));
+        let (&id, item) = providers.next().ok_or("plugin_disabled")?;
+        if providers.next().is_some() {
+            return Err("forbidden");
+        }
+        Ok((id, item))
+    }
+
+    fn load(&self, id: Site, item: &Installed) -> Result<Pinned, &'static str> {
+        let manifest = self
+            .object(id, &item.active)
             .map_err(|_| "plugin_revoked")?;
         Ok(Pinned {
-            package,
+            manifest,
+            pin: item.active.clone(),
+            installation: item.installation.clone(),
             digest: item.active.sha256.clone(),
             epoch: item.epoch,
+            stopped_at: item.stopped_at.clone(),
             revision: item.revision,
         })
     }
-    /// A normal update preserves the current in-flight pin, a stop or revocation does not.
+
+    pub fn pin(&self, tool: ToolName) -> Result<Pinned, &'static str> {
+        let catalog = self.catalog().map_err(|_| "plugin_disabled")?;
+        let (id, item) = Self::provider(&catalog, tool)?;
+        let held = self.load(id, item)?;
+        Self::authorize(&catalog, &held.manifest, &held.pin, tool)?;
+        Ok(held)
+    }
+
+    /// Snapshot active installations for a new regular workspace. The caller
+    /// must keep these installation IDs, not look the names up a second time.
+    /// This step only reads local data. Mirror renewal occurs before the profile queue.
+    pub fn active_tools(&self) -> io::Result<Vec<(ToolName, Arc<Pinned>)>> {
+        let catalog = match self.catalog() {
+            Ok(catalog) => catalog,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut selected = Vec::new();
+        for (&id, entry) in &catalog.installed {
+            if entry.disabled {
+                continue;
+            }
+            let Ok(manifest) = self.load(id, entry) else {
+                continue;
+            };
+            let held = Arc::new(manifest);
+            for tool in held.manifest.names() {
+                if Self::authorize(&catalog, &held.manifest, &held.pin, tool).is_ok() {
+                    selected.push((tool, Arc::clone(&held)));
+                }
+            }
+        }
+        Ok(selected)
+    }
+
+    /// One coherent catalog per discovery request. Verify each distinct
+    /// package once, including when it exports dozens of tools. Nothing is
+    /// cached across requests. Disabled actions remain independently filtered.
+    pub fn resolve<'a>(
+        &'a self,
+        tools: &'a [ToolName],
+    ) -> impl Iterator<Item = (ToolName, Result<Arc<Pinned>, &'static str>)> + 'a {
+        let catalog = self.catalog().ok();
+        let mut objects = BTreeMap::new();
+        tools.iter().copied().map(move |tool| {
+            let pin = catalog.as_ref().ok_or("plugin_disabled").and_then(|c| {
+                let (id, item) = Self::provider(c, tool)?;
+                let held = objects
+                    .entry(id)
+                    .or_insert_with(|| self.load(id, item).map(Arc::new))
+                    .clone()?;
+                Self::authorize(c, &held.manifest, &held.pin, tool)?;
+                Ok(held)
+            });
+            (tool, pin)
+        })
+    }
+
     pub fn recheck(&self, tool: ToolName, held: &Pinned) -> Result<(), &'static str> {
-        let site = tool.site().ok_or("forbidden")?;
-        if held.package.id != site {
+        let site = held.manifest.id();
+        if !held.pin.provides(site, tool) {
             return Err("forbidden");
         }
         let c = self.catalog().map_err(|_| "index_stale")?;
-        if c.installed.get(&site).is_none_or(|i| i.epoch != held.epoch) {
+        if c.installed.get(&site).is_none_or(|i| {
+            i.installation != held.installation
+                || (i.epoch, stop_serial(&held.manifest, tool, &i.stopped_at))
+                    != held.epoch_for(tool)
+        }) {
             return Err("plugin_disabled");
         }
-        Self::authorize(
-            &c,
-            site,
-            &Pin {
-                sha256: held.digest.clone(),
-                version: held.package.version.clone(),
-            },
-            tool,
-        )
+        Self::authorize(&c, &held.manifest, &held.pin, tool)
     }
+
     #[must_use]
     pub fn update_status(&self, held: &Pinned) -> &'static str {
         self.catalog().map_or("unknown", |c| {
-            update_status(
-                &c,
-                held.package.id,
-                &Pin {
-                    sha256: held.digest.clone(),
-                    version: held.package.version.clone(),
-                },
-            )
+            update_status(&c, held.manifest.id(), &held.pin)
         })
     }
 }
-fn trusted(reg: &Registry, site: Site, pin: &Pin) -> Result<(), &'static str> {
-    let Some(index) = reg.index.as_ref() else {
-        return Err("index_stale");
-    };
+
+fn verify_registry(reg: &Registry, site: Site, pin: &Pin) -> Result<(), &'static str> {
+    let index = reg.index.as_ref().ok_or("index_stale")?;
+    if index.revoked.contains(&pin.sha256) {
+        return Err("plugin_revoked");
+    }
+    if !pin.uses_registry(site) {
+        // A Git package is independent of the mirror and cannot replace a
+        // mirror's package or escape its sticky revocation list.
+        if index.releases.iter().any(|r| r.id == site) {
+            return Err("plugin_revoked");
+        }
+        return Ok(());
+    }
     if reg.stale(now()) {
         return Err("index_stale");
     }
-    if index.revoked.contains(&pin.sha256)
-        || (!index.releases.iter().any(|r| {
-            r.id == site && r.version == pin.version && r.sha256 == pin.sha256 && r.engine_api == 1
-        }) && pin.sha256 != digest(bundled(site)))
+    if !index.releases.iter().any(|r| {
+        r.id == site && r.version == pin.version && r.sha256 == pin.sha256 && r.engine_api == 1
+    }) && !official::trusted(site, &pin.sha256)
     {
         return Err("plugin_revoked");
     }
     Ok(())
 }
 fn update_status(c: &Catalog, site: Site, pin: &Pin) -> &'static str {
-    let Some(r) = c.registry.as_ref() else {
-        return "current";
+    let Some(r) = c.registry.as_ref().filter(|_| pin.uses_registry(site)) else {
+        // A normal Git call never contacts its upstream from the daemon.
+        return "unknown";
     };
     if r.stale(now()) {
         return "unknown";
@@ -550,135 +1105,4 @@ fn update_status(c: &Catalog, site: Site, pin: &Pin) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    struct Temp(PathBuf);
-    impl Temp {
-        fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(nb_api::new_call_id("rules").expect("id").as_str());
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&path)
-                .expect("temp");
-            Self(path)
-        }
-    }
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn bundled_sites_and_the_mcp_catalog_agree() {
-        let mut names = BTreeSet::new();
-        for site in Site::ALL {
-            assert_eq!(site.id().parse::<Site>(), Ok(site));
-            let package = Package::parse(bundled(site), false).expect("bundled rules");
-            assert_eq!(package.id, site);
-            for detail in [false, true] {
-                let tool = site.action(detail);
-                assert_eq!(tool.site(), Some(site));
-                assert_eq!(tool.detail(), detail);
-                assert!(ToolName::SITE.contains(&tool));
-                assert!(!ToolName::ALL.contains(&tool));
-                let spec = nb_api::site::spec(tool).expect("public tool schema");
-                assert_eq!(spec["name"], tool.as_str());
-                assert!(names.insert(tool.as_str()));
-                let proof = if detail {
-                    &package.detail.binding
-                } else {
-                    &package.search.binding
-                };
-                let verification = &spec["outputSchema"]["oneOf"][0]["properties"]["verified_by"];
-                if detail {
-                    assert_eq!(verification["const"], proof.as_str());
-                } else {
-                    assert!(
-                        verification["enum"]
-                            .as_array()
-                            .expect("evidence")
-                            .contains(&json!(proof))
-                    );
-                }
-            }
-        }
-        assert_eq!(names.len(), ToolName::SITE.len());
-    }
-
-    #[test]
-    fn disable_does_not_wait_for_download_or_revive_old_pins() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let id = Site::Navermap;
-        let action = id.action(false);
-        store.apply(id, Operation::Install, false).expect("install");
-        let first = store.pin(action).expect("pinned");
-        let held = store.lock("updates.lock").expect("ongoing metadata fetch");
-        let (notify, wait) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                store.apply(id, Operation::Disable, false).expect("stop");
-                notify.send(()).expect("signal");
-            });
-            let stopped = wait.recv_timeout(std::time::Duration::from_secs(3));
-            drop(held);
-            stopped.expect("stop must not block");
-        });
-        assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
-        store.apply(id, Operation::Enable, false).expect("enable");
-        assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
-        assert!(store.pin(action).is_ok());
-    }
-
-    #[test]
-    fn tamper_is_visible_and_reinstall_restores_verified_bytes() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let id = Site::Navershopping;
-        store.apply(id, Operation::Install, false).expect("install");
-        let pin = store.pin(id.action(false)).expect("pinned");
-        fs::write(store.dir.join(pin.digest), b"{}").expect("tamper test blob");
-        assert_eq!(
-            store.describe(Some(id)).expect("report")["plugins"][0]["search"],
-            "plugin_revoked"
-        );
-        assert!(store.pin(id.action(true)).is_err());
-        store.apply(id, Operation::Install, false).expect("repair");
-        assert!(store.pin(id.action(true)).is_ok());
-    }
-
-    #[test]
-    fn rules_are_closed_and_expansions_are_explicit() {
-        let original = Package::parse(bundled(Site::Navermap), false).expect("packaged map");
-        let mut update = original.clone();
-        update.search.input_names = vec!["새 검색창".to_owned()];
-        assert!(!update.expands(&original));
-        update.search.paths.push("/other".to_owned());
-        assert!(update.expands(&original));
-        let mut value = json!(original);
-        value["code"] = json!("no script");
-        assert!(Package::parse(value.to_string().as_bytes(), false).is_err());
-        for url in [
-            "https://map.naver.com.example.com/",
-            "https://name@map.naver.com/",
-            "https://map.naver.com:81/",
-            "file:///tmp/site",
-            "http://127.0.0.1:5000/",
-            "https://pay.naver.com/",
-        ] {
-            assert!(checked_url(url, false).is_err(), "{url}");
-        }
-        for v in [
-            "1.0",
-            "1.0.0.0",
-            "0.00.1",
-            "1.a.1",
-            "1.0.0-dev",
-            "4294967296.0.0",
-        ] {
-            assert!(version(v).is_err());
-        }
-    }
-}
+mod tests;

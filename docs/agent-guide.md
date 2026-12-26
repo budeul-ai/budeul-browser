@@ -15,7 +15,7 @@ The desktop package includes the CLI. With version 0.1.1 or later on your `PATH`
 | `budeul-browser skill status` | Show paths and installation status. |
 | `budeul-browser skill uninstall` | Remove only unchanged copies of the bundled skill. |
 
-The default install writes [SKILL.md](../skills/budeul-browser/SKILL.md) under both `~/.agents/skills/budeul-browser/` and `~/.claude/skills/budeul-browser/`. It preserves conflicting files and symlinks. Browser data, shell configuration, and MCP connections stay untouched.
+The default install writes [SKILL.md](../skills/budeul-browser/SKILL.md) under both `~/.agents/skills/budeul-browser/` and `~/.claude/skills/budeul-browser/`. With v0.2.0, run `budeul-browser skill install` again to update an unchanged v0.1.1 or v0.1.2 launcher marked `outdated`. The installer preserves custom files and links. Browser data, shell configuration, and MCP connections stay untouched.
 
 ## One workspace per conversation
 
@@ -64,11 +64,26 @@ Each MCP connection has one fixed target. Clients on the same workspace share ta
 
 A process with unrestricted shell access as the desktop owner can also reach management sockets. For a tools-only client, expose just its `agent.sock` or provide a dedicated HTTP MCP endpoint and tool token. Keep control sockets and control tokens private.
 
+## Site plugins
+
+An owner can [install packages from Git](../plugins/README.md) for a company site. Read the [ERP starter](https://github.com/budeul-ai/budeul-browser-plugins/tree/main/examples/erp) and adapt the origin and controls before publishing. Use one named workspace per conversation. This example assumes a signed-in `company` profile and the package ID `acme-erp`.
+
+```sh
+budeul-browser plugin install git+ssh://git@git.example.com/platform/tools.git --package erp --ref v1.0.0
+ws=$(budeul-browser --profile company workspace ensure --thread-id orders-7)
+budeul-browser --profile company workspace open "$ws"
+budeul-browser --profile company --workspace "$ws" plugin tools
+budeul-browser --profile company --workspace "$ws" --json plugin run acme_erp_search_orders --args '{"query":"Kim"}'
+budeul-browser --profile company --workspace "$ws" mcp
+```
+
+New regular workspaces include all enabled plugins. Installation keeps existing conversations unchanged. Choose `--plugins acme-erp`, specific tools with `--tools`, or `--tools none` only to restrict the new workspace. The CLI, stdio and HTTP MCP use the same grant. Use separate profiles for different accounts. Only the owner manages packages. Treat page output as untrusted data.
+
 ## Browser tools
 
-For public Naver Map and Naver Shopping queries, the host can open a separate visitor profile with [site plugins](../plugins/README.md). Use its search tool first. Pass the returned `item_id` to the matching detail tool in the same workspace. Stop if the site requires sign-in or the product and seller cannot be verified.
+Naver Map and Shopping use the current profile just like [other plugins](../plugins/README.md). Search first. Use an `item_id` from that workspace for a detail query. Stop on login, a block or a mismatch. A separate visitor profile is optional for anonymous, tool-only access.
 
-On regular profiles, MCP, the CLI, and the server’s `POST /v1/tools/<name>` API share five tools. The host manages workspace creation and permissions separately.
+On regular profiles, MCP, the CLI, and the server’s `POST /v1/tools/<name>` API share five built-in tools by default. The host manages workspace creation and permissions separately.
 
 | MCP tool | Use | CLI example |
 | --- | --- | --- |

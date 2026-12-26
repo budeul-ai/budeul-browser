@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import time
 from html import escape
 from http.server import BaseHTTPRequestHandler
@@ -24,9 +25,13 @@ class Fixture(BaseHTTPRequestHandler):
         if u.path == "/map":
             self.visits.append(self.headers.get("Cookie", ""))
         html = self.content(u)
+        if u.path in ("/map", "/shop") and "owner=fixture" in self.headers.get("Cookie", ""):
+            html += "<button>로그아웃</button>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html;charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        if u.path == "/owner":
+            self.send_header("Set-Cookie", "owner=fixture; Path=/; HttpOnly")
         if u.path == "/map":
             self.send_header("Set-Cookie", "visitor=qa; Path=/; HttpOnly")
         self.end_headers()
@@ -35,6 +40,13 @@ class Fixture(BaseHTTPRequestHandler):
     @staticmethod
     def content(u):
         query = parse_qs(u.query).get("query", [""])[0]
+        if u.path == "/owner":
+            return "<h1>시험 계정</h1>"
+        if u.path == "/draft":
+            return '<input aria-label="메모">'
+        if u.path == "/bulletin":
+            return """<table aria-label="Public notices">
+            <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""
         if u.path == "/map":
             return """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
             <input name=q role=combobox aria-label="네이버지도 검색"></form>"""
@@ -59,7 +71,7 @@ class Fixture(BaseHTTPRequestHandler):
             if query == "empty":
                 return "<p>검색 결과 없음</p>"
             if query == "blocked":
-                return "<p>접근이 차단되었습니다</p>"
+                return "<p>접속이 일시적으로 제한되었습니다</p>"
             row = """<li><a href="#" role="button" onclick="parent.postMessage('open',location.origin);return false">모의 식당 · 한식</a></li>"""
             if query == "twins":
                 row += row
@@ -143,12 +155,29 @@ def sign(role, payload, keys):
     return json.dumps({"payload": value, "signatures": signatures})
 
 
+def official_dir():
+    # A separate checkout supplies exactly the same files a Git install reads.
+    source = os.environ.get("BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR")
+    root = Path(source) if source else Path(__file__).resolve().parents[3] / "budeul-browser-plugins"
+    if not root.is_dir():
+        raise RuntimeError("clone budeul-ai/budeul-browser-plugins or set BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR")
+    return root.resolve()
+
+
 # Snapshot sources once. Long-running comparisons must use the same data at both ends.
 def packages():
     return {
-        name: (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        name: (official_dir() / name / "plugin.json").read_bytes()
         for name in ("navermap", "navershopping")
     }
+
+
+def fixture_digest(directory, package):
+    """Read only the known package in the disposable, locally generated test mirror."""
+    index = json.loads(json.loads((Path(directory) / "index.json").read_text())["payload"])
+    matches = [item["sha256"] for item in index["releases"] if item["id"] == package]
+    assert len(matches) == 1
+    return matches[0]
 
 
 class Mirror:
@@ -195,7 +224,7 @@ class Mirror:
         (self.root / f"{self.version}.root.json").write_text(signed)
 
     def current_package(self, name):
-        payload = (Path(__file__).resolve().parents[2] / "plugins" / f"{name}.json").read_bytes()
+        payload = (official_dir() / name / "plugin.json").read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         (self.root / (digest + ".json")).write_bytes(payload)
         self.releases.append(

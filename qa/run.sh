@@ -14,6 +14,7 @@ qa/run.sh desktop --macos-archive ZIP [options]     Test the macOS package and r
 qa/run.sh desktop --macos-archive ZIP --model-pairs Compare local model tasks on a Mac with per-script review
 qa/run.sh desktop --macos-archive ZIP --bench       Measure actions in the isolated macOS package
 qa/run.sh desktop --macos-archive ZIP --site-plugins  Test public site tools on local fixtures
+qa/run.sh desktop --macos-archive ZIP --external-plugins  Test a private ERP Git package and workspace grants
 qa/run.sh desktop --macos-archive ZIP --stonetread DIR  Test the same package with a StoneTread checkout
 qa/run.sh bench workspace --bin-dir DIR [options]   Measure desktop actions and rendering
 qa/run.sh bench default-wait [options]              Measure default action readiness on local pages
@@ -79,6 +80,9 @@ case "$command" in
       elif [[ ${1:-} == --site-plugins ]]; then
         shift
         python3 "$here/site-plugins/desktop.py" --bin-dir "$bundle/Contents/MacOS" "$@"
+      elif [[ ${1:-} == --external-plugins ]]; then
+        shift
+        python3 -u "$here/site-plugins/external.py" --bin-dir "$bundle/Contents/MacOS" "$@"
       elif [[ ${1:-} == --stonetread ]]; then
         python3 "$here/stonetread/run.py" --bin-dir "$bundle/Contents/MacOS" "$@"
       else
@@ -99,6 +103,7 @@ case "$command" in
   build) exec python3 -I -B "$here/evals/lib/qa.py" "$@" ;;
   selftest)
     cd "$repo"
+    python3 -I -B -m unittest discover -s qa/site-plugins -p 'test_*.py' -v
     exec python3 -I -B -m unittest discover -s qa/evals/lib -p 'test_*.py' -v ;;
   *) usage >&2; exit 2 ;;
 esac

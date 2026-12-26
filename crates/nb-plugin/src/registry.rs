@@ -141,7 +141,7 @@ impl Index {
             || self
                 .disabled
                 .iter()
-                .any(|k| !ToolName::SITE.iter().any(|t| t.as_str() == k))
+                .any(|k| !k.parse::<ToolName>().is_ok_and(ToolName::is_plugin))
             || !self.revoked.iter().all(|s| check_hash(s))
         {
             return Err(invalid("invalid or stale index"));
@@ -369,11 +369,12 @@ mod tests {
         assert!(r.stale(checked - 1));
         assert!(r.refresh(checked - 1).is_err());
         assert_eq!(r.checked, checked);
-        assert!(r.due(checked, Some(Site::Navermap)));
-        r.changed.insert(Site::Navermap, checked);
-        assert!(!r.due(checked + 599, Some(Site::Navermap)));
-        assert!(r.due(checked + 599, Some(Site::Navershopping)));
-        assert!(r.due(checked + 600, Some(Site::Navermap)));
+        assert!(r.due(checked, Some("directory".parse().expect("site"))));
+        r.changed
+            .insert("directory".parse().expect("site"), checked);
+        assert!(!r.due(checked + 599, Some("directory".parse().expect("site"))));
+        assert!(r.due(checked + 599, Some("inventory".parse().expect("site"))));
+        assert!(r.due(checked + 600, Some("directory".parse().expect("site"))));
         r.root.version += 1;
         assert!(r.stale(checked));
     }

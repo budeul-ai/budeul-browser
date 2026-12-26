@@ -21,7 +21,7 @@ use tokio::time::{sleep, timeout};
 use crate::args::{Global, WorkspaceCommand as Op};
 use crate::{Exit, Failure, print};
 
-pub(crate) async fn manage(global: &Global, op: Op) -> Result<Exit, Failure> {
+pub(crate) async fn manage(global: &Global, mut op: Op) -> Result<Exit, Failure> {
     if global.socket.is_some() || global.tcp.is_some() {
         return Err(Failure::usage(
             "workspace commands require a desktop profile or --run-dir",
@@ -57,6 +57,18 @@ pub(crate) async fn manage(global: &Global, op: Op) -> Result<Exit, Failure> {
         return Err(Failure::usage(
             "--mcp-token-file needs an absolute path on the daemon host",
         ));
+    }
+    // On desktop perform slow mirror I/O before launching a profile or
+    // acquiring a launcher lock. On the server the owner socket resolves
+    // package IDs against its own catalog after the refresh.
+    if global.run_dir.is_none()
+        && let Op::Open { plugins, tools, .. } = &mut op
+        && (!plugins.is_empty() || tools.is_some())
+    {
+        let store = crate::plugin::store(global)?;
+        *tools = store
+            .prepare_tools(plugins, tools.as_ref())
+            .map_err(|e| Failure::usage(e.to_string()))?;
     }
     let mut result = if let Some(root) = &global.run_dir {
         timeout(Duration::from_secs(40), server(root, &op))
@@ -165,6 +177,7 @@ async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
             tools,
             mcp_port,
             mcp_token_file,
+            ..
         } => {
             helper.args(["open", profile, "--workspace", id.as_str()]);
             if let Some(names) = tools {
@@ -255,8 +268,10 @@ async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
             tools,
             mcp_port,
             mcp_token_file,
+            plugins,
         } => {
             let req = OpenWorkspace {
+                plugins: plugins.clone(),
                 tools: tools.clone(),
                 workspace: id.clone(),
                 mcp_port: *mcp_port,

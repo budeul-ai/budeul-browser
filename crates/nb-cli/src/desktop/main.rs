@@ -254,15 +254,24 @@ impl Target {
             Profile::existing(&self.profile)?
         };
         let catalog = nb_api::workspace::Catalog::read(&profile.data)?;
-        if catalog.public_search != tools.is_some()
-            || catalog.public_search && workspace.is_default()
-        {
-            return Err("public profiles require a named workspace and --tools; regular profiles cannot use --tools".into());
+        if catalog.public_search && tools.is_none() || tools.is_some() && workspace.is_default() {
+            return Err(
+                "use a named workspace for explicit tool selection; visitor profiles require public tools".into(),
+            );
+        }
+        // Also support direct calls to this owner helper. No profile lease
+        // or startup lock may be held while waiting for a signed mirror.
+        let store = nb_plugin::Store::new(profiles::data_root()?.join("plugins"), false);
+        if let Some(selection) = &tools {
+            let _ = store.refresh_for(selection.names(), None);
+        } else {
+            store.renew_expired();
         }
         let check_workspace = workspace.clone();
         session::open(
             &profile,
             &OpenWorkspace {
+                plugins: Vec::new(),
                 tools: tools.clone(),
                 workspace,
                 mcp_port,
@@ -270,19 +279,21 @@ impl Target {
             },
         )
         .await?;
-        if let Some(tools) = tools {
+        if tools.is_some() || (!check_workspace.is_default() && store.has_catalog()) {
             let path = profile
                 .workspace(&check_workspace)?
                 .socket("control.sock")?;
             let state = state_at(&Endpoint::Unix(path))
                 .await?
                 .ok_or("workspace not open")?;
-            if state.site_tools.as_ref() != Some(&tools) {
+            if tools.is_some() && state.site_tools != tools {
                 return Err("workspace did not install the requested tool policy".into());
             }
-            return Ok(
-                json!({"open":true,"profile":self.profile,"workspace":check_workspace,"tools":tools,"available_tools":state.available_tools,"generation":state.generation}),
-            );
+            if let Some(granted) = state.site_tools {
+                return Ok(
+                    json!({"open":true,"profile":self.profile,"workspace":check_workspace,"tools":granted,"available_tools":state.available_tools,"generation":state.generation}),
+                );
+            }
         }
         Ok(json!({"open": true}))
     }

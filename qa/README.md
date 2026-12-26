@@ -15,7 +15,7 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | `qa/run.sh bench default-wait --help` | 로컬 페이지에서 행동과 첫 관찰까지의 소요 시간 |
 | `qa/run.sh bench fx-widget --help` | 공개 네이버 환율이 실제 화면에 보인 시점과 도구 응답 사이의 시간 |
 
-[공개 검색 플러그인 검사](site-plugins/README.md)는 로컬 지도·쇼핑 페이지, 서명된 규칙의 갱신 및 회수, 일반 도구와의 비교를 다룬다.
+[플러그인 검사](site-plugins/README.md)는 비공개 Git 설치, 사내 HTTPS, 로그인된 ERP의 CLI·MCP·StoneTread 도구, 공식 지도·쇼핑 패키지, 서명 미러와 성능 비교를 다룬다.
 
 ## 다중 작업 공간 검사
 

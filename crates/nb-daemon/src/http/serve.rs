@@ -742,15 +742,25 @@ mod tests {
         );
     }
 
-    /// A body in pieces: one every 100 ms, `pieces` of them.
-    fn ticking(pieces: usize) -> Body {
-        Body::from_stream(futures_util::stream::unfold(0, move |sent| async move {
-            if sent == pieces {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            Some((Ok::<_, std::convert::Infallible>("tick\n"), sent + 1))
-        }))
+    /// Pause after the first chunk so the client can check the waiting connection
+    /// while the response is still live, even on a busy runner.
+    fn ticking(pieces: usize, resume: Arc<Notify>) -> Body {
+        Body::from_stream(futures_util::stream::unfold(
+            (0, resume),
+            move |(sent, resume)| async move {
+                if sent == pieces {
+                    return None;
+                }
+                if sent == 1 {
+                    resume.notified().await;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Some((
+                    Ok::<_, std::convert::Infallible>("tick\n"),
+                    (sent + 1, resume),
+                ))
+            },
+        ))
     }
 
     /// A body that is far over the limit, sent while the server already knows it is: the
@@ -781,14 +791,26 @@ mod tests {
             connections: 1,
             ..SHORT
         };
-        let app = app().route("/stream", get(|| async { ticking(8) }));
+        let resume = Arc::new(Notify::new());
+        let gate = Arc::clone(&resume);
+        let app = app().route("/stream", get(move || async move { ticking(8, gate) }));
         let server = start(app, limits).await;
         let began = Instant::now();
         let mut stream = send(&server, b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n").await;
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        // A successful TCP connect only puts the client in the accept queue.
+        // Wait for response bytes without consuming any of the stream below.
+        let first = tokio::time::timeout(Duration::from_secs(3), stream.peek(&mut [0; 1]))
+            .await
+            .expect("the stream did not start")
+            .expect("stream read");
+        assert_eq!(first, 1, "the stream closed before its response");
         let mut waiting = send(&server, GET).await;
-        let (got, _) = read(&mut waiting, Duration::from_millis(200)).await;
-        assert!(got.is_empty(), "served while the stream ran: {got:?}");
+        let (got, closed) = read(&mut waiting, Duration::from_millis(200)).await;
+        assert!(
+            !closed && got.is_empty(),
+            "served or closed while the stream ran: {got:?}"
+        );
+        resume.notify_one();
         // The whole stream arrives, longer after its head than a head or a body may take.
         let (got, _) = read(&mut stream, Duration::from_secs(3)).await;
         let text = String::from_utf8_lossy(&got);

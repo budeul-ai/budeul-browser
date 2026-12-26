@@ -1,0 +1,10 @@
+# Only the disposable test image includes an SSH server and the NSS test utilities.
+ARG BROWSER_IMAGE
+FROM ${BROWSER_IMAGE}
+USER root
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libnss3-tools openssh-server \
+ && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* /var/cache/apt/*.bin \
+ && install -d -m 0755 /run/sshd \
+ && useradd --create-home --shell /bin/sh --password '*' fixture
+USER browser

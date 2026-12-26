@@ -55,7 +55,7 @@ use nb_cdp::{Cdp, CdpError};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-pub use crate::address::origin;
+pub use crate::address::{Intranet, origin};
 pub use crate::desktop::{DesktopDialog, DesktopInput, DesktopMouseKind, NativeDesktop, NativeTab};
 use crate::model::State;
 pub use crate::picture::{Picture, Pictures, Traced};
@@ -89,8 +89,9 @@ pub struct Options {
     /// The desktop app renders the tabs and receives human input directly.
     pub native: bool,
     /// Whether `goto` and `tab new` may open this machine's own loopback (127.0.0.0/8, `::1`,
-    /// `localhost`, `*.localhost`). Private, link-local and shared addresses are never opened.
+    /// `localhost`, `*.localhost`).
     pub allow_loopback: bool,
+    pub intranet: Intranet,
     /// Shared by the workspaces of one browser profile. Only tool-initiated
     /// cookie edits take this lock, never page actions or control changes.
     pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
@@ -110,6 +111,7 @@ impl Default for Options {
             desktop: false,
             native: false,
             allow_loopback: false,
+            intranet: Intranet::default(),
             cookie_edits: Arc::default(),
             downloads_dir: PathBuf::from("/data/downloads"),
             pictures: None,
@@ -179,6 +181,7 @@ impl Driver {
                 counters.next_snapshot,
                 counters.next_tab,
                 options.allow_loopback,
+                options.intranet.clone(),
             )),
             changed: Notify::new(),
             turn: tokio::sync::Mutex::new(None),
@@ -518,9 +521,8 @@ impl Inner {
                 // change of who has the browser.
                 state.call = Some((tool, cancel.clone()));
                 if self.options.native {
-                    // Preflight also holds an Act turn. Only actual steps announce it.
-                    state.native_activity =
-                        (tool != ToolName::Act).then(|| desktop::Activity::new(tool.as_str()));
+                    // Act announces the actual step, plugins the authorized operation.
+                    state.native_activity = desktop::Activity::for_tool(tool);
                 }
                 state.refs.begin_call();
                 Check::Done(())

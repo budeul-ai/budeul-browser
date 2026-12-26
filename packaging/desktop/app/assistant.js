@@ -37,10 +37,11 @@ const operations = new Map([
   ['act.tab.focus', ['work', 'Switch tabs']],
   ['act.tab.close', ['work', 'Close Tab']],
   ['act.dialog', ['review', 'Handle a dialog']],
-  ['navermap_search', ['think', 'Search the map']],
-  ['navermap_detail', ['review', 'Read place details']],
-  ['navershopping_search', ['think', 'Search for products']],
-  ['navershopping_detail', ['review', 'Read product details']]
+  ['plugin.run', ['work', 'Run a plugin']],
+  ['places.search', ['think', 'Search the map']],
+  ['places.detail', ['review', 'Read place details']],
+  ['products.search', ['think', 'Search for products']],
+  ['products.detail', ['review', 'Read product details']]
 ])
 
 function assistantCue(activity, loading, labels) {
