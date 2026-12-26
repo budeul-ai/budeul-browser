@@ -81,6 +81,8 @@ Only report verified fields. A partial list is limited to observed rows. Unknown
 
 On an ordinary profile, read the current page's timings first. Start recording **before** reproducing a slow request or console error. Reload only if safe. For MCP, start with `act` and `{"steps":[{"do":"diagnostics","op":"start"}]}`. Read `extract` with `{"what":"requests"}` or `{"what":"console"}`. Set `op` to `stop` when done.
 
+Only if safe to reload, compare `reload_no_cache` with `budeul-browser act diagnostics reload_slow 400`. MCP accepts `{"do":"diagnostics","op":"reload_slow","latency_ms":400}` in `steps`. This sets a minimum response delay (1–2,000 ms, default 200) for this tab's same-origin requests during that one uncached reload. Concurrent requests in this tab can be slowed too. Compare `response_end` across loads. Avoid unsaved forms.
+
 ```sh
 budeul-browser extract performance
 budeul-browser act diagnostics start

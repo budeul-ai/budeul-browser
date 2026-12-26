@@ -6,6 +6,7 @@ import re
 import subprocess
 import threading
 import time
+from urllib.request import urlopen
 
 from desktop_mcp import (check_listener, connect_mcp, free_port, listener_closed, mcp_snapshot,
                          open_shared, private_token)
@@ -198,11 +199,41 @@ def start_diagnostics(origin, a, b, peer=None):
     b("act", {"steps": [{**cookie, "op": "delete"}]})
     assert cookie["name"] not in a("extract", {"what": "cookies"})
     concurrent_cookie_delete(a, b, cookie)
+    check_slow_reload(origin, a, b)
     start = {"steps": [{"do": "diagnostics", "op": "start"}], "observe": "none"}
     a("act", start)
     assert "wrong_state" in b("extract", {"what": "requests"}, denied=True)
     assert "navigation" in a("extract", {"what": "performance"})
     b("act", start)
+
+
+def check_slow_reload(origin, a, b):
+    """Use the document's own timing. Command time includes observation and IPC."""
+    def response_end(call, simulated=False):
+        text = call("extract", {"what": "performance"})
+        assert ("simulated 800ms" in text) == simulated, text
+        return float(re.search(r"\bresponse_end=([\d.]+)ms", text)[1])
+
+    slow = {"steps": [{"do": "diagnostics", "op": "reload_slow", "latency_ms": 800}]}
+    plain = {"steps": [{"do": "diagnostics", "op": "reload_no_cache"}]}
+    def signal(op):
+        with urlopen(origin + "/reload/" + op, timeout=7) as reply:
+            return reply.read()
+
+    assert signal("arm") == b"armed"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        reply = pool.submit(a, "act", slow)
+        # A racing parallel launch can send beta before the rule exists.
+        # Start beta once the server has the delayed alpha navigation.
+        assert signal("wait") == b"received" and not reply.done()
+        b("act", plain)
+        assert "800ms minimum" in reply.result()
+    during, sibling = response_end(a, simulated=True), response_end(b)
+    a("act", plain)
+    after = response_end(a)
+    print(f"Slow reload response end in ms, target {during}, sibling {sibling}, restored {after}", flush=True)
+    assert during >= 750 and max(sibling, after) < 750
+    assert "wrong_state" in a("extract", {"what": "requests"}, denied=True)
 
 
 def check_diagnostics(a, b):

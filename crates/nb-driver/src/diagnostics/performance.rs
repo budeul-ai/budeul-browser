@@ -14,6 +14,7 @@ const RECENT_ACTIVITY: Duration = Duration::from_millis(300);
 struct Snapshot {
     origin: String,
     state: String,
+    navigation: Option<String>,
     elements: u32,
     count: usize,
     metrics: BTreeMap<String, Option<f64>>,
@@ -83,6 +84,44 @@ fn write_stalls(out: &mut String, stalls: Option<&Stalls>, origin: &str) {
     }
 }
 
+fn write_navigation(
+    out: &mut String,
+    navigation: Option<&str>,
+    metrics: &BTreeMap<String, Option<f64>>,
+) {
+    let kind = navigation
+        .filter(|&kind| matches!(kind, "navigate" | "reload" | "back_forward" | "prerender"))
+        .unwrap_or("unknown");
+    let _ = write!(out, "- navigation type={kind}");
+    for key in [
+        "ttfb",
+        "response_end",
+        "dom_interactive",
+        "dom_content_loaded",
+        "load",
+        "first_paint",
+        "first_contentful_paint",
+    ] {
+        if let Some(Some(ms)) = metrics.get(key) {
+            let _ = write!(out, " {key}={ms:.1}ms");
+        }
+    }
+    out.push('\n');
+    let mut begun = false;
+    for key in ["dns", "connect", "tls", "request_wait", "download"] {
+        if let Some(Some(ms)) = metrics.get(key) {
+            if !begun {
+                out.push_str("- phases");
+                begun = true;
+            }
+            let _ = write!(out, " {key}={ms:.1}ms");
+        }
+    }
+    if begun {
+        out.push('\n');
+    }
+}
+
 pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
     let script = Script {
         world: "budeul-timing",
@@ -108,18 +147,14 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
         return Err(moved());
     }
     let mut out = format!(
-        "- {} · {} · {} elements · {} resource timings available\n- navigation",
+        "- {} · {} · {} elements · {} resource timings available\n",
         data.origin,
         redact::line(&data.state, 16),
         data.elements,
         data.count
     );
-    for (label, ms) in data.metrics {
-        if let Some(ms) = ms {
-            let _ = write!(out, " {label}={ms:.1}ms");
-        }
-    }
-    out.push('\n');
+    write_navigation(&mut out, data.navigation.as_deref(), &data.metrics);
+    super::latency::write_note(&mut out, page.simulated_latency_ms);
     write_stalls(&mut out, data.stalls.as_ref(), &data.origin);
     out.push_str("- slowest resources · unavailable fields omitted\n");
     for r in data.slowest {
@@ -144,6 +179,26 @@ pub(super) async fn read(page: &Page) -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_metrics_keep_visit_and_reload_distinct_without_inventing_values() {
+        let mut text = String::new();
+        let metrics = BTreeMap::from([
+            ("response_end".to_owned(), Some(351.25)),
+            ("ttfb".to_owned(), Some(2.7)),
+            ("download".to_owned(), Some(348.55)),
+            ("load".to_owned(), None),
+        ]);
+        write_navigation(&mut text, Some("reload"), &metrics);
+        assert!(text.starts_with("- navigation type=reload ttfb=2.7ms response_end=351."));
+        assert!(text.contains("\n- phases download=348."));
+        assert!(!text.contains(" load="));
+        for unrecognized in [None, Some("private text")] {
+            text.clear();
+            write_navigation(&mut text, unrecognized, &BTreeMap::new());
+            assert_eq!(text, "- navigation type=unknown\n");
+        }
+    }
 
     #[test]
     fn frame_timings_distinguish_missing_data_and_scrub_script_urls() {

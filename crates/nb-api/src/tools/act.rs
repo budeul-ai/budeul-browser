@@ -136,6 +136,12 @@ impl fmt::Display for ElementTarget {
 pub enum Step {
     Diagnostics {
         op: super::DiagnosticOp,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        latency_ms: Option<u16>,
     },
     Cookie(Box<super::CookieEdit>),
     Pointer {
@@ -496,6 +502,16 @@ impl Step {
 
     fn check(&self) -> Result<(), ApiError> {
         match self {
+            Step::Diagnostics {
+                op,
+                latency_ms: Some(ms),
+            } if *op != super::DiagnosticOp::ReloadSlow
+                || !(1..=super::DiagnosticOp::MAX_LATENCY_MS).contains(ms) =>
+            {
+                Err(ApiError::invalid_argument(
+                    "latency_ms must be 1 to 2000 and is only for reload_slow",
+                ))
+            }
             Step::Cookie(edit) => edit.validate(),
             Step::Upload {
                 filename,
@@ -605,7 +621,15 @@ impl fmt::Display for Step {
             Step::Back {} => f.write_str("back"),
             Step::Forward {} => f.write_str("forward"),
             Step::Reload {} => f.write_str("reload"),
-            Step::Diagnostics { op } => write!(f, "diagnostics {}", op.as_str()),
+            Step::Diagnostics {
+                op: super::DiagnosticOp::ReloadSlow,
+                latency_ms,
+            } => write!(
+                f,
+                "diagnostics reload_slow ({}ms minimum, same origin)",
+                latency_ms.unwrap_or(super::DiagnosticOp::DEFAULT_LATENCY_MS)
+            ),
+            Step::Diagnostics { op, .. } => write!(f, "diagnostics {}", op.as_str()),
             Step::Cookie(edit) => f.write_str(match edit.op {
                 super::CookieOp::Set => "cookie set",
                 super::CookieOp::Delete => "cookie delete",

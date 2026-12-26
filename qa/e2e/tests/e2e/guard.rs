@@ -153,6 +153,11 @@ async fn an_approval_covers_what_the_form_sends_and_its_page_is_not_sent_again()
     // The page came from a sent form: reloading it would send the order again.
     let reload = s.steps(json!([{"do": "reload"}])).await;
     reload.failed(ErrorCode::DeniedByPolicy);
+    for op in ["reload_no_cache", "reload_slow"] {
+        s.steps(json!([{"do":"diagnostics","op":op}]))
+            .await
+            .failed(ErrorCode::DeniedByPolicy);
+    }
     assert!(
         reload.text().contains("goto") && reload.text().contains("/echo"),
         "{}",

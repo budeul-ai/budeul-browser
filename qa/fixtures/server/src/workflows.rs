@@ -114,6 +114,13 @@ fn read_page(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
     if req.method != Method::GET {
         return Ok(Reply::method_not_allowed());
     }
+    if event == "lab_navigation" {
+        let visit = append(path, event, vec![])?;
+        return Ok(content(
+            "연결 실험",
+            &format!("<p>측정 번호 {}</p>", visit.receipt),
+        ));
+    }
     let records = entries(path)?;
     if event == "member" {
         let session = req
@@ -178,7 +185,7 @@ fn diagnostic_state(req: &Request) -> &'static str {
 }
 
 fn handle(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
-    if event == "receipt" || event == "member" {
+    if matches!(event, "receipt" | "member" | "lab_navigation") {
         return read_page(path, req, event);
     }
     if req.method != Method::POST {
@@ -287,6 +294,7 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
         "/workflows/diagnostic-refresh" => "lab_refresh",
         "/workflows/diagnostic-render" => "lab_render",
         "/workflows/diagnostic-check" => "lab_check",
+        "/workflows/diagnostic-latency" => "lab_navigation",
         _ => return None,
     };
     let reply = handle(path, req, event).unwrap_or_else(|_| {

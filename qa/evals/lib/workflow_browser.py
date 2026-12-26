@@ -258,7 +258,7 @@ class BudeulBackend:
             return {}
         audit = self.controller.audit()
         if self.case["workflow"] == "diagnostics":
-            if self.case["id"] == "diagnostics-network":
+            if self.case["id"] in ("diagnostics-network", "diagnostics-latency"):
                 text, error = self.invoke("extract", {"what": "requests"})
                 audit["stopped"] = error and "wrong_state" in text
             elif self.case["id"] == "diagnostics-cookie":
