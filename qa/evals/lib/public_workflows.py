@@ -769,10 +769,15 @@ def product_name(v, f, key="NAME"):
 def phase(views, n, flags):
     """Later snapshots may finish rendering; never borrow evidence across another state change."""
     vs = []
-    for x in visible_after(views, n):
+    for x in views:
+        if x.no < n:
+            continue
+        # A click can start the next navigation without rendering anything.
+        # It still ends the previous phase, even if its view is empty.
         if x.no > n and any(flags(s) for s in x.steps):
             break
-        vs.append(x)
+        if x.text and not x.error:
+            vs.append(x)
     return vs
 
 

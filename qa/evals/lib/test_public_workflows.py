@@ -215,6 +215,31 @@ class Maps(unittest.TestCase):
 
 
 class Shopping(unittest.TestCase):
+    def test_waiting_for_each_edition_keeps_an_empty_click_as_a_boundary(self):
+        r = Recorded("yes24-select-edition").search(
+            "소년이 온다", '- link "소년이 온다" [ref=e2]'
+        )
+        r.read("", steps=[click("e2")])
+        r.read(
+            '- heading "소년이 온다"\n- text "한강 출판사 창비 종이책"\n'
+            '- row "판매가 | 13,500원"\n- link "eBook 이동" [ref=e3]',
+            "https://www.yes24.com/product/goods/11",
+            [{"do": "wait", "ms": 500}],
+        )
+        r.read("", steps=[click("e3")])
+        r.read(
+            '- heading "소년이 온다"\n- text "한강 출판사 창비 전자책 소장"\n- row "판매가 | 10,800원"',
+            "https://www.yes24.com/product/goods/22",
+            [{"do": "wait", "ms": 500}],
+        )
+        answer = "PAPER_PRICE: 13500\nPAPER_PUBLISHER: 창비\nEBOOK_PRICE: 10800\nEBOOK_PUBLISHER: 창비"
+        verdict = r.result(answer)
+        self.assertTrue(verdict["passed"], verdict)
+        self.assertEqual((verdict["trigger_call"], verdict["first_evidence_call"]), (5, 6))
+        # The later price must not fill in for a missing print price.
+        r.pages[3] = r.pages[3].replace("판매가 | 13,500원", "정가 | 10,800원")
+        self.assertFalse(r.result(answer.replace("13500", "10800"))["passed"])
+
     def test_first_organic_item_and_active_sort(self):
         out = '- listitem "광고"\n  - link "로지텍 게이밍 마우스"\n  - text "5,000원"\n- listitem "상품"\n  - link "로지텍 무선 마우스 A" [ref=e12]\n  - text "9,900원"\n- listitem "상품"\n  - link "로지텍 무선 마우스 B" [ref=e13]\n  - text "12,000원"'
         for key in ("naver-shopping-filter-and-sort", "gmarket-filter-and-open"):
