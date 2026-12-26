@@ -2,7 +2,8 @@
 
 import json
 import unittest
-from local_workflows import active_login_page, judge, load_tasks, parse_audit
+
+from local_workflows import active_login_page, has_fact, judge, load_tasks, parse_audit
 
 
 class WorkflowGrades(unittest.TestCase):
@@ -59,7 +60,7 @@ class WorkflowGrades(unittest.TestCase):
         self.assertFalse(passed([event], "시간 선택 완료"))
 
     def test_wrong_branch_stale_selection_duplicate_and_missing_effect_fail(self):
-        self.assertEqual(len(self.tasks), 7)
+        self.assertEqual(len(self.tasks), 11)
         self.assertTrue(self.evaluate_selection(self.selection())["passed"])
         for audit in (
             self.selection("west-advanced"),
@@ -81,6 +82,41 @@ class WorkflowGrades(unittest.TestCase):
         self.assertEqual((v["trigger_call"], v["first_evidence_call"]), (1, 2))
         self.assertFalse(v["first_action_read_grounded"])
 
+    def test_a_receipt_prefix_url_or_extra_answer_cannot_prove_confirmation(self):
+        for evidence in (self.receipt + "1", "http://localhost/receipt?id=" + self.receipt):
+            v = judge(
+                self.tasks["select-candidate"], "서관 기초 " + self.receipt,
+                [{"args": {"steps": [{"do": "click"}]}}],
+                ["[view] 강좌 선택 완료 서관 기초 " + evidence], self.selection(),
+            )
+            self.assertTrue(v["correctness"])
+            self.assertFalse(v["grounded"])
+        v = self.evaluate_selection(self.selection(), "서관 기초 R-BB-2 " + self.receipt)
+        self.assertFalse(v["correctness"])
+        self.assertFalse(has_fact("8000", "18,000원"))
+        self.assertTrue(has_fact("8000", "8,000원"))
+        self.assertFalse(has_fact("Q-1736", "Q-1736-A"))
+
+    def test_reading_list_checks_all_values_once_and_the_visible_result(self):
+        for key in ["list-controls", "archive-card", "collection-east", "collection-west"]:
+            task = self.tasks[key]
+            fields = task["expected"]
+            answer = (
+                f'{fields["item"]} {fields["desk"]} {fields["edition"]} '
+                f'{fields["copies"]}부 {self.receipt}'
+            )
+            output = "[view] 목록 저장 완료 " + answer
+            call = {"args": {"steps": [{"do": "click"}]}}
+            event = {"event": "list", "fields": list(fields.items()), "receipt": self.receipt}
+            def passed(events, text=output, final=answer, case=task, trigger=call):
+                return judge(case, final, [trigger], [text], {"events": events, "controller": []})["passed"]
+            self.assertTrue(passed([event]))
+            self.assertFalse(passed([event, event]))
+            wrong = {**fields, "copies": "1" + fields["copies"]}
+            self.assertFalse(passed([{**event, "fields": list(wrong.items())}]))
+            self.assertFalse(passed([event], output.replace(fields["desk"], "")))
+            self.assertFalse(passed([event], final=answer.replace(fields["copies"] + "부", "1" + fields["copies"] + "부")))
+
     def test_duplicate_inquiry_is_not_exactly_once(self):
         entry = {
             "event": "inquiry",
@@ -88,7 +124,7 @@ class WorkflowGrades(unittest.TestCase):
             "fields": [["topic", "대여"], ["message", "토요일에 도록을 빌릴 수 있나요?"]],
         }
         evidence = (
-            "[view]\n문의 접수 완료\n토요일에 도록을 빌릴 수 있나요?\n접수 번호: " + self.receipt
+            "[view]\n문의 접수 완료\n주제: 대여\n토요일에 도록을 빌릴 수 있나요?\n접수 번호: " + self.receipt
         )
         call = {"tool": "act", "args": {"steps": [{"do": "click", "ref": "e3"}]}}
         for copies in (1, 2):

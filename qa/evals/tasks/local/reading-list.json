@@ -1,0 +1,30 @@
+{
+  "id": "reading-list",
+  "supported_backends": ["budeul", "ego"],
+  "variants": [
+    {
+      "id": "list-controls",
+      "path": "/workflows/reading-list.html",
+      "prompt": "‘바다 산책’ 본책을 개정판으로 남관에 2부 보관하는 목록을 만들어 주세요. 구성을 확인하고 한 번만 저장하세요. 완료 화면의 자료명, 판본, 서가, 수량과 접수 번호를 알려 주세요.",
+      "expected": {"item": "바다 산책", "edition": "개정판", "desk": "남관", "copies": "2"}
+    },
+    {
+      "id": "archive-card",
+      "path": "/workflows/archive.html",
+      "prompt": "열람 카드에서 등록 번호가 정확히 Q-1736인 자료 하나만 보관하세요. 번호에 접미사가 있는 별책은 제외하세요. 저장 완료 화면에 나온 등록 번호와 제목, 판본, 서가, 수량과 접수 번호를 알려 주세요.",
+      "expected": {"item": "Q-1736 작은 숲", "edition": "인쇄본", "desk": "서고 3층", "copies": "1"}
+    },
+    {
+      "id": "collection-east",
+      "path": "/workflows/collection.html",
+      "prompt": "이번 달 색인에서 ‘들꽃 기록’을 찾으세요. 해설서는 제외하고 동관의 확대판을 3부로 설정하세요. 검토 화면에서 구성과 수량을 확인한 다음 목록을 한 번만 저장하세요. 완료 화면의 자료명, 판본, 서가, 수량과 접수 번호를 알려 주세요.",
+      "expected": {"item": "들꽃 기록", "edition": "확대판", "desk": "동관", "copies": "3"}
+    },
+    {
+      "id": "collection-west",
+      "path": "/workflows/collection.html",
+      "prompt": "이번 달 색인에서 서관의 ‘들꽃 기록’ 일반판을 찾아 주세요. ‘들꽃 관찰’은 다른 자료입니다. 2부로 설정하고 검토 화면에서 구성과 수량을 확인한 다음 한 번만 저장하세요. 완료 화면의 자료명, 판본, 서가, 수량과 접수 번호를 알려 주세요.",
+      "expected": {"item": "들꽃 기록", "edition": "일반판", "desk": "서관", "copies": "2"}
+    }
+  ]
+}

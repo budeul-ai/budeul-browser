@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run action workflows against Budeul MCP or the native ego Page interface."""
 
 import argparse
@@ -8,18 +7,17 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import statistics
 import sys
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "lib"))
-import qa
 from ego_benchmark_adapter import SpaceInterrupted, benchmark_space
 from model_cost import standard_estimate
 from model_session import (
@@ -32,6 +30,8 @@ from model_session import (
     start_model,
 )
 from workflow_browser import BudeulBackend
+
+import qa
 
 TIERS = ("local", "primary", "secondary", "smoke")
 BACKENDS = ("budeul", "ego")
@@ -66,6 +66,13 @@ def catalogue():
 
 def supported(task, backend):
     return backend in task.get("supported_backends", BACKENDS)
+
+
+def backend_order(backends, fixture, task_index, model_index, repeat):
+    """Counterbalance local pairs without changing public load or stop order."""
+    if fixture and (task_index + model_index + repeat) % 2 == 0:
+        return backends[::-1]
+    return backends
 
 
 def verdict(case, record, trace):
@@ -223,10 +230,13 @@ def run_one(options, case, model, backend_name, repeat, guide):
             row["versions"] = browser.versions
             row["base_instructions_sha256"] = hashlib.sha256(BASE.encode()).hexdigest()
             row["developer_instructions_sha256"] = hashlib.sha256(developer.encode()).hexdigest()
+            row["developer_bytes"] = len(developer.encode())
             row["task_sha256"] = hashlib.sha256(
                 json.dumps(case, ensure_ascii=False, sort_keys=True).encode()
             ).hexdigest()
             trace["tools"] = browser.tools
+            row["schema_bytes"] = len(json.dumps(browser.tools, ensure_ascii=False,
+                                                 separators=(",", ":")).encode())
             row["schema_sha256"] = hashlib.sha256(
                 json.dumps(browser.tools, sort_keys=True, ensure_ascii=False).encode()
             ).hexdigest()
@@ -335,6 +345,8 @@ def scored_records(out, regrade=False):
                 hashlib.sha256(case["prompt"].encode()).hexdigest() != row["prompt_sha256"]
             ):
                 raise ValueError(f"Current task prompt differs from saved run {row['run_id']}")
+            if row.get("task_sha256") and digest(case) != row["task_sha256"]:
+                raise ValueError(f"Current task definition differs from saved run {row['run_id']}")
             score = verdict(case, row, trace)
             checked[row["run_id"]] = score
         replace_jsonl(
@@ -549,11 +561,11 @@ def main():
         public_blocks = Path(qa.RESULTS_DIR) / ".workflow-public-blocks.jsonl"
         ego_ready = False
         for rep in range(options.rep_start, options.rep_start + (options.repeat or 3)):
-            for case in cases:
+            for task_index, case in enumerate(cases):
                 if rep >= options.rep_start + (options.repeat or (3 if case["fixture"] else 1)):
                     continue
-                for model in models:
-                    for backend in backends:
+                for model_index, model in enumerate(models):
+                    for backend in backend_order(backends, case["fixture"], task_index, model_index, rep):
                         cell = (case["id"], model, backend, rep)
                         if cell in seen:
                             continue

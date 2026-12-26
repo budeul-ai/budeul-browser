@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>열람 카드 보관함</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>열람 카드 보관함</h1>
+  <p>등록 번호를 확인하고 해당 카드 한 건을 보관합니다. 등록 번호가 비슷한 별책도 있습니다.</p>
+  <form method="post" action="/workflows/list">
+    <p>모든 카드의 보관 위치는 서고 3층, 수량은 1부, 판본은 인쇄본입니다.</p>
+    <input type="hidden" name="desk" value="서고 3층">
+    <input type="hidden" name="edition" value="인쇄본">
+    <input type="hidden" name="copies" value="1">
+    <ol></ol>
+  </form>
+</main>
+<script>
+const rows = document.createDocumentFragment()
+function addCard(code, title) {
+  const row = document.createElement('li')
+  const button = document.createElement('button')
+  button.name = 'item'
+  button.value = code + ' ' + title
+  button.textContent = button.value + ' 보관'
+  row.append(button)
+  rows.append(row)
+}
+const titles = ['돌담길', '모래언덕', '작은 숲', '저녁별', '물안개', '햇살']
+for (let i = 1; i <= 1800; i++) {
+  const code = 'Q-' + String(i).padStart(4, '0')
+  const title = titles[i % titles.length]
+  if (i % 7 === 0) addCard(code + '-A', title + ' 별책')
+  addCard(code, title)
+}
+document.querySelector('ol').append(rows)
+</script>
+</html>
