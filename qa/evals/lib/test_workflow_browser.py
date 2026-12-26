@@ -1,9 +1,33 @@
 import unittest
 from unittest.mock import Mock
-from workflow_browser import BudeulBackend, observed_refs, public_check
+
+from workflow_browser import (
+    BudeulBackend,
+    observed_refs,
+    potential_documents,
+    public_check,
+)
 
 
 class PublicBoundaryTest(unittest.TestCase):
+    def test_case_insensitive_named_keys_keep_focus_and_load_limits(self):
+        refs = observed_refs('- searchbox "지도 검색" [ref=e1]')
+        case = {"allowed_actions": ["fill", "press", "back"]}
+        fill = {"do": "fill", "ref": "e1", "text": "도서관"}
+        for key in ("Enter", "ENTER", "return", "ReTuRn", " enter "):
+            press = {"do": "press", "key": key}
+            args = {"steps": [fill, press]}
+            self.assertIsNone(public_check(case, args, refs, False))
+            self.assertEqual(potential_documents(args), 1)
+            self.assertIsNotNone(public_check(case, {"steps": [press]}, refs, False))
+            for moved in ({"do": "press", "key": "TAB"}, {"do": "back"}, press):
+                self.assertIsNotNone(public_check(case, {"steps": [fill, moved, press]}, refs, False))
+        for key in ("Control+Enter", "Alt+L", "Enter+Tab", "ＥＮＴＥＲ", None):
+            args = {"steps": [fill, {"do": "press", "key": key}]}
+            self.assertIsNotNone(public_check(case, args, refs, False))
+        hover = {"steps": [{"do": "hover", "ref": "e1"}, {"do": "press", "key": "ENTER"}]}
+        self.assertIsNotNone(public_check({"allowed_actions": ["hover", "press"]}, hover, refs, False))
+
     def test_public_input_with_only_a_hint_accepts_ordinary_search(self):
         source = '- textbox [ref=e21] value="가입 전 안내" hint="YES24 검색어 입력"\n- button "검색" [ref=e22]'
         refs = observed_refs(source)

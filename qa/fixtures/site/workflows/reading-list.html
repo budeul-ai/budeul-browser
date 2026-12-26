@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>자료 목록 만들기</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>자료 목록 만들기</h1>
+  <form method="post" action="/workflows/list">
+    <p>자료 한 종류를 선택해 보관할 목록을 만듭니다.</p>
+    <fieldset>
+      <legend>자료</legend>
+      <label><input type="radio" name="item" value="도시 산책" checked>도시 산책</label>
+      <label><input type="radio" name="item" value="바다 산책">바다 산책</label>
+      <label><input type="radio" name="item" value="바다 산책 별책">바다 산책 별책</label>
+    </fieldset>
+    <label>판본 <select name="edition"><option>초판</option><option>개정판</option></select></label>
+    <fieldset>
+      <legend>서가</legend>
+      <label><input type="radio" name="desk" value="북관" checked>북관</label>
+      <label><input type="radio" name="desk" value="남관">남관</label>
+    </fieldset>
+    <label>수량 <input name="copies" type="number" min="1" max="5" value="1" required></label>
+    <label><input type="checkbox" required>선택한 구성 확인</label>
+    <button>목록 저장</button>
+  </form>
+</main>
+</html>

@@ -4,7 +4,6 @@ import contextlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import select
 import shutil
@@ -13,12 +12,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 QA = Path(__file__).resolve().parents[1]
 # qa/run.sh uses Python isolated mode. Import only the local QA helpers.
 sys.path.insert(0, str(QA / "desktop"))
 from installed import DESKTOP_ENTRY, MAC, InstalledApp, wait
-
 
 # Record the page-side interval independently of CLI startup and control-socket
 # polling. Only the disposable copy gets this listener. The original click handler
@@ -120,6 +119,11 @@ def compare_defaults(cli, env, origin, args):
 
     if os.environ.get("BUDEUL_BENCH_EGO_SPACE_ID") or os.environ.get("BUDEUL_BENCH_EGO_KEEP_FOR_NEXT"):
         raise RuntimeError("The default comparison needs a fresh, disposable ego space")
+    if args.matrix:
+        sys.path.insert(0, str(QA / "benchmarks"))
+        import observation_pairs
+
+        return observation_pairs.compare(ego, cli, env, checked_json, origin, args)
     results = {"default": [], "ego": []}
     with contextlib.ExitStack() as stack:
         ego.benchmark_space(stack)
@@ -248,6 +252,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixture", type=Path, default=QA.parent / "target/debug/budeul-browser-fixture")
     parser.add_argument("--samples", type=Path, help="Write individual measurements to a new JSON file")
     parser.add_argument("--compare-ego", action="store_true", help="Compare default goto and click with an isolated ego task")
+    parser.add_argument("--matrix", action="store_true", help="Keep first-read misses on varied paired workloads")
     parser.add_argument("--new-tab", action="store_true", help="Open each sample in a fresh tab instead of navigating")
     parser.add_argument("--include-load", action="store_true", help="Also test --until-load followed by --until-text")
     parser.add_argument("--warmup", type=int, default=0, help="Extra rounds per mode to exclude from the results")
@@ -255,6 +260,8 @@ if __name__ == "__main__":
     parser.add_argument("--chromium", type=Path, help="Use the compatibility path with this absolute executable path")
     parser.add_argument("--frames", type=int, help="Frame pairs for --chromium only (default 20)")
     args = parser.parse_args()
+    if args.matrix and not args.compare_ego:
+        parser.error("--matrix requires --compare-ego")
     if args.compare_ego and (args.new_tab or args.include_load or args.chromium or args.show_window):
         parser.error("--compare-ego requires the default installed-app path and same-tab navigation")
     if args.warmup < 0:
@@ -274,10 +281,12 @@ if __name__ == "__main__":
             json.dump(samples, stream, indent=2)
             stream.write("\n")
     for label, rows in samples.items():
-        medians = {key: round(statistics.median(row[key] for row in rows), 2) for key in rows[0]}
+        metrics = [key for key in rows[0] if not key.endswith("_ok")]
+        correct = {key: sum(row[key] for row in rows) for key in rows[0] if key.endswith("_ok")}
+        medians = {key: round(statistics.median(row[key] for row in rows), 2) for key in metrics}
         rank = math.ceil(.95 * len(rows)) - 1
-        p95 = {key: round(sorted(row[key] for row in rows)[rank], 2) for key in rows[0]}
-        engine = "ego" if label == "ego" else ("chromium" if args.chromium else "electron")
+        p95 = {key: round(sorted(row[key] for row in rows)[rank], 2) for key in metrics}
+        engine = "ego" if label.split("/")[0] == "ego" else ("chromium" if args.chromium else "electron")
         print(json.dumps({"engine": engine,
                           "navigation": "tab new" if args.new_tab else "goto", "mode": label,
-                          "n": len(rows), "median": medians, "p95": p95}))
+                          "n": len(rows), **correct, "median": medians, "p95": p95}))

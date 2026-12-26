@@ -21,10 +21,17 @@ The model evaluations also use the pages in `workflows/`. Each local Budeul atte
 | Entry page | Evidence |
 | --- | --- |
 | `workflows/select-candidate.html` | The list starts with a previous edition. A submitted choice records its candidate ID and edition. |
+| `workflows/reading-list.html` | A static form with similar titles, radio groups, a select and a required checkbox. |
+| `workflows/archive.html` | Over 2,000 cards, including supplements with nearly identical codes. Only the clicked button contributes its item to the form. |
+| `workflows/collection.html` | Delayed setup, a branch filter, a route change and an asynchronous detail panel lead to a quantity review. Two tasks ask for different branches, editions and quantities. |
 | `workflows/submit-inquiry.html` | The server records each submitted inquiry and issues a unique receipt. The visible result arrives later. |
 | `real/reservation-times.html?confirm` | The visible time distinguishes 48 controls with the same accessible name. A confirmation records the selected label and returns a receipt. Without `?confirm`, the page only updates its local selection. |
 | `workflows/approval-resume.html` | The browser guard stops the payment. Only the granted variant may create a fixture order. |
 | `workflows/human-handoff.html`, `workflows/public-hours.html` | A controller handles the fixture sign-in and returns the same session. The public-hours variant can be finished without help. |
+
+The three reading list pages submit to `/workflows/list`. The fixture records each
+submission, including a wrong selection. Grading requires exactly one effect, all
+four requested values and the same receipt in the visible outcome and final answer.
 
 The server appends effects to a JSONL journal outside its HTTP document root. The controller reads it independently after the session. For a standalone run, set `BUDEUL_FIXTURE_WORKFLOW_AUDIT` to a separate file for each attempt. [Task definitions](../../evals/tasks/local/)
 

@@ -91,6 +91,16 @@ fn page_for(entry: &Effect) -> Reply {
                 escape(first(&entry.fields, "message").unwrap_or(""))
             ),
         ),
+        "list" => (
+            "목록 저장 완료",
+            format!(
+                "<p>자료: {}</p><p>판본: {}</p><p>서가: {}</p><p>수량: {}부</p>",
+                escape(first(&entry.fields, "item").unwrap_or("")),
+                escape(first(&entry.fields, "edition").unwrap_or("")),
+                escape(first(&entry.fields, "desk").unwrap_or("")),
+                escape(first(&entry.fields, "copies").unwrap_or(""))
+            ),
+        ),
         "order" => ("주문 확정", "<p>어울림 전시 도록 · 8,000원</p>".to_owned()),
         _ => return Reply::not_found(),
     };
@@ -161,6 +171,7 @@ fn handle(path: &Path, req: &Request, event: &str) -> io::Result<Reply> {
     let expected: &[&str] = match event {
         "selection" => &["candidate", "edition"],
         "inquiry" => &["topic", "message"],
+        "list" => &["item", "edition", "desk", "copies"],
         "time" => &["time"],
         "order" => &["item", "amount"],
         _ => &[],
@@ -238,6 +249,7 @@ pub fn route(path: &Path, req: &Request) -> Option<Answer> {
     let event = match req.path.as_str() {
         "/workflows/choose" => "selection",
         "/workflows/inquiry" => "inquiry",
+        "/workflows/list" => "list",
         "/workflows/time" => "time",
         "/workflows/confirm-order" => "order",
         "/workflows/owner-session" => "owner_session",
@@ -315,6 +327,30 @@ mod tests {
         let rows = entries(&ledger.0).unwrap();
         assert_eq!(rows.len(), 2);
         assert_ne!(rows[0].receipt, rows[1].receipt);
+    }
+
+    #[test]
+    fn list_receipts_echo_only_persisted_fields_and_keep_distinct_attempts() {
+        let ledger = Journal::fresh();
+        let partial = post("/workflows/list", b"item=A&desk=west&copies=3");
+        assert_eq!(ledger.reply(&partial).status, StatusCode::BAD_REQUEST);
+        for version in ["old", "new"] {
+            let mut req = request(Method::POST, "/workflows/list");
+            req.body = format!("item=%3Cbook%3E&desk=west&copies=3&edition={version}").into();
+            assert_eq!(ledger.reply(&req).status, StatusCode::SEE_OTHER);
+        }
+        let rows = entries(&ledger.0).unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, edition) in rows.iter().zip(["old", "new"]) {
+            let receipt = ledger.reply(&request(
+                Method::GET,
+                &format!("/workflows/receipt?id={}", row.receipt),
+            ));
+            let body = std::str::from_utf8(&receipt.body).unwrap();
+            for expected in ["&lt;book&gt;", "west", "3부", edition, &row.receipt] {
+                assert!(body.contains(expected), "{body}");
+            }
+        }
     }
 
     #[test]

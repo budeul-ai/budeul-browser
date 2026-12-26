@@ -8,6 +8,45 @@ use serde_json::json;
 
 #[tokio::test]
 #[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn the_first_large_read_revalidates_form_properties_and_list_membership() {
+    let s = Session::open("/index.html").await;
+    for (case, first, count) in [
+        ("stable", 1, 1600),
+        ("property", 1, 1600),
+        ("style", 1, 1600),
+        ("replace", 2, 1599),
+    ] {
+        let url = nb_e2e::a(&format!("/outline/late-catalogue.html?{case}"));
+        let page = s.steps(json!([{"do":"goto", "url":url}])).await;
+        let text = page.text();
+        assert!(page.is_ok(), "{text}");
+        if case == "property" {
+            let control = text.lines().find(|line| line.contains("checkbox")).unwrap();
+            assert!(control.contains(" checked"), "{text}");
+        }
+        let current = matches!(case, "replace" | "style");
+        assert_eq!(text.contains("Current shelf"), current, "{text}");
+        assert_eq!(text.contains("Previous shelf"), !current, "{text}");
+        let found = s
+            .find(json!({"role":"button","text":"Hold card","limit":100}))
+            .await;
+        assert_eq!(found.total, count);
+        assert_eq!(found.matches.len(), 100);
+        for (offset, hit) in found.matches.iter().enumerate() {
+            assert_eq!(hit.name, format!("Hold card {:04}", first + offset));
+            let expected = format!("item {} of {count}", offset + 1);
+            assert!(
+                hit.context
+                    .as_deref()
+                    .is_some_and(|s| s.ends_with(&expected)),
+                "{hit:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
 async fn the_viewport_snapshot_counts_what_is_below() {
     let s = Session::open("/outline/long-page.html").await;
     let shot = s.snapshot(json!({})).await;

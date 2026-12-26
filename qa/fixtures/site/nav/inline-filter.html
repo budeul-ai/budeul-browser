@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Library inventory</title>
+<link rel="icon" href="data:,">
+<body onload="setTimeout(() => document.querySelector('p').textContent = 'Available today', 260)">
+<main>
+  <h1>Collection</h1>
+  <label><input type="checkbox" onchange="setTimeout(() => document.querySelector('p').textContent = '8 titles', 230)">Available only</label>
+  <p role="status">Previous availability</p>
+</main>
+</body>
+</html>

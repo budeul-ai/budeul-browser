@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>분관 자료 찾기</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>분관 자료 찾기</h1>
+  <p>한 달 전 색인이 먼저 보입니다. 이번 달 색인의 자료만 보관할 수 있습니다.</p>
+  <p role="status">이전 색인</p>
+  <section aria-label="작업 영역">
+    <button disabled>이전 자료 보기</button>
+  </section>
+</main>
+<script>
+const panel = document.querySelector('section')
+const message = document.querySelector('[role=status]')
+const sources = [
+  ['동관', '들꽃 기록', '일반판'],
+  ['서관', '들꽃 기록', '일반판'],
+  ['동관', '들꽃 기록', '확대판'],
+  ['서관', '들꽃 기록', '확대판'],
+  ['동관', '들꽃 기록 해설', '확대판'],
+  ['서관', '들꽃 관찰', '일반판']
+]
+function show(title, markup) {
+  message.textContent = title
+  panel.innerHTML = markup
+  panel.removeAttribute('aria-busy')
+}
+function openIndex() {
+  show('이번 달 색인', `
+    <form>
+      <label>자료명 검색 <input name="term" type="search" required></label>
+      <label>분관 <select name="branch"><option>전체</option><option>동관</option><option>서관</option></select></label>
+      <button>자료 찾기</button>
+    </form>`)
+  panel.querySelector('form').onsubmit = event => {
+    event.preventDefault()
+    const data = new FormData(event.target)
+    const rows = sources.filter(([desk, item]) =>
+      (data.get('branch') === '전체' || data.get('branch') === desk) && item.includes(data.get('term').trim()))
+    history.replaceState(null, '', '#results')
+    panel.setAttribute('aria-busy', 'true')
+    message.textContent = '조회 중'
+    setTimeout(() => {
+      show('검색 결과 ' + rows.length + '건', '<button id="back">다시 검색</button>')
+      document.querySelector('#back').onclick = openIndex
+      for (const row of rows) {
+        const button = document.createElement('button')
+        button.textContent = row.join(' · ') + ' 상세'
+        button.onclick = () => details(row)
+        panel.append(button)
+      }
+    }, 360)
+  }
+}
+function details([desk, item, edition]) {
+  history.replaceState(null, '', '#detail')
+  panel.setAttribute('aria-busy', 'true')
+  setTimeout(() => {
+    show('자료 상세', `
+      <h2>${item}</h2><p>${desk} · ${edition}</p>
+      <form>
+        <label>수량 <select name="copies"><option>1</option><option>2</option><option>3</option></select></label>
+        <button>구성 검토</button>
+      </form>
+      <button id="back">다시 검색</button>`)
+    document.querySelector('#back').onclick = openIndex
+    panel.querySelector('form').onsubmit = event => {
+      event.preventDefault()
+      const copies = new FormData(event.target).get('copies')
+      show('목록 검토', `
+        <p>${item} · ${desk} · ${edition} · ${copies}부</p>
+        <button id="edit">수량 변경</button>
+        <form method="post" action="/workflows/list">
+          <input type="hidden" name="item" value="${item}">
+          <input type="hidden" name="edition" value="${edition}">
+          <input type="hidden" name="copies" value="${copies}">
+          <input type="hidden" name="desk" value="${desk}">
+          <button>목록 저장</button>
+        </form>`)
+      document.querySelector('#edit').onclick = () => details([desk, item, edition])
+    }
+  }, 230)
+}
+addEventListener('load', () => setTimeout(openIndex, 280))
+</script>
+</html>
