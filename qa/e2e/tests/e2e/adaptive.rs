@@ -416,6 +416,38 @@ async fn native_control_results_show_the_current_state_without_a_no_change_warni
             );
         }
     }
+    let branch = s.ref_of("combobox", "Branch").await;
+    let chosen = s
+        .steps(json!([{"do":"select","ref":branch,"option":"West"}]))
+        .await;
+    assert!(
+        chosen.is_ok()
+            && chosen.text().lines().any(|line| {
+                line.contains("combobox \"Branch\"") && line.contains("value=\"West\"")
+            }),
+        "{}",
+        chosen.text()
+    );
+    let date = s.ref_of("date", "Reading date").await;
+    let day = s
+        .steps(json!([{"do":"fill","ref":date,"text":"2027-02-14"}]))
+        .await;
+    let selected_date = |text: &str| {
+        text.lines().any(|line| {
+            line.contains("date \"Reading date\"") && line.contains("value=\"2027-02-14\"")
+        })
+    };
+    assert!(day.is_ok() && selected_date(day.text()), "{}", day.text());
+    s.steps(json!([{"do":"fill","ref":date,"text":"2027-02-30"}]))
+        .await
+        .failed(ErrorCode::NotEditable);
+    // A text wait intentionally excludes editable values.
+    let after = s.snapshot(json!({})).await;
+    assert!(
+        after.is_ok() && selected_date(after.text()),
+        "{}",
+        after.text()
+    );
 }
 
 #[tokio::test]

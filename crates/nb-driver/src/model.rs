@@ -121,7 +121,7 @@ const MAX_ANSWERED: usize = 32;
 pub(crate) const BINDING: &str = "__budeulBrowserChanged";
 
 /// The longest the observer script holds a report back; an age above it is not believed.
-const REPORT_HOLD: Duration = Duration::from_millis(150);
+pub(crate) const REPORT_HOLD: Duration = Duration::from_millis(150);
 /// Bits of an observer report.
 const REPORT_DOM: u32 = 1;
 const REPORT_SCROLL: u32 = 2;
@@ -139,7 +139,7 @@ const REPORT_NEW_REGION_MESSAGE: u32 = 256;
 const REPORT_UI_CHECKING: u32 = 512;
 const REPORT_UI_CHECKED: u32 = 1024;
 const REPORT_STATIC_PAGE: u32 = 2048;
-const REPORT_NATIVE_TOGGLE: u32 = 4096;
+const REPORT_NATIVE_VALUE: u32 = 4096;
 const REPORT_LARGE_PAGE: u32 = 8192;
 const REPORT_CONTROL_DISABLED: u32 = 16384;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
@@ -440,7 +440,7 @@ pub(crate) struct Tab {
     /// A response can finish before the script publishes its data.
     pub last_data_request: Option<Instant>,
     pub content_updates: u64,
-    pub native_toggles: u64,
+    pub native_values: u64,
     pub plain_updates: u64,
     pub plain_at: Instant,
     /// Only a report which was itself uncertain extends this fallback interval.
@@ -761,8 +761,8 @@ impl Tab {
         }
         // Keep native state separate. An intervening mutation can invalidate
         // this hint while the action is still waiting for its observation.
-        if observer.static_page && bits & REPORT_NATIVE_TOGGLE != 0 {
-            self.native_toggles += 1;
+        if observer.static_page && bits & REPORT_NATIVE_VALUE != 0 {
+            self.native_values += 1;
             self.read_activity = self.read_activity.max(at);
         }
         if bits & REPORT_CONTENT != 0 && !uncertain {
@@ -1379,7 +1379,7 @@ impl State {
                         read_activity: Instant::now(),
                         last_data_request: None,
                         content_updates: 0,
-                        native_toggles: 0,
+                        native_values: 0,
                         plain_updates: 0,
                         plain_at: Instant::now(),
                         unclassified_at: None,

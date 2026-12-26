@@ -11,7 +11,7 @@ use crate::model::{Commit, Tab};
 use crate::wait::Check;
 
 const INITIAL_PAGE_QUIET: Duration = Duration::from_millis(40);
-const TOGGLE_QUIET: Duration = Duration::from_millis(20);
+const CONTROL_QUIET: Duration = Duration::from_millis(20);
 
 fn static_for_step(tab: &Tab, begun: Begun) -> bool {
     tab.frames.len() == 1
@@ -24,7 +24,7 @@ fn static_for_step(tab: &Tab, begun: Begun) -> bool {
 }
 
 pub(super) fn native_response(tab: &Tab, begun: Begun) -> bool {
-    tab.native_toggles != begun.native_toggles && static_for_step(tab, begun)
+    tab.native_values != begun.native_values && static_for_step(tab, begun)
 }
 
 /// Earliest acceptable first answer on the existing page. Content quiet,
@@ -96,14 +96,14 @@ pub(super) fn observable(
         QUIET
     };
     let plain = tab.plain_updates != begun.plain;
-    let toggle = nav.is_none() && no_events && !busy_ui && native_response(tab, begun);
-    let content = tab.content_updates != begun.content || toggle;
+    let native = nav.is_none() && no_events && !busy_ui && native_response(tab, begun);
+    let content = tab.content_updates != begun.content || native;
     let window = if fresh_document && no_events && static_for_step(tab, begun) {
         INITIAL_PAGE_QUIET
     } else if fresh_document {
         QUIET_AFTER_NAVIGATION
-    } else if toggle {
-        TOGGLE_QUIET
+    } else if native {
+        CONTROL_QUIET
     } else {
         QUIET_BETWEEN
     };

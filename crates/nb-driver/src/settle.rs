@@ -116,7 +116,7 @@ pub(crate) struct Begun {
     /// the browser were noted.
     changes: u64,
     content: u64,
-    native_toggles: u64,
+    native_values: u64,
     plain: u64,
     pub noted: u64,
     pub at: Instant,
@@ -130,7 +130,7 @@ impl Begun {
             stirs: tab.map_or(0, |t| t.stirs),
             changes: tab.map_or(0, |t| t.changes),
             content: tab.map_or(0, |t| t.content_updates),
-            native_toggles: tab.map_or(0, |t| t.native_toggles),
+            native_values: tab.map_or(0, |t| t.native_values),
             plain: tab.map_or(0, |t| t.plain_updates),
             noted: state.noted,
             at: Instant::now(),

@@ -621,6 +621,7 @@
   // Called when an action of the driver or a person begins: the first change it makes is
   // reported at once (see the end of this script).
   let fresh = () => {};
+  let verifiedValue = () => {};
 
   const coverInfo = (at) => {
     const cover = coverOf(at);
@@ -848,6 +849,7 @@
         notifyChange(el);
         if (!el.isConnected) return { gone: true };
         if (el.type !== kind || el.value !== accepted) return { refuse: 'reverted' };
+        verifiedValue();
         return { how };
       }
       if (el.getRootNode().activeElement !== el) return { how, focused: false };
@@ -891,6 +893,7 @@
       const selected = Array.from(el.selectedOptions).find(same);
       if (!selected) return { refuse: 'reverted' };
       if (disabled(selected)) return { refuse: 'option_disabled' };
+      verifiedValue();
       return { ok: true, changed: true, label: label(selected) };
     },
 
@@ -939,7 +942,7 @@
   // a final observation can read a result. They never authorize input or validate a ref.
   const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
   const UI_CHECKING = 512, UI_CHECKED = 1024;
-  const STATIC_PAGE = 2048, NATIVE_TOGGLE = 4096, LARGE_PAGE = 8192;
+  const STATIC_PAGE = 2048, NATIVE_VALUE = 4096, LARGE_PAGE = 8192;
   const CONTROL_DISABLED = 16384;
   let lastInput = -Infinity;
   let activatedButton;
@@ -1002,12 +1005,12 @@
   // Set further down: looks for shadow roots that were attached late.
   let search = () => {};
   fresh = (event) => {
-    lastInput = performance.now();
-    checkAfterInput = true;
     if (timer) {
       clearTimeout(timer);
       send();
     }
+    lastInput = performance.now();
+    checkAfterInput = true;
     // The page may disable the initiating control while showing an interim
     // status. A disabled neighbor has no bearing on this action.
     activatedButton = undefined;
@@ -1788,17 +1791,20 @@
     earlyRead = true;
   }
 
-  function changedControl(event) {
-    const el = event.target;
-    if (!earlyRead || !event.isTrusted || !(el instanceof HTMLInputElement) ||
-        (el.type !== 'checkbox' && el.type !== 'radio') || document.getAnimations().length) {
-      dom();
-      return;
-    }
+  // Only a trusted toggle or a successful postcondition in choose /
+  // focusToFill. Dispatching a synthetic change is not proof by itself.
+  verifiedValue = () => {
+    if (!earlyRead || document.getAnimations().length) return;
     if (timer) clearTimeout(timer);
-    bits |= 1 | NATIVE_TOGGLE;
+    bits |= 1 | NATIVE_VALUE;
     changed = performance.now();
     send();
+  };
+  function changedControl(event) {
+    dom();
+    const el = event.target;
+    if (event.isTrusted && el instanceof HTMLInputElement &&
+        (el.type === 'checkbox' || el.type === 'radio')) verifiedValue();
   }
   const documentReady = () => { adopt(document); note(1 | indicatorsWithin(document)); search(); };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', documentReady, quiet);

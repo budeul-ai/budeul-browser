@@ -7,8 +7,8 @@ use tokio::time::Instant;
 
 use super::Captured;
 use crate::capture::{self, Capture, Plan};
-use crate::model::{Stamp, State};
-use crate::settle::{Begun, End, QUIET, Settled};
+use crate::model::{REPORT_HOLD, Stamp, State};
+use crate::settle::{Begun, End, Settled};
 use crate::wait::Check;
 use crate::{Cancel, Inner};
 
@@ -42,9 +42,9 @@ fn candidate(state: &State, id: TabId, begun: Begun) -> Option<Instant> {
     if nav.pending || nav.failed.is_some() || nav.refused.is_some() || nav.commit?.within {
         return None;
     }
-    // Use the normal same-document idle period. Late initialization
-    // should not routinely pay for a second accessibility tree.
-    Some(tab.activity.max(loaded) + QUIET)
+    // Let any pending observer batch arrive before paying for a tree.
+    // This never advances the deadline for returning the observation.
+    Some(tab.activity.max(loaded) + REPORT_HOLD)
 }
 
 impl Inner {
