@@ -1,0 +1,197 @@
+//! The public CLI is the only installer in this test. Use a real, disposable
+//! Git remote so a ref update cannot accidentally read an uncommitted file.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, symlink},
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+};
+
+const CLI: &str = env!("CARGO_BIN_EXE_budeul-browser");
+
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Home {
+    fn new() -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .expect("temp")
+            .join(nb_api::new_call_id("plugin-qa").expect("id").as_str());
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .expect("fresh home");
+        let home = Self(root);
+        home.git(&["init", "-q", "--initial-branch=main"]);
+        home
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&self.0)
+            .env_clear()
+            .env("HOME", &self.0)
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("BUDEUL_BROWSER_DESKTOP_HOME", self.0.join("owner"))
+            .env("BUDEUL_BROWSER_DATA_DIR", self.0.join("data"))
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let result = self
+            .command("git")
+            .args([
+                "-c",
+                "user.name=Plugin QA",
+                "-c",
+                "user.email=qa@example.test",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    }
+
+    fn cli(&self, args: &[&str], ok: bool) -> Output {
+        let result = self
+            .command(CLI)
+            .args(["--json", "plugin"])
+            .args(args)
+            .output()
+            .expect("plugin");
+        assert_eq!(
+            result.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_slice(&self.cli(args, true).stdout).expect("CLI JSON")
+    }
+
+    fn publish(&self, version: &str, name: &str, expanded: bool) -> String {
+        let mut origins = vec!["https://company.example"];
+        if expanded {
+            origins.push("https://other.example");
+        }
+        let manifest = json!({
+            "id":"team-portal","version":version,"engine_api":1,
+            "permissions":{"origins":origins,"actions":["read","navigate"],"session":"authenticated"},
+            "tools":[{"name":"summary","description":name,
+                "inputSchema":{"type":"object","properties":{}},
+                "steps":[{"do":"goto","url":"https://company.example/portal"},
+                         {"do":"extract","role":"region","name":"Team","fields":{"name":"Manager"}}]}]
+        });
+        fs::write(self.0.join("plugin.json"), manifest.to_string()).expect("manifest");
+        self.git(&["add", "plugin.json"]);
+        self.git(&["commit", "-qm", version]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+}
+
+#[test]
+fn root_install_update_rollback_and_uninstall_follow_the_selected_git_ref() {
+    let home = Home::new();
+    let url = format!("file://{}", home.0.display());
+    let first = home.publish("1.0.0", "Summary", false);
+    home.git(&["tag", "v1"]);
+    let info = &home.json(&["install", &url, "--ref", "main"])["plugins"][0];
+    assert_eq!(info["commit"], first);
+    assert_eq!(info["official"], false);
+    assert_eq!(info["tools"], json!(["team_portal_summary"]));
+    let second = home.publish("1.0.1", "New summary", false);
+    fs::write(home.0.join("plugin.json"), "invalid working copy").expect("uncommitted edit");
+    assert_eq!(
+        home.json(&["update", "team-portal"])["plugins"][0]["commit"],
+        second
+    );
+    home.publish("1.0.1", "Different bytes", false);
+    home.cli(&["update", "team-portal", "--approve-scope"], false);
+    let latest = home.publish("1.1.0", "More origins", true);
+    home.cli(&["update", "team-portal"], false);
+    assert_eq!(
+        home.json(&["inspect", "team-portal"])["plugins"][0]["commit"],
+        second
+    );
+    assert_eq!(
+        home.json(&["update", "team-portal", "--approve-scope"])["plugins"][0]["commit"],
+        latest
+    );
+    assert_eq!(
+        home.json(&["rollback", "team-portal"])["plugins"][0]["commit"],
+        second
+    );
+    home.cli(&["install", &url, "--ref", "v1"], false);
+    home.json(&["uninstall", "team-portal"]);
+    assert_eq!(home.json(&["list"])["plugins"], json!([]));
+    assert_eq!(
+        home.json(&["install", &url, "--ref", "v1"])["plugins"][0]["commit"],
+        first
+    );
+}
+
+#[test]
+fn unsafe_sources_and_mixed_owner_agent_flags_fail_closed() {
+    let home = Home::new();
+    home.publish("1.0.0", "Summary", false);
+    symlink("plugin.json", home.0.join("link.json")).expect("fixture");
+    home.cli(&["install", "./link.json"], false);
+    let output = home.cli(
+        &[
+            "install",
+            "https://user:never-print-this@company.example/private",
+        ],
+        false,
+    );
+    for bytes in [&output.stderr, &output.stdout] {
+        assert!(!String::from_utf8_lossy(bytes).contains("never-print-this"));
+    }
+    for args in [
+        &[
+            "--workspace",
+            "default",
+            "plugin",
+            "install",
+            "./plugin.json",
+        ][..],
+        &["--profile", "company", "plugin", "disable", "team-portal"],
+        &[
+            "workspace",
+            "open",
+            "w",
+            "--plugins",
+            "team-portal",
+            "--tools",
+            "team_portal_summary",
+        ],
+        &["plugin", "run", "request_help"],
+    ] {
+        let result = home.command(CLI).args(args).output().expect("CLI");
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(home.json(&["list"])["plugins"], json!([]));
+}

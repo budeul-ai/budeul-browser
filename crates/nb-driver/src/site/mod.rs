@@ -196,7 +196,7 @@ impl Driver {
             Invocation::Search(Input::Detail(d)) if req.tool.detail() => {
                 flow.detail(session, &d.item_id).await
             }
-            Invocation::Workflow(steps) => flow.workflow(session, steps).await,
+            Invocation::Workflow { steps, .. } => flow.workflow(session, steps).await,
             Invocation::Search(_) => Err(Failure("forbidden")),
         };
         flow.authorized()?;

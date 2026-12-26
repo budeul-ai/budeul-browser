@@ -4,9 +4,9 @@ use crate::{
     args::{Global, PluginCommand, SiteCommand},
     print, tool,
 };
-use nb_api::site::Site;
+use nb_api::{PageText, site::Site};
 use nb_plugin::{Operation, Store};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use std::{env, path::PathBuf};
 
 pub(super) async fn call(
@@ -67,6 +67,54 @@ fn arguments(args: &str) -> Result<Map<String, serde_json::Value>, Failure> {
     serde_json::from_str(text).map_err(|_| Failure::usage("--args expects a JSON object"))
 }
 
+fn list(values: &Value) -> String {
+    values
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn packages(reply: &Value, installed: bool) -> String {
+    let mut lines = Vec::new();
+    for item in reply["plugins"].as_array().into_iter().flatten() {
+        let id = item["id"].as_str().unwrap_or_default();
+        let version = item["version"].as_str().unwrap_or_default();
+        let state = item["status"].as_str().unwrap_or("unavailable");
+        let session = item["permissions"]["session"].as_str().unwrap_or("unknown");
+        let origin = if item["official"] == true {
+            "budeul-ai official"
+        } else {
+            item["source"]["kind"].as_str().unwrap_or("registry")
+        };
+        lines.push(format!("{id}@{version}  {state}  {origin}  {session}"));
+        lines.push(format!("  Tools    {}", PageText(&list(&item["tools"]))));
+        if installed {
+            let domains = list(&item["permissions"]["origins"]);
+            lines.push(format!("  Origins  {}", PageText(&domains)));
+            if let Some(commit) = item["commit"].as_str() {
+                lines.push(format!("  Commit   {}", PageText(commit)));
+            }
+            lines.push(format!(
+                "  SHA-256  {}",
+                item["sha256"].as_str().unwrap_or_default()
+            ));
+            if state == "enabled" {
+                lines.push(format!(
+                    "Grant in a named workspace with workspace open <id> --plugins {id}"
+                ));
+            }
+        }
+    }
+    if lines.is_empty() {
+        "No plugins installed".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
 pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Exit, Failure> {
     use PluginCommand as C;
     if let C::Run {
@@ -94,6 +142,16 @@ pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Ex
     }
     let fail = |e: std::io::Error| Failure(Exit::ToolFailed, e.to_string());
     let store = store(global)?;
+    let concise = matches!(
+        command,
+        C::List
+            | C::Install { .. }
+            | C::Update { .. }
+            | C::Enable { .. }
+            | C::Disable { .. }
+            | C::Rollback { .. }
+    );
+    let installed = matches!(command, C::Install { .. });
     let reply = match command {
         C::Run { .. } => unreachable!("handled above"),
         C::Install {
@@ -125,10 +183,13 @@ pub(super) async fn manage(global: &Global, command: PluginCommand) -> Result<Ex
             .and_then(|()| store.describe(None)),
         C::Registry { source, root } => store.registry(&source, &root),
         C::Check { file } => store.check(&file),
+        C::Pack { file, out } => store.pack(&file, Some(&out)),
     }
     .map_err(fail)?;
     print(&if global.json {
         reply.to_string()
+    } else if concise {
+        packages(&reply, installed)
     } else {
         serde_json::to_string_pretty(&reply).map_err(|e| Failure::unreachable(e.to_string()))?
     })?;

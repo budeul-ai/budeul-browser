@@ -17,10 +17,17 @@ pub enum Manifest {
     Workflow(Box<Workflow>),
 }
 
-#[derive(Debug)]
+/// Only the resolved inputs participate in the call fingerprint. The
+/// immutable package digest already identifies the workflow's steps.
+#[derive(Debug, serde::Serialize)]
+#[serde(untagged)]
 pub enum Invocation {
     Search(Input),
-    Workflow(Vec<Step>),
+    Workflow {
+        parameters: std::collections::BTreeMap<String, String>,
+        #[serde(skip)]
+        steps: Vec<Step>,
+    },
 }
 
 impl Manifest {
@@ -133,7 +140,10 @@ impl Manifest {
                     .map(|s| s.resolve(&args))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(ApiError::invalid_argument)?;
-                Ok(Invocation::Workflow(steps))
+                Ok(Invocation::Workflow {
+                    parameters: args,
+                    steps,
+                })
             }
         }
     }

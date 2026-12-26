@@ -255,7 +255,11 @@ impl Tool {
                 || !permissions.actions.contains(&capability)
                 || matches!(step, Step::Extract { .. }) && i + 1 != self.steps.len()
             {
-                return Err(invalid("invalid, unbound or unpermitted workflow step"));
+                return Err(invalid(&format!(
+                    "tool {} step {} is invalid, unbound or missing a permission",
+                    self.name,
+                    i + 1
+                )));
             }
         }
         Ok(())
@@ -287,7 +291,32 @@ impl Tool {
     }
 
     pub(crate) fn spec(&self, name: ToolName) -> Value {
-        json!({"name":name, "description":self.description, "inputSchema":self.input})
+        let Some(Step::Extract {
+            role,
+            fields,
+            limit,
+            ..
+        }) = self.steps.last()
+        else {
+            unreachable!("validated workflows end in extract");
+        };
+        let properties = fields
+            .keys()
+            .map(|key| (key.clone(), json!({"type":"string","minLength":1})))
+            .collect::<serde_json::Map<_, _>>();
+        let row = json!({"type":"object","properties":properties,"required":fields.keys().collect::<Vec<_>>(),"additionalProperties":false});
+        let ok = if matches!(role.as_str(), "table" | "grid") {
+            json!({"type":"object","properties":{"status":{"const":"ok"},"items":{"type":"array","items":row,
+                "maxItems":limit,"minItems":1},"truncated":{"type":"boolean"}},"required":["status","items","truncated"],"additionalProperties":false})
+        } else {
+            json!({"type":"object","properties":{"status":{"const":"ok"},"fields":row},
+                "required":["status","fields"],"additionalProperties":false})
+        };
+        let error = json!({"type":"object","properties":{"status":{"type":"string","not":{"const":"ok"}},
+            "reason":{"type":"string"},"plugin_version":{"type":"string"},"update":{"type":"string"}},
+            "required":["status"],"additionalProperties":false});
+        json!({"name":name, "description":self.description, "inputSchema":self.input,
+            "outputSchema":{"type":"object","oneOf":[ok,error]}})
     }
 }
 

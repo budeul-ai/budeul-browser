@@ -36,6 +36,9 @@ class Fixture(BaseHTTPRequestHandler):
     @staticmethod
     def content(u):
         query = parse_qs(u.query).get("query", [""])[0]
+        if u.path == "/bulletin":
+            return """<table aria-label="Public notices">
+            <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""
         if u.path == "/map":
             return """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
             <input name=q role=combobox aria-label="네이버지도 검색"></form>"""

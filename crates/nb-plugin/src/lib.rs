@@ -21,6 +21,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -142,7 +143,14 @@ impl Pin {
             self.tools.clone()
         }
     }
-    fn signed(&self, id: Site) -> bool {
+    fn provides(&self, site: Site, tool: ToolName) -> bool {
+        if self.tools.is_empty() {
+            site.action(tool.detail()) == tool
+        } else {
+            self.tools.contains(&tool)
+        }
+    }
+    fn uses_registry(&self, id: Site) -> bool {
         self.source.as_ref().is_none_or(|s| s.official_for(id))
     }
 }
@@ -203,17 +211,35 @@ impl Store {
         Self { dir, loopback }
     }
     pub fn check(&self, file: &Path) -> io::Result<Value> {
+        self.pack(file, None)
+    }
+
+    /// Validate the actual bytes used for installation. An offline mirror can
+    /// distribute the resulting self-contained JSON with the same digest.
+    pub fn pack(&self, file: &Path, out: Option<&Path>) -> io::Result<Value> {
         let input = file.to_str().ok_or_else(|| invalid("invalid path"))?;
         let source = Source::parse(input, None, None)?;
         if !matches!(source, Source::Local { .. }) {
-            return Err(invalid("plugin check expects a local file or directory"));
+            return Err(invalid("expected a local file or directory"));
         }
         let bytes = source.read()?.bytes;
         let package = Manifest::parse(&bytes, self.loopback)?;
-        Ok(
-            json!({"id":package.id(),"version":package.version(),"sha256":digest(&bytes),"valid":true,
-            "tools":package.names(), "permissions":package.scope()}),
-        )
+        if let Some(path) = out {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .mode(0o600)
+                .create_new(true)
+                .open(path)?;
+            if let Err(e) = output.write_all(&bytes).and_then(|()| output.sync_all()) {
+                let _ = fs::remove_file(path);
+                return Err(e);
+            }
+        }
+        Ok(json!({
+            "id":package.id(), "version":package.version(), "engine_api":1,
+            "sha256":digest(&bytes), "valid":true, "tools":package.names(),
+            "permissions":package.scope(),
+        }))
     }
     fn check_dir(&self) -> io::Result<()> {
         let meta = fs::symlink_metadata(&self.dir)?;
@@ -435,7 +461,9 @@ impl Store {
         let _updates = self.lock("updates.lock")?;
         let mut c = self.catalog()?;
         let requested_epoch = c.installed.get(&id).map(|entry| entry.epoch);
-        if c.installed.get(&id).is_none_or(|e| e.active.signed(id))
+        if c.installed
+            .get(&id)
+            .is_none_or(|e| e.active.uses_registry(id))
             && let Some(reg) = &mut c.registry
         {
             let result = reg.refresh(now());
@@ -475,7 +503,7 @@ impl Store {
             });
         }
         if let Some(reg) = &c.registry
-            && old.is_none_or(|v| v.active.signed(id))
+            && old.is_none_or(|v| v.active.uses_registry(id))
         {
             let release = reg
                 .latest(id, true)
@@ -564,7 +592,7 @@ impl Store {
             {
                 return Err(invalid("scope expansion requires --approve-scope"));
             }
-        } else if next.signed(id) && !official::trusted(id, &next.sha256) && !approve_scope {
+        } else if next.uses_registry(id) && !official::trusted(id, &next.sha256) && !approve_scope {
             return Err(invalid(
                 "unrecognized initial scope requires --approve-scope",
             ));
@@ -635,11 +663,16 @@ impl Store {
             };
             let active = &entry.active;
             let names = active.exports(*site);
-            let mut info = json!({"id":site,"version":active.version,"sha256":active.sha256,
+            let mut info = json!({
+                "id":site, "version":active.version, "sha256":active.sha256,
                 "previous":entry.previous.as_ref().map(|p|&p.version),
-                "source":active.source,"commit":active.commit,"official":active.source.as_ref().is_some_and(|v|v.official_for(*site)),
-                "tools":names,"status":state(names[0]),"permissions":manifest.as_ref().map(Manifest::scope),
-                "update":update_status(c,*site,active),"latest":reg.and_then(|r|r.latest(*site,true)).map(|r|&r.version)});
+                "source":active.source, "commit":active.commit,
+                "official":active.source.as_ref().is_some_and(|v|v.official_for(*site)),
+                "tools":names, "status":state(names[0]),
+                "permissions":manifest.as_ref().map(Manifest::scope),
+                "update":update_status(c,*site,active),
+                "latest":reg.and_then(|r|r.latest(*site,true)).map(|r|&r.version),
+            });
             if names == [site.action(false), site.action(true)] {
                 info["search"] = json!(state(names[0]));
                 info["detail"] = json!(state(names[1]));
@@ -656,11 +689,11 @@ impl Store {
             }
             list.push(info);
         }
-        Ok(
-            json!({"plugins":list,"registry":reg.map_or("git",|_|"signed"),
+        Ok(json!({
+            "plugins":list,"registry":reg.map_or("git",|_|"signed"),
             "last_checked":reg.map(|r|r.checked),"root_version":reg.map(|r|r.root.version),
-            "expires":reg.and_then(|r|r.index.as_ref()).map(|i|i.expires)}),
-        )
+            "expires":reg.and_then(|r|r.index.as_ref()).map(|i|i.expires)
+        }))
     }
     fn authorize(c: &Catalog, site: Site, pin: &Pin, tool: ToolName) -> Result<(), &'static str> {
         let entry = c.installed.get(&site).ok_or("plugin_disabled")?;
@@ -678,17 +711,20 @@ impl Store {
         Ok(())
     }
 
-    pub fn pin(&self, tool: ToolName) -> Result<Pinned, &'static str> {
-        let c = self.catalog().map_err(|_| "plugin_disabled")?;
-        let mut providers = c
+    fn provider(catalog: &Catalog, tool: ToolName) -> Result<(Site, &Installed), &'static str> {
+        let mut providers = catalog
             .installed
             .iter()
-            .filter(|(s, item)| item.active.exports(**s).contains(&tool));
+            .filter(|(id, item)| item.active.provides(**id, tool));
         let (&id, item) = providers.next().ok_or("plugin_disabled")?;
         if providers.next().is_some() {
             return Err("forbidden");
         }
-        Self::authorize(&c, id, &item.active, tool)?;
+        Self::authorize(catalog, id, &item.active, tool)?;
+        Ok((id, item))
+    }
+
+    fn load(&self, id: Site, item: &Installed) -> Result<Pinned, &'static str> {
         let manifest = self
             .object(id, &item.active)
             .map_err(|_| "plugin_revoked")?;
@@ -702,9 +738,39 @@ impl Store {
         })
     }
 
+    pub fn pin(&self, tool: ToolName) -> Result<Pinned, &'static str> {
+        let catalog = self.catalog().map_err(|_| "plugin_disabled")?;
+        let (id, item) = Self::provider(&catalog, tool)?;
+        self.load(id, item)
+    }
+
+    /// One coherent catalog per discovery request. Verify each distinct
+    /// package once, including when it exports dozens of tools. Nothing is
+    /// cached across requests. Disabled actions remain independently filtered.
+    pub fn resolve<'a>(
+        &'a self,
+        tools: &'a [ToolName],
+    ) -> impl Iterator<Item = (ToolName, Result<Arc<Pinned>, &'static str>)> + 'a {
+        let catalog = self.catalog().ok();
+        let mut objects = BTreeMap::new();
+        tools.iter().copied().map(move |tool| {
+            let pin = catalog
+                .as_ref()
+                .ok_or("plugin_disabled")
+                .and_then(|c| Self::provider(c, tool))
+                .and_then(|(id, item)| {
+                    objects
+                        .entry(id)
+                        .or_insert_with(|| self.load(id, item).map(Arc::new))
+                        .clone()
+                });
+            (tool, pin)
+        })
+    }
+
     pub fn recheck(&self, tool: ToolName, held: &Pinned) -> Result<(), &'static str> {
         let site = held.manifest.id();
-        if !held.pin.exports(site).contains(&tool) {
+        if !held.pin.provides(site, tool) {
             return Err("forbidden");
         }
         let c = self.catalog().map_err(|_| "index_stale")?;
@@ -730,7 +796,7 @@ fn verify_registry(reg: &Registry, site: Site, pin: &Pin) -> Result<(), &'static
     if index.revoked.contains(&pin.sha256) {
         return Err("plugin_revoked");
     }
-    if !pin.signed(site) {
+    if !pin.uses_registry(site) {
         // A Git package is independent of the mirror and cannot replace a
         // mirror's package or escape its sticky revocation list.
         if index.releases.iter().any(|r| r.id == site) {
@@ -750,8 +816,9 @@ fn verify_registry(reg: &Registry, site: Site, pin: &Pin) -> Result<(), &'static
     Ok(())
 }
 fn update_status(c: &Catalog, site: Site, pin: &Pin) -> &'static str {
-    let Some(r) = c.registry.as_ref() else {
-        return "current";
+    let Some(r) = c.registry.as_ref().filter(|_| pin.uses_registry(site)) else {
+        // A normal Git call never contacts its upstream from the daemon.
+        return "unknown";
     };
     if r.stale(now()) {
         return "unknown";
@@ -769,264 +836,4 @@ fn update_status(c: &Catalog, site: Site, pin: &Pin) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    struct Temp(PathBuf);
-    impl Temp {
-        fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(nb_api::new_call_id("rules").expect("id").as_str());
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&path)
-                .expect("temp");
-            Self(path)
-        }
-    }
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    const PLACES: &[u8] = include_bytes!("../../../qa/site-plugins/data/places.json");
-    const PRODUCTS: &[u8] = include_bytes!("../../../qa/site-plugins/data/products.json");
-
-    fn local(temp: &Temp, store: &Store, bytes: &[u8]) -> Site {
-        let file = temp.0.join("plugin.json");
-        fs::write(&file, bytes).expect("create plugin");
-        store
-            .install(file.to_str().expect("utf8"), None, None, false)
-            .expect("install");
-        Manifest::parse(bytes, false).expect("manifest").id()
-    }
-
-    #[test]
-    fn the_same_search_bindings_work_for_arbitrary_package_ids() {
-        let mut names = BTreeSet::new();
-        for bytes in [PLACES, PRODUCTS] {
-            let p = Package::parse(bytes, false).expect("fixture");
-            let site = p.id;
-            for detail in [false, true] {
-                let tool = site.action(detail);
-                let spec = nb_api::site::spec(p.binding(), tool);
-                assert_eq!(spec["name"], tool.as_str());
-                assert!(names.insert(tool.as_str().to_owned()));
-                let proof = &spec["outputSchema"]["oneOf"][0]["properties"]["verified_by"];
-                if detail {
-                    assert_eq!(proof["const"], p.detail.binding);
-                } else {
-                    assert_eq!(proof["enum"][0], p.search.binding);
-                }
-            }
-        }
-        assert_eq!(names.len(), 4);
-    }
-
-    #[test]
-    fn disable_does_not_wait_for_download_or_revive_old_pins() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let id = local(&temp, &store, PLACES);
-        let action = id.action(false);
-
-        let first = store.pin(action).expect("pinned");
-        let held = store.lock("updates.lock").expect("ongoing metadata fetch");
-        let (notify, wait) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                store.apply(id, Operation::Disable, false).expect("stop");
-                notify.send(()).expect("signal");
-            });
-            let stopped = wait.recv_timeout(std::time::Duration::from_secs(3));
-            drop(held);
-            stopped.expect("stop must not block");
-        });
-        assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
-        store.apply(id, Operation::Enable, false).expect("enable");
-        assert_eq!(store.recheck(action, &first), Err("plugin_disabled"));
-        assert!(store.pin(action).is_ok());
-    }
-
-    #[test]
-    fn tamper_is_visible_and_reinstall_restores_verified_bytes() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let id = local(&temp, &store, PRODUCTS);
-
-        let pin = store.pin(id.action(false)).expect("pinned");
-        fs::write(store.dir.join(pin.digest), b"{}").expect("tamper test blob");
-        assert_eq!(
-            store.describe(Some(id)).expect("report")["plugins"][0]["search"],
-            "plugin_revoked"
-        );
-        assert!(store.pin(id.action(true)).is_err());
-        local(&temp, &store, PRODUCTS);
-        assert!(store.pin(id.action(true)).is_ok());
-    }
-
-    #[test]
-    fn rules_are_closed_and_expansions_are_explicit() {
-        let original = Package::parse(PLACES, false).expect("packaged map");
-        let mut update = original.clone();
-        update.search.input_names = vec!["새 검색창".to_owned()];
-        assert!(!update.expands(&original));
-        update.search.paths.push("/other".to_owned());
-        assert!(update.expands(&original));
-        let mut value = json!(original);
-        value["code"] = json!("no script");
-        assert!(Package::parse(value.to_string().as_bytes(), false).is_err());
-        for url in [
-            "https://*.example/",
-            "https://name@map.example/",
-            "http://map.example:81/",
-            "file:///tmp/site",
-            "http://127.0.0.1:5000/",
-            "javascript:alert(0)",
-        ] {
-            assert!(checked_url(url, false).is_err(), "{url}");
-        }
-        for v in [
-            "1.0",
-            "1.0.0.0",
-            "0.00.1",
-            "1.a.1",
-            "1.0.0-dev",
-            "4294967296.0.0",
-        ] {
-            assert!(version(v).is_err());
-        }
-    }
-
-    fn workflow() -> Value {
-        json!({
-            "id":"acme-erp", "version":"1.0.0", "engine_api":1,
-            "permissions":{"session":"authenticated","origins":["https://erp.example"],"actions":["navigate","read"]},
-            "tools":[{"name":"get","description":"Get an order",
-                "inputSchema":{"type":"object","properties":{"q":{"type":"string","maxLength":32,"minLength":1}},"required":["q"]},
-                "steps":[{"do":"goto","url":"https://erp.example/orders","query":{"q":"${q}"}},
-                         {"do":"extract","role":"table","name":"Orders","fields":{"name":"Name"},"query":{"q":"${q}"}}]
-            }]
-        })
-    }
-
-    #[test]
-    fn input_schema_drives_validation_and_url_encoding() {
-        let package = Manifest::parse(workflow().to_string().as_bytes(), false).expect("manifest");
-        let [name] = package.names()[..] else {
-            panic!("one tool")
-        };
-        assert_eq!(name.as_str(), "acme_erp_get");
-        assert!(!package.public());
-        assert_eq!(
-            package.spec(name).expect("spec")["inputSchema"]["additionalProperties"],
-            false
-        );
-        for bad in [
-            json!({"q":""}),
-            json!({}),
-            json!({"q":"x","other":0}),
-            json!({"q":12}),
-            json!({"q":"a\nb"}),
-            json!({"q":"z".repeat(33)}),
-        ] {
-            assert!(package.invocation(name, &bad).is_err());
-        }
-        let query = "A+B&admin=1 / 한글";
-        let Invocation::Workflow(steps) = package
-            .invocation(name, &json!({"q":query}))
-            .expect("valid")
-        else {
-            panic!("workflow")
-        };
-        let workflow::Step::Goto { url, .. } = &steps[0] else {
-            panic!("first step")
-        };
-        assert_eq!(
-            url::Url::parse(url)
-                .expect("url")
-                .query_pairs()
-                .collect::<Vec<_>>(),
-            vec![("q".into(), query.into())]
-        );
-    }
-
-    #[test]
-    fn unknown_scriptable_or_unscoped_steps_never_load() {
-        for (pointer, value) in [
-            (
-                "/tools/0/steps/0/url",
-                json!("https://other.example/orders"),
-            ),
-            ("/tools/0/steps/0/do", json!("eval")),
-            ("/tools/0/steps/0/query/q", json!("${missing}")),
-            ("/tools/0/steps/1/limit", json!(0)),
-            ("/tools/0/inputSchema/properties/q/type", json!("object")),
-            ("/tools/0/inputSchema/required", json!([])),
-            ("/permissions/origins", json!(["https://erp.example/"])),
-            ("/permissions/actions", json!(["read"])),
-            (
-                "/permissions/actions",
-                json!(["navigate", "read", "cookies"]),
-            ),
-        ] {
-            let mut manifest = workflow();
-            if pointer.ends_with("/limit") {
-                manifest["tools"][0]["steps"][1]["limit"] = json!(1);
-            }
-            *manifest.pointer_mut(pointer).expect("field") = value;
-            assert!(
-                Manifest::parse(manifest.to_string().as_bytes(), false).is_err(),
-                "{pointer}"
-            );
-        }
-    }
-
-    #[test]
-    fn changes_require_review_and_reinstall_does_not_inherit_grants() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let mut packet = workflow();
-        let id = local(&temp, &store, packet.to_string().as_bytes());
-        let tool = id.tool("get").expect("tool");
-        let first = store.pin(tool).expect("pin");
-        packet["permissions"]["actions"] = json!(["navigate", "read", "click"]);
-        let path = temp.0.join("plugin.json");
-        fs::write(&path, packet.to_string()).expect("scope");
-        assert!(store.apply(id, Operation::Update, true).is_err());
-        packet["version"] = json!("1.1.0");
-        fs::write(&path, packet.to_string()).expect("new version");
-        assert!(store.apply(id, Operation::Update, false).is_err());
-        store.apply(id, Operation::Update, true).expect("approved");
-        assert!(store.recheck(tool, &first).is_ok());
-        store
-            .apply(id, Operation::Rollback, false)
-            .expect("rollback");
-        assert_ne!(store.pin(tool).expect("pin").revision, first.revision);
-        store.uninstall(id).expect("uninstall");
-        assert!(store.pin(tool).is_err());
-        local(&temp, &store, workflow().to_string().as_bytes());
-        assert_eq!(store.recheck(tool, &first), Err("plugin_disabled"));
-        assert_ne!(
-            store.pin(tool).expect("new").installation,
-            first.installation
-        );
-    }
-
-    #[test]
-    fn equivalent_names_cannot_capture_another_plugins_grant() {
-        let temp = Temp::new();
-        let store = Store::new(temp.0.join("plugins"), false);
-        let mut packet = workflow();
-        local(&temp, &store, packet.to_string().as_bytes());
-        packet["id"] = json!("acme");
-        packet["tools"][0]["name"] = json!("erp_get");
-        let file = temp.0.join("second.json");
-        fs::write(&file, packet.to_string()).expect("other");
-        assert!(
-            store
-                .install(file.to_str().expect("utf8"), None, None, true)
-                .is_err()
-        );
-    }
-}
+mod tests;

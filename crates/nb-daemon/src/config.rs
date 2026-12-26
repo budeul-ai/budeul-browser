@@ -8,6 +8,7 @@
 //! | `BUDEUL_BROWSER_DESKTOP_MCP_PORT`, `BUDEUL_BROWSER_DESKTOP_MCP_TOKEN_FILE` | none | Supplied together by the desktop launcher for a session's loopback MCP endpoint |
 //! | `BUDEUL_BROWSER_MULTI_WORKSPACE` | off | Manage isolated workspaces on a shared server Chromium, without whole-display live access |
 //! | `BUDEUL_BROWSER_PROFILE_KIND` | `regular` | `public_search` isolates the visitor profile |
+//! | `BUDEUL_BROWSER_INTRANET_ORIGINS` | empty | Exact HTTPS origins for explicitly granted authenticated plugins |
 //! | `BUDEUL_BROWSER_SITE_TOOLS` | none | Launcher-provided tools for the first named desktop workspace |
 //! | `BUDEUL_BROWSER_LISTEN` | `0.0.0.0:7310` | The TCP listener; every call but `/healthz` needs a token |
 //! | `BUDEUL_BROWSER_AGENT_TOKEN`, `..._FILE` | none | Bearer token for this workspace’s allowed tools |
@@ -459,8 +460,8 @@ impl Config {
             return Err("plugin tools require a named workspace without development CDP");
         }
         let store = self.plugins();
-        for &tool in tools.names() {
-            let held = store.pin(tool)?;
+        for (tool, pin) in store.resolve(tools.names()) {
+            let held = pin?;
             let id = held.manifest.id();
             if held.manifest.public() != self.policy.public_search {
                 return Err("plugin session does not match this profile kind");
@@ -478,7 +479,9 @@ impl Config {
                     .intranet
                     .grant(&self.intranet, &w.permissions.origins);
             }
-            self.policy.grants.insert(tool, (id, held.installation));
+            self.policy
+                .grants
+                .insert(tool, (id, held.installation.clone()));
         }
         Ok(())
     }
@@ -505,34 +508,45 @@ impl Config {
             })
     }
 
-    fn usable(&self) -> impl Iterator<Item = (nb_api::ToolName, nb_plugin::Pinned)> + '_ {
-        let store = self.plugins();
-        self.policy
+    fn visible<T>(
+        &self,
+        render: impl Fn(nb_api::ToolName, &nb_plugin::Pinned) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        if !self.policy.public_search && self.policy.site_tools.is_none() {
+            return None;
+        }
+        let names = self
+            .policy
             .site_tools
-            .iter()
-            .flat_map(|s| s.names().iter().copied())
-            .filter_map(move |t| {
-                let held = store.pin(t).ok()?;
-                self.permitted(t, &held).then_some((t, held))
-            })
+            .as_ref()
+            .map_or(&[][..], nb_api::site::SiteTools::names);
+        let store = self.plugins();
+        Some(
+            store
+                .resolve(names)
+                .filter_map(|(tool, pin)| {
+                    let held = pin.ok()?;
+                    if self.permitted(tool, &held) {
+                        render(tool, &held)
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+        )
     }
 
     pub fn available(&self) -> Option<Vec<nb_api::ToolName>> {
-        (self.policy.public_search || self.policy.site_tools.is_some())
-            .then(|| self.usable().map(|(t, _)| t).collect())
+        self.visible(|tool, _| Some(tool))
     }
 
     pub fn plugin_catalog(&self) -> Option<nb_api::mcp::PluginCatalog> {
-        (self.policy.public_search || self.policy.site_tools.is_some()).then(|| {
-            nb_api::mcp::PluginCatalog {
-                public: self.policy.public_search,
-                tools: self
-                    .usable()
-                    .filter_map(|(tool, p)| p.manifest.spec(tool))
-                    .collect(),
-            }
+        Some(nb_api::mcp::PluginCatalog {
+            public: self.policy.public_search,
+            tools: self.visible(|tool, p| p.manifest.spec(tool))?,
         })
     }
+
     pub fn desktop(&self) -> bool {
         matches!(self.mode, Mode::Desktop(_))
     }

@@ -1,6 +1,13 @@
-# 공개 검색 플러그인 검사
+# 공식·사내 플러그인 검사
 
 기본 검사는 로컬 사이트와 임시 서명 키를 쓴다. [패키지 설치와 동작](../../plugins/README.md)을 참고한다. Python 3.11 이상과 uv가 필요하다. Mac에서는 설치본 검사와 동일하게 OS의 `HOME`을 유지하고 별도의 임시 프로필을 사용한다.
+
+브라우저 빌드와 단위 테스트는 이 저장소만 있으면 된다. 아래 통합 검사에는 [공식 패키지 저장소](https://github.com/budeul-ai/budeul-browser-plugins)를 별도로 준비한다. 두 저장소가 같은 부모 폴더에 있으면 자동으로 찾는다. 다른 위치에서는 다음 변수를 지정한다.
+
+```sh
+git clone https://github.com/budeul-ai/budeul-browser-plugins.git ../budeul-browser-plugins
+export BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR="$PWD/../budeul-browser-plugins"
+```
 
 ## 실행
 
@@ -8,19 +15,29 @@
 
 ```sh
 cargo build --locked -p nb-daemon -p nb-cli
+python3 -B "$BUDEUL_BROWSER_OFFICIAL_PLUGINS_DIR/check.py" target/debug/budeul-browser
+cargo test --locked -p nb-cli --test plugins
 uv run --isolated --with cryptography python -B qa/site-plugins/registry.py target/debug/budeul-browser
 
 # macOS arm64
 scripts/package-macos.sh target/debug target/desktop-test
 zip=target/desktop-test/budeul-browser-desktop-macos-arm64.zip
 uv run --isolated --with cryptography qa/run.sh desktop --macos-archive "$zip" --site-plugins
+qa/run.sh desktop --macos-archive "$zip" --external-plugins --rounds 20
+# StoneTread SDK를 함께 검사할 때
+qa/run.sh desktop --macos-archive "$zip" --external-plugins --stonetread ../stonetread
 
 # Podman과 서버 Chromium
 BUDEUL_BROWSER_IMAGE_TAG=site-test scripts/image.sh
 image=localhost/budeul-browser:site-test
 uv run --isolated --with cryptography python -B qa/site-plugins/server.py --image "$image"
+python3 -Bu qa/site-plugins/external.py --image "$image" --rounds 20
+qa/site-plugins/intranet/run.sh "$image"
 ```
 
+- [설치 수명 주기](../../crates/nb-cli/tests/plugins.rs)는 임시 HOME에서 실제 Git 커밋과 CLI로 루트 패키지 설치, 브랜치 갱신, 태그 지정, 미커밋 파일 제외, 권한 확대 거절과 승인, 롤백, 제거 후 재설치를 검증한다.
+- [external.py](external.py)는 공식 ERP 예제의 주소를 로컬 모의 서버로 바꾸고 독립 Git 저장소에 넣는다. 태그와 하위 경로로 설치한 뒤 저장소를 치운다. 로그인 중단, 기존 HttpOnly 세션, CLI·stdio·HTTP MCP에서 동일 호출 재시도, 작업 공간별 권한, 결과 열과 화면 검증, 승인 정책, 다른 출처의 링크와 양식 차단, 중지와 재설치 후 권한을 검사한다. `--rounds N`으로 CLI 검색과 HTTP 상세를 N번씩 검증하고 중앙값과 p95를 출력한다. Ubuntu 설치본은 격리한 그래픽 세션에서 `python3 -Bu qa/site-plugins/external.py --bin-dir /usr/lib/budeul-browser`를 사용한다.
+- [intranet/run.sh](intranet/run.sh)는 로컬 이미지를 기반으로 테스트용 OpenSSH 서버와 NSS 도구만 추가한 임시 이미지를 만든다. 빌드 시 Debian 패키지 저장소 접근이 필요하다. Podman 내부 전용 네트워크에서 임시 키와 TLS 인증서를 생성한다. 호스트로 포트를 열거나 키를 복사하지 않는다. 키 없는 설치 거절, SSH로만 접근 가능한 Git 저장소 설치, 허용한 작업 공간의 사설 HTTPS 조회와 다른 포트·작업 공간 거절을 확인한다. 종료 시 테스트용 컨테이너·볼륨·네트워크·이미지를 제거한다.
 - [registry.py](registry.py)는 임시 미러에 규칙을 발행하고 서명, 버전, 기한, 권한 확대, 변조, 롤백, 회수와 루트 키 교체를 검사한다.
 - [desktop.py](desktop.py)는 CLI와 stdio·HTTP MCP로 같은 호출을 재시도한다. 같은 문서 재조회, 후보 무효화, 광고 제외, 판매자와 상세 가격, 판매자 불일치 시 가격 제외, 동시 회수와 도구 제한을 확인한다.
 - [server.py](server.py)는 외부 네트워크가 없는 컨테이너에서 두 사이트의 검색과 상세, 닫은 뒤 방문자 쿠키 초기화 및 권한 축소를 확인한다.
@@ -38,7 +55,7 @@ uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
 python3 -B qa/site-plugins/benchmark.py target/server-site.log
 ```
 
-[benchmark.py](benchmark.py)는 사이트별로 검색 10건과 검색 후 상세 10건을 기본 도구와 플러그인에 각각 실행한다. `--benchmark 5`는 이 측정을 다섯 번 반복한다. 성공 수, 호출 수, 응답 문자 수, 시간 중앙값과 p95를 출력한다. 설치·시작과 팝업 정리 시간은 제외한다. 모델의 토큰과 실사이트 성공률은 측정하지 않는다.
+[benchmark.py](benchmark.py)는 사이트별로 검색 10건과 검색 후 상세 10건을 기본 도구와 `plugin run`에 각각 실행한다. `--benchmark 5`는 이 측정을 다섯 번 반복한다. 성공 수, 호출 수, 응답 문자 수, 시간 중앙값과 p95를 출력한다. 설치·시작과 팝업 정리 시간은 제외한다. 모델의 토큰과 실사이트 성공률은 측정하지 않는다.
 
 ## 공개 사이트 확인
 
@@ -64,6 +81,6 @@ uv run --isolated --with cryptography python -Bu qa/site-plugins/terra.py \
 uv run --isolated --with cryptography python -B qa/site-plugins/terra_summary.py "$out"
 ```
 
-지도와 쇼핑 각각 세 과제에 일반 프로필의 기본 도구 5개와 공개 프로필의 플러그인 도구 4개를 번갈아 제공한다. 한 과제당 한도는 도구 12회, 모델 턴 130초다. `--use-instructions`는 MCP의 초기화 안내가 [등록된 문구](../../skills/budeul-browser/mcp-public.md)와 일치할 때만 전달한다. `--mode both`를 추가하면 한 대화에서 두 연결의 도구를 함께 선택할 수 있다.
+지도와 쇼핑 각각 세 과제에 일반 프로필의 기본 도구 5개와 공개 프로필의 플러그인 도구 4개를 번갈아 제공한다. 한 과제당 한도는 도구 12회, 모델 턴 130초다. `--use-instructions`는 MCP의 초기화 안내가 [등록된 문구](../../skills/budeul-browser/mcp-public.md)의 도구 목록을 채운 결과와 일치할 때만 전달한다. `--mode both`를 추가하면 한 대화에서 두 연결의 도구를 함께 선택할 수 있다.
 
 [채점기](terra_summary.py)는 과제 성공과 경로 준수를 구분한다. 예를 들어 목록만으로 충분한 과제에서 정확한 후보의 상세를 더 열었다면 답이 맞아도 경로 준수에는 실패한다. 다른 후보나 광고를 열거나 판매처 불일치를 놓치면 과제에 실패한다. `paired.json`과 `trials.csv`에는 호출 수, 캐시 포함 토큰 수, 모델 턴 시간과 도구 대기 시간이 들어간다. 설치와 브라우저 시작 시간은 제외한다. 다른 이미지나 규칙을 비교하려면 새 출력 디렉터리를 사용한다.

@@ -90,26 +90,31 @@ def release(args):
     hashes = {(r["id"], r["version"]): r["sha256"] for r in prior.get("releases", [])}
     releases = []
     seen = set()
+    tools = set(prior.get("disabled", []))
     for file in args.packages:
-        checked = json.loads(subprocess.check_output([args.cli, "--json", "plugin", "check", str(file)]))
-        data = file.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "package.json"
+            checked = json.loads(subprocess.check_output(
+                [args.cli, "--json", "plugin", "pack", str(file), "--out", str(output)]
+            ))
+            data = output.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        rules = json.loads(data)
-        name = rules["id"], rules["version"]
+        tools.update(checked["tools"])
+        name = checked["id"], checked["version"]
         require(
             name not in seen
             and hashes.get(name, digest) == digest
             and digest == checked["sha256"]
-            and rules["start"].startswith("https://"),
+            and all(origin.startswith("https://") for origin in checked["permissions"]["origins"]),
             "changed, duplicate or non-production package",
         )
         seen.add(name)
-        text = f"budeul-package-v1\n{name[0]}\n{name[1]}\n{rules['engine_api']}\n{digest}"
+        text = f"budeul-package-v1\n{name[0]}\n{name[1]}\n{checked['engine_api']}\n{digest}"
         releases.append(
             {
                 "id": name[0],
                 "version": name[1],
-                "engine_api": rules["engine_api"],
+                "engine_api": checked["engine_api"],
                 "sha256": digest,
                 "signature": encoded(package_key.sign(text.encode())),
             }
@@ -119,6 +124,7 @@ def release(args):
     require(
         all(len(v) == 64 and set(v) <= set("0123456789abcdef") for v in revoked), "invalid revocation digest"
     )
+    require(set(args.disable + args.enable) <= tools, "unknown plugin tool in --disable or --enable")
     disabled = sorted((set(prior.get("disabled", [])) | set(args.disable)) - set(args.enable))
     payload = {
         "root_version": root_info["version"],

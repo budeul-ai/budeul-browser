@@ -31,3 +31,12 @@ python3 -B qa/stonetread/run.py --bin-dir /usr/lib/budeul-browser --separate-pro
 - 제어권을 반환하면 `alpha`의 이전 참조가 거절된다. 새 스냅샷으로 작업을 마친 뒤 `thread-b`의 다음 Run이 기존 결과를 읽는다. CLI에서 같은 탭과 문서의 결과를 확인하고 `alpha`만 닫아도 `beta`는 계속 동작한다.
 
 운영체제 입력과 앱 UI는 [데스크톱 설치본 검사](../README.md#데스크톱-설치본-검사)에서 따로 확인한다.
+
+## Git 플러그인의 동적 도구
+
+```sh
+qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip \
+  --external-plugins --stonetread ../stonetread
+```
+
+[공식 ERP 예제와 임시 Git 저장소](../site-plugins/README.md)를 사용한다. 일반 프로필의 기본 도구 5개와 사내 도구 2개가 모델에 전달되는지 검사한다. 실제 StoneTread 런타임의 게이트는 두 사내 도구만 허용한다. 스크립트 모델이 검색 결과의 주문번호를 읽고 상세 도구에 전달한다. 주문번호와 금액이 일치한 경우에만 성공한다.

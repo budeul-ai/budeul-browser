@@ -66,7 +66,7 @@ pub(super) async fn run(app: AppState, tool: ToolName, body: Bytes) -> Response 
     let id = request.call_id;
     let Ok(bytes) = serde_json::to_vec(&(
         tool,
-        &request.arguments,
+        &args,
         &pin.installation,
         &pin.digest,
         pin.epoch,

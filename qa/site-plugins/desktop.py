@@ -283,6 +283,12 @@ def exercise(app, root, mirror, public, rounds=0):
         "PASS stale/duplicate query, empty, duplicate locations, all ads, sign-in stop",
         flush=True,
     )
+    default = tool("navermap", "search", "default-limit", "--call-id", "retry-default")
+    implicit = {"name": "navermap_search", "arguments": {"query": "default-limit"},
+                "_meta": {"ai.budeul.browser/callId": "retry-default"}}
+    assert rpc(port, token, "tools/call", implicit)["structuredContent"] == default
+    assert stdio("tools/call", implicit)["structuredContent"] == default
+    print("PASS implicit and explicit defaults share the same journal entry across CLI and MCP", flush=True)
     run("plugin", "disable", "navermap")
     assert rpc(port, token, "tools/call", replay)["structuredContent"] == {"status": "plugin_disabled"}
     assert len(stdio("tools/list", {})["tools"]) == 2

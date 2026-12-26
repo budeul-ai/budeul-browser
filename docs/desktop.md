@@ -31,6 +31,10 @@ awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 
 Open **budeul Browser** from the applications menu. The package puts `budeul-browser` on your `PATH`.
 
+## Add site tools
+
+Use matching desktop, CLI and daemon builds. Git and OpenSSH are required for Git-based installation over SSH. The Ubuntu package declares these dependencies. On macOS verify that `git --version` succeeds. [Install a site plugin](../plugins/README.md) as the desktop owner and use `workspace open <id> --plugins <id>` to grant its tools in a named workspace. A regular profile keeps its login and default tools. Use a separate public-search profile for Naver Map and Shopping.
+
 ## Choose a profile and workspace
 
 The app starts in the `default` workspace of the `default` profile. Press **⌘1** on macOS or **Ctrl+1** on Ubuntu to open **All profiles**. The screenshots show the current source build. Releases up to v0.1.2 use the earlier workspace overview.

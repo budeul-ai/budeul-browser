@@ -126,6 +126,11 @@ def inside(public, bench, kind, update):
             detail = cli(*prefix, site, "detail", item["item_id"])["data"]
             assert detail["label"] == item["label"] and detail["item_id"] == item["item_id"]
             print("PASS", site, "verified fresh and repeated search, selected detail", flush=True)
+        default = cli(*prefix, "navermap", "search", "default-limit", "--call-id", "retry-default")
+        implicit = cli(*prefix, "plugin", "run", "navermap_search",
+                       "--args", '{"query":"default-limit"}', "--call-id", "retry-default", ok=None)
+        assert implicit["data"] == default["data"], implicit["data"]["status"]
+        print("PASS implicit and explicit defaults share a journal entry", flush=True)
         from shopping import check_offers
 
         def tool(*args, ok=True):
@@ -136,12 +141,49 @@ def inside(public, bench, kind, update):
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
-        assert Fixture.visits == ["", ""], "a previous generation left a visitor cookie"
+        assert Fixture.visits == ["", "visitor=qa", ""], "a previous generation left a visitor cookie"
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
+        cli(*WS, "workspace", "close", ws)
+        public_extension(cli, ws, prefix)
     finally:
         if server:
             server.shutdown()
+
+
+def public_extension(cli, ws, prefix):
+    # Author a third provider from scratch. The signed mirror remains attached.
+    origin = f"http://{HOST}:{FIXTURE_PORT}"
+    manifest = {
+        "id": "city-guide",
+        "version": "1.0.0",
+        "engine_api": 1,
+        "permissions": {"session":"public", "origins":[origin], "actions":["navigate","read"]},
+        "tools": [{
+            "name": "notices",
+            "description": "Read the city bulletin",
+            "inputSchema": {"type":"object","properties":{"n":{"type":"integer","default":3}}},
+            "steps": [
+                {"do":"goto","url":origin+"/bulletin","query":{"n":"${n}"}},
+                {"do":"extract","role":"table","name":"Public notices","query":{"n":"${n}"},
+                 "fields":{"title":"Title"}}
+            ],
+        }],
+    }
+    with tempfile.TemporaryDirectory() as package:
+        (Path(package) / "plugin.json").write_text(json.dumps(manifest))
+        cli("plugin", "install", package)
+    granted = cli(*WS, "workspace", "open", ws, "--plugins", "city-guide")
+    assert granted["available_tools"] == ["city_guide_notices"]
+    args = (*prefix, "plugin", "run", "city_guide_notices", "--call-id", "notice")
+    first = cli(*args)["data"]
+    assert first["items"] == [{"title": "New opening"}]
+    assert cli(*args, "--args", '{"n":3}')["data"] == first
+    assert cli(*args, "--args", '{"n":4}', ok=False)["data"] == {"status":"call_conflict"}
+    assert Fixture.requests.count("/bulletin") == 1
+    cli(*prefix, "snapshot", ok=False)
+    cli(*prefix, "navermap", "search", "test", ok=False)
+    print("PASS new public plugin, no source at runtime, default arguments and narrow permissions", flush=True)
 
 
 def host(image, public, bench, kind, update=False):

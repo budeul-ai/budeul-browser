@@ -96,7 +96,12 @@ impl Source {
     }
 
     pub fn official_for(&self, id: Site) -> bool {
-        matches!(self,Self::Git{url,path,..} if url == official::REPOSITORY && path == id.id())
+        let Self::Git { url, path, .. } = self else {
+            return false;
+        };
+        path == id.id()
+            && (url == official::REPOSITORY
+                || url == "ssh://git@github.com/budeul-ai/budeul-browser-plugins.git")
     }
 
     pub fn same_provider(&self, other: &Self) -> bool {
@@ -147,6 +152,9 @@ impl Source {
                     "use file:///absolute/repo for a local Git revision",
                 ));
             }
+            if fs::symlink_metadata(input)?.is_symlink() {
+                return Err(invalid("plugin source cannot be a symlink"));
+            }
             let root = Path::new(input).canonicalize()?;
             let root = if path.is_empty() {
                 root
@@ -159,6 +167,12 @@ impl Source {
                 root
             };
             return Ok(Self::Local { file });
+        };
+        let url = match url.trim_end_matches('/') {
+            "https://github.com/budeul-ai/budeul-browser-plugins" => {
+                official::REPOSITORY.to_owned()
+            }
+            _ => url,
         };
         let reference = revision.unwrap_or("HEAD").to_owned();
         validate_git(&url, &path, &reference)?;

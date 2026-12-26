@@ -1320,6 +1320,7 @@ version = "0.1.2"
 dependencies = [
  "base64",
  "ed25519-dalek",
+ "jsonschema",
  "nb-api",
  "nix",
  "serde",

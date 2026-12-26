@@ -524,7 +524,7 @@ pub enum SiteCommand {
 
 #[derive(Subcommand)]
 pub enum PluginCommand {
-    /// Install an official name, a Git URL, github:OWNER/REPO[/DIR] or a local directory.
+    /// Install an official name, a Git URL, `github:OWNER/REPO[/DIR]` or a local directory.
     Install {
         source: String,
         /// Directory containing plugin.json inside the repository.
@@ -579,6 +579,13 @@ pub enum PluginCommand {
         #[arg(long)]
         root: PathBuf,
     },
-    /// Validate a data package without installing it.
+    /// Create one validated JSON file from a local package for offline installation.
+    Pack {
+        file: PathBuf,
+        /// New output file. An existing path is never overwritten.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Validate a local manifest or package directory without installing it.
     Check { file: PathBuf },
 }
