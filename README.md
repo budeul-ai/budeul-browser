@@ -38,6 +38,8 @@ For an **MCP client**, choose **Copy MCP Command** in the app to connect over st
 
 A **profile** holds cookies and site data. Use separate profiles for different accounts. Each **workspace** has its own tabs, control, and approvals. One agent can run several workspaces in parallel, even within the same profile.
 
+On a regular profile, the CLI and MCP tools can [inspect requests, console messages, rendering and cookies](docs/agent-guide.md#inspect-performance-network-console-and-cookies). **Cookie changes affect all workspaces in the profile** and can sign the user out. Share access only with trusted clients.
+
 Press **⌘1** on macOS or **Ctrl+1** on Ubuntu. Choose a profile, then a workspace. Switching views leaves the agent’s connection in place.
 
 | All profiles | Workspaces in `work` |
