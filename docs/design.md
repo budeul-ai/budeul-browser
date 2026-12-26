@@ -1314,6 +1314,7 @@ StoneTread의 동작은 모두 [ST]에서 확인한 사실이다(`builder.rs:157
 
 **MCP**(Model Context Protocol)는 모델 도구를 내주는 표준 프로토콜이다.
 
+- **사이트 도구 안내.** 초기화 때는 해당 연결에서 쓸 수 있는 사이트 도구 이름만 안내한다. 목록으로 답할 수 있으면 상세 페이지를 열지 않는다. `partial`은 확인한 행에만 적용한다. `blocked`는 조회를 중단하고 확인하지 못한 내용을 알린다. 사람 확인이 필요한지 추정하지 않는다. 초기화 안내를 전달하지 않는 클라이언트도 도구 설명으로 이 동작을 알 수 있어야 한다.
 - **표시 이름과 아이콘.** stdio와 HTTP 모두 서버 식별자 `budeul-browser`를 유지한다. 2025-11-25의 `initialize`와 2026-07-28의 `server/discover`는 `serverInfo`에 표시 이름 `budeul Browser`와 32×32 PNG 데이터 URI를 포함한다. 이전 판의 초기화 응답과 도구 목록·호출 응답에는 아이콘을 넣지 않는다.
 - **지금.** `budeul-browser mcp`가 작업 공간에서 허용된 도구를 stdio로 낸다. 도구 결과에는 daemon의 `text`를 그대로 싣는다(§4.1). 목적: MCP를 쓰는 어떤 에이전트 실행기든 오늘 브라우저를 몰 수 있다. 첫 사용자는 QA의 Claude Code다. **[해석]** 이 프로세스는 agent scope(`agent.sock`)로만 연결한다. 컨테이너 안에서 비특권 사용자로 돈다(§8.4).
 - **[결정, 2026-12-04]** 첫 블록은 daemon의 `text`이며 요청한 경우에만 이미지나 파일 블록을 뒤에 붙인다.  `ok`가 false거나 daemon이 거절하면 `isError`다. `data`는 싣지 않는다. 페이지의 글을 그대로 두는 것은 `data`이고 안전하게 만든 것은 `text`와 `error`뿐이기 때문이다(§4.1). 한도는 CLI와 같다. `request_help`는 한도가 없고 나머지 도구는 250초다. 진행 알림(progress notification)은 보내지 않는다. 그래서 client 자신의 도구 시간 한도가 도움 한도보다 짧으면 client가 먼저 끊고, 30초 뒤 요청이 거두어진다(§4.6). 실제 MCP client의 한도는 확인하지 않았다(§13.1의 8행, §16). 그래서 Claude Code로 몰 때는 `MCP_TOOL_TIMEOUT`을 도움 한도보다 길게 두기를 권한다.

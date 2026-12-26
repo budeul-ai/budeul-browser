@@ -86,7 +86,7 @@ uv run --isolated --with cryptography python -Bu qa/site-plugins/skill_terra.py 
 설치 전 대화의 범위는 유지한다. 기본 브라우저 과제에는 플러그인을 설치하지 않는다. 두 방식 모두 임시 HOME에 설치한 [SKILL.md](../../skills/budeul-browser/SKILL.md)와 사용자 요청에서 출발한다.
 
 - CLI에는 인자 배열로 명령 하나를 실행하는 도구만 제공한다. 모델이 첫 명령으로 `budeul-browser skill`을 읽고, 플러그인 과제에서 `plugin tools`로 직접 도구를 찾는지 확인한다.
-- MCP에는 해당 작업 공간의 실제 stdio `tools/list`를 제공한다. 일반 프로필에 설치한 플러그인이 새 작업 공간에 자동으로 나타나는지 확인한다. 입력 스키마 외의 초기화 안내는 모델에 전달하지 않는다. CLI 가이드는 전달하지 않는다.
+- MCP에는 해당 작업 공간의 실제 stdio `tools/list`만 제공한다. 일반 프로필에 설치한 플러그인이 새 작업 공간에 자동으로 나타나는지 확인한다. 초기화 안내는 도구 목록과 대조하되 모델에는 전달하지 않는다. CLI 가이드도 제공하지 않는다.
 
 회차마다 지도·쇼핑 6건, 기본 브라우저 2건, 접근 제한 1건, 임의 이름의 사내 주문 도구 2건을 검사한다. `--case erp-limited`처럼 한 과제만 지정할 수 있다. [채점기](skill_verdict.py)는 모의 서버의 실제 검색·상세 요청, 해당 실행의 응답과 최종 답을 대조한다. 도구 설명과 스키마는 결과 근거로 쓰지 않는다. 광고·다른 항목 열기, 불필요한 상세 조회, 검색 반복, 허용 범위를 벗어난 명령, 모델 대체와 답변 형식 오류는 실패로 처리한다.
 
@@ -103,6 +103,6 @@ uv run --isolated --with cryptography python -Bu qa/site-plugins/terra.py \
 uv run --isolated --with cryptography python -B qa/site-plugins/terra_summary.py "$out"
 ```
 
-지도와 쇼핑 각각 세 과제에 일반 프로필의 기본 도구 5개와 공개 프로필의 플러그인 도구 4개를 번갈아 제공한다. 한 과제당 한도는 도구 12회, 모델 턴 130초다. `--use-instructions`는 MCP의 초기화 안내가 [등록된 문구](../../skills/budeul-browser/mcp-public.md)의 도구 목록을 채운 결과와 일치할 때만 전달한다. `--mode both`를 추가하면 한 대화에서 두 연결의 도구를 함께 선택할 수 있다.
+지도와 쇼핑 각각 세 과제에 일반 프로필의 기본 도구 5개와 공개 프로필의 플러그인 도구 4개를 번갈아 제공한다. 한 과제당 한도는 도구 12회, 모델 턴 130초다. `--use-instructions`는 MCP의 초기화 안내가 [등록된 문구](../../skills/budeul-browser/mcp-sites.md)의 도구 목록을 채운 결과와 일치할 때만 전달한다. `--mode both`를 추가하면 한 대화에서 두 연결의 도구를 함께 선택할 수 있다.
 
 [채점기](terra_summary.py)는 과제 성공과 경로 준수를 구분한다. 예를 들어 목록만으로 충분한 과제에서 정확한 후보의 상세를 더 열었다면 답이 맞아도 경로 준수에는 실패한다. 다른 후보나 광고를 열거나 판매처 불일치를 놓치면 과제에 실패한다. `paired.json`과 `trials.csv`에는 호출 수, 캐시 포함 토큰 수, 모델 턴 시간과 도구 대기 시간이 들어간다. 설치와 브라우저 시작 시간은 제외한다. 다른 이미지나 규칙을 비교하려면 새 출력 디렉터리를 사용한다.

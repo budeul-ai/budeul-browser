@@ -13,6 +13,7 @@ from pathlib import Path
 from fixture import official_dir
 from skill_verdict import result
 from terra import (
+    HERE,
     MANAGER,
     MODEL,
     SITE,
@@ -187,8 +188,14 @@ class MCP(Browser):
             expected = set(SITE) | TOOLS
         if set(self.by_tool) != expected or len(self.tools) != len(expected):
             raise RuntimeError("unexpected MCP inventory")
-        # A regular profile exposes the five native tools plus its plugins.
-        # Never promote remote descriptions or server instructions to a prompt.
+        # Validate the real handshake separately. The trial gets no extra instructions.
+        sites = [name for name in self.by_tool if name not in TOOLS]
+        note = None
+        if sites:
+            template = (HERE.parents[1] / "skills/budeul-browser/mcp-sites.md").read_text().strip()
+            note = template.replace("{tools}", ", ".join(sites))
+        if self.conn.handshake.get("instructions") != note:
+            raise RuntimeError("unexpected MCP site instructions")
         self.instructions = ""
 
     def reject(self, name, _message):

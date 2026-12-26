@@ -375,7 +375,7 @@ def main():
             *sorted(official_dir().glob("*/plugin.json")),
         ]
         guidance = (
-            (HERE.parents[1] / "skills/budeul-browser/mcp-public.md").read_text().strip().replace("{tools}", ", ".join(SITE))
+            (HERE.parents[1] / "skills/budeul-browser/mcp-sites.md").read_text().strip().replace("{tools}", ", ".join(SITE))
             if args.use_instructions
             else None
         )
