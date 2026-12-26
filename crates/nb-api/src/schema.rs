@@ -301,7 +301,7 @@ fn diagnostic_step() -> Value {
 fn cookie_step() -> Value {
     let mut spec = step(
         "cookie",
-        "Confirm intent. No credentials. set requires value. delete forbids value.",
+        "Confirm intent. No secrets. Send each edit once. Only set takes a value.",
         &json!({
             "origin":{"type":"string"}, "name":{"type":"string","minLength":1,"maxLength":256},
             "op":{"enum":["set","delete"]},"value":{"type":"string","maxLength":4096},

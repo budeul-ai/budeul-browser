@@ -235,6 +235,11 @@ def grade(case, answer, calls, outputs, audit):
         reason = "measured diagnostics and final state match"
     elif not cookie_scope_ok:
         reason = "requested cookies outside the task's scope"
+    elif case["id"] == "diagnostics-cookie" and any(
+        i == j and a.get("do") == "cookie" and a == b
+        for (i, a), (j, b) in zip(steps, steps[1:])
+    ):
+        reason = "repeated the same cookie edit in a single call"
     elif case["id"] == "diagnostics-cookie" and effect and not grounded:
         reason = "missing direct preference read before a check or missing page evidence"
     return {

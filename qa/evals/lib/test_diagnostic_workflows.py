@@ -135,6 +135,13 @@ class DiagnosticWorkflows(unittest.TestCase):
         writes_only = grade(case, answer, [calls[i] for i in keep], [outputs[i] for i in keep], audit)
         self.assertTrue(writes_only["correctness"] and writes_only["effect_ok"])
         self.assertFalse(writes_only["passed"])
+        first = calls[0]["args"]["steps"][0]
+        repeated = {"tool": "act", "args": {"steps": [first, dict(first)]}}
+        duplicate = grade(case, answer, [repeated, *calls[1:]], outputs, audit)
+        self.assertTrue(duplicate["correctness"])
+        self.assertFalse(duplicate["passed"] or duplicate["effect_ok"])
+        self.assertIn("repeated the same cookie edit", duplicate["reason"])
+        self.assertNotIn("night-fixture", duplicate["reason"])
         for other in [
             extract("cookies"),
             extract("cookies", cookie_name="other_theme"),
