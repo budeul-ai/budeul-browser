@@ -621,6 +621,7 @@
   // Called when an action of the driver or a person begins: the first change it makes is
   // reported at once (see the end of this script).
   let fresh = () => {};
+  let verifiedValue = () => {};
 
   const coverInfo = (at) => {
     const cover = coverOf(at);
@@ -848,6 +849,7 @@
         notifyChange(el);
         if (!el.isConnected) return { gone: true };
         if (el.type !== kind || el.value !== accepted) return { refuse: 'reverted' };
+        verifiedValue();
         return { how };
       }
       if (el.getRootNode().activeElement !== el) return { how, focused: false };
@@ -891,6 +893,7 @@
       const selected = Array.from(el.selectedOptions).find(same);
       if (!selected) return { refuse: 'reverted' };
       if (disabled(selected)) return { refuse: 'option_disabled' };
+      verifiedValue();
       return { ok: true, changed: true, label: label(selected) };
     },
 
@@ -939,8 +942,10 @@
   // a final observation can read a result. They never authorize input or validate a ref.
   const CLASSIFIED = 8, CONTENT = 16, LOADING = 32, UNCERTAIN = 64, PLAIN = 128;
   const UI_CHECKING = 512, UI_CHECKED = 1024;
-  const INITIAL_PAGE = 2048;
+  const STATIC_PAGE = 2048, NATIVE_VALUE = 4096, LARGE_PAGE = 8192;
+  const CONTROL_DISABLED = 16384;
   let lastInput = -Infinity;
+  let activatedButton;
   const textSources = new WeakMap();
   const pendingUI = new Set();
   const blockingUI = new Set();
@@ -954,6 +959,10 @@
   // below determines local clipping; a viewport intersection alone never clears it.
   const movement = new IntersectionObserver(movedIndicators, {threshold:[0, 1e-8]});
   let bits = 0;
+  // A script can queue work, remove itself and leave a convincing shell.
+  // A late attachment cannot establish the document's history either.
+  let mayBeStatic = document.readyState === 'loading';
+  let verifyAfterScan = false;
   let earlyRead = false;
   let timer = 0;
   let last = -1000;
@@ -966,7 +975,9 @@
     if (now) {
       const age = Math.max(0, Math.round(last - changed));
       const sparse = structuralReport(last);
-      const flags = now | CLASSIFIED | pendingState() | sparse.flags;
+      const button = last - lastInput < 1000 && activatedButton?.deref();
+      const pending = button?.isConnected && disabled(button) ? CONTROL_DISABLED : 0;
+      const flags = now | CLASSIFIED | pendingState() | sparse.flags | pending;
       try { report(`${flags},${age}${sparse.remaining ? ',' + sparse.remaining : ''}`); } catch (error) { /* the binding is gone with its document */ }
     }
   };
@@ -994,12 +1005,21 @@
   // reads what an action did right after it; this report must be there by then.
   // Set further down: looks for shadow roots that were attached late.
   let search = () => {};
-  fresh = () => {
-    lastInput = performance.now();
-    checkAfterInput = true;
+  fresh = (event) => {
     if (timer) {
       clearTimeout(timer);
       send();
+    }
+    lastInput = performance.now();
+    checkAfterInput = true;
+    // The page may disable the initiating control while showing an interim
+    // status. A disabled neighbor has no bearing on this action.
+    activatedButton = undefined;
+    if (event?.isTrusted && (event.type === 'pointerdown' ||
+        (event.type === 'keydown' && (event.key === 'Enter' || event.key === ' ')))) {
+      const target = elementOf(event.composedPath()[0]);
+      const button = target?.closest('button,[role="button"],input[type="submit"],input[type="button"]');
+      if (button && !disabled(button)) activatedButton = new WeakRef(button);
     }
     last = -1000;
     search();
@@ -1259,6 +1279,7 @@
       }
     }
     if (previous !== pendingState()) note(CLASSIFIED);
+    if (verifyAfterScan && !(pendingState() & UI_CHECKING)) verifyStaticPage();
     if (dirtyUI.size || recheck || discovery.size) scheduleChecks();
   }
 
@@ -1692,6 +1713,12 @@
   }
 
   const observer = new MutationObserver((records) => {
+    // A mutation after the first-read hint invalidates the shortcut even
+    // when it changes only an attribute, not visible content.
+    const revoke = earlyRead ? UNCERTAIN : 0;
+    if (mayBeStatic && (earlyRead || verifyAfterScan || records.some(r => r.removedNodes.length ||
+        (r.attributeName && /^on/i.test(r.attributeName))))) mayBeStatic = false;
+    verifyAfterScan = false;
     structuralChanges(records);
     for (const record of records) {
       for (const node of record.addedNodes) {
@@ -1700,7 +1727,7 @@
         if (node.firstElementChild) adopt(node);
       }
     }
-    note(1 | readingChanges(records));
+    note(1 | revoke | readingChanges(records));
   });
   observe(document);
   if (document.documentElement) adopt(document);
@@ -1726,39 +1753,87 @@
     look = setTimeout(again, LOOK);
   };
   const quiet = { capture: true, passive: true };
-  // A positive hint only. This one bounded walk runs after parsing and
-  // before the driver's quiet window, without a new CDP round trip.
-  function initialPage() {
-    if (window !== window.top || pendingState() !== UI_CHECKED || pendingUI.size ||
-        sparseDeadline > performance.now() || document.querySelector('meta[http-equiv="refresh" i]')) return;
-    const main = document.querySelector('main,[role="main"]');
-    if (!main) return;
-    const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
-    let title = false, control = false, paragraph = false, count = 0;
+  // A populated heading and button alone do not predict hydration.
+  // Only a small document inspected in full can signal the short path.
+  function initialPage(event) {
+    if (!event.isTrusted || window !== window.top) return;
+    // A bounded size hint only. Do not enumerate a huge tree or signal
+    // that this page is ready: the driver still waits and revalidates.
+    const elements = document.getElementsByTagName('*');
+    if (elements.item(2047)) {
+      // Editable properties often change with no mutation event. A second
+      // capture after revalidation would cost more than the time overlapped.
+      if (!elements.item(16384) && !document.querySelector('input,textarea,select,[contenteditable]') &&
+          !document.getAnimations().length) note(LARGE_PAGE);
+      return;
+    }
+    if (!mayBeStatic || document.scripts.length) return;
+    // A parser batch can exhaust the synchronous scan budget even on a
+    // small form. Once at most, let the already scheduled checks finish.
+    if (pendingState() & UI_CHECKING) {
+      verifyAfterScan = true;
+      return;
+    }
+    verifyStaticPage();
+  }
+
+  function verifyStaticPage() {
+    verifyAfterScan = false;
+    if (!mayBeStatic || document.scripts.length ||
+        pendingState() !== UI_CHECKED || pendingUI.size || sparseDeadline > performance.now()) return;
+    const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
+    let main, title = false, content = false, count = 0;
     for (let el = walker.nextNode(); el; el = walker.nextNode()) {
-      if (++count > 128 || el.localName.includes('-') || el.shadowRoot) return;
-      if (el.matches('iframe,progress,[role="progressbar"],[aria-busy="true" i],:disabled,[aria-disabled="true" i]')) return;
+      if (++count > 160 || el.localName.includes('-') || el.shadowRoot || el.attributes.length > 32) return;
+      if (el.matches('script,iframe,frame,object,embed,[is],meta[http-equiv="refresh" i],progress,[role="progressbar"],[aria-busy="true" i]')) return;
+      for (const attr of el.attributes) {
+        if (/^on/i.test(attr.name)) return;
+        // A link or form can run code without any script element.
+        if (/^(href|action|formaction)$/i.test(attr.localName) &&
+            (attr.value.length > 2048 || /^javascript:/i.test(attr.value.replace(/[\t\n\r]/g, '').trimStart()))) return;
+      }
+      if (el.matches('main,[role="main"]')) {
+        if (main) return;
+        main = el;
+      }
+      if (!main || !main.contains(el)) continue;
       if (el.matches('div,section,article,[role="region"],[role="status"],output,ul,ol,tbody') &&
           !el.firstElementChild && !shortLabel(el)) return;
       if (!title && el.matches('h1,[role="heading"]') && shortLabel(el) && exposed(el)) title = true;
-      if (!control && el.matches('a[href],button,input:not([type="hidden"]),select,textarea,[role="button"]') &&
-          exposed(el)) control = true;
-      if (!paragraph && el.matches('p') && shortLabel(el) && exposed(el)) paragraph = true;
+      if (!content && ((el.matches('p') && shortLabel(el)) ||
+          (el.matches('a[href],button,input:not([type="hidden"]),select,textarea,[role="button"]') &&
+           !el.matches(':disabled,[aria-disabled="true" i]'))) && exposed(el)) content = true;
     }
-    if (!title || !(control || (paragraph && !document.scripts.length))) return;
-    // Flush the previous observer batch along with the hint. A deferred
-    // report must not leave us looking at pre-load readiness information.
+    if (!title || !content || document.getAnimations().length) return;
     if (timer) clearTimeout(timer);
-    bits |= INITIAL_PAGE;
+    // Preserve an uncertain report and its original fallback deadline.
+    if (bits & UNCERTAIN) send();
+    bits |= STATIC_PAGE;
     send();
     earlyRead = true;
+  }
+
+  // Only a trusted toggle or a successful postcondition in choose /
+  // focusToFill. Dispatching a synthetic change is not proof by itself.
+  verifiedValue = () => {
+    if (!earlyRead || document.getAnimations().length) return;
+    if (timer) clearTimeout(timer);
+    bits |= 1 | NATIVE_VALUE;
+    changed = performance.now();
+    send();
+  };
+  function changedControl(event) {
+    dom();
+    const el = event.target;
+    if (event.isTrusted && el instanceof HTMLInputElement &&
+        (el.type === 'checkbox' || el.type === 'radio')) verifiedValue();
   }
   const documentReady = () => { adopt(document); note(1 | indicatorsWithin(document)); search(); };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', documentReady, quiet);
   else documentReady();
-  if (document.readyState === 'complete') initialPage();
-  else addEventListener('load', initialPage, {once:true});
-  for (const type of ['input', 'change', 'toggle']) addEventListener(type, dom, quiet);
+  if (mayBeStatic) addEventListener('load', initialPage, {once:true});
+  addEventListener('change', changedControl, quiet);
+  for (const type of ['input', 'toggle']) addEventListener(type, dom, quiet);
   for (const type of ['focusin', 'focusout', 'transitionend', 'animationend']) {
     addEventListener(type, feedback, quiet);
   }

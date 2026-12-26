@@ -247,7 +247,7 @@ pub(crate) struct DocLayout {
     clipper: Vec<u32>,
     flags: Vec<u8>,
     /// Frame elements and the index of the document inside each, for same-process frames.
-    child_docs: Vec<(u32, u32)>,
+    child_docs: HashMap<u32, u32>,
     /// The size of the document's viewport: the window for the top document, the frame
     /// element's content box for a child.
     pub view_width: f32,
@@ -281,7 +281,7 @@ impl DocLayout {
             clip: vec![Rect::EVERYWHERE; count],
             clipper: vec![NO_NODE; count],
             flags: vec![0; count],
-            child_docs: Vec::new(),
+            child_docs: HashMap::new(),
             view_width: 0.0,
             view_height: 0.0,
             scroll_x: document.scroll_offset_x as f32,
@@ -298,7 +298,7 @@ impl DocLayout {
             .zip(&nodes.content_document_index.value)
         {
             if let Ok(doc) = u32::try_from(doc) {
-                layout.child_docs.push((node, doc));
+                layout.child_docs.entry(doc).or_insert(node);
             }
         }
         for &node in &nodes.is_clickable.index {
@@ -453,10 +453,7 @@ impl DocLayout {
 
     /// The frame element that holds document `doc` of the same snapshot.
     pub fn owner_of(&self, doc: u32) -> Option<u32> {
-        self.child_docs
-            .iter()
-            .find(|&&(_, child)| child == doc)
-            .map(|&(owner, _)| owner)
+        self.child_docs.get(&doc).copied()
     }
 
     /// Where the document inside the frame element `owner` sits, given the size of that

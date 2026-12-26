@@ -20,6 +20,8 @@ use crate::layout::{
 use crate::roles::{Kind, is_inline, is_wrapper, outline_role, says_nothing_when_empty};
 
 mod button_hints;
+mod form_hint;
+pub(crate) use form_hint::FormHint;
 
 /// A capture holds at most this many outline nodes; the rest of a larger page is left out and
 /// the result says so.
@@ -96,9 +98,11 @@ pub(crate) mod flag {
     pub const ONLY_IN_LIST: u32 = 1 << 27;
     /// Visible label distinguishing otherwise identically named buttons.
     pub const BUTTON_LABEL: u32 = 1 << 28;
+    /// A native form submission labeled as a sign-in.
+    pub const SIGN_IN_SUBMIT: u32 = 1 << 29;
     /// Only real cells with unambiguous separators can be unpacked by a
     /// plugin. A row's accessible label alone is never structured data.
-    pub const FOLDED_CELLS: u32 = 1 << 29;
+    pub const FOLDED_CELLS: u32 = 1 << 30;
 }
 
 /// Where a node is relative to the viewport.
@@ -726,10 +730,13 @@ impl<'a> Builder<'_, 'a> {
                 flags |= flag::UNDRAWN;
             }
         }
-        if let Some((dom, dom_node)) = context.source.dom.as_ref().zip(dom_node)
-            && runs_in_line(dom.tag(dom_node))
-        {
-            flags |= flag::INLINE;
+        if let Some((dom, dom_node)) = context.source.dom.as_ref().zip(dom_node) {
+            if runs_in_line(dom.tag(dom_node)) {
+                flags |= flag::INLINE;
+            }
+            if out_role == "button" && form_hint::sign_in_submit(dom, dom_node, &name) {
+                flags |= flag::SIGN_IN_SUBMIT;
+            }
         }
         if kind.is(Kind::SCOPE) {
             flags |= flag::REFABLE;
@@ -1900,34 +1907,7 @@ pub(crate) fn check_frame(address: &str) -> Option<&'static str> {
     })
 }
 
-/// The landmarks of what a site puts around every page: its header, menus, sidebars and
-/// footer. A sign-in box there is offered on every page and asks nothing of the task at hand.
-const CHROME: [&str; 4] = ["banner", "navigation", "complementary", "contentinfo"];
-
 impl Tree {
-    /// Whether the page asks for a secret where a reader sees it: a secret field in view that
-    /// can be filled, and that is not inside the page's header, menus, sidebars or footer
-    /// ([`CHROME`]). A field out of view, not drawn or disabled does not count, nor does a
-    /// sign-in box in the header of a site.
-    pub fn asks_for_a_secret(&self) -> bool {
-        let in_chrome = |node: &Node| {
-            let mut at = node.parent;
-            while let Some(parent) = self.nodes.get(at as usize) {
-                if CHROME.contains(&&*parent.role) {
-                    return true;
-                }
-                at = parent.parent;
-            }
-            false
-        };
-        self.nodes.iter().any(|node| {
-            node.has(flag::SECRET)
-                && node.place == Place::InView
-                && !node.has(flag::DISABLED)
-                && !in_chrome(node)
-        })
-    }
-
     /// Whose bot check or block page the tab shows, when it looks like one: see
     /// [`CHALLENGES`]. The frame of a check counts while it is in view.
     pub fn check(&self) -> Option<&'static str> {

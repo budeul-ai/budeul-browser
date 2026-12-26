@@ -378,6 +378,9 @@ def exercise(root, binary, env, local, origin, template, rounds, client):
     term = "김예시 A+B & 100%"
     result = search(term, "--call-id", "company-test")
     assert result["items"] == [{"order_id": "ORD-77", "customer": term, "status": "배송 준비"}], result
+    # A folded table row must never carry the sign-in submit hint.
+    page = cli(*scope, "snapshot")["text"]
+    assert "ORD-77" in page and "request_help" not in page
     replay = {
         "name": SEARCH,
         "arguments": {"query": term},

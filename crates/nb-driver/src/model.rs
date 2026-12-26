@@ -121,7 +121,7 @@ const MAX_ANSWERED: usize = 32;
 pub(crate) const BINDING: &str = "__budeulBrowserChanged";
 
 /// The longest the observer script holds a report back; an age above it is not believed.
-const REPORT_HOLD: Duration = Duration::from_millis(150);
+pub(crate) const REPORT_HOLD: Duration = Duration::from_millis(150);
 /// Bits of an observer report.
 const REPORT_DOM: u32 = 1;
 const REPORT_SCROLL: u32 = 2;
@@ -138,7 +138,10 @@ const REPORT_NEW_REGION_MESSAGE: u32 = 256;
 // accumulated during a report interval.
 const REPORT_UI_CHECKING: u32 = 512;
 const REPORT_UI_CHECKED: u32 = 1024;
-const REPORT_INITIAL_PAGE: u32 = 2048;
+const REPORT_STATIC_PAGE: u32 = 2048;
+const REPORT_NATIVE_VALUE: u32 = 4096;
+const REPORT_LARGE_PAGE: u32 = 8192;
+const REPORT_CONTROL_DISABLED: u32 = 16384;
 const REGION_MESSAGE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Counters that change when the page does; a capture is as fresh as the stamp it was taken
@@ -176,7 +179,10 @@ pub(crate) struct DocumentObserver {
     context: ExecutionContextId,
     pub loading: bool,
     pub checking: bool,
-    pub initial_page: bool,
+    pub static_page: bool,
+    pub large_at: Option<Instant>,
+    pub disabled_since: Option<Instant>,
+    pub last_content: Option<Instant>,
     pub region_message: Option<RegionMessage>,
 }
 
@@ -434,11 +440,12 @@ pub(crate) struct Tab {
     /// A response can finish before the script publishes its data.
     pub last_data_request: Option<Instant>,
     pub content_updates: u64,
+    pub native_values: u64,
     pub plain_updates: u64,
     pub plain_at: Instant,
     /// Only a report which was itself uncertain extends this fallback interval.
     pub unclassified_at: Option<Instant>,
-    /// A same-document route whose panel has not changed yet.
+    /// The most recent same-document navigation in this document.
     pub route_started: Option<Instant>,
     /// How often they did; a step compares the number with the one before its action.
     pub stirs: u64,
@@ -662,22 +669,30 @@ impl Tab {
     }
 
     /// The frames in an order that has every parent before its children, the top frame first.
-    pub fn frames_in_order(&self) -> Vec<Arc<str>> {
-        let mut order = vec![Arc::clone(&self.main)];
+    pub fn frames_in_order(&self) -> Vec<&Arc<str>> {
+        if !self.frames.contains_key(&self.main) {
+            return Vec::new();
+        }
+        let mut children: HashMap<&str, Vec<&Arc<str>>> = HashMap::new();
+        for (id, frame) in &self.frames {
+            if id != &self.main
+                && let Some(parent) = frame.parent.as_deref()
+            {
+                children.entry(parent).or_default().push(id);
+            }
+        }
+        // Only traverse descendants of the current main frame. Detached
+        // subtrees (including transient cycles) have no place in the outline.
+        let mut order = Vec::with_capacity(self.frames.len());
+        order.push(&self.main);
         let mut next = 0;
         while next < order.len() {
-            let parent = Arc::clone(&order[next]);
-            let mut children: Vec<&Arc<str>> = self
-                .frames
-                .iter()
-                .filter(|(_, frame)| frame.parent.as_ref() == Some(&parent))
-                .map(|(id, _)| id)
-                .collect();
-            children.sort();
-            order.extend(children.into_iter().cloned());
+            if let Some(mut group) = children.remove(order[next].as_ref()) {
+                group.sort_unstable();
+                order.extend(group);
+            }
             next += 1;
         }
-        order.retain(|id| self.frames.contains_key(id));
         order
     }
 
@@ -727,18 +742,33 @@ impl Tab {
             return;
         };
         observer.region_message(bits, region_remaining);
+        if bits & REPORT_LARGE_PAGE != 0 {
+            observer.large_at = Some(at);
+        }
+        if bits & REPORT_CONTROL_DISABLED != 0 {
+            observer.disabled_since.get_or_insert(at);
+        } else if observer.disabled_since.take().is_some() {
+            // Re-enabling can precede the update of the result panel.
+            self.read_activity = self.read_activity.max(at);
+        }
         let checked = bits & REPORT_UI_CHECKED != 0;
         // Only a checked load report can grant the short first-read
         // window. The next uncertain or meaningful update revokes it.
         if !checked || bits & (REPORT_UNCERTAIN | REPORT_LOADING | REPORT_UI_CHECKING) != 0 {
-            observer.initial_page = false;
-        } else if bits & (REPORT_CONTENT | REPORT_PLAIN_TEXT | REPORT_INITIAL_PAGE) != 0 {
-            observer.initial_page = bits & REPORT_INITIAL_PAGE != 0;
+            observer.static_page = false;
+        } else if bits & (REPORT_CONTENT | REPORT_PLAIN_TEXT | REPORT_STATIC_PAGE) != 0 {
+            observer.static_page = bits & REPORT_STATIC_PAGE != 0;
+        }
+        // Keep native state separate. An intervening mutation can invalidate
+        // this hint while the action is still waiting for its observation.
+        if observer.static_page && bits & REPORT_NATIVE_VALUE != 0 {
+            self.native_values += 1;
+            self.read_activity = self.read_activity.max(at);
         }
         if bits & REPORT_CONTENT != 0 && !uncertain {
             self.content_updates += 1;
             self.read_activity = self.read_activity.max(at);
-            self.route_started = None;
+            observer.last_content = Some(at);
         }
         if bits & REPORT_PLAIN_TEXT != 0 && !uncertain {
             self.plain_updates += 1;
@@ -1357,6 +1387,7 @@ impl State {
                         read_activity: Instant::now(),
                         last_data_request: None,
                         content_updates: 0,
+                        native_values: 0,
                         plain_updates: 0,
                         plain_at: Instant::now(),
                         unclassified_at: None,
@@ -2004,7 +2035,10 @@ impl State {
                             context: context.id,
                             loading: false,
                             checking: false,
-                            initial_page: false,
+                            static_page: false,
+                            large_at: None,
+                            disabled_since: None,
+                            last_content: None,
                             region_message: None,
                         });
                     }

@@ -2,13 +2,14 @@
 
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-import qa
 from workflow_browser import potential_documents
+
+import qa
 
 SPEC = importlib.util.spec_from_file_location(
     "workflow_eval_runner", Path(__file__).resolve().parents[1] / "run.py"
@@ -18,6 +19,26 @@ SPEC.loader.exec_module(runner)
 
 
 class RunnerTest(unittest.TestCase):
+    def test_local_pairs_take_turns_going_first(self):
+        pair = ["budeul", "ego"]
+        self.assertEqual(runner.backend_order(pair, True, 0, 0, 1), pair)
+        for task, model, repeat in [(1, 0, 1), (0, 1, 1), (0, 0, 2)]:
+            self.assertEqual(runner.backend_order(pair, True, task, model, repeat), pair[::-1])
+            self.assertEqual(runner.backend_order(pair, False, task, model, repeat), pair)
+
+    def test_replay_rejects_changed_expected_values_with_the_same_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            case = {"id": "a", "prompt": "choose", "fixture": True, "expected": "first"}
+            row = {"run_id": "test", "task": "a", "started_at": "now",
+                   "task_sha256": runner.digest(case)}
+            runner.persist(out, row, {"outputs": []})
+            with (
+                patch.object(runner, "catalogue", return_value={"a": {**case, "expected": "second"}}),
+                self.assertRaisesRegex(ValueError, "task definition"),
+            ):
+                runner.scored_records(out, True)
+
     def test_pin_requires_compatible_image_prompts_and_guides(self):
         c = {"id": "a", "prompt": "choose", "fixture": True}
         backends = {"budeul": "image1", "ego": {"guide": "h1"}}
@@ -89,10 +110,12 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(len(runner.read_rows(out / "judgments.jsonl")), 3)
 
     def test_measured_tokens_and_delays_keep_setup_review_and_missing_usage_separate(self):
-        row = dict(tier="local", task="pick-time", backend="ego", requested_model="gpt-6.1-terra",
-                   started_at="start", verdict={"status": "pass"}, calls=[{"error": True}],
-                   model_rounds=1, wall_s=4, tool_wait_s=1, other_wall_s=3, review_wait_s=20,
-                   usage={"inputTokens": 100, "cachedInputTokens": 80, "outputTokens": 5, "totalTokens": 105})
+        row = {
+            "tier": "local", "task": "pick-time", "backend": "ego", "requested_model": "gpt-6.1-terra",
+            "started_at": "start", "verdict": {"status": "pass"}, "calls": [{"error": True}],
+            "model_rounds": 1, "wall_s": 4, "tool_wait_s": 1, "other_wall_s": 3, "review_wait_s": 20,
+            "usage": {"inputTokens": 100, "cachedInputTokens": 80, "outputTokens": 5, "totalTokens": 105},
+        }
         missing = dict(row, verdict={"status": "timeout"}, calls=[], usage={}, wall_s=10,
                        tool_wait_s=4, other_wall_s=6, review_wait_s=0)
         with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "scored_records", return_value=[row, missing]):

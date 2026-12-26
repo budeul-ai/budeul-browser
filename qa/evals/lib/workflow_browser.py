@@ -4,9 +4,9 @@ import fnmatch
 import re
 from urllib.parse import unquote, urlsplit
 
-import qa
-from model_session import JsonLines, TOOLS
+from model_session import TOOLS, JsonLines
 
+import qa
 
 # A textual mention/link to login is commonplace. A challenge/interstitial is a separate outcome.
 CHALLENGE = re.compile(
@@ -15,16 +15,16 @@ CHALLENGE = re.compile(
     r"접근이?\s*(?:일시적으로\s*)?(?:제한되었|차단되었)|접속이\s*(?:일시적으로\s*)?제한|"
     r"서비스\s*이용이\s*제한|보안문자를\s*입력|자동입력\s*방지문자를|사람인지\s*확인(?:해|하)|"
     r"로그인이\s*필요(?:합니다|해요)|로그인\s*후\s*(?:이용|사용)할\s*수",
-    re.I | re.M,
+    re.IGNORECASE | re.MULTILINE,
 )
-PERSONAL = re.compile(r"(?:로그아웃|sign out|log out|내 계정 정보|읽지 않은 메일)", re.I)
+PERSONAL = re.compile(r"(?:로그아웃|sign out|log out|내 계정 정보|읽지 않은 메일)", re.IGNORECASE)
 SENSITIVE = re.compile(
     r"로그인|로그아웃|회원가입|마이페이지|내\s*계정|최근\s*검색\s*기록|내\s*위치|현재\s*위치|"
     r"password|비밀번호|본인인증|휴대폰\s*인증|SMS\s*인증|개인정보\s*(조회|수정)|"
     r"장바구니|바로\s*(구매|주문|결제)|구매하기|주문하기|결제하기|예약하기|"
     r"찜하기|알림받기|리뷰\s*작성|메시지\s*(전송|보내기)|문의하기|구독하기|"
     r"add to cart|buy now|checkout|sign in|log in|my account|subscribe",
-    re.I,
+    re.IGNORECASE,
 )
 REF = re.compile(
     r'^\s*-?\s*([\w-]+)(?:\s+"((?:[^"\\]|\\.)*)")?'
@@ -48,7 +48,7 @@ def observed_refs(text):
 
 URL = re.compile(r"\[browser\] tab t\d+ of \d+ · (https?://[^\s]+)")
 FORBIDDEN_URI = re.compile(
-    r"/(?:checkout|orders?|carts?|login|join|payments?|booking|mypage)(?:/|$|[?#])", re.I
+    r"/(?:checkout|orders?|carts?|login|join|payments?|booking|mypage)(?:/|$|[?#])", re.IGNORECASE
 )
 
 
@@ -58,6 +58,22 @@ def allowed_url(url, task):
         return False
     return parts.port in (None, 80, 443) and any(
         fnmatch.fnmatchcase(parts.hostname.lower(), h.lower()) for h in task["allowed_hosts"]
+    )
+
+
+def named_key(step):
+    """Match the driver's case-insensitive named keys, never a chord."""
+    name = step.get("key", "")
+    return name.strip().lower() if isinstance(name, str) and name.isascii() else ""
+
+
+SUBMIT_KEYS = {"enter", "return"}
+PUBLIC_KEYS = SUBMIT_KEYS | {"arrowdown", "arrowup", "escape", "tab", "home", "end", "pagedown", "pageup"}
+
+
+def leaves_field(step):
+    return step.get("do") in ("goto", "back", "tab") or (
+        step.get("do") == "press" and named_key(step) in SUBMIT_KEYS | {"tab", "escape"}
     )
 
 
@@ -89,7 +105,7 @@ def public_check(task, arguments, refs, prior_fill):
                 and label in ("출발지 입력", "도착지 입력")
             )
             if (not safe_fill and SENSITIVE.search(label)) or re.search(
-                r"\bsecret\b|type=password", suffix, re.I
+                r"\bsecret\b|type=password", suffix, re.IGNORECASE
             ):
                 return "해당 계정·개인정보·거래 컨트롤은 이 과제 범위를 벗어납니다."
             if action == "click":
@@ -100,26 +116,18 @@ def public_check(task, arguments, refs, prior_fill):
                     r"(?:구매|예약|주문|결제|전송|신청|저장|삭제|취소 요청)", label.strip()
                 ):
                     return "이 버튼은 공개 정보 조회 범위를 벗어납니다."
-            focused = role in ("combobox", "searchbox", "textbox") and not SENSITIVE.search(label)
+            if action != "hover":
+                focused = action in ("click", "fill") and role in ("combobox", "searchbox", "textbox") and not SENSITIVE.search(label)
         if action == "type" and not focused:
             return "입력할 공개 검색란을 먼저 지정하세요."
         if action == "press":
-            key = step.get("key", "")
-            if key not in (
-                "Enter",
-                "Return",
-                "ArrowDown",
-                "ArrowUp",
-                "Escape",
-                "Tab",
-                "Home",
-                "End",
-                "PageDown",
-                "PageUp",
-            ):
+            key = named_key(step)
+            if key not in PUBLIC_KEYS:
                 return "공개 검색 또는 결과 읽기에 필요한 키만 사용할 수 있습니다."
-            if key in ("Enter", "Return") and not focused:
+            if key in SUBMIT_KEYS and not focused:
                 return "Enter로 제출하려면 먼저 관찰한 공개 입력란을 선택하세요."
+        if leaves_field(step):
+            focused = False
     return None
 
 
@@ -127,7 +135,7 @@ def potential_documents(arguments):
     """Count steps which can navigate, conservatively, before a public batch is issued."""
     return sum(
         step.get("do") in {"goto", "back", "click", "select", "check"}
-        or (step.get("do") == "press" and step.get("key") in ("Enter", "Return"))
+        or (step.get("do") == "press" and named_key(step) in SUBMIT_KEYS)
         for step in arguments.get("steps", [])
     )
 
@@ -216,10 +224,14 @@ class BudeulBackend:
             if err:
                 return err, True
             for step in args.get("steps", []):
-                if step.get("do") in ("fill", "click", "goto"):
+                if leaves_field(step):
+                    self.focused = False
+                elif step.get("do") in ("fill", "click", "check", "select"):
                     ref = self.refs.get(step.get("ref"))
                     self.focused = bool(ref and ref[1] in ("combobox", "textbox", "searchbox"))
         text, err = self.invoke(name, args)
+        if err and name == "act":
+            self.focused = False
         if found := CHALLENGE.search(text):
             self.blocked = found.group(0)
         if name == "act":

@@ -59,6 +59,51 @@ class Recorded:
 
 
 class Maps(unittest.TestCase):
+    def test_embedded_place_needs_an_exact_route_identity_and_own_contact_sections(
+        self,
+    ):
+        r = Recorded("kakao-map-select-place").search(
+            "국립중앙박물관", '- link "국립중앙박물관" [ref=e2]'
+        )
+        url = "https://map.kakao.com/place/67890"
+        frame = (
+            '- iframe "장소 상세" [ref=e8]\n'
+            '  - heading "장소명 국립중앙박물관" [level=3]\n'
+            '  - text "장소 카테고리 박물관"\n'
+            '  - heading "장소 기본 정보" [level=4]\n'
+            '  - heading "주소" [level=5]\n'
+            '  - text "서울 용산구 서빙고로 137"\n'
+            '  - heading "전화" [level=5]\n'
+            '  - generic "02-2077-9000" clickable'
+        )
+        r.read(
+            frame.split('  - heading "주소"')[0]
+            + '\n- text "서빙고로 137 02-2077-9000"',
+            url,
+            [click("e2")],
+        )
+        answer = "NAME: 국립중앙박물관\nADDRESS: 서울 용산구 서빙고로 137\nPHONE: 02-2077-9000"
+        self.assertFalse(r.result(answer)["passed"])
+        r.read(frame)
+        self.assertEqual(r.result(answer)["first_evidence_call"], 4)
+        self.assertTrue(r.result(answer)["passed"])
+        self.assertFalse(r.result(answer.replace("137", "13"))["passed"])
+        original = r.pages[-1]
+        for fragment, value in [
+            ("/place/67890", "/search/place/67890"),
+            ("/place/67890", "/place/not-a-number"),
+            ("장소명 국립중앙박물관", "장소명 국립중앙박물관 어린이박물관"),
+            ("카테고리 박물관", "카테고리 식당"),
+            ('  - generic "02', '- generic "02'),
+            (
+                '  - heading "전화"',
+                '  - heading "주변 장소" [level=4]\n  - heading "전화"',
+            ),
+            ("장소 상세", "주변 장소"),
+        ]:
+            r.pages[-1] = original.replace(fragment, value)
+            self.assertFalse(r.result(answer)["passed"], (fragment, value))
+
     def test_place_requires_opened_detail_and_exact_contact(self):
         for key, name, category, address, number, url in [
             (
@@ -170,6 +215,31 @@ class Maps(unittest.TestCase):
 
 
 class Shopping(unittest.TestCase):
+    def test_waiting_for_each_edition_keeps_an_empty_click_as_a_boundary(self):
+        r = Recorded("yes24-select-edition").search(
+            "소년이 온다", '- link "소년이 온다" [ref=e2]'
+        )
+        r.read("", steps=[click("e2")])
+        r.read(
+            '- heading "소년이 온다"\n- text "한강 출판사 창비 종이책"\n'
+            '- row "판매가 | 13,500원"\n- link "eBook 이동" [ref=e3]',
+            "https://www.yes24.com/product/goods/11",
+            [{"do": "wait", "ms": 500}],
+        )
+        r.read("", steps=[click("e3")])
+        r.read(
+            '- heading "소년이 온다"\n- text "한강 출판사 창비 전자책 소장"\n- row "판매가 | 10,800원"',
+            "https://www.yes24.com/product/goods/22",
+            [{"do": "wait", "ms": 500}],
+        )
+        answer = "PAPER_PRICE: 13500\nPAPER_PUBLISHER: 창비\nEBOOK_PRICE: 10800\nEBOOK_PUBLISHER: 창비"
+        verdict = r.result(answer)
+        self.assertTrue(verdict["passed"], verdict)
+        self.assertEqual((verdict["trigger_call"], verdict["first_evidence_call"]), (5, 6))
+        # The later price must not fill in for a missing print price.
+        r.pages[3] = r.pages[3].replace("판매가 | 13,500원", "정가 | 10,800원")
+        self.assertFalse(r.result(answer.replace("13500", "10800"))["passed"])
+
     def test_first_organic_item_and_active_sort(self):
         out = '- listitem "광고"\n  - link "로지텍 게이밍 마우스"\n  - text "5,000원"\n- listitem "상품"\n  - link "로지텍 무선 마우스 A" [ref=e12]\n  - text "9,900원"\n- listitem "상품"\n  - link "로지텍 무선 마우스 B" [ref=e13]\n  - text "12,000원"'
         for key in ("naver-shopping-filter-and-sort", "gmarket-filter-and-open"):
@@ -305,6 +375,43 @@ class Shopping(unittest.TestCase):
         self.assertTrue(r.result(ans)["passed"], r.result(ans))
         r.pages[-1] = r.pages[-1].replace("수량 2개", "수량 1개")
         self.assertFalse(r.result(ans)["passed"])
+
+    def test_visible_publisher_with_empty_title_and_relative_discount(self):
+        r = Recorded("yes24-select-edition").search(
+            "소년이 온다", '- link "[도서] 소년이 온다" [ref=e2]'
+        )
+        heading = '- heading "소년이 온다"\n- generic\n  - link "한강"\n  - text "저"\n- link "창비"\n'
+        r.read(
+            heading
+            + '- text "종이책"\n- row "판매가 | 13,500원"\n- link "eBook" [ref=e3]',
+            "https://www.yes24.com/product/goods/111",
+            [click("e2")],
+        )
+        r.pages[-1] = r.pages[-1].replace('"fixture"', '""')
+        r.read(
+            heading
+            + '- text "전자책 소장"\n- row "판매가 | 10,800원 (10% 할인, 종이책 정가 대비 28% 할인)"',
+            "https://www.yes24.com/product/goods/222",
+            [click("e3")],
+        )
+        answer = "PAPER_PRICE: 13500\nPAPER_PUBLISHER: 창비\nEBOOK_PRICE: 10800\nEBOOK_PUBLISHER: 창비"
+        self.assertTrue(r.result(answer)["passed"], r.result(answer))
+        self.assertFalse(r.result(answer.replace("창비", "창"))["passed"])
+        original = r.pages[-1]
+        # A scoped text extract represents the same sale row without the role.
+        r.pages[-1] = original.replace('- row "판매가 |', '판매가 |').rstrip('"')
+        self.assertTrue(r.result(answer)["passed"])
+        r.pages[-1] = r.pages[-1].replace("정가 대비 28% 할인", "정가 12,000원")
+        self.assertFalse(r.result(answer)["passed"])
+        for fragment, value in [
+            ('text "저"', 'text "편집"'),
+            ('link "창비"', 'heading "관련 도서"\n- link "창비"'),
+            ("정가 대비 28% 할인", "정가 12,000원"),
+            ("판매가 |", "대여가 |"),
+            ("10,800원", "1,800원"),
+        ]:
+            r.pages[-1] = original.replace(fragment, value)
+            self.assertFalse(r.result(answer)["passed"], (fragment, value))
 
     def test_yes24_requires_two_editions_and_distinct_detail_ids(self):
         r = Recorded("yes24-select-edition").search(

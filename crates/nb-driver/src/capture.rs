@@ -1,6 +1,7 @@
 //! Taking a capture of a tab: the accessibility tree of every frame and the layout of every
 //! process, fetched in one round of pipelined commands and joined into one outline tree.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -119,12 +120,13 @@ impl Plan {
         let order = tab_state.frames_in_order();
         let mut frames: Vec<CapturedFrame> = Vec::with_capacity(order.len());
         let mut skipped = Vec::new();
-        for id in &order {
+        let mut included = HashMap::new();
+        for &id in &order {
             let frame = tab_state.frames.get(id)?;
             let parent = frame
                 .parent
                 .as_ref()
-                .and_then(|parent| frames.iter().position(|known| &known.id == parent));
+                .and_then(|parent| included.get(parent).copied());
             // A frame whose session answers nothing now is left out with all that is in it,
             // and so is one at an address this browser does not open (design §8.6), and one
             // whose first document has not arrived: its line in the outline stays, empty, and
@@ -147,6 +149,9 @@ impl Plan {
             }
             if why.is_some() || (frame.parent.is_some() && parent.is_none()) {
                 continue;
+            }
+            if order.len() > 1 {
+                included.insert(id, frames.len());
             }
             frames.push(CapturedFrame {
                 id: Arc::clone(id),
@@ -179,17 +184,18 @@ impl Plan {
 
     /// The distinct sessions of the frames, and for each frame the index of its session.
     fn sessions(&self) -> (Vec<SessionId>, Vec<usize>) {
+        if let [frame] = &self.frames[..] {
+            return (vec![frame.session.clone()], vec![0]);
+        }
+        let mut indices = HashMap::new();
         let mut sessions: Vec<SessionId> = Vec::new();
         let mut of_frame = Vec::with_capacity(self.frames.len());
         for frame in &self.frames {
-            let index = sessions
-                .iter()
-                .position(|session| session == &frame.session)
-                .unwrap_or_else(|| {
-                    sessions.push(frame.session.clone());
-                    sessions.len() - 1
-                });
-            of_frame.push(index);
+            let index = indices.entry(&frame.session).or_insert_with(|| {
+                sessions.push(frame.session.clone());
+                sessions.len() - 1
+            });
+            of_frame.push(*index);
         }
         (sessions, of_frame)
     }
@@ -215,13 +221,14 @@ enum Fetched {
 struct Round {
     ax: Vec<Option<Reply>>,
     layouts: Vec<Option<Reply>>,
+    session_of: Vec<usize>,
     /// The first error that says the browser is gone.
     lost: Option<CdpError>,
 }
 
 /// Sends every command of a capture at once and waits for all answers.
 async fn fetch(plan: &mut Plan, with_ax: bool) -> Round {
-    let (sessions, _) = plan.sessions();
+    let (sessions, session_of) = plan.sessions();
     let mut calls = JoinSet::new();
     if with_ax {
         for (index, frame) in plan.frames.iter().enumerate() {
@@ -288,6 +295,7 @@ async fn fetch(plan: &mut Plan, with_ax: bool) -> Round {
     let mut round = Round {
         ax: vec![None; plan.frames.len()],
         layouts: vec![None; sessions.len()],
+        session_of,
         lost: None,
     };
     while let Some(joined) = calls.join_next().await {
@@ -329,22 +337,43 @@ struct Geometry {
     layouts: Vec<Option<DocLayout>>,
     /// Per frame: the index of its session's snapshot and of its document in it.
     documents: Vec<Option<(usize, usize)>>,
+    skipped_owners: Vec<Option<BackendNodeId>>,
     view: View,
     title: Option<String>,
 }
 
-fn geometry(plan: &Plan, snapshots: &[Option<(Snapshot<'_>, Keys)>]) -> Geometry {
-    let (_, session_of) = plan.sessions();
+fn geometry(
+    plan: &Plan,
+    snapshots: &[Option<(Snapshot<'_>, Keys)>],
+    session_of: &[usize],
+) -> Geometry {
+    // Multiple frames in one renderer share a layout snapshot. Index that
+    // snapshot once, including documents omitted from the AX request.
+    let mut by_frame = HashMap::new();
+    for (session, reply) in snapshots.iter().enumerate() {
+        let Some((snapshot, _)) = reply else { continue };
+        if snapshot.documents.len() > 1 {
+            for (at, doc) in snapshot.documents.iter().enumerate() {
+                by_frame
+                    .entry((session, snapshot.string(doc.frame_id)))
+                    .or_insert(at);
+            }
+        }
+    }
+    let document_index = |session: usize, id: &str| {
+        let (snapshot, _) = snapshots[session].as_ref()?;
+        if let [doc] = &snapshot.documents[..] {
+            return (snapshot.string(doc.frame_id) == id).then_some(0);
+        }
+        by_frame.get(&(session, id)).copied()
+    };
     let count = plan.frames.len();
     let mut layouts: Vec<Option<DocLayout>> = Vec::with_capacity(count);
     let mut documents: Vec<Option<(usize, usize)>> = Vec::with_capacity(count);
     for (index, frame) in plan.frames.iter().enumerate() {
         let session = session_of[index];
         let found = snapshots[session].as_ref().and_then(|(snapshot, keys)| {
-            let at = snapshot
-                .documents
-                .iter()
-                .position(|document| snapshot.string(document.frame_id) == &*frame.id)?;
+            let at = document_index(session, &frame.id)?;
             Some((snapshot, keys, at))
         });
         let Some((snapshot, keys, at)) = found else {
@@ -386,9 +415,22 @@ fn geometry(plan: &Plan, snapshots: &[Option<(Snapshot<'_>, Keys)>]) -> Geometry
             let (snapshot, _) = snapshots[session].as_ref()?;
             Some(snapshot.string(snapshot.documents[at].title).to_owned())
         });
+    let skipped_owners = plan
+        .skipped
+        .iter()
+        .map(|frame| {
+            if frame.own_process {
+                return frame.owner;
+            }
+            let at = document_index(session_of[frame.parent], &frame.id)?;
+            let layout = layouts[frame.parent].as_ref()?;
+            layout.backend(layout.owner_of(u32::try_from(at).ok()?)?)
+        })
+        .collect();
     Geometry {
         layouts,
         documents,
+        skipped_owners,
         view,
         title,
     }
@@ -418,7 +460,7 @@ pub(crate) async fn take(mut plan: Plan) -> Result<Capture, CdpError> {
         return Err(lost);
     }
     let snapshots = decode_snapshots(&round.layouts);
-    let geometry = geometry(&plan, &snapshots);
+    let geometry = geometry(&plan, &snapshots, &round.session_of);
     let trees: Vec<Option<AxTree<'_>>> = round
         .ax
         .iter()
@@ -430,7 +472,7 @@ pub(crate) async fn take(mut plan: Plan) -> Result<Capture, CdpError> {
             }
         })
         .collect();
-    let (_, session_of) = plan.sessions();
+    let session_of = &round.session_of;
     let mut sources: Vec<FrameSource<'_, '_>> = Vec::with_capacity(plan.frames.len());
     for (index, frame) in plan.frames.iter().enumerate() {
         let dom = geometry.documents[index].and_then(|(session, at)| {
@@ -467,23 +509,7 @@ pub(crate) async fn take(mut plan: Plan) -> Result<Capture, CdpError> {
         }
     }
     // And which of its elements holds a frame that is left out.
-    for skipped in &plan.skipped {
-        let owner = if skipped.own_process {
-            skipped.owner
-        } else {
-            // In the parent's process: its document is in the parent's snapshot, and the
-            // parent's layout knows the element that holds it.
-            snapshots[session_of[skipped.parent]]
-                .as_ref()
-                .and_then(|(snapshot, _)| {
-                    let at = snapshot
-                        .documents
-                        .iter()
-                        .position(|document| snapshot.string(document.frame_id) == &*skipped.id)?;
-                    let layout = geometry.layouts[skipped.parent].as_ref()?;
-                    layout.backend(layout.owner_of(u32::try_from(at).ok()?)?)
-                })
-        };
+    for (skipped, owner) in plan.skipped.iter().zip(geometry.skipped_owners) {
         if let Some(owner) = owner {
             sources[skipped.parent].left_out.push((owner, skipped.why));
         }
@@ -521,7 +547,7 @@ pub(crate) async fn refresh(plan: &Plan, capture: &mut Capture) -> Result<bool, 
     if fingerprint(&snapshots) != capture.fingerprint {
         return Ok(false);
     }
-    let geometry = geometry(&plan, &snapshots);
+    let geometry = geometry(&plan, &snapshots, &round.session_of);
     let layouts: Vec<Option<&DocLayout>> = geometry.layouts.iter().map(Option::as_ref).collect();
     capture.tree.place(&layouts, geometry.view.rect);
     capture.view = geometry.view;

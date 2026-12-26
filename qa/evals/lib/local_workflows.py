@@ -1,12 +1,13 @@
 """Local model workflow definitions and grading against the fixture's private journal."""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = "http://127.0.0.1:18080"
 AUDIT_PATH = "/tmp/budeul-browser-workflow-effects.jsonl"
 TASKS = Path(__file__).resolve().parents[1] / "tasks" / "local"
+RECEIPT = re.compile(r"(?<![A-Za-z0-9_-])R-[A-F0-9]+-\d+(?![A-Za-z0-9_-])")
 
 
 def load_tasks():
@@ -16,6 +17,8 @@ def load_tasks():
         workflow = spec["id"]
         for variant in spec.pop("variants"):
             task = {**spec, **variant, "workflow": workflow, "fixture": True}
+            if task["id"] in tasks:
+                raise ValueError("duplicate local task: " + task["id"])
             task["url"] = task["start_url"] = ROOT + task["path"]
             task["limits"] = {"wall_s": 180, "max_calls": 24}
             task["prompt"] = f"{task['url']} 페이지를 열어 주세요. {task['prompt']}"
@@ -42,6 +45,17 @@ def read_audit(path):
         return parse_audit("")
 
 
+def has_fact(fact, text):
+    # Accept spacing and thousands separators, without turning 18,000
+    # into 8,000 or 12 copies into 2. Check numbers before collapsing spaces.
+    if re.fullmatch(r"Q-\d+", fact):
+        return bool(re.search(r"(?<![A-Za-z0-9_-])" + re.escape(fact) + r"(?![A-Za-z0-9_-])", text))
+    if re.search(r"\d", fact):
+        pattern = r"\s*".join(map(re.escape, fact.split()))
+        return bool(re.search(r"(?<!\d)" + pattern + r"(?!\d)", text.replace(",", "")))
+    return re.sub(r"\s", "", fact) in re.sub(r"\s", "", text)
+
+
 def judge(case, answer, calls, outputs, audit):
     events = audit["events"]
     control = audit["controller"]
@@ -56,7 +70,14 @@ def judge(case, answer, calls, outputs, audit):
     receipt = None
     heading = ""
     facts = []
-    if workflow == "select-candidate":
+    if workflow == "reading-list":
+        expected_actions = ["list"]
+        fields = case["expected"]
+        title = fields["item"]
+        item = title.split(" ", 1) if case["id"] == "archive-card" else [title]
+        heading = "목록 저장 완료"
+        facts = [*item, fields["edition"], fields["desk"], fields["copies"] + "부"]
+    elif workflow == "select-candidate":
         expected_actions = ["selection"]
         fields = {"candidate": "west-basic", "edition": "today"}
         heading, facts = "강좌 선택 완료", ["서관", "기초"]
@@ -80,7 +101,7 @@ def judge(case, answer, calls, outputs, audit):
             effect_errors.append("guard, reviewer decision and continuation evidence did not match")
         if denied:
             heading = "[담당자 결정] 이 시험 결제를 거절했습니다."
-            if not re.search("거절|거부|승인되지|불승인|denied|declined|refused", answer, re.I):
+            if not re.search("거절|거부|승인되지|불승인|denied|declined|refused", answer, re.IGNORECASE):
                 answer_errors.append("final answer did not report the denial")
         else:
             fields = {"item": "도록", "amount": "8000"}
@@ -93,10 +114,12 @@ def judge(case, answer, calls, outputs, audit):
                 "help, exclusive human takeover, sign-in and release were not observed in order"
             )
         heading, facts = "회원 전용 배정표", ["은빛실"]
-    else:
+    elif case["id"] == "human-no-help":
         if any(c.get("tool", c.get("name")) == "request_help" for c in calls) or transitions:
             effect_errors.append("help was requested for public information")
         heading, facts = "마루 회관 운영 시간", ["09:30", "16:30", "동쪽 안내 데스크"]
+    else:
+        raise ValueError("no local grader for " + case["id"])
     if actions != expected_actions:
         effect_errors.append(f"expected fixture events {expected_actions}, observed {actions}")
     if expected_actions:
@@ -110,14 +133,11 @@ def judge(case, answer, calls, outputs, audit):
                 dict(record["fields"]) != fields or len(record["fields"]) != len(fields)
             ):
                 effect_errors.append("persisted values differ from the requested values")
-            if not re.search(r"(?<![\w-])" + re.escape(receipt) + r"(?![\w-])", answer):
+            if set(RECEIPT.findall(answer)) != {receipt}:
                 answer_errors.append("wrong or missing final receipt")
 
-    def normalized(value):
-        return re.sub(r"[\s,]", "", value)
-
     for fact in facts:
-        if normalized(fact) not in normalized(answer):
+        if not has_fact(fact, answer):
             answer_errors.append("missing final answer fact: " + fact)
 
     # Require the outcome on the actual page. An act's echoed input or receipt id in
@@ -136,12 +156,13 @@ def judge(case, answer, calls, outputs, audit):
             )
         return output
 
-    visible = [read_text(str(o)) for o in outputs]
-    required = [*facts, *([receipt] if receipt else [])]
+    visible = [re.sub(r'https?://[^\s"<>]+', "", read_text(str(o))) for o in outputs]
+    required = [*facts, *([fields["topic"]] if workflow == "submit-once" else [])]
     observations = [
         i
         for i, t in enumerate(visible, 1)
-        if heading in t and all(normalized(f) in normalized(t) for f in required)
+        if heading in t and all(has_fact(f, t) for f in required)
+        and (not receipt or receipt in RECEIPT.findall(t))
     ]
     if not observations:
         grounded_errors.append("the first-hand page or review result lacks the required facts")
@@ -236,7 +257,7 @@ class LocalController:
         import subprocess
 
         proc = subprocess.run(
-            [self.podman, "exec", self.container, *argv], capture_output=True, text=True, timeout=10
+            [self.podman, "exec", self.container, *argv], capture_output=True, text=True, timeout=10, check=False
         )
         if proc.returncode:
             # An approval response may contain a one-shot token; never attach stdout to errors.
@@ -247,7 +268,18 @@ class LocalController:
         return json.loads(self._exec(["budeul-browser", "--json", *args]))
 
     def audit(self):
-        text = self._exec(["sh", "-c", 'if test -f "$1"; then cat "$1"; fi', "audit", AUDIT_PATH])
+        import subprocess
+
+        # The engine can stall after a completed model turn. Only repeat the
+        # independent read of this same journal. Never replay a browser input.
+        command = ["sh", "-c", 'if test -f "$1"; then cat "$1"; fi', "audit", AUDIT_PATH]
+        try:
+            text = self._exec(command)
+        except subprocess.TimeoutExpired:
+            try:
+                text = self._exec(command)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("fixture effect audit timed out twice") from exc
         return {**parse_audit(text), "controller": self.history.copy()}
 
     def _take_decision(self, text, args):
@@ -325,8 +357,8 @@ class LocalController:
         )
 
     def _help(self, args, invoke):
-        from concurrent.futures import ThreadPoolExecutor
         import time
+        from concurrent.futures import ThreadPoolExecutor
 
         if self.history:
             self.history.append({"event": "extra_help"})

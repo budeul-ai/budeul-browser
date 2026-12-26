@@ -138,7 +138,7 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 `runs.jsonl`에는 첫 판정과 호출 기록, `traces/<run_id>.json`에는 모델이 받은 도구 출력이 들어간다. 채점기를 수정한 뒤에는 `qa/run.sh eval --rejudge --out <실행 디렉터리>`로 같은 기록을 재채점한다. 이 명령은 모델·웹사이트를 호출하지 않고 `judgments.jsonl`과 `summary.json`을 만든다. 판정 기준에는 마지막 조작 호출과 답에 필요한 근거가 처음 나타난 호출도 포함한다. 실제 조작 단계에 이르지 못한 실행에는 첫 조작 응답 점수를 매길 수 없다.
 
-동일한 `--out`으로 다시 실행하면 이미 기록한 조합은 건너뛴다. `cohort.json`은 처음 실행할 때 선택한 브라우저 이미지, 과제와 모델 지시를 고정한다. 로컬 실행은 fixture 페이지와 서버 소스의 해시도 확인한다. 해시가 없는 이전 기록은 `--summary`와 `--rejudge`로 읽을 수 있다. 이미지나 같은 과제의 조건을 바꿔 비교할 때는 별도의 출력 디렉터리를 사용한다.
+동일한 `--out`으로 다시 실행하면 이미 기록한 조합은 건너뛴다. `cohort.json`은 처음 실행할 때 선택한 브라우저 이미지, 과제와 모델 지시를 고정한다. 로컬 실행은 fixture 페이지와 서버 소스의 해시도 확인한다. 재채점할 때 과제 해시가 있는 기록은 정답 조건 등 과제 정의도 일치해야 한다. 최초 판정은 `runs.jsonl`에 유지한다. 해시가 없는 이전 기록은 `--summary`와 `--rejudge`로 읽을 수 있다. 이미지나 같은 과제의 조건을 바꿔 비교할 때는 별도의 출력 디렉터리를 사용한다.
 
 | 묶음 | 과제 | 판정의 근거 |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 
 ### 같은 과제를 ego로 비교하기
 
-설치된 `ego-browser skill`로 공식 가이드 2.3.1을 확인한다. 두 제품의 공통 로컬 과제는 `select-candidate`, `submit-inquiry`, `human-no-help`, `pick-time`이다. 서버가 기록한 실제 효과와 화면의 접수 번호를 대조하고, 읽기 전용 과제는 불필요한 인계와 로그인 시도도 검사한다. 버들 로컬 과제에서 명시적으로 요청한 스크린샷은 모델에 한 번 전달하고 평가 기록에는 이미지 수만 남긴다. 공개 과제에는 이미지를 전달하지 않는다.
+설치된 `ego-browser skill`로 공식 가이드 2.3.1을 확인한다. 두 제품의 공통 로컬 과제는 기존 네 가지(`select-candidate`, `submit-inquiry`, `human-no-help`, `pick-time`)와 새 네 가지(`list-controls`, `archive-card`, `collection-east`, `collection-west`)다. 새 과제는 `--task reading-list`로 한꺼번에 선택한다. 선택 양식·2,057개 자료 카드·단계별 분관 검색의 세 가지 화면을 쓴다. 분관 검색 두 건은 같은 화면에서 서로 다른 구성을 선택한다. 두 브라우저를 한 실행에서 지정하면 로컬 과제·모델·반복마다 선행 제품을 바꾼다. 공개 사이트의 순서와 조회 한도는 유지한다. 서버가 기록한 실제 효과와 화면의 접수 번호를 대조하고, 읽기 전용 과제는 불필요한 인계와 로그인 시도도 검사한다. 버들 로컬 과제에서 명시적으로 요청한 스크린샷은 모델에 한 번 전달하고 평가 기록에는 이미지 수만 남긴다. 공개 과제에는 이미지를 전달하지 않는다.
 
 `summary.json`의 `wall_median_s`와 `tool_wait_median_s`는 각각 준비·코드 검토 시간을 뺀 전체 실행과 도구 대기의 중앙값이다. `mean_total_tokens`는 모델이 보고한 캐시 포함 입력과 출력의 합을 사용량이 있는 실행 수(`metered`)로 나눈다. `uncached_input_tokens`는 캐시를 뺀 입력 합계다. 각 브라우저가 제공하는 도구와 가이드 길이도 모델 비용에 반영된다.
 
@@ -163,7 +163,7 @@ qa/run.sh eval --tier smoke --model gpt-6.1-terra --repeat 1 --out qa/results/wo
 qa/run.sh eval --backend ego --model gpt-6.1-terra --task select-candidate --repeat 1 --out qa/results/ego-candidate
 ```
 
-**공통 로컬 과제 측정.** 2026-12-26 UTC 기준 Terra 6.1의 같은 추론 설정으로 네 과제를 각각 세 번씩 실행했다. 완료 화면의 근거와 별도 서버 기록을 함께 채점했다. 버들에는 `until`을 지정한 호출이 없었다.
+**과거 측정 (PR #26).** 아래 수치는 동적 문서의 조기 관찰 문제를 고치기 전 결과다. 현재의 기본 성능으로 사용하지 않는다. 2026-12-26 UTC 기준 Terra 6.1의 같은 추론 설정으로 네 과제를 각각 세 번씩 실행했다. 완료 화면의 근거와 별도 서버 기록을 함께 채점했다. 버들에는 `until`을 지정한 호출이 없었다.
 
 | 브라우저 | 성공 | 도구 호출 합계 | 과제 시간 중앙값 | 도구 대기 중앙값 | 과제당 평균 토큰 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -221,13 +221,16 @@ qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser
 qa/run.sh bench workspace --bin-dir /usr/lib/budeul-browser --chromium /absolute/path/to/chromium --frames 20
 ```
 
+**여러 화면의 첫 결과 비교.** 아래의 `--compare-ego`에 `--matrix`를 더하면 정적 체크박스, 상태 변경, 비활성화, 경로 전환, 지연 검색과 초기 렌더링을 포함한 10개 조건을 번갈아 실행한다. 비활성화나 주소 전환 즉시 결과가 끝나 추가 대기가 불필요한 대조군도 포함한다. `load_ok`와 `click_ok`는 첫 관찰에서 결과가 맞은 횟수다. 늦은 결과를 놓친 표본의 시간도 집계에 남는다. `verify_ms`는 클릭 후 상태 검증에 쓴 추가 시간이다. ego의 기본 스냅샷에 체크 상태가 없으므로 이 경우에만 별도 속성 조회를 포함한다. 초기 렌더링은 탐색만 관찰한다. 같은 URL에 두 제품이 접근하며, 사용자의 계정이나 세션을 쓰지 않는다.
+
 **기본 동작 직접 비교.** Mac에서 `ego-browser skill`을 확인한 뒤 아래 명령을 실행한다. 동일 로컬 서버에서 두 브라우저의 순서를 번갈아 바꾸고, 대기 옵션 없이 첫 화면과 클릭 결과가 맞는 경우에만 시간을 기록한다. ego는 별도 작업 공간 하나를 사용하고 끝나면 정리한다. `total_ms`는 버들의 CLI 두 번과 ego의 Node 내부 시간을 비교한다. `cli_wall_ms`에는 ego 실행기 시작과 탭 검증도 포함한다.
 
 ```sh
 qa/run.sh desktop --macos-archive "$zip" --bench --compare-ego --warmup 2 --repeat 50 --samples /tmp/browser-samples.json
+qa/run.sh desktop --macos-archive "$zip" --bench --compare-ego --matrix --warmup 1 --repeat 10 --samples /tmp/browser-matrix.json
 ```
 
-2026-12-26 UTC에 두 번 예열한 뒤 50회씩 교차 실행했다. 두 제품 모두 50회 전부 처음 받은 화면에서 결과를 확인했다. 버들이 50쌍 중 45쌍에서 더 빨랐다.
+**과거 측정 (PR #26).** 동적 문서에서 늦은 응답을 놓치는 문제가 확인돼 아래 첫 화면 단축을 제한했다. 한 페이지를 50번 열었으므로 50개 사이트에 대한 검사가 아니다. 2026-12-26 UTC에 두 번 예열한 뒤 50회씩 교차 실행했다. 두 제품 모두 50회 전부 처음 받은 화면에서 결과를 확인했다. 버들이 50쌍 중 45쌍에서 더 빨랐다.
 
 | 제품 | 이동·첫 관찰 중앙값 | 클릭·결과 중앙값 | 전체 중앙값 | 전체 p95 | 실행기 포함 전체 중앙값 |
 | --- | ---: | ---: | ---: | ---: | ---: |

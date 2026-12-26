@@ -35,7 +35,7 @@ budeul-browser extract links
 
 ## Human handoff (regular profiles)
 
-On `approval_required`, show the action to the user. Never self-approve or repeat completed steps. For login or verification, keep secrets out of chat and use `request-help` with `sign_in`, `two_factor`, `captcha` or `payment_auth`.
+On `approval_required`, show the action to the user. Never self-approve or repeat completed steps. For owner login, open the sign-in page and hand over before choosing an account or submitting, including one-click login. Keep passwords and codes out of chat. Use `request-help` with `sign_in`, `two_factor`, `captcha` or `payment_auth`.
 
 ```sh
 budeul-browser --json request-help sign_in '로그인 후 제어권을 돌려주세요.'

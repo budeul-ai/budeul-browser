@@ -29,6 +29,7 @@
 //! What is inside a bot check is no match: it is for a person. A result on a page that shows
 //! one says so in a `[note]` line, as a snapshot does.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use nb_api::tools::{DEFAULT_FIND_LIMIT, FindArgs, FindData, FindMatch, Position};
@@ -159,6 +160,7 @@ pub(crate) fn search(tree: &Tree, root: Option<usize>, query: &Query, limit: usi
     let count = end - start;
     // The last heading seen among the children of each node; the last slot is the top level.
     let mut headings = vec![NO_NODE; count + 1];
+    let mut lists = ListPositions::default();
     let mut exact: Vec<Hit> = Vec::new();
     let mut others: Vec<Hit> = Vec::new();
     let mut total = 0u32;
@@ -201,7 +203,7 @@ pub(crate) fn search(tree: &Tree, root: Option<usize>, query: &Query, limit: usi
                     } else {
                         own
                     },
-                    context: context_of(tree, &headings, index, root),
+                    context: context_of(tree, &headings, index, root, &mut lists),
                     at: match said {
                         Said::InName(at) => Some(at),
                         Said::Elsewhere => None,
@@ -258,7 +260,13 @@ fn select_of(tree: &Tree, node: &Node) -> u32 {
 /// ancestor, or the ancestor itself when it is a heading or a named region. Without any, the
 /// item of the nearest list it is in, and the nearest landmark, frame or dialog that has no
 /// name.
-fn context_of(tree: &Tree, headings: &[u32], index: usize, root: Option<usize>) -> Context {
+fn context_of(
+    tree: &Tree,
+    headings: &[u32],
+    index: usize,
+    root: Option<usize>,
+    lists: &mut ListPositions,
+) -> Context {
     let top = headings.len() - 1;
     let is_heading = tree.nodes[index].kind.is(Kind::HEADING);
     let mut nameless = NO_NODE;
@@ -290,12 +298,16 @@ fn context_of(tree: &Tree, headings: &[u32], index: usize, root: Option<usize>) 
                 nameless = parent;
             }
         }
-        if item.is_none() && nameless == NO_NODE && holder.role == "list" {
-            item = nth_item(tree, parent as usize, at);
+        if item.is_none()
+            && nameless == NO_NODE
+            && holder.role == "list"
+            && tree.nodes[parent as usize + 1].end < holder.end
+        {
+            item = Some((parent as usize, at));
         }
         at = parent as usize;
     }
-    match item {
+    match item.and_then(|(list, child)| lists.position(tree, list, child)) {
         Some((nth, of)) => Context::Item {
             nth,
             of,
@@ -322,20 +334,28 @@ fn heads(tree: &Tree, heading: u32, part: usize, index: usize) -> bool {
     over || beside
 }
 
-/// Which of the items of `list` the child `item` is, and how many there are: for a list of
-/// more than one.
-fn nth_item(tree: &Tree, list: usize, item: usize) -> Option<(u32, u32)> {
-    let end = (tree.nodes[list].end as usize).min(tree.nodes.len());
-    let (mut nth, mut of) = (0, 0);
-    let mut child = list + 1;
-    while child < end {
-        of += 1;
-        if child == item {
-            nth = of;
-        }
-        child = (tree.nodes[child].end as usize).max(child + 1);
+/// Only lists needed for a displayed hit are indexed, once per query.
+#[derive(Default)]
+struct ListPositions(HashMap<usize, Vec<usize>>);
+
+impl ListPositions {
+    fn position(&mut self, tree: &Tree, list: usize, item: usize) -> Option<(u32, u32)> {
+        let children = self.0.entry(list).or_insert_with(|| {
+            let mut children = Vec::new();
+            let end = (tree.nodes[list].end as usize).min(tree.nodes.len());
+            let mut child = list + 1;
+            while child < end {
+                children.push(child);
+                child = (tree.nodes[child].end as usize).max(child + 1);
+            }
+            children
+        });
+        let index = children.binary_search(&item).ok()?;
+        Some((
+            u32::try_from(index + 1).ok()?,
+            u32::try_from(children.len()).ok()?,
+        ))
     }
-    (nth > 0 && of > 1).then_some((nth, of))
 }
 
 /// Where a node is relative to the viewport `view`, in page coordinates.
