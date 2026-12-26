@@ -392,10 +392,11 @@ Pod 안의 budeul-browser CLI ──────────────── a
 | `hover` | `ref` 또는 (`role`, `name`) | 마우스를 요소 위로 옮긴다 |
 | `scroll` | `to`(`top`, `bottom`, `ref`), `ref`, `by` | 맨 위, 맨 아래, 요소까지, 또는 `by`만큼 스크롤한다 |
 | `back`, `forward`, `reload` | 없음 | 탭 기록을 움직이거나 다시 읽는다 |
+| `diagnostics` | `op` | 탭에서 수집을 시작·초기화·중지하거나 일회성 캐시 무시 새로고침을 한다(§4.5.1) |
+| `cookie` | `op`, `origin`, `name`, 설정 시 `value` | 사이트 쿠키 한 건을 설정하거나 삭제한다. 같은 프로필의 모든 작업 공간에 영향을 줄 수 있다(§4.5.1) |
 | `wait` | `text`, `gone`(ref), `ms`, `role`과 `name` 쌍 가운데 하나 | 조건을 명시적으로 기다린다 |
 | `tab` | `op`(`new`, `focus`, `close`), `id`, `url` | 탭을 열고, 고르고, 닫는다. `close`는 `beforeunload` handler를 돌리지 않는다(§5.5) |
 | `dialog` | `op`(`accept`, `dismiss`), `text` | 열린 JavaScript 대화상자에 답한다. `text`는 prompt의 답이다 |
-| `upload`, `download` | | 뒤 단계에 낸다. 이번 빌드에는 없다 |
 
 결과는 단계마다 한 줄, 그다음 이벤트, 그다음 관찰이다. 예시:
 
@@ -515,7 +516,8 @@ Pod 안의 budeul-browser CLI ──────────────── a
 |---|---|---|
 | `tab` | 탭 id | 활성 탭 |
 | `ref` | 범위로 쓸 요소 | 본문(main content) |
-| `what` | `text`, `links`, `table`, `form`, `downloads` | `text` |
+| `what` | `text`, `links`, `table`, `form`, `downloads`, `performance`, `requests`, `console`, `cookies` | `text` |
+| `cookie_name`, `origin` | `cookies`에서 공개 가능한 설정값 한 건을 읽을 때만 두 인자를 함께 지정한다(§4.5.1) | 값 없는 속성 목록 |
 | `file_id` | `downloads`에서만 사용하는 64자리 ID. 이 모드에서는 탭, ref, 글자 수, offset을 지정하지 않는다 | 목록 조회 |
 | `max_chars` | 글자 상한 | **[해석]** 20,000 |
 | `offset` | 이어 읽을 위치 | 0 |
