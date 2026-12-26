@@ -1,5 +1,6 @@
 """Exercise a desktop profile's opt-in loopback MCP endpoint as an independent client."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import errno
 import http.client
@@ -12,6 +13,7 @@ import select
 import socket
 import subprocess
 import sys
+import time
 from urllib.parse import urlsplit
 
 
@@ -175,6 +177,14 @@ def verify_client(port, token, desktop, call, origin, workspace):
     assert work.read()["mcp_port"] == port and workspace("default").read()["mcp_port"] is None
     call("work", "act", "--until-load", "goto", origin + "/shared")
     current = work.page(origin + "/shared")
+    # A private native poll can observe a real MCP step while the agent is waiting.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(tool, "act", {"steps": [{"do": "wait", "ms": 1200}]})
+        while not pending.done() and work.read().get("activity") != "act.wait":
+            time.sleep(.05)
+        assert work.read().get("activity") == "act.wait"
+        assert workspace("default").read().get("activity") != "act.wait"
+        pending.result()
     page = tool("snapshot", {})
     assert "Shared workspace" in page and f'[browser] tab {current["id"]} ' in page
     button = re.search(r'button "Update" \[ref=(e\d+)\]', page)
@@ -189,6 +199,7 @@ def verify_client(port, token, desktop, call, origin, workspace):
     assert "MCP changed" not in call(None, "snapshot").stdout
     desktop("take", "work")
     try:
+        assert "activity" not in work.read()
         assert "human_in_control" in tool("snapshot", {}, denied=True)
     finally:
         desktop("release", "work")

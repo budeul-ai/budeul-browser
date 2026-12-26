@@ -307,6 +307,9 @@ impl Inner {
         args: &ExtractArgs,
         cancel: &Cancel,
     ) -> Result<(ExtractData, String), ApiError> {
+        if self.options.native {
+            self.lock().begin_diagnostic_read(args.what);
+        }
         let id = self.ready_tab(args.tab, cancel).await?;
         let whole = if matches!(args.what, ExtractWhat::Console | ExtractWhat::Requests) {
             let state = self.lock();

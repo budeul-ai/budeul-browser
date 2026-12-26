@@ -6,6 +6,7 @@ mod native;
 mod transitions;
 mod typing;
 
+pub(crate) use native::Activity;
 pub use native::{NativeDesktop, NativeTab};
 
 use nb_api::control::{ControlState, TabSummary};
