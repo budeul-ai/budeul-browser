@@ -74,16 +74,23 @@ uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
 
 ## Terra 6.1 스킬 단독 검사
 
-인증된 Codex CLI와 `gpt-6.1-terra` 접근 권한이 필요하며 모델 사용량이 발생한다. [실행기](skill_terra.py)는 과제마다 빈 폴더, 새 임시 스레드와 별도 컨테이너를 만든다. 브라우저는 외부 네트워크에 연결하지 않는다. 설치·권한 부여는 실행기가 맡는다. 모델에는 임시 HOME에 설치한 [SKILL.md](../../skills/budeul-browser/SKILL.md), 사용자 요청, 인자 배열로 명령 하나를 실행하는 도구만 제공한다. 이전 대화, 저장소 지침, 모델용 과제 힌트, 도구 이름 목록과 MCP 연결은 제공하지 않는다. CLI 내장 가이드는 모델이 직접 읽어야 한다.
+인증된 Codex CLI와 `gpt-6.1-terra` 접근 권한이 필요하며 모델 사용량이 발생한다. [실행기](skill_terra.py)는 `isolatedDynamicTools`를 지원하는 실행기에서만 시작한다. 과제마다 빈 폴더, 새 임시 스레드와 외부 네트워크가 차단된 브라우저 컨테이너를 만든다. 이전 대화·저장소 지침·기본 도구·외부 MCP와 과제 힌트는 제외한다. 설치와 권한 부여는 실행기가 맡는다.
 
 ```sh
 uv run --isolated --with cryptography python -Bu qa/site-plugins/skill_terra.py \
-  --image "$image" --repeat 2 --out qa/results/skill-terra
+  --image "$image" --repeat 2 --out qa/results/skill-terra-cli
+uv run --isolated --with cryptography python -Bu qa/site-plugins/skill_terra.py \
+  --image "$image" --transport mcp --repeat 2 --out qa/results/skill-terra-mcp
 ```
 
-- 회차마다 지도·쇼핑 6건, 플러그인 없는 기본 브라우저 2건, 접근 제한 1건, 임의 이름의 사내 주문 도구 2건을 검사한다. `--case erp-limited`처럼 한 과제만 지정할 수도 있다.
-- 첫 명령이 `budeul-browser skill`인지, 플러그인 과제에서 `plugin tools`로 직접 탐색했는지 확인한다. 모의 서버의 실제 검색·상세 요청과 CLI 출력, 최종 답을 대조한다. 광고·다른 항목 열기, 검색 반복, 허용 범위 밖의 명령, 모델 대체와 답변 형식 오류는 실패로 처리한다.
-- 출력 디렉터리는 매번 새로 지정한다. 과제별 JSON은 모델, 스레드 식별자의 해시, 이미지와 가이드 지문, 명령·응답, 요청 기록 및 판정을 담는다. `tools_first`와 `command_errors`로 도구 탐색 순서와 실행 중 오류도 확인한다. 접근 제한이나 불일치로 올바르게 멈춘 명령도 오류 수에 들어갈 수 있다.
+두 방식 모두 임시 HOME에 설치한 [SKILL.md](../../skills/budeul-browser/SKILL.md)와 사용자 요청에서 출발한다.
+
+- CLI에는 인자 배열로 명령 하나를 실행하는 도구만 제공한다. 모델이 첫 명령으로 `budeul-browser skill`을 읽고, 플러그인 과제에서 `plugin tools`로 직접 도구를 찾는지 확인한다.
+- MCP에는 해당 작업 공간의 실제 stdio `tools/list`를 제공한다. 방문자 프로필은 초기화 응답이 [내장 문구](../../skills/budeul-browser/mcp-public.md)와 일치할 때만 안내를 추가한다. CLI 가이드는 전달하지 않는다.
+
+회차마다 지도·쇼핑 6건, 기본 브라우저 2건, 접근 제한 1건, 임의 이름의 사내 주문 도구 2건을 검사한다. `--case erp-limited`처럼 한 과제만 지정할 수 있다. 모의 서버의 실제 검색·상세 요청, 도구 출력과 최종 답을 대조한다. 광고·다른 항목 열기, 불필요한 상세 조회, 검색 반복, 허용 범위를 벗어난 명령, 모델 대체와 답변 형식 오류는 실패로 처리한다.
+
+실행마다 새 출력 폴더를 지정한다. 과제별 JSON에 모델, 격리 설정, 스레드 식별자의 해시, 이미지·가이드 지문, 도구 호출과 응답, 요청 기록 및 판정을 남긴다. `tools_first`는 CLI의 도구 탐색 순서다. `command_errors`에는 접근 제한과 불일치로 올바르게 멈춘 호출도 포함된다.
 
 ## Terra 6.1 MCP 비교
 

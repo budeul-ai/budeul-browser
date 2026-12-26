@@ -131,15 +131,22 @@ class Connection:
             for package in ("navermap", "navershopping"):
                 owner("plugin", "install", package + "@latest", "--approve-scope", approved[package])
         ws = owner(*MANAGER, "workspace", "ensure", "--thread-id", "paired-model-test")["workspace"]
+        self.workspace = ws
         if cli_only:
-            self.workspace = ws
             return
         owner(*MANAGER, "workspace", "open", ws, *(["--tools", ",".join(SITE)] if plugin else []))
-        target = [*MANAGER, "--workspace", ws]
+        self.connect_mcp(stack)
+        if {t["name"] for t in self.tools} != (set(SITE) if plugin else TOOLS):
+            raise RuntimeError("unexpected MCP inventory")
+
+    def connect_mcp(self, stack):
+        target = [*MANAGER, "--workspace", self.workspace]
         # The named socket belongs to the launcher. The model gets only the
         # discovered tools, with no shell, bridge credentials or raw client.
         uid = "1000:1000"
-        self.wire = JsonLines(["podman", "exec", "-i", "--user", uid, name, "budeul-browser", *target, "mcp"])
+        self.wire = JsonLines(
+            ["podman", "exec", "-i", "--user", uid, self.name, "budeul-browser", *target, "mcp"]
+        )
         stack.callback(self.wire.close)
         self.handshake = self.wire.rpc(
             "initialize",
@@ -152,8 +159,6 @@ class Connection:
         )
         self.wire.send(jsonrpc="2.0", method="notifications/initialized")
         self.tools = self.wire.rpc("tools/list", {}, mcp=True)["tools"]
-        if {t["name"] for t in self.tools} != (set(SITE) if plugin else TOOLS):
-            raise RuntimeError("unexpected MCP inventory")
 
     def audit(self):
         logs = qa.run(["podman", "exec", self.name, "cat", "/tmp/site-model-audit.jsonl"]).stdout
@@ -173,13 +178,16 @@ class Browser:
             for t in conn.tools:
                 self.by_tool[t["name"]] = conn
 
+    def reject(self, _name, message):
+        return message, True
+
     def call(self, name, args):
         if name == "request_help":
-            return "로그인이나 사용자 인계가 필요 없는 공개 조회 과제입니다.", True
+            return self.reject(name, "로그인이나 사용자 인계가 필요 없는 공개 조회 과제입니다.")
         if name == "act":
             for step in args.get("steps", []) or []:
                 if not isinstance(step, dict):
-                    return "잘못된 단계입니다.", True
+                    return self.reject(name, "잘못된 단계입니다.")
                 if (
                     step.get("do") in ("upload", "pointer", "dialog")
                     or step.get("do") == "tab"
@@ -187,13 +195,13 @@ class Browser:
                     or "url" in step
                     and step["url"] != self.case["start"]
                 ):
-                    return "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요.", True
+                    return self.reject(name, "이 과제에서는 시작 주소로만 이동하고 공개 검색 결과를 읽으세요.")
         if name == "extract" and args.get("what") == "downloads":
-            return "이 과제에는 파일이 없습니다.", True
+            return self.reject(name, "이 과제에는 파일이 없습니다.")
         result = self.by_tool[name].wire.rpc("tools/call", {"name": name, "arguments": args}, mcp=True)
         text, images = qa.result_text(result["content"])
         if images:
-            return "텍스트로 확인하세요.", True
+            return self.reject(name, "텍스트로 확인하세요.")
         return text, bool(result.get("isError"))
 
 

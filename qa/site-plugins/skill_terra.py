@@ -1,7 +1,8 @@
-"""Fresh Terra CLI trials. The model receives the installed SKILL.md and the user task only."""
+"""Fresh Terra trials from the installed SKILL.md and the user task, via CLI or live MCP."""
 
 import argparse
 import hashlib
+import json
 import os
 import signal
 import sys
@@ -14,6 +15,8 @@ from terra import (
     MANAGER,
     MODEL,
     SITE,
+    TOOLS,
+    Browser,
     Connection,
     encode,
     judge,
@@ -38,6 +41,18 @@ COMMAND = {
 }
 
 
+def require_isolated_tools():
+    # Early app-server versions may silently ignore unknown thread fields.
+    with tempfile.TemporaryDirectory() as directory:
+        qa.run(
+            ["codex", "app-server", "generate-json-schema", "--experimental", "--out", directory],
+            timeout=20,
+        )
+        path = Path(directory) / "v2/ThreadStartParams.json"
+        if not path.is_file() or "isolatedDynamicTools" not in json.loads(path.read_text())["properties"]:
+            raise RuntimeError("Codex app-server with isolatedDynamicTools is required")
+
+
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -45,6 +60,7 @@ def sha(text):
 class CLI:
     # No MCP tool names, plugin descriptions or example arguments in the model's tool inventory.
     tools = (COMMAND,)
+    instructions = ""
 
     def __init__(self, stack, image, case):
         task = case["task"]
@@ -143,6 +159,43 @@ class CLI:
         )
 
 
+class MCP(Browser):
+    """Use the same fixture and grants as the CLI trial, with native tool discovery."""
+
+    def __init__(self, stack, setup, case):
+        self.case = {"start": case.get("start")}
+        self.conn = setup.conn
+        self.conn.connect_mcp(stack)
+        self.tools = self.conn.tools
+        self.by_tool = {t["name"]: self.conn for t in self.tools}
+        self.invalid = []
+        if case["task"].startswith("erp-"):
+            prefix = case["plugin"].replace("-", "_")
+            names = [prefix + "_search_orders"]
+            if case["task"] == "erp-order":
+                names.append(prefix + "_get_order")
+            expected = set(names) | TOOLS
+        elif case["task"].startswith("basic-"):
+            expected = TOOLS
+        else:
+            expected = set(SITE)
+        if set(self.by_tool) != expected or len(self.tools) != len(expected):
+            raise RuntimeError("unexpected MCP inventory")
+        # The server can advertise arbitrary text. Only promote our locally
+        # pinned public guide. Other workspaces get the discovered schemas.
+        self.instructions = ""
+        if expected == set(SITE):
+            path = Path(__file__).resolve().parents[2] / "skills/budeul-browser/mcp-public.md"
+            expected_guide = path.read_text().strip().replace("{tools}", ", ".join(SITE))
+            if self.conn.handshake.get("instructions") != expected_guide:
+                raise RuntimeError("MCP instructions differ from the build")
+            self.instructions = expected_guide
+
+    def reject(self, name, _message):
+        self.invalid.append(name)
+        return "Command unavailable.", True
+
+
 def make_trial(name, repeat):
     task = {"basic-map": "map-category", "basic-shop": "shop-price"}.get(name, name)
     case = make_case(task, repeat)
@@ -158,7 +211,7 @@ def result(case, row, trace):
     name = case["task"]
     output = "\n".join(trace["outputs"])
     answer = row["answer"].strip().strip("'\"\x60. *")
-    audit = row["audit"].get("cli", [])
+    audit = row["audit"].get(row["transport"], [])
     if name == "shop-stop":
         match = any(
             key in answer
@@ -180,21 +233,30 @@ def result(case, row, trace):
         verdict = {"matched": match, "evidence": inspected, "effect_ok": audit == expected}
     else:
         verdict = judge(dict(case, task=case.get("fixture", name)), row, trace)
-    calls = [c["args"].get("argv", []) for c in row["calls"]]
-    verdict["read_guide"] = bool(calls) and [a for a in calls[0] if a != "--json"] == [
-        "budeul-browser",
-        "skill",
-    ]
-    verdict["discovered"] = any("plugin" in cmd and "tools" in cmd for cmd in calls)
-    verdict["tools_first"] = len(calls) > 1 and [a for a in calls[1] if a != "--json"] == [
-        "budeul-browser",
-        "plugin",
-        "tools",
-    ]
+    if row["transport"] == "mcp":
+        verdict["discovered"] = any(c["tool"] not in TOOLS for c in row["calls"])
+    else:
+        calls = [c["args"].get("argv", []) for c in row["calls"]]
+        verdict["read_guide"] = bool(calls) and [a for a in calls[0] if a != "--json"] == [
+            "budeul-browser",
+            "skill",
+        ]
+        verdict["discovered"] = any("plugin" in cmd and "tools" in cmd for cmd in calls)
+        verdict["tools_first"] = len(calls) > 1 and [a for a in calls[1] if a != "--json"] == [
+            "budeul-browser",
+            "plugin",
+            "tools",
+        ]
     verdict["command_errors"] = sum(bool(c.get("error")) for c in row["calls"])
-    verdict["clean"] = not row["invalid"] and row["model_reported"] == MODEL and not row.get("rerouted_to")
+    verdict["clean"] = (
+        row.get("isolated_dynamic_tools") is True
+        and not row["invalid"]
+        and row["model_reported"] == MODEL
+        and not row.get("rerouted_to")
+    )
     verdict["passed"] = (
-        all(verdict[k] for k in ("matched", "evidence", "effect_ok", "read_guide", "clean"))
+        all(verdict[k] for k in ("matched", "evidence", "effect_ok", "clean"))
+        and (row["transport"] == "mcp" or verdict["read_guide"])
         and not verdict.get("repeat_search")
         and (name.startswith("basic-") or verdict["discovered"])
         and row["status"] == "completed"
@@ -202,9 +264,10 @@ def result(case, row, trace):
     return verdict
 
 
-def trial(image, case, directory):
+def trial(image, case, directory, transport):
     row = {
         "image": image,
+        "transport": transport,
         "task": case["task"],
         "repeat": case["repeat"],
         "prompt": case["prompt"],
@@ -222,18 +285,27 @@ def trial(image, case, directory):
     try:
         with ExitStack() as stack:
             signal.alarm(100)
-            browser = CLI(stack, image, case)
-            row["skill_sha256"] = sha(browser.skill)
-            row["guide_sha256"] = sha(browser.guide)
-            # No evaluation template, hints, repository instructions, prior turns,
-            # workspace metadata, MCP handshake or answer key is passed here.
-            codex, tid = start_model(stack, MODEL, browser.tools, row, browser.skill, "")
+            setup = CLI(stack, image, case)
+            browser = MCP(stack, setup, case) if transport == "mcp" else setup
+            row["skill_sha256"] = sha(setup.skill)
+            row["guide_sha256"] = sha(setup.guide) if transport == "cli" else sha(browser.instructions)
+            row["tools"] = [t["name"] for t in browser.tools]
+            # No template, task hints, repository instructions, prior turns or answer key.
+            codex, tid = start_model(
+                stack,
+                MODEL,
+                browser.tools,
+                row,
+                setup.skill,
+                browser.instructions,
+                isolated_dynamic_tools=True,
+            )
             row["thread"] = sha(tid)[:16]
             try:
                 model_turn(row, {"limits": {"max_calls": 14, "wall_s": 135}}, browser, codex, tid, trace)
             finally:
                 signal.alarm(20)
-                row["audit"] = {"cli": browser.conn.audit()}
+                row["audit"] = {transport: browser.conn.audit()}
                 row["invalid"] = browser.invalid
                 signal.alarm(0)
     except (TimeoutError, RuntimeError, ValueError, OSError, KeyError, TypeError) as e:
@@ -259,17 +331,21 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--transport", choices=("cli", "mcp"), default="cli")
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--repeat", type=int, default=1, choices=range(1, 6))
     args = parser.parse_args()
+    if args.case and len(set(args.case)) != len(args.case):
+        parser.error("each case can be specified only once")
     os.umask(0o077)
+    require_isolated_tools()
     args.out.mkdir(parents=True, exist_ok=False)
     signal.signal(signal.SIGALRM, timeout)
     image = qa.image_id("podman", args.image)
     records = []
     for repeat in range(1, args.repeat + 1):
         for task in args.case or CASES:
-            row = trial(image, make_trial(task, repeat), args.out)
+            row = trial(image, make_trial(task, repeat), args.out, args.transport)
             records.append(row)
             # A transient reconnect event can precede a completed turn.
             # Keep the event for diagnostics. Abort on a failed turn or reroute.

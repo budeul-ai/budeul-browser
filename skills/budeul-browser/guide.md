@@ -1,10 +1,10 @@
 # Read, act, verify
 
-Keep the assigned connection and workspace. Check authorization before submitting, buying or cancelling. Verify the outcome on the page before reporting success or retrying a timed-out action.
+Keep the assigned workspace and connection. Check authorization before submitting, buying or cancelling. Verify the outcome on the page before reporting success or retrying a timed-out action.
 
 ## Site tools
 
-For a site task, run `plugin tools` before `snapshot`. Visitor workspaces only allow their granted site tools. Choose a match, read its schema and pass a JSON object.
+For site tasks, run `plugin tools` before `snapshot`. Visitors can use only granted site tools. Choose a match, read its schema and pass a JSON object.
 
 ```sh
 budeul-browser plugin tools
@@ -12,24 +12,26 @@ budeul-browser plugin tools "$tool"
 budeul-browser --json plugin run "$tool" --args "$args_json"
 ```
 
-Check `data.status`. For `partial`, compare only returned rows. Use IDs from the latest result here. Return verified fields in the exact format requested.
+Check `data.status`. For `partial`, compare returned rows only. Stop if the list answers the question. For details use IDs from the latest result here. Return verified fields in the exact format requested.
 
-On blocks, sign-in, approval, changed layout or mismatch, stop and report what remains unverified. Never invent links or assume a step ran. Keep credentials and approval tokens out of tool calls. The host manages grants.
+Stop on blocks, sign-in, approval, layout changes or mismatch. Report what remains unverified. Never invent links or assume a step ran. Keep credentials and approval tokens out of tool calls. The host manages grants.
 
 ## Browser actions
 
-When browser actions are allowed, use a current ref or exact role and name. Read the page returned by `act`. Follow popup IDs in `[events]`.
+Read the current tab with `snapshot` or use the page returned by `act`. Pass a fresh ref directly. `press` uses the focused control.
 
 ```sh
-budeul-browser snapshot
 budeul-browser act goto "$url"
-budeul-browser act fill --role textbox --name '검색어' '기저귀'
-budeul-browser act --until-text '검색 결과' click --role button --name '검색'
+budeul-browser act fill "$ref" "$query"
+budeul-browser act press Enter
+budeul-browser snapshot --tab "$popup"
 budeul-browser extract links
 ```
 
-- Ambiguous target? Compare hints with `find '저장' --role button --ref "$panel"` and use a verified ref. For stale or obscured targets, check overlays and refresh the snapshot.
-- Put `--tab` before the action. Wait for one enabled control with `--until-role` and `--until-name`. After an action, use `act wait` to avoid repeating it. Use `--until-load` only for an early look. See `act --help` for batch syntax.
+- Submit once, by Enter or by a named button like `act --until-text '검색 결과' click --role button --name '검색'`.
+- Follow popup IDs in `[events]`. Use `act --tab "$tab" click "$ref"` for a specific tab.
+- Ambiguous target? Compare hints with `find '저장' --role button --ref "$panel"`. For stale or obscured targets, check overlays and refresh the snapshot.
+- Wait for one control with `--until-role` and `--until-name`. Use `act wait` to avoid repeating a step. See `act --help` for batch syntax.
 
 ## Human handoff
 
