@@ -402,36 +402,61 @@ impl Store {
         let _updates = self.lock("updates.lock")?;
         let _writer = self.lock("catalog.lock")?;
         let mut c = self.catalog()?;
-        self.activate(&mut c, id, Operation::Install, approve_scope, artifact)?;
-        self.save(&c)?;
-        self.summary(&c, Some(id))
+        self.publish(&mut c, id, Operation::Install, approve_scope, artifact)
+    }
+
+    /// Only consider a digest explicitly owned by this installation. Never
+    /// sweep the directory, follow a link or remove externally changed data.
+    fn discard(&self, catalog: &Catalog, object: &Pin) -> io::Result<()> {
+        let hash = &object.sha256;
+        if hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || catalog.installed.values().any(|item| {
+                item.active.sha256 == *hash
+                    || item.previous.as_ref().is_some_and(|p| p.sha256 == *hash)
+            })
+        {
+            return Ok(());
+        }
+        let file = self.dir.join(hash);
+        if let Ok(data) = read_small(&file, source::LIMIT)
+            && digest(&data) == *hash
+        {
+            fs::remove_file(file)?;
+        }
+        Ok(())
+    }
+
+    /// The catalog pointer is always changed before releasing the previous
+    /// rollback copy. A failed validation or write preserves the old version.
+    fn publish(
+        &self,
+        catalog: &mut Catalog,
+        id: Site,
+        op: Operation,
+        approve_scope: bool,
+        artifact: Artifact,
+    ) -> io::Result<Value> {
+        let previous = catalog.installed.get(&id).and_then(|i| i.previous.clone());
+        self.activate(catalog, id, op, approve_scope, artifact)?;
+        self.save(catalog)?;
+        if let Some(pin) = previous {
+            self.discard(catalog, &pin)?;
+        }
+        self.summary(catalog, Some(id))
     }
 
     pub fn uninstall(&self, id: Site) -> io::Result<Value> {
         let _updates = self.lock("updates.lock")?;
         let _writer = self.lock("catalog.lock")?;
-        let mut c = self.catalog()?;
-        c.installed
+        let mut catalog = self.catalog()?;
+        let removed = catalog
+            .installed
             .remove(&id)
             .ok_or_else(|| invalid("plugin not installed"))?;
-        self.save(&c)?;
-        // Only unlink unreferenced content-addressed objects in this store.
-        let retained: BTreeSet<_> = c
-            .installed
-            .values()
-            .flat_map(|v| std::iter::once(&v.active).chain(v.previous.iter()))
-            .map(|v| v.sha256.as_str())
-            .collect();
-        for entry in fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            if let Some(name) = entry.file_name().to_str()
-                && name.len() == 64
-                && name.bytes().all(|c| c.is_ascii_hexdigit())
-                && !retained.contains(name)
-                && entry.file_type()?.is_file()
-            {
-                fs::remove_file(entry.path())?;
-            }
+        self.save(&catalog)?;
+        for pin in std::iter::once(&removed.active).chain(removed.previous.iter()) {
+            self.discard(&catalog, pin)?;
         }
         Ok(json!({"id":id,"uninstalled":true}))
     }
@@ -478,9 +503,7 @@ impl Store {
         {
             return Err(invalid("new stop during enable; review current status"));
         }
-        self.activate(&mut c, id, op, approve_scope, downloaded)?;
-        self.save(&c)?;
-        self.summary(&c, Some(id))
+        self.publish(&mut c, id, op, approve_scope, downloaded)
     }
 
     fn next_pin(&self, c: &Catalog, id: Site, op: Operation) -> io::Result<Artifact> {

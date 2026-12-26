@@ -365,3 +365,45 @@ fn explicit_and_implicit_defaults_are_the_same_logical_call() {
         assert_ne!(canonical(&implicit), canonical(&different));
     }
 }
+
+#[test]
+fn uninstall_only_removes_its_own_unmodified_objects() {
+    let temp = Temp::new();
+    let store = Store::new(temp.0.join("plugins"), false);
+    let mut packet = workflow();
+    let id = local(&temp, &store, packet.to_string().as_bytes());
+    let tool = id.tool("get").expect("tool");
+    let first = store.dir.join(store.pin(tool).expect("original").digest);
+    // Neither a hash-shaped filename nor a valid blob constitutes ownership.
+    let unrelated = store.dir.join("0".repeat(64));
+    let other = store.dir.join(digest(PRODUCTS));
+    fs::write(&unrelated, b"user file").expect("future file");
+    fs::write(&other, PRODUCTS).expect("other package");
+    for number in [1, 2] {
+        packet["version"] = json!(format!("1.0.{number}"));
+        fs::write(temp.0.join("plugin.json"), packet.to_string()).expect("updated source");
+        store.apply(id, Operation::Update, false).expect("update");
+    }
+    let current = store.dir.join(store.pin(tool).expect("current").digest);
+    let previous = store.dir.join(
+        &store.catalog().expect("catalog").installed[&id]
+            .previous
+            .as_ref()
+            .expect("rollback")
+            .sha256,
+    );
+    assert!(previous.is_file() && current.is_file());
+    fs::write(&current, b"replacement").expect("changed outside the store");
+    store.uninstall(id).expect("remove");
+    assert_eq!(
+        fs::read(unrelated).expect("preserved user file"),
+        b"user file"
+    );
+    assert_eq!(fs::read(other).expect("preserved foreign blob"), PRODUCTS);
+    assert_eq!(
+        fs::read(current).expect("preserved changed content"),
+        b"replacement"
+    );
+    assert!(!first.exists() && !previous.exists());
+    assert!(store.pin(tool).is_err());
+}
