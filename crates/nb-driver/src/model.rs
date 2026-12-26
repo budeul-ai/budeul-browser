@@ -354,6 +354,8 @@ struct OpenedIn<'a> {
 struct Landed {
     /// The model's event number of the commit.
     seq: u64,
+    /// The top document or route immediately before this commit.
+    from: u64,
     url: String,
     /// Why the address could not be loaded, when Chromium committed its error page instead.
     failed: Option<String>,
@@ -432,6 +434,7 @@ pub(crate) struct Tab {
     pub recording: Option<crate::diagnostics::Recording>,
     /// Historical hint for this document's timing data, never a live rule.
     pub simulated_latency_ms: Option<u16>,
+    pub reloads: Option<Box<crate::diagnostics::ReloadSeries>>,
     pub page_context: Option<ExecutionContextId>,
     requests: HashMap<Box<str>, Request>,
     pub dialog: Option<Dialog>,
@@ -512,6 +515,33 @@ impl Tab {
 
     pub fn main_frame(&self) -> Option<&Frame> {
         self.frames.get(&self.main)
+    }
+
+    /// Address changes in child frames do not establish a new top-level location.
+    pub(crate) fn location_id(&self) -> u64 {
+        self.moved.as_ref().map_or_else(
+            || self.main_frame().map_or(0, |frame| frame.doc),
+            |(seq, _)| *seq,
+        )
+    }
+
+    pub(crate) fn replaced_location(&self, from: u64) -> bool {
+        self.moved.is_none()
+            && self.landed.as_ref().is_some_and(|landed| {
+                landed.from == from && landed.failed.is_none() && self.location_id() == landed.seq
+            })
+    }
+
+    /// None of these observations or handles belongs to the next document.
+    fn reset_main_document(&mut self) {
+        self.page_context = None;
+        self.simulated_latency_ms = None;
+        self.reloads = None;
+        self.route_started = None;
+        self.initial_load = None;
+        self.capture = None;
+        self.file_chooser = false;
+        self.title.clear();
     }
 
     /// A fast popup can already be loaded when its session attaches. The
@@ -1412,6 +1442,7 @@ impl State {
                         main,
                         recording: None,
                         simulated_latency_ms: None,
+                        reloads: None,
                         page_context: None,
                         requests: HashMap::new(),
                         dialog: None,
@@ -1706,6 +1737,7 @@ impl State {
                     frame.pending = false;
                 }
                 if id == tab.main {
+                    tab.reloads = None;
                     tab.moved = Some((seq, navigated.url.into_owned()));
                     tab.route_started = Some(Instant::now());
                 }
@@ -2177,6 +2209,7 @@ impl State {
             .and_then(|at| tab.answered.remove(at));
         let server = answer.as_ref().and_then(|answer| answer.server.as_deref());
         let refused = self.intranet.refused(&url, server, self.allow_loopback);
+        let from = if is_main { tab.location_id() } else { 0 };
         let old = tab.frames.insert(
             Arc::clone(&id),
             Frame {
@@ -2203,9 +2236,7 @@ impl State {
         tab.stamp.doc += 1;
         tab.stir(Instant::now());
         if is_main {
-            tab.page_context = None;
-            tab.simulated_latency_ms = None;
-            tab.route_started = None;
+            tab.reset_main_document();
             // A page the browser shows again comes with what its fields held.
             let restored = navigated.kind == Some("BackForwardCacheRestore")
                 || std::mem::take(&mut tab.restoring);
@@ -2214,10 +2245,6 @@ impl State {
             }
             tab.posted = tab.posting.take().as_deref() == Some(read.loader_id);
             tab.answer = answer.map_or_else(Answered::default, |answer| answer.answered);
-            tab.initial_load = None;
-            tab.capture = None;
-            tab.file_chooser = false;
-            tab.title.clear();
             let reason = tab.failing.take();
             let failed = read
                 .unreachable_url
@@ -2232,7 +2259,12 @@ impl State {
                 blocked_url = Some(url.clone());
             }
             tab.response_committed(session, failed.is_some());
-            tab.landed = Some(Landed { seq, url, failed });
+            tab.landed = Some(Landed {
+                seq,
+                from,
+                url,
+                failed,
+            });
             tab.moved = None;
         }
         self.refs.forget_docs(|doc| gone.contains(&doc));

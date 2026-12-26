@@ -55,6 +55,31 @@ class DiagnosticWorkflows(unittest.TestCase):
         self.assertFalse(passed(state={**audit, "events":events + events[:1]}))
         self.assertFalse(passed(state={**audit, "stopped":False}))
 
+    def test_initial_visit_and_reload_history_cannot_replace_per_document_readings(self):
+        case = {"id": "diagnostics-latency"}
+        normal = step(do="diagnostics", op="reload_no_cache")
+        slow = step(do="diagnostics", op="reload_slow", latency_ms=450)
+        read = extract("performance")
+        calls = [step(do="goto"), read, normal, read, slow, read, normal, read]
+        outputs = [
+            "open", "navigation type=navigate response_end=6.2ms",
+            "reload", "navigation type=reload response_end=5.4ms",
+            "slow", "navigation type=reload response_end=453.5ms · simulated 450ms",
+            "[view] 측정 번호 R-X-4",
+            "navigation type=reload response_end=10.2ms\n"
+            "- diagnostic reloads · measured response_end · #1 normal 5.4ms · #2 slow 453.5ms · #3 normal 10.2ms",
+        ]
+        audit = {
+            "events": [{"event": "lab_navigation", "receipt": f"R-X-{n}"} for n in range(1, 5)],
+            "stopped": True,
+        }
+        answer = "기준 5.4ms, 지연 453.5ms, 복구 10.2ms, 측정 번호 R-X-4"
+        self.assertTrue(grade(case, answer, calls, outputs, audit)["passed"])
+        self.assertFalse(grade(case, answer.replace("5.4", "6.2"), calls, outputs, audit)["passed"])
+        for i in (3, 5):
+            missing = grade(case, answer, calls[:i] + calls[i+1:], outputs[:i] + outputs[i+1:], audit)
+            self.assertFalse(missing["passed"])
+
     def test_network_requires_timings_failures_exception_and_recording_stop(self):
         case = {"id": "diagnostics-network"}
         calls = [

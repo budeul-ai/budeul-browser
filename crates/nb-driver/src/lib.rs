@@ -597,6 +597,7 @@ impl Inner {
         for tab in state.tabs.values_mut() {
             tab.recording = None;
             tab.simulated_latency_ms = None;
+            tab.reloads = None;
         }
         if self.options.native {
             let control = self.policy.control();

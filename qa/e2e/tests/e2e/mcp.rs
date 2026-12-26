@@ -2,6 +2,7 @@
 //! nobody. It serves the tools through `agent.sock`, passes the daemon's refusals on as tool
 //! errors, and stops a call in the daemon when the client cancels it or goes away.
 
+use std::fmt::Write as _;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -554,6 +555,82 @@ fn metric_ms(text: &str, field: &str) -> f64 {
         .and_then(|(_, value)| value.split_once("ms"))
         .and_then(|(n, _)| n.parse().ok())
         .unwrap_or_else(|| panic!("missing {field} in {text}"))
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_reloads_compare_only_measured_responses_on_the_same_page() {
+    let s = Session::open("/nav/diagnostics.html?query-marker-private").await;
+    let mut m = Mcp::start().await;
+    let perf = json!({"what":"performance"});
+    let visit = diagnostic_call(&mut m, 1, ToolName::Extract, perf.clone()).await;
+    assert!(visit.contains("navigation type=navigate") && !visit.contains("diagnostic reloads"));
+    let normal = json!({"do":"diagnostics","op":"reload_no_cache"});
+    let delayed = json!({"do":"diagnostics","op":"reload_slow","latency_ms":275});
+    let mut expected = String::from("- diagnostic reloads · measured response_end");
+    let mut id = 2;
+    for (n, step) in [normal.clone(), delayed, normal.clone(), normal.clone()]
+        .iter()
+        .enumerate()
+    {
+        diagnostic_call(&mut m, id, ToolName::Act, json!({"steps":[step]})).await;
+        id += 1;
+        if n == 2 {
+            expected.push_str(" · #3 normal unmeasured");
+            continue;
+        }
+        let report = diagnostic_call(&mut m, id, ToolName::Extract, perf.clone()).await;
+        id += 1;
+        let measured = metric_ms(&report, "response_end=");
+        let kind = if n == 1 { "slow" } else { "normal" };
+        write!(expected, " · #{} {kind} {measured:.1}ms", n + 1).unwrap();
+        assert!(report.lines().any(|line| line == expected), "{report}");
+        assert!(!report.contains("query-marker-private"));
+        let again = diagnostic_call(&mut m, id, ToolName::Extract, perf.clone()).await;
+        id += 1;
+        assert!(again.lines().any(|line| line == expected), "{again}");
+    }
+    s.extract(json!({"what":"requests"}))
+        .await
+        .failed(nb_api::ErrorCode::WrongState);
+    s.run(json!([{"do":"tab","op":"new","url":nb_e2e::a("/nav/diagnostics.html")}]))
+        .await;
+    let other = s.extract(perf.clone()).await;
+    assert!(other.is_ok() && !other.text().contains("diagnostic reloads"));
+    s.run(json!([{"do":"tab","op":"focus","id":s.tab()}])).await;
+    assert!(s.extract(perf.clone()).await.text().contains(&expected));
+    nb_e2e::control::take("measure").await;
+    nb_e2e::control::release("measure", None).await;
+    let cleared = s.extract(perf.clone()).await;
+    assert!(cleared.is_ok() && !cleared.text().contains("diagnostic reloads"));
+    s.run(json!([normal])).await;
+    let fresh = s.extract(perf.clone()).await;
+    assert!(fresh.text().contains("#1 normal") && !fresh.text().contains("#2"));
+    s.run(json!([{"do":"reload"}])).await;
+    let ordinary = s.extract(perf).await;
+    assert!(ordinary.is_ok() && !ordinary.text().contains("diagnostic reloads"));
+}
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn diagnostics_reloads_reset_on_recording_boundaries_even_without_a_recorder() {
+    let s = Session::open("/nav/diagnostics.html").await;
+    let perf = json!({"what":"performance"});
+    for op in ["stop", "start", "clear", "start_verbose", "stop"] {
+        s.run(json!([{"do":"diagnostics","op":"reload_no_cache"}]))
+            .await;
+        let before = s.extract(perf.clone()).await;
+        assert!(
+            before.is_ok() && before.text().contains("#1 normal"),
+            "{op}"
+        );
+        s.run(json!([{"do":"diagnostics","op":op}])).await;
+        let after = s.extract(perf.clone()).await;
+        assert!(
+            after.is_ok() && !after.text().contains("diagnostic reloads"),
+            "{op}"
+        );
+    }
 }
 
 #[tokio::test]

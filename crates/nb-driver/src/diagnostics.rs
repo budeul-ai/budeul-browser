@@ -7,6 +7,9 @@ mod latency;
 mod network;
 mod performance;
 mod redact;
+mod reloads;
+
+pub(crate) use reloads::{ReloadSeries, ReloadTarget};
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -106,13 +109,22 @@ impl Page {
     }
 
     fn check(&self, inner: &Inner, cancel: &Cancel) -> Result<(), ApiError> {
+        self.with_tab(inner, cancel, |_| ())
+    }
+
+    fn with_tab(
+        &self,
+        inner: &Inner,
+        cancel: &Cancel,
+        use_tab: impl FnOnce(&mut Tab),
+    ) -> Result<(), ApiError> {
+        let mut state = inner.lock();
         if let Some(err) = cancel.stopped() {
             return Err(err);
         }
-        let state = inner.lock();
         let tab = state
             .tabs
-            .get(&self.tab)
+            .get_mut(&self.tab)
             .ok_or_else(|| tab_gone(self.tab))?;
         if tab.main_frame().is_none_or(|frame| frame.doc != self.doc)
             || self.session != tab.session
@@ -120,6 +132,7 @@ impl Page {
         {
             return Err(moved());
         }
+        use_tab(tab);
         Ok(())
     }
 }
@@ -296,6 +309,7 @@ impl Run<'_> {
                 unreachable!("normal guarded reload path")
             }
         }
+        tab.reloads = None;
         Ok(Vec::new())
     }
 }
@@ -329,7 +343,7 @@ impl Inner {
             let read = async {
                 match args.what {
                     ExtractWhat::Cookies => cookies::list(&page, args).await,
-                    ExtractWhat::Performance => performance::read(&page).await,
+                    ExtractWhat::Performance => performance::read(&page, self, cancel).await,
                     _ => unreachable!("only diagnostics"),
                 }
             };
