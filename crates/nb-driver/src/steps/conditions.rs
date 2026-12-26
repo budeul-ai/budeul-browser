@@ -284,6 +284,7 @@ impl Run<'_> {
         before: &ResultWatch,
         mark: u64,
         doc: u64,
+        looked: Instant,
     ) -> Option<crate::capture::Capture> {
         let mut retry_input = None;
         loop {
@@ -316,13 +317,15 @@ impl Run<'_> {
             };
             // This runs alongside settle. The original step deadline, the
             // read rate limit and cancellation still govern the second look.
-            let next = Instant::now() + LOOK_APART;
+            let next = looked + LOOK_APART;
             if next >= self.deadline {
                 return None;
             }
-            tokio::select! {
-                () = self.cancel.cancelled() => return None,
-                () = tokio::time::sleep_until(next) => {}
+            if Instant::now() < next {
+                tokio::select! {
+                    () = self.cancel.cancelled() => return None,
+                    () = tokio::time::sleep_until(next) => {}
+                }
             }
             {
                 let state = self.inner.lock();
@@ -365,8 +368,10 @@ impl Run<'_> {
         let Waited::Done(Some(doc)) = ready else {
             return None;
         };
-        self.wait_for(tab, &before.condition).await.ok()?;
-        let capture = self.matching_capture(tab, before, mark, doc).await?;
+        let looked = self.find_match(tab, &before.condition).await.ok()?;
+        let capture = self
+            .matching_capture(tab, before, mark, doc, looked)
+            .await?;
         // From final validation through rendering there is no suspension point. Never
         // carry a capture across a popup wait, or look it up under a replacement tab.
         let stamp = capture.stamp;
@@ -532,6 +537,12 @@ impl Run<'_> {
     /// Waits until `condition` holds, looking when the page changes. Errors: `timeout` at the
     /// step's deadline, `dialog_open` when a dialog takes the page, `cancelled`.
     async fn wait_for(&self, tab: TabId, condition: &Condition) -> Result<(), ApiError> {
+        self.find_match(tab, condition).await.map(|_| ())
+    }
+
+    /// Keep the start, not the end, of the matching read. A large capture
+    /// can already have consumed the entire minimum interval between reads.
+    async fn find_match(&self, tab: TabId, condition: &Condition) -> Result<Instant, ApiError> {
         let began = Instant::now();
         loop {
             // What the model says now; what is seen is kept for the message of a timeout.
@@ -559,13 +570,13 @@ impl Run<'_> {
                 }
                 Condition::Url(glob) => {
                     if address::glob(glob, &url) {
-                        return Ok(());
+                        return Ok(looked);
                     }
                     format!("the address did not match {}", Quoted(glob))
                 }
                 Condition::Outline(query) => {
                     if self.outline_matches(tab, query).await? {
-                        return Ok(());
+                        return Ok(looked);
                     }
                     query.missing()
                 }
@@ -574,12 +585,12 @@ impl Run<'_> {
                     let binding = match bound {
                         Ok(binding) => binding,
                         // Its document is gone, and the element with it.
-                        Err(stale) if stale.code == ErrorCode::StaleRef => return Ok(()),
+                        Err(stale) if stale.code == ErrorCode::StaleRef => return Ok(looked),
                         Err(unknown) => return Err(unknown),
                     };
                     let there = |tree: &Tree| tree.index_of(binding.node, binding.doc).is_some();
                     if !self.reads(tab, there).await? {
-                        return Ok(());
+                        return Ok(looked);
                     }
                     format!(
                         "{target} ({} {}) did not go away",
