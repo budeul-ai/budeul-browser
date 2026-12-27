@@ -559,6 +559,12 @@ IPv6 리터럴의 콜론은 [URLPattern 문법](https://urlpattern.spec.whatwg.o
 
 CLI는 `BUDEUL_BROWSER_SOCKET` 또는 `BUDEUL_BROWSER_RUN_DIR`로 Unix 소켓을 지정할 수 있다. 서버에 TCP로 연결할 때는 `BUDEUL_BROWSER_TCP`와 `BUDEUL_BROWSER_TOKEN_FILE` 또는 `BUDEUL_BROWSER_TOKEN`을 사용한다. 데스크톱의 `--profile`, `--workspace`는 `--socket`, `--run-dir`, `--tcp`와 함께 지정할 수 없다. `budeul-browser mcp`는 agent 소켓을 사용한다. 명령과 종료 코드는 `budeul-browser --help`에서 확인한다.
 
+### 변경 범위별 CI
+
+[CI](../.github/workflows/ci.yml)는 PR의 공통 조상부터 head까지, `main` 반영 시에는 push 전후의 Git 트리를 비교한다. [검사 선택 코드](../scripts/ci/plan.py)는 이름 변경의 양쪽 경로와 삭제를 포함해 경로별 검사 집합을 합친다. 일반 문서만 바뀌어도 PR 검사 결과를 남긴다. 비교할 수 없는 경우에는 전체 제품 변경으로 처리한다.
+
+PR의 플랫폼 검사는 Linux에서만 실행한다. [플랫폼 빌드](../.github/workflows/build.yml)는 선택한 대상의 CLI와 필요한 설치본을 검증한다. [Linux 이미지 검사](../.github/workflows/image.yml)는 두 Linux 아키텍처의 아카이브를 사용한다. Mac 제품에 영향을 주는 변경은 `main`의 독립된 실행에서 macOS 설치본을 검사한다. [릴리스](../.github/workflows/release.yml)는 변경 범위와 관계없이 수동 실행과 버전 태그에서 전체 검사를 수행하고, 버전 태그에서만 발행한다. [경로별 검사표](../qa/README.md#변경-범위별-ci)
+
 ## 8. 문서 지도
 
 릴리스 CI는 세 플랫폼에서 Rust 워크스페이스 테스트와 [데스크톱 설치본 검사](../qa/README.md#데스크톱-설치본-검사)를 실행한다. `scripts/e2e.sh`는 각 단계에 전용 컨테이너와 익명 볼륨을 만들고 실행별로 토큰을 분리한다. 개발 프로필과 이름이 겹치는 기존 컨테이너는 유지한다. [검증 환경](design.md#143-테스트)
