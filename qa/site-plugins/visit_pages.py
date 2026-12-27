@@ -116,7 +116,15 @@ end.oninput=()=>{
       cards.innerHTML='<div role="list"><div role="button" aria-label="'+summary+'">'+
         '<button id="expand">상세보기</button></div><div role="button" aria-label="계단회피 · 9 분 · 999m · 상세보기"><button>상세보기</button></div></div>'+
         '<ul><li>'+station+'</li><li>'+text+'</li></ul>';
+      // The first route is final while the map is still centring. Waiting
+      // for its full URL to stop changing exceeds the fixture step limit.
+      let zoom=0;
+      const moving=setInterval(()=>{
+        if(++zoom>59 || id!=='520'){clearInterval(moving);return;}
+        history.replaceState(null,'',location.pathname+'?c='+zoom);
+      },50);
       expand.onclick=()=>{
+        clearInterval(moving);
         set(origin,route,'walk/0');fetch('/audit/more/'+id);
         setTimeout(()=>{
           steps.innerHTML='<div>'+summary+'</div><ul><li><button>'+station+'</button></li>'+

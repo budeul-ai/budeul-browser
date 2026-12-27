@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     StepSite,
-    site::PluginTab,
+    site::{PluginTab, evidence::Document},
     tree::{Node, PART},
 };
 use nb_api::tools::{Step, TabOp};
@@ -318,12 +318,16 @@ impl Flow<'_> {
             }
             Ok(control(page.nodes(), "combobox", &v.end_field))
         };
-        let mut last_url = None;
+        let mut last_view: Option<Document> = None;
         let Some((page, index)) = self
             .optional(tab, |page| {
                 let field = input(page)?;
-                if previous.is_some() && last_url.as_ref() != Some(&page.top.url) {
-                    last_url = Some(page.top.url.clone());
+                if previous.is_some()
+                    && last_view
+                        .as_ref()
+                        .is_none_or(|view| !view.same_location(&page.top, &[&v.viewport_key]))
+                {
+                    last_view = Some(page.top.clone());
                     return Ok(None);
                 }
                 Ok(field)
@@ -377,20 +381,25 @@ impl Flow<'_> {
                 && field_value(page.nodes(), &v.end_field) == Some(label)
                 && route::pair(page.nodes(), &from.name, label))
         };
-        let mut prior_card = None;
+        let mut prior_card: Option<(Document, i64, route::Summary)> = None;
         let Some((page, (more, summary))) = self
             .optional(tab, |page| {
+                let previous = prior_card.take();
                 if !verify(page, false)? {
                     return Ok(None);
                 }
                 let Some((index, summary)) = route::card(page.nodes(), v) else {
                     return Ok(None);
                 };
-                // Wait for the map to finish replacing its route URL and
-                // for the new card to agree across consecutive reads.
-                let key = (page.top.clone(), page.nodes()[index].backend, summary);
-                if prior_card.as_ref() != Some(&key) {
-                    prior_card = Some(key);
+                // A pan can outlast the route calculation. Only the viewport
+                // may differ between two matching destination and card reads.
+                let button = page.nodes()[index].backend;
+                if !previous.is_some_and(|(doc, node, card)| {
+                    node == button
+                        && card == summary
+                        && doc.same_location(&page.top, &[&v.viewport_key])
+                }) {
+                    prior_card = Some((page.top.clone(), button, summary));
                     return Ok(None);
                 }
                 Ok(Some((index, summary)))

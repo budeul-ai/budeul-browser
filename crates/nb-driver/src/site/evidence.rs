@@ -18,6 +18,16 @@ pub(super) struct Document {
     pub loader: String,
     pub url: Url,
 }
+
+impl Document {
+    pub(super) fn same_location(&self, next: &Self, display_keys: &[&str]) -> bool {
+        self.number == next.number
+            && self.id == next.id
+            && self.loader == next.loader
+            && (self.url == next.url || viewport_change(&self.url, next.url.as_str(), display_keys))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Proof {
     pub top: Document,
@@ -118,12 +128,8 @@ fn child(tree: &Tree, i: usize) -> std::ops::Range<usize> {
 impl Page {
     fn same_target(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
         let stale = Failure("stale_result");
-        if self.top.number != fresh.top.number
-            || self.top.loader != fresh.top.loader
-            || self.top.id != fresh.top.id
+        if !self.top.same_location(&fresh.top, keys)
             || self.capture.stamp.input != fresh.capture.stamp.input
-            || (self.top.url != fresh.top.url
-                && !viewport_change(&self.top.url, fresh.top.url.as_str(), keys))
         {
             tracing::debug!(stage = "map_document_changed", "site verification");
             return Err(stale);

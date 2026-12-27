@@ -51,13 +51,9 @@ impl Flow<'_> {
         let before = &landing.nodes()[field];
         let (page, index) = self
             .observe(tab, |page| {
-                if page.top.number != landing.top.number
-                    || page.top.id != landing.top.id
-                    || page.top.loader != landing.top.loader
-                    || (page.top.url != landing.top.url
-                        && !self
-                            .request
-                            .viewport_change(&landing.top.url, page.top.url.as_str()))
+                if !landing
+                    .top
+                    .same_location(&page.top, &[&self.visits()?.viewport_key])
                 {
                     return Err(Failure("stale_result"));
                 }
