@@ -11,12 +11,17 @@ SHARED_QA = {f"qa/desktop/{name}.py" for name in ("desktop_mcp", "installed", "s
 
 
 def checks(path):
-    if path.startswith("docs/") or path in {"AGENTS.md", "README.md", ".gitignore", "plugins/README.md"}:
+    # Skills are compiled into the CLI and MCP guidance. The vendored input
+    # library's recorded digest is checked by a Rust unit test.
+    if path.startswith("skills/"):
+        return PRODUCT
+    if path == "crates/nb-input/vendor/README.md":
+        return {"rust"}
+    if (path.startswith("docs/") or path.lower().endswith((".md", ".mdx", ".rst"))
+            or path in {".gitignore", "qa/.gitignore"}):
         return set()
     if path.startswith("qa/"):
-        if path.endswith(".md") or path == "qa/.gitignore":
-            return set()
-        tasks = {"qa"}
+        tasks = set() if path.endswith((".js", ".mjs", ".cjs")) else {"qa"}
         if path.endswith(".sh"):
             tasks.add("shell")
         if path.endswith((".js", ".mjs", ".cjs")):
@@ -62,8 +67,8 @@ def checks(path):
     if path in {"rustfmt.toml", "clippy.toml", "deny.toml", ".taplo.toml"}:
         return {"rust"}
     if path.startswith("crates/") and ("/tests/" in path or "/testdata/" in path or path.endswith("/tests.rs")):
-        return {"rust", "node"}
-    # Unknown inputs, embedded Markdown under skills/, icons and the plugin registry.
+        return {"node"} if path.endswith((".js", ".mjs", ".cjs")) else {"rust"}
+    # Unknown inputs, embedded icons and the plugin registry.
     return PRODUCT | ({"shell"} if path.startswith("scripts/") else set())
 
 

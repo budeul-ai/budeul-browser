@@ -17,9 +17,13 @@ class Routes(unittest.TestCase):
     def test_docs_and_qa_have_no_mac_or_release_build(self):
         for path, wanted in (
             ("docs/design.md", set()),
+            ("CONTRIBUTING.md", set()),
+            ("crates/nb-live/vendor/README.md", set()),
+            ("crates/nb-input/vendor/README.md", {"rust", "unit_only"}),
+            ("crates/nb-cli/tests/skill.rs", {"rust", "unit_only"}),
             ("qa/fixtures/site/README.md", set()),
             ("qa/evals/lib/diagnostic_workflows.py", {"qa"}),
-            ("qa/desktop/launch.test.cjs", {"qa", "node"}),
+            ("qa/desktop/launch.test.cjs", {"node"}),
             ("qa/e2e/tests/e2e/refs.rs", {"qa", "rust", "unit_only"}),
             ("qa/fixtures/server/src/main.rs", {"qa", "rust", "unit_only"}),
             ("qa/site-plugins/data/places.json", {"qa", "rust", "unit_only"}),

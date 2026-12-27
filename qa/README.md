@@ -24,9 +24,10 @@ budeul Browser가 화면 조작을 마치고 실제 결과를 확인하는지 �
 | 변경 | PR에서 추가로 실행하는 검사 | 머지 후 macOS |
 |---|---|---|
 | 일반 문서, `qa/README.md` | 없음 | 생략 |
+| 내장 라이브러리 체크섬을 기록한 `crates/nb-input/vendor/README.md` | Rust 테스트 | 생략 |
 | `qa/evals/`, 벤치마크, 플러그인 평가 | Python 문법, 과제 목록과 오프라인 자체 검사 | 생략 |
 | `qa/e2e/`, fixture, Rust가 읽는 QA 데이터 | 오프라인 QA와 Rust 워크스페이스 테스트 | 생략 |
-| 데스크톱 JS 단위 시험 | 오프라인 QA와 Node 테스트 | 생략 |
+| 데스크톱 JS 단위 시험 | Node 테스트 | 생략 |
 | 설치본·서버 시험에서 직접 쓰는 QA 코드 | 오프라인 QA, 사용하는 Linux 설치본 또는 이미지 검사 | 생략 |
 | Linux 런타임 이미지와 seccomp | Linux 두 아키텍처의 CLI·이미지와 관련 스크립트 또는 배포 설정 검사 | 생략 |
 | Ubuntu 전용 패키징 | Linux 설치본과 셸 검사 | 생략 |
