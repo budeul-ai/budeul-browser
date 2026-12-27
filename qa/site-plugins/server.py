@@ -176,7 +176,7 @@ def inside(public, bench, kind, update, compare):
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
-        assert Fixture.visits == ["", *(["visitor=qa"] * 9), ""], "a previous generation left a visitor cookie"
+        assert Fixture.visits == ["", *(["visitor=qa"] * 10), ""], "a previous generation left a visitor cookie"
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
         cli(*WS, "workspace", "close", ws)

@@ -48,6 +48,7 @@ impl Flow<'_> {
         query: &str,
     ) -> Result<Vec<TabId>> {
         self.operate(tab, landing, field, Some(query)).await?;
+        let p = self.package()?;
         let before = &landing.nodes()[field];
         let (page, index) = self
             .observe(tab, |page| {
@@ -61,16 +62,12 @@ impl Flow<'_> {
                 {
                     return Err(Failure("stale_result"));
                 }
-                // A placeholder can be the accessible name and disappear on
-                // input. Never discover an unnamed field or accept a new one.
-                let i = unique(page.nodes().iter().enumerate().filter_map(|(i, n)| {
-                    (n.frame == 0 && n.backend == before.backend).then_some(i)
-                }))
-                .ok_or(Failure("stale_result"))?;
+                let i = page
+                    .search_input(p, Some(before.backend))
+                    .map_err(|_| Failure("stale_result"))?;
                 let node = &page.nodes()[i];
                 if !usable(node)
-                    || node.has(flag::READONLY)
-                    || node.role != before.role
+                    || node.backend != before.backend
                     || (!node.name.is_empty() && node.name != before.name)
                     || node.href != before.href
                     || node.anchor != before.anchor

@@ -140,7 +140,7 @@ fn child(tree: &Tree, i: usize) -> std::ops::Range<usize> {
 }
 
 impl Page {
-    pub(super) fn rebind(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
+    fn same_target(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
         let stale = Failure("stale_result");
         if self.top.number != fresh.top.number
             || self.top.loader != fresh.top.loader
@@ -166,7 +166,38 @@ impl Page {
                 .ok_or(stale)?;
             u16::try_from(pos).map_err(|_| stale)?
         };
-        let mut after = controls(fresh, frame);
+        one_index(fresh.nodes().iter().enumerate().filter_map(|(index, n)| {
+            (n.frame == frame && n.backend == prior.backend && same_label(prior, n))
+                .then_some(index)
+        }))
+        .map_err(|_| {
+            tracing::debug!(stage = "map_target_changed", "site verification");
+            stale
+        })
+    }
+
+    // Map tiles, labels and autocomplete results change while the user types.
+    // Only the unique, already identified search input may ignore that churn.
+    pub(super) fn rebind_search(
+        &self,
+        i: usize,
+        fresh: &Self,
+        keys: &[&str],
+        p: &Package,
+    ) -> Result<usize> {
+        let index = self.same_target(i, fresh, keys)?;
+        let field = &self.nodes()[i];
+        if field.frame != 0 || fresh.search_input(p, Some(field.backend)) != Ok(index) {
+            return Err(Failure("stale_result"));
+        }
+        Ok(index)
+    }
+
+    pub(super) fn rebind(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
+        let index = self.same_target(i, fresh, keys)?;
+        let stale = Failure("stale_result");
+        let prior = &self.nodes()[i];
+        let mut after = controls(fresh, fresh.nodes()[index].frame);
         for before in controls(self, prior.frame) {
             if !after.next().is_some_and(|n| same_label(before, n)) {
                 tracing::debug!(stage = "map_controls_changed", "site verification");
@@ -177,14 +208,7 @@ impl Page {
             tracing::debug!(stage = "map_controls_added", "site verification");
             return Err(stale);
         }
-        one_index(fresh.nodes().iter().enumerate().filter_map(|(index, n)| {
-            (n.frame == frame && n.backend == prior.backend && same_label(prior, n))
-                .then_some(index)
-        }))
-        .map_err(|_| {
-            tracing::debug!(stage = "map_target_changed", "site verification");
-            stale
-        })
+        Ok(index)
     }
 
     pub fn new(
@@ -328,6 +352,12 @@ impl Page {
     }
 
     pub fn field(&self, p: &Package) -> Result<usize> {
+        self.search_input(p, None)
+    }
+
+    /// A placeholder may disappear on input. Consider an unnamed control
+    /// only when it is the focused original. Still count any named matches.
+    pub(super) fn search_input(&self, p: &Package, known: Option<i64>) -> Result<usize> {
         let start = web(&p.start)?;
         if self.top.url.as_str() == "about:blank" {
             return Err(Failure("unverified_query"));
@@ -346,7 +376,11 @@ impl Page {
         one_index(self.nodes().iter().enumerate().filter_map(|(i, n)| {
             (n.frame == 0
                 && n.role == p.search.input_role
-                && p.search.input_names.iter().any(|k| k == n.name.as_ref())
+                && (p.search.input_names.iter().any(|k| k == n.name.as_ref())
+                    || (known == Some(n.backend)
+                        && n.name.is_empty()
+                        && n.has(flag::FOCUSED)
+                        && n.value.as_deref().is_some_and(|v| !v.is_empty())))
                 && n.has(flag::REFABLE)
                 && !n.has(flag::SECRET | flag::DISABLED | flag::READONLY | flag::UNDRAWN))
             .then_some(i)

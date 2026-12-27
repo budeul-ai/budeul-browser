@@ -215,6 +215,76 @@ fn only_a_view_change_can_trigger_a_pre_input_read() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn search_can_recheck_the_same_field_while_unrelated_map_text_changes() {
+    use crate::tree::flag;
+    let recording = Recorded::open("hostile-text").await;
+    let inner = &recording.driver.inner;
+    let tab = inner.lock().pick_tab(None).unwrap();
+    let request = Request {
+        visitor: true,
+        call: &nb_api::new_call_id("search").unwrap(),
+        tool: "sample_places_search".parse().unwrap(),
+        pin: &places(),
+        cancel: &Cancel::new(),
+        authorize: &|| Ok(()),
+    };
+    let flow = Flow {
+        inner,
+        request: &request,
+    };
+    let p = flow.package().unwrap();
+    let mut first = flow.inspect(tab).await.unwrap();
+    let mut fresh = flow.inspect(tab).await.unwrap();
+    let i = first
+        .nodes()
+        .iter()
+        .position(|n| n.frame == 0 && n.has(flag::REFABLE))
+        .unwrap();
+    for page in [&mut first, &mut fresh] {
+        page.top.url = Url::parse(&p.start).unwrap();
+        let field = &mut page.capture.tree.nodes[i];
+        field.role = "combobox".into();
+        field.name = "Search".into();
+        field.shown = None;
+        field.flags = flag::REFABLE | flag::FOCUSED;
+    }
+    fresh.top.url.query_pairs_mut().append_pair("c", "moving");
+    let mut other = fresh.nodes()[i].clone();
+    other.backend += 1001;
+    other.role = "text".into();
+    other.name = "New map caption".into();
+    other.flags = 0;
+    fresh.capture.tree.nodes.push(other);
+    let stale = Err(Failure("stale_result"));
+    assert_eq!(first.rebind(i, &fresh, &["c"]), stale);
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), Ok(i));
+    for page in [&mut first, &mut fresh] {
+        let field = &mut page.capture.tree.nodes[i];
+        field.name = "".into();
+        field.value = Some("Example".into());
+    }
+    // A vanished placeholder cannot be used to discover a field at rest.
+    assert!(fresh.field(p).is_err());
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), Ok(i));
+    let saved = fresh.nodes()[i].clone();
+    fresh.capture.tree.nodes[i].value = Some("Other".into());
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    fresh.capture.tree.nodes[i].flags &= !flag::FOCUSED;
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    fresh.capture.tree.nodes[i].backend += 1002;
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    let mut duplicate = saved;
+    duplicate.backend += 1003;
+    duplicate.name = "Search".into();
+    fresh.capture.tree.nodes.push(duplicate);
+    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    assert_eq!(recording.sent("Input.dispatchKeyEvent"), 0);
+}
+
 #[test]
 fn a_late_panel_update_cannot_replay_a_step_or_redirect_a_click() {
     let call = nb_api::new_call_id("pre-input").unwrap();

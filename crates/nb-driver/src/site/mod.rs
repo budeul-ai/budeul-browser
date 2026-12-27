@@ -518,7 +518,14 @@ impl Flow<'_> {
                 .observe_for(
                     tab,
                     deadline.saturating_duration_since(Instant::now()),
-                    |fresh| page.rebind(i, fresh, &moved.keys).map(Observation::Ready),
+                    |fresh| {
+                        let index = if self.request.tool.detail() {
+                            page.rebind(i, fresh, &moved.keys)?
+                        } else {
+                            page.rebind_search(i, fresh, &moved.keys, self.package()?)?
+                        };
+                        Ok(Observation::Ready(index))
+                    },
                 )
                 .await?;
             if Instant::now() >= deadline {

@@ -62,6 +62,10 @@ class Fixture(BaseHTTPRequestHandler):
                          this.removeAttribute('aria-label');
                        }
                        if(this.value==='field-renamed')this.setAttribute('aria-label','다른 작업');
+                       if(this.value==='second-field'){
+                         this.after(this.cloneNode(false));
+                         this.removeAttribute('aria-label');
+                       }
                        if(this.value==='focus-moved')this.nextElementSibling.focus()">
             <button type=submit>검색</button></form>
             <nav><button onclick="location.href='/p/directions/-/-/-/transit'">길찾기</button></nav>"""
