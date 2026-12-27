@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 class Fixture(BaseHTTPRequestHandler):
     requests: ClassVar[list[str]] = []
     visits: ClassVar[list[str]] = []
+    delay_map_field = False
 
     def log_message(self, *args):
         pass
@@ -48,12 +49,33 @@ class Fixture(BaseHTTPRequestHandler):
             return """<table aria-label="Public notices">
             <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""
         if u.path == "/map":
-            return """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
+            form = """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
             <input name=q role=combobox aria-label="네이버지도 검색"></form>"""
+            if Fixture.delay_map_field:
+                # The document is loaded before the control is present.
+                return f"""<template id="entry">{form}</template><script>
+                setTimeout(()=>document.body.append(document.getElementById('entry').content), 600)
+                </script>"""
+            return form
         if u.path.startswith("/p/search/"):
             text = unquote(u.path.split("/")[3])
             q = quote(text, safe="")
             args = "query=" + q
+            if text == "nearby":
+                # A single search and a persistent listing. The previous detail
+                # remains visible briefly while the next place is selected.
+                return f"""<iframe width=570 height=430 title="Naver Place Search" src="/place/list?{args}"></iframe>
+                <script>onmessage=e=>{{
+                  if(e.origin!==location.origin || !/^41[0-6]$/.test(e.data))return;
+                  const id=e.data==='416'?'999':e.data;
+                  history.replaceState(null,'','/p/search/nearby/place/'+id);
+                  setTimeout(()=>{{
+                    let f=document.getElementById('entry') || document.createElement('iframe');
+                    f.id='entry'; f.width=480; f.height=420; f.title='Naver Place Entry';
+                    f.src='/place/'+e.data+'/home';
+                    if(!f.isConnected)document.body.append(f);
+                  }},400);
+                }}</script>"""
             if text == "stale":
                 args = "query=old"
             if text == "duplicate":
@@ -66,6 +88,18 @@ class Fixture(BaseHTTPRequestHandler):
               frame.width=480;frame.height=420;frame.title='Naver Place Entry';frame.src='/place/334/home';document.body.append(frame);
             }}</script>"""
         if u.path == "/place/list":
+            if query == "categories":
+                return """<ul>
+                <li><button>광고</button><button>광고 식당 · 일식</button></li>
+                <li><button>라멘 주점 · 이자카야</button></li>
+                <li><button>가 식당 · 일식</button></li>
+                <li><button>나 식당 · 일식</button></li>
+                <li><button>다 식당 · 일식</button></li></ul>"""
+            if query == "nearby":
+                return "<ul>" + "".join(
+                    f"""<li><a href="#" role="button" onclick="parent.postMessage('{i}',location.origin);return false">샘플 {i}호점 · 일식</a></li>"""
+                    for i in range(410, 417)
+                ) + "</ul>"
             if query == "login":
                 return "<label>로그인<input type=password></label>"
             if query == "empty":
@@ -80,6 +114,25 @@ class Fixture(BaseHTTPRequestHandler):
             return "<ul><li><button>광고</button><button>다른 식당 · 한식</button></li>" + row + "</ul>"
         if u.path == "/place/334/home":
             return """<h1>모의 식당</h1><p>모의 식당 · 한식</p><p>주소</p><button>예시로 10</button><p>단체 이용 가능</p>"""
+        if u.path in {f"/place/{i}/home" for i in range(410, 417)}:
+            branch = u.path.split("/")[2]
+            name = f"샘플 {branch}호점"
+            title = "샘플 다른지점" if branch == "412" else name
+            category = "일식당" if branch == "413" else "일식"
+            # Use real layout gaps. A literal middle dot in a review is not
+            # evidence of a separately rendered label preceding the name.
+            header = (f'<button aria-label="매장 정보"><span>매장 안내</span>'
+                      f'<span style="margin-left:20px">{name}</span>'
+                      f'<span style="margin-left:20px">{category}</span></button>')
+            if branch == "411":
+                header = f"<p>{name} · {category}</p>"
+            if branch == "414":
+                header = "<h2>다른 추천</h2>" + header
+            if branch == "415":
+                header = f"<p>후기 · {name} · {category}</p>"
+            return (f"<h1>{title}</h1>{header}<p>주소</p><button>예시로 {branch}</button>"
+                    "<p>영업시간</p><button>오늘 11시부터</button>"
+                    "<h2>관련 매장</h2><p>주소</p><button>다른 매장 주소</button><p>단체석</p>")
         if u.path in ("/shop", "/ns/search"):
             form = f'<form action="/ns/search"><input name=query aria-label="검색어 입력" value="{escape(query)}"></form>'
             if u.path == "/shop":

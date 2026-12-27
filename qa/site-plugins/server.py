@@ -121,7 +121,7 @@ def inside(public, bench, kind, update):
                         else "other",
                     )
                 raise SystemExit(3)
-            if item := selected(q, data["items"]):
+            for item in selected(q, data["items"]):
                 detail = cli(*prefix, site, "detail", item["item_id"], ok=None)["data"]
                 print(
                     "PUBLIC detail",
@@ -136,6 +136,12 @@ def inside(public, bench, kind, update):
                 )
                 check_detail(site, item, detail)
             return
+        from places import check_places
+        from shopping import check_offers
+
+        def tool(*args, ok=True):
+            return cli(*prefix, *args, ok=ok)["data"]
+
         for site, q in (("navermap", "정자역 회식"), ("navershopping", "무선 마우스")):
             result = cli(*prefix, site, "search", q, "--limit", "1")["data"]
             assert len(result["items"]) == 1 and result["ads_skipped"] == 1, result
@@ -145,6 +151,9 @@ def inside(public, bench, kind, update):
             detail = cli(*prefix, site, "detail", item["item_id"])["data"]
             assert detail["label"] == item["label"] and detail["item_id"] == item["item_id"]
             print("PASS", site, "verified fresh and repeated search, selected detail", flush=True)
+            if site == "navermap":
+                # Same-document reuse requires the map tab to still be active.
+                check_places(tool, Fixture)
         default = cli(*prefix, "navermap", "search", "default-limit", "--call-id", "retry-default")
         implicit = cli(
             *prefix,
@@ -159,17 +168,12 @@ def inside(public, bench, kind, update):
         )
         assert implicit["data"] == default["data"], implicit["data"]["status"]
         print("PASS implicit and explicit defaults share a journal entry", flush=True)
-        from shopping import check_offers
-
-        def tool(*args, ok=True):
-            return cli(*prefix, *args, ok=ok)["data"]
-
         check_offers(tool, Fixture.requests)
         cli(*WS, "workspace", "close", ws)
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
-        assert Fixture.visits == ["", "visitor=qa", ""], "a previous generation left a visitor cookie"
+        assert Fixture.visits == ["", "visitor=qa", "visitor=qa", "visitor=qa", ""], "a previous generation left a visitor cookie"
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
         cli(*WS, "workspace", "close", ws)
@@ -297,7 +301,7 @@ def host(image, public, bench, kind, update=False):
         folder = Path(tmp) / "qa"
         folder.mkdir()
         here = Path(__file__).resolve().parent
-        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py"]:
+        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py", "places.py"]:
             (folder / filename).write_bytes((here / filename).read_bytes())
         opts = [
             "--env",

@@ -77,18 +77,53 @@ pub(super) fn place(nodes: &[Node], range: Range<usize>) -> Option<Row> {
     })
 }
 
+/// A header can carry one extra segment before the name. Accept that
+/// shape only for text segmented by layout, never a literal separator in
+/// an unrelated label. Both name and category must be complete parts.
+fn place_identity(node: &Node, row: &Row) -> bool {
+    let mut parts = node.said().split(PART);
+    let first = parts.next();
+    let second = parts.next();
+    if first == Some(&row.label) {
+        return second == Some(&row.secondary);
+    }
+    node.role == "text"
+        && node.shown.is_some()
+        && !node.name.contains(PART)
+        && first.is_some_and(|s| !s.is_empty() && s != row.secondary)
+        && second == Some(&row.label)
+        && parts.next() == Some(&row.secondary)
+        && parts.next().is_none()
+}
+
 pub(super) fn place_detail(p: &Package, nodes: &[&Node], row: &Row) -> Observation<Value> {
-    let Some(title) = nodes
+    let mut headings = nodes
         .iter()
-        .position(|n| n.role == "heading" && n.level == 1 && n.said() == row.label)
-    else {
+        .enumerate()
+        .filter(|(_, n)| n.role == "heading" && n.level == 1);
+    let Some((title, heading)) = headings.next() else {
+        tracing::debug!(stage = "heading_pending", "place detail verification");
         return Observation::waiting_for_detail();
     };
-    let category = nodes.iter().skip(title + 1).take(12).any(|n| {
-        let mut parts = n.said().split(PART);
-        parts.next() == Some(row.label.as_str()) && parts.any(|s| s == row.secondary)
-    });
-    if !category {
+    if headings.next().is_some() || heading.said() != row.label {
+        tracing::debug!(stage = "heading_mismatch", "place detail verification");
+        return Observation::waiting_for_detail();
+    }
+    // A following section may describe a different place. It must not
+    // supply the selected branch's identity or fill missing contact fields.
+    let body = &nodes[title + 1..];
+    let end = body
+        .iter()
+        .position(|n| matches!(n.role.as_ref(), "heading" | "article"))
+        .unwrap_or(body.len());
+    let nodes = &body[..end];
+    let matched = nodes
+        .iter()
+        .take(12)
+        .take_while(|n| n.role != "listitem")
+        .any(|n| place_identity(n, row));
+    if !matched {
+        tracing::debug!(stage = "category_pending", "place detail verification");
         return Observation::waiting_for_detail();
     }
     let get = |k: &str| field(&p.detail.fields[k], nodes).and_then(clean);
@@ -366,6 +401,99 @@ mod tests {
             rect: crate::layout::Rect::NONE,
             place: crate::tree::Place::InView,
             hidden: [0; 3],
+        }
+    }
+
+    #[test]
+    fn place_metadata_can_start_with_a_separate_badge_but_not_another_branch() {
+        let p = Package::parse(
+            include_bytes!("../../../../qa/site-plugins/data/places.json"),
+            false,
+        )
+        .unwrap();
+        let row = Row {
+            target: 0,
+            identity: "샘플 분점\0일식".into(),
+            label: "샘플 분점".into(),
+            secondary: "일식".into(),
+            price: None,
+            shipping: None,
+        };
+        let verify = |heading: &str, parts: &str, drawn: bool| {
+            let mut title = node("heading", heading);
+            title.level = 1;
+            let mut info = node("text", parts);
+            if drawn {
+                info.name = parts.replace(PART, " ").into();
+                info.shown = Some(parts.into());
+            }
+            let caption = node("text", "주소");
+            let address = node("button", "예시로 10");
+            match place_detail(&p, &[&title, &info, &caption, &address], &row) {
+                Observation::Ready(data) => Some(data),
+                Observation::Pending { .. } => None,
+            }
+        };
+        for (info, drawn) in [
+            ("샘플 분점 · 일식", false),
+            ("안내 · 샘플 분점 · 일식", true),
+        ] {
+            let data = verify("샘플 분점", info, drawn).expect("matching detail");
+            assert_eq!(data["address"], "예시로 10");
+            assert_eq!(data["label"], "샘플 분점");
+            assert_eq!(data["category"], "일식");
+        }
+        for (title, info, drawn) in [
+            ("샘플 본점", "안내 · 샘플 분점 · 일식", true),
+            ("샘플 분점", "안내 · 샘플 본점 · 일식", true),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식당", true),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식", false),
+            ("샘플 분점", "안내 · 샘플 분점 · 카페 · 일식", true),
+            ("샘플 분점", "샘플 분점 · 카페 · 일식", true),
+            ("샘플 분점", "추천 · 다른 곳 · 샘플 분점 · 일식", true),
+        ] {
+            assert!(verify(title, info, drawn).is_none(), "{info}");
+        }
+    }
+
+    #[test]
+    fn related_places_never_supply_fields_for_the_selected_entry() {
+        let p = Package::parse(
+            include_bytes!("../../../../qa/site-plugins/data/places.json"),
+            false,
+        )
+        .unwrap();
+        let row = Row {
+            target: 0,
+            identity: "가게\0한식".into(),
+            label: "가게".into(),
+            secondary: "한식".into(),
+            price: None,
+            shipping: None,
+        };
+        let mut title = node("heading", "가게");
+        title.level = 1;
+        let info = node("text", "가게 · 한식");
+        let mut related = node("heading", "관련 매장");
+        related.level = 2;
+        let caption = node("text", "주소");
+        let other = node("button", "다른 곳의 주소");
+        let group = node("text", "단체석");
+        let rows = [&title, &info, &related, &caption, &other, &group];
+        let Observation::Ready(data) = place_detail(&p, &rows, &row) else {
+            panic!("known title")
+        };
+        assert_eq!(data["address"], Value::Null);
+        assert_eq!(data["group_seating"], Value::Null);
+        for bad in [
+            vec![&title, &related, &info],
+            vec![&title, &info, &title],
+            vec![&title, &node("listitem", ""), &info],
+        ] {
+            assert!(matches!(
+                place_detail(&p, &bad, &row),
+                Observation::Pending { .. }
+            ));
         }
     }
 

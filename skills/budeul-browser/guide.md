@@ -14,6 +14,8 @@ budeul-browser --json plugin run "$tool" --args "$args_json"
 
 Check `data.status`. For `partial`, compare returned rows only. Stop if the list answers the question. For details use IDs from the latest result here. Return verified fields in the exact format requested.
 
+Match places by category. Use `category_counts` for the returned rows only. Base recommendations on verified details. Search order cannot establish distance or quality, and displayed hours cannot guarantee a last order.
+
 If a requested site tool lacks an action, report what you could verify and stop. Never switch to page controls to bypass a limit. Stop on blocks, sign-in, approval, layout changes or mismatch. Keep credentials and approval tokens out of calls. Never invent links.
 
 ## Browser actions

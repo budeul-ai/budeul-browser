@@ -94,6 +94,7 @@ impl Page {
             return Err(Failure("unexpected_session"));
         }
         if capture.unstable || tree.truncated {
+            tracing::debug!(stage = "unstable_capture", "site verification");
             return Err(Failure("unverified_query"));
         }
         let state = inner.lock();
@@ -104,6 +105,7 @@ impl Page {
             || !live.stamp.same_structure(&capture.stamp)
             || live.stamp.input != capture.stamp.input
         {
+            tracing::debug!(stage = "changed_during_capture", "site verification");
             return Err(Failure("unverified_query"));
         }
         let top = live.main_frame().ok_or(Failure("unverified_query"))?;
@@ -421,6 +423,7 @@ impl Page {
             return Err(Failure("origin_denied"));
         }
         let Some(Top::Entry(id)) = top_path(&self.top.url, p.detail.top_path.as_deref(), q) else {
+            tracing::debug!(stage = "entry_route_pending", "place detail verification");
             return Ok(Observation::waiting_for_detail());
         };
         let (frame, doc) = self.panel(
@@ -433,6 +436,7 @@ impl Page {
             .iter()
             .any(|path| parse_path(path, &doc.url).is_some_and(|target| target.id == id))
         {
+            tracing::debug!(stage = "frame_route_pending", "place detail verification");
             return Ok(Observation::waiting_for_detail());
         }
         Ok(fields::place_detail(p, &self.visible_fields(frame), row))
