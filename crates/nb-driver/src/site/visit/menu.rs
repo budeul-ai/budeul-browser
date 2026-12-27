@@ -207,8 +207,10 @@ impl Flow<'_> {
         }
         home.check_link(p, index, href)?;
         self.operate(tab_id, home, index, None).await?;
+        let mut previous = None;
         let found = self
             .optional(tab_id, |page| {
+                let prior = previous.take();
                 if page.top.number != home.top.number || page.place_id(p, query) != Some(id) {
                     return Err(Failure("detail_mismatch"));
                 }
@@ -236,7 +238,22 @@ impl Flow<'_> {
                     return Err(Failure("detail_mismatch"));
                 }
                 let list = dishes(page.nodes(), at, frame, rules, &menu.url);
-                Ok((!list.is_empty()).then_some(list))
+                if list.is_empty() {
+                    return Ok(None);
+                }
+                // The selected tab and branch heading can arrive before
+                // both the menu rows and the parent panel's URL settle.
+                let current = (
+                    page.top.clone(),
+                    menu.clone(),
+                    page.nodes()[at].backend,
+                    list,
+                );
+                if prior.as_ref() == Some(&current) {
+                    return Ok(Some(current.3));
+                }
+                previous = Some(current);
+                Ok(None)
             })
             .await?;
         if let Some((_, list)) = found {

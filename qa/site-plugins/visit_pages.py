@@ -48,7 +48,7 @@ def content(u):
             intro += tabs
     if not is_menu:
         return intro + f"<p>주소</p><button>단풍로 {number}</button><p>영업시간</p><button>영업 종료</button>"
-    return intro + f"""<h2>추천 메뉴 2</h2><ul>
+    prices = f"""<h2>추천 메뉴 2</h2><ul>
     <li><a role="button" href="#">대표 · 잔치국수 {number} · 매일 뽑은 면 · {int(number) * 20:,}원</a></li>
     <li><a role="button" href="#">비빔면 · 매콤한 소스 8,500원</a></li>
     <li><a role="button" href="#">시가 · 가격 변동</a></li>
@@ -56,6 +56,23 @@ def content(u):
     <li><a role="button" href="#">겹침 · 10,000원</a></li>
     <li><a role="button" href="#">겹침 · 12,000원</a></li></ul>
     <h2>방문자 리뷰</h2><ul><li><button>다른 곳 · 5,000원</button></li></ul>"""
+    if number == "520":
+        # The menu panel already has its new heading. The previous contents
+        # and the parent's panel parameter still change before it settles.
+        return intro + """<div id="food"><h2>추천 메뉴</h2><ul>
+        <li><a role="button" href="#">이전 메뉴 · 1,000원</a></li></ul></div>
+        <template id="current">""" + prices + """</template><script>
+        let step=0;
+        const moving=setInterval(()=>{
+          if(!parent.location.pathname.endsWith('/520'))return clearInterval(moving);
+          parent.history.replaceState(null,'',parent.location.pathname+'?placePath=menu'+(++step));
+          if(step===12){
+            clearInterval(moving);
+            document.getElementById('food').replaceWith(document.getElementById('current').content);
+          }
+        },25);
+        </script>"""
+    return intro + prices
 
 
 ROUTE = """
