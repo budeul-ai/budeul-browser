@@ -53,6 +53,15 @@ You can also use the [profile menu](images/desktop-profile-picker.png) at the bo
 
 If a launcher marks a profile **Public search only**, it uses a guest session. You can view running workspaces. Use the launcher to reopen them. The app disables workspace creation and direct control for these profiles.
 
+## Delete closed workspaces or a profile
+
+Open **All profiles**, choose a profile, then select **Delete…**. The dialog shows every closed named workspace in that profile, including ones hidden by search or **Needs help**. Check the ID under a repeated display name. Pick **Delete…** on one row or **Delete all closed…**, review the list, then choose **Delete permanently**. Cancel or press Esc to leave it unchanged.
+
+- **Close Workspace** keeps its registration, thread link and history for later. A deletion removes those records and the workspace's private downloads and traces. It keeps the shared login, other workspaces and files exported elsewhere. The default workspace stays.
+- **Delete profile…** removes the profile's saved login, site storage and all workspaces. First close every workspace in that profile, including its default workspace. The built-in `default` profile is protected. A newly created profile with the same ID starts signed out.
+
+You can clean up public search profiles here too. If another client changes the selection, reopen the dialog to review the latest list. See [owner commands and MCP](agent-guide.md#delete-closed-workspaces-and-profiles).
+
 ## Take over a tab
 
 When the agent [asks for help](images/desktop-help.png), choose **Take Control**, complete the step, and choose **Return to Agent**. The agent reads the page again before continuing. Other workspaces keep running. The overview hides page previews while you have control.
@@ -107,7 +116,7 @@ macOS opens the window behind the active app. X11 starts minimized. Wayland star
 
 Quit the app before replacing it. Desktop data lives in `~/Library/Application Support/Budeul Browser` on macOS and `${XDG_DATA_HOME:-$HOME/.local/share}/budeul-browser` on Linux. For a custom location, set `BUDEUL_BROWSER_DESKTOP_HOME` to the same absolute path for both the app and CLI.
 
-The default workspace keeps its existing paths. Other workspaces store records under `profiles/<profile>/workspaces/<workspace>/`. The Electron app uses `native-profile/` and leaves older Chromium data in `profile/`. You may need to sign in again after switching engines.
+The default workspace keeps its existing paths. Other workspaces store records under `profiles/<profile>/workspaces/<workspace>/`. Electron keeps existing `native-profile/` directories and uses a unique `native-profile-<id>/` for newly created named profiles. Earlier Chromium data stays in `profile/`. You may need to sign in again after switching engines.
 
 ## Build from source
 

@@ -17,6 +17,8 @@ use super::{Result, Target, state_at};
 
 #[derive(Serialize)]
 pub(super) struct Entry {
+    #[serde(skip)]
+    storage_id: Option<WorkspaceId>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     public_search: bool,
     profile: String,
@@ -35,6 +37,7 @@ impl Entry {
         agent_instance_id: Option<String>,
     ) -> Self {
         Self {
+            storage_id: None,
             public_search: false,
             profile,
             workspace: spec.id,
@@ -65,6 +68,7 @@ fn entries(only: Option<String>) -> Result<Vec<(Entry, Option<WorkspacePaths>)>>
             let paths = profile.paths(&spec).ok();
             let mut entry = Entry::new(id.clone(), spec, catalog.agent_instance_id.clone());
             entry.public_search = catalog.public_search;
+            entry.storage_id.clone_from(&catalog.storage_id);
             rows.push((entry, paths));
         }
     }
@@ -75,6 +79,8 @@ fn entries(only: Option<String>) -> Result<Vec<(Entry, Option<WorkspacePaths>)>>
 /// cannot finish opening a workspace until the app connects to native.sock.
 #[derive(Serialize)]
 pub(super) struct Host {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    storage_id: Option<WorkspaceId>,
     #[serde(flatten)]
     entry: Entry,
     data: PathBuf,
@@ -90,6 +96,7 @@ pub(super) fn hosts() -> Result<Vec<Host>> {
             paths.socket("native.sock").ok()?;
             paths.socket("control.sock").ok()?;
             Some(Host {
+                storage_id: entry.storage_id.clone(),
                 entry,
                 profile_data: paths.profile_data,
                 data: paths.data,

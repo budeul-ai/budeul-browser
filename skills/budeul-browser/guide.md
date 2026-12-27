@@ -88,3 +88,5 @@ nohup /usr/lib/budeul-browser/runtime/budeul-engine --background </dev/null >/de
 ```
 
 Workspaces in one profile share login. Only the host should open a workspace. Reuse the same thread ID with `workspace ensure --thread-id` across retries.
+
+Only the owner may delete a closed workspace or a stopped desktop profile. Preview with `workspace delete ID`, `workspace delete-closed` or `profile delete ID`. Check the entire selection and get explicit authorization before repeating with `--confirm PREVIEW`. Deleting a profile erases its sign-ins. Keep `mcp --management` separate from agent connections.

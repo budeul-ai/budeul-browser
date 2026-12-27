@@ -9,7 +9,7 @@
   const fail = reason => { document.title = 'Overview QA failed — ' + reason }
   window.addEventListener('error', event => fail(event.message))
   check(!window.budeul && typeof require === 'undefined', 'unexpected native access')
-  let update, shortcut
+  let update, shortcut, remove
   const calls = [], previews = []
   window.budeul = {
     onState(fn) { update = fn },
@@ -18,6 +18,7 @@
     async perform(command) {
       if (command.op === 'overview') return new Promise(resolve => previews.push({ profile: command.profile, resolve }))
       calls.push(command)
+      if (command.op === 'delete') return remove(command)
       return {}
     }
   }
@@ -73,6 +74,70 @@
     check(!input.value && count('#tabs .tab') === 3, 'reset search')
     key('Escape')
   }
+  async function checkDeletion(local) {
+    const closed = { open: false, tabs: [], generation: null, control: null }
+    const rows = [local, row('work'), row('work', 'one', { ...closed, name: '<img src=x>' }),
+      row('work', 'two', closed), row('work', 'active'), row('visit', 'default', { ...closed, public_search: true })]
+    const sheet = find('#removal')
+    const confirm = find('#removal-confirm')
+    const menu = find('#manage-deletion')
+    const cancel = find('#removal-cancel')
+    const profile = find('#remove-profile')
+    const all = find('#remove-closed')
+    const token = 'd'.repeat(64)
+    remove = async command => {
+      const { profile, target, id } = command
+      const entries = rows.filter(r => r.profileId === profile && !r.open && r.workspace !== 'default' &&
+        (target !== 'workspace' || r.workspace === id))
+      return { profile, count: entries.length, workspaces: entries, deleted: command.confirm === token, confirm: token }
+    }
+    show(rows)
+    shortcut('overview')
+    check(menu.hidden, 'no cross-profile deletion')
+    card('work').click()
+    const input = find('#board-search')
+    input.value = 'one'
+    input.dispatchEvent(new Event('input'))
+    check(count('.card') === 1, 'filter before bulk review')
+    menu.click()
+    check(sheet.open && count('#removal-items li') === 2 && !find('#removal-items img'), 'closed list and untrusted name')
+    check(profile.disabled && document.activeElement === cancel, 'busy profile or unsafe default focus')
+    find('#removal-items button').click()
+    await flush()
+    check(!confirm.hidden && document.activeElement === cancel && count('#removal-items li') === 1, 'review one deletion')
+    check(calls[0].id === 'one' && calls[0].profile === 'work' && !calls[0].confirm, 'wrong deletion intent')
+    shortcut('escape')
+    check(!sheet.open && calls.length === 1 && !find('#overview').hidden, 'cancel did not stay on the board')
+    menu.click()
+    all.click()
+    await flush()
+    check(count('#removal-items li') === 2 && find('#removal-scope').textContent.includes('로그인 정보는 유지'), 'filtered batch')
+    show(rows, 'work/active')
+    confirm.click()
+    confirm.click()
+    await flush()
+    check(!sheet.open && calls.length === 3 && calls[2].profile === 'work' &&
+      calls[2].target === 'closed' && calls[2].confirm === token, 'bulk submit changed target or repeated')
+    input.value = ''
+    input.dispatchEvent(new Event('input'))
+    find('#back-profiles').click()
+    card('visit').click()
+    menu.click()
+    check(!profile.disabled && all.hidden, 'empty visitor profile')
+    profile.click()
+    await flush()
+    check(!confirm.hidden && find('#removal-scope').textContent.includes('사이트 데이터'), 'missing sign-in warning')
+    cancel.click()
+    shortcut('escape')
+    card('default').click()
+    menu.click()
+    check(find('#removal-profile-action').hidden && all.hidden, 'protected default')
+    cancel.click()
+    shortcut('escape')
+    shortcut('escape')
+    calls.length = previews.length = 0
+  }
+
   async function exercise() {
     const logos = document.querySelectorAll('.brand img')
     check(logos.length === 2, 'missing start or overview icon')
@@ -81,6 +146,7 @@
         'brand icon failed to load in ' + img.closest('main').id)
     }
     tabSearch()
+    await checkDeletion(row('default'))
     const web = { tabs: [{ id: 't1', active: true, document: 1, title: 'Example', url: 'https://example.invalid/' }] }
     const local = row('default', 'default', web)
     const guest = { public_search: true }

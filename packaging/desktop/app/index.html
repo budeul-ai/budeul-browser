@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="agent-glow.css">
   <script defer src="workspace-model.js"></script>
+  <script defer src="removal.js"></script>
   <script defer src="shell.js"></script>
 </head>
 <body>
@@ -36,6 +37,7 @@
     <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
     <symbol id="i-private" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.5 5.5a9 9 0 1 0 11 0"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
   </svg>
   <div id="error" class="notice" role="alert" hidden>
     <span class="sora portrait" data-pose="retry" aria-hidden="true"></span><span class="message" dir="auto"></span>
@@ -164,6 +166,7 @@
         </div>
         <button id="help-only" data-icon="help" data-text="Needs help" aria-pressed="false" aria-controls="cards"></button>
         <span id="board-matches" role="status"></span>
+        <button id="manage-deletion" data-icon="trash" data-text="Delete…" hidden></button>
       </div>
       <div id="cards" role="group" aria-labelledby="overview-title"></div>
       <div id="empty-list" hidden><span class="sora" data-pose="think" aria-hidden="true"></span><p></p></div>
@@ -183,6 +186,22 @@
     <button id="menu-copy" data-icon="copy" data-text="Copy MCP Command"></button>
     <hr>
     <button id="menu-quit" class="danger" data-icon="power" data-text="Close Workspace"></button>
+  </dialog>
+  <dialog id="removal" class="sheet" aria-labelledby="removal-title" aria-describedby="removal-scope">
+    <bdi id="removal-profile"></bdi>
+    <h1 id="removal-title"></h1>
+    <p id="removal-scope"></p>
+    <ul id="removal-items"></ul>
+    <div id="removal-profile-action">
+      <p id="removal-warning"></p>
+      <button id="remove-profile" class="danger" data-text="Delete profile…"></button>
+    </div>
+    <p id="removal-error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="removal-cancel" data-text="Cancel" autofocus></button>
+      <button id="remove-closed" class="danger" data-text="Delete all closed…"></button>
+      <button id="removal-confirm" data-text="Delete permanently" hidden></button>
+    </div>
   </dialog>
   <dialog id="create" class="sheet" aria-labelledby="create-title">
     <h1 id="create-title"></h1>

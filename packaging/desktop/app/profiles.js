@@ -132,15 +132,24 @@ class Profiles {
   async readHosts() {
     try {
       const hosts = await helper('hosts')
+      const present = new Set()
       for (const host of hosts) {
         if (!validId(host.profile) || !validId(host.workspace)) continue
         const key = keyOf(host)
+        present.add(key)
         if (this.stopping && !this.pending.has(key)) continue
         const existing = this.records.get(key)
         if (existing?.browser) continue
-        if (!existing) this.records.set(key, workspaceRecord(host))
+        if (!existing || existing.host.storage_id !== host.storage_id) this.records.set(key, workspaceRecord(host))
         else existing.host = host
         if (fs.existsSync(path.join(host.run, 'native.sock'))) this.attach(host)
+      }
+      // CLI and owner MCP can delete entries too. Never detach a live
+      // workspace or a pending launch because of an incomplete scan.
+      for (const [key, record] of this.records) {
+        if (present.has(key) || record.browser || this.pending.has(key)) continue
+        this.records.delete(key)
+        if (this.selected === key) this.selected = 'default'
       }
       this.events.update()
     } catch {
@@ -364,8 +373,42 @@ class Profiles {
     this.events.update()
   }
 
-  async perform({ op, profile, generation, turn, name, tab, document, target, url, id, accept, text }) {
+  async deletion(profile, kind, id, confirm) {
+    const members = [...this.records.values()].filter(r => r.host.profile === profile)
+    if (!validId(profile) || !members.length ||
+        (confirm !== undefined && (typeof confirm !== 'string' || !/^[a-f0-9]{64}$/.test(confirm)))) {
+      throw new Error('Invalid deletion request')
+    }
+    const busy = r => r.browser || r.state.open || r.state.error || this.pending.has(keyOf(r.host))
+    const args = ['--json', '--profile', profile]
+    if (kind === 'profile' && profile !== 'default' && id === undefined && !members.some(busy)) {
+      args.push('profile', 'delete', profile)
+    } else if (kind === 'closed' && id === undefined) {
+      args.push('workspace', 'delete-closed')
+    } else if (kind === 'workspace' && validId(id) && id !== 'default' &&
+        members.some(r => r.host.workspace === id && !busy(r))) {
+      args.push('workspace', 'delete', id)
+    } else {
+      throw new Error('Workspace unavailable')
+    }
+    if (confirm !== undefined) args.push('--confirm', confirm)
+    const env = { ...process.env }
+    for (const key of ['WORKSPACE', 'PROFILE', 'RUN_DIR', 'SOCKET', 'TCP', 'TOKEN_FILE']) {
+      delete env['BUDEUL_BROWSER_' + key]
+    }
+    // Only fixed subcommands and validated IDs can reach the bundled CLI.
+    try {
+      const response = await runFile(path.join(binaryDir, 'budeul-browser'), args,
+        { env, timeout: 60000, maxBuffer: 32 * 1024 * 1024 })
+      return JSON.parse(response.stdout)
+    } finally {
+      await this.refreshCatalog()
+    }
+  }
+
+  async perform({ op, profile, generation, turn, name, tab, document, target, url, id, accept, text, confirm }) {
     if (this.stopping || typeof profile !== 'string') throw new Error('Invalid profile')
+    if (op === 'delete') return this.deletion(profile, target, id, confirm)
     if (op === 'overview') return this.overview(profile)
     if (['create', 'createWorkspace', 'select', 'open'].includes(op)) {
       return this.select(op, profile, name, generation)

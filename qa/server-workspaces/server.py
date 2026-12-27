@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from desktop_mcp import check_listener, connect_mcp, listener_closed, private_token
+from desktop_mcp import check_listener, connect_mcp, listener_closed, owner_mcp, private_token
 from installed import wait
 from smoke import Fixture
 from workspace_isolation import button, check_diagnostics, start_diagnostics
@@ -88,7 +88,8 @@ def routes():
     status(DEFAULT, "GET", "/v1/state", control, (200,))
     for path, method in (("/live/", "GET"), ("/v1/live", "GET"), ("/v1/live/state", "GET"),
                          ("/v1/live-tokens", "POST"),
-                         ("/v1/dev/cdp", "POST"), ("/v1/workspaces", "GET")):
+                         ("/v1/dev/cdp", "POST"), ("/v1/workspaces", "GET"),
+                         ("/v1/workspaces/delete", "POST")):
         status(DEFAULT, method, path, control, (403, 404))
     print("PASS no shared live view, live tokens, raw CDP or public manager")
 
@@ -237,6 +238,37 @@ def browser_events(beta, a, b, root):
     print("PASS approval queues, popup and downloads remain in the originating workspace")
 
 
+def deletion(beta, peer):
+    cli("workspace", "delete", "default", "--yes", denied=True)
+    cli("workspace", "delete", beta, "--yes", denied=True)
+    cli("profile", "delete", "default", "--yes", denied=True)
+    manage("create", "temporary")
+    before = manage("delete-closed")
+    assert before["count"] == 1 and not before["deleted"]
+    manage("open", "temporary")
+    cli("workspace", "delete-closed", "--confirm", before["confirm"], denied=True)
+    cli("act", "goto", ORIGIN + "/cookie", workspace="temporary")
+    run = ROOT / "ws" / "temporary"
+    assert run.is_dir()
+    manage("close", "temporary")
+    manage("create", "unused")
+    with owner_mcp(CLI) as owner:
+        owner("profile_delete", denied=True)
+        owner("workspace_delete", workspace=beta, denied=True)
+        one = owner("workspace_delete", workspace="temporary")
+        assert owner("workspace_delete", workspace="temporary", confirm=one["confirm"])["deleted"]
+        assert not run.exists()
+        plan = owner("workspace_delete_closed")
+        assert [w["workspace"] for w in plan["workspaces"]] == ["unused"]
+        assert manage("delete-closed", "--confirm", plan["confirm"])["deleted"]
+        assert owner("workspace_delete_closed")["count"] == 0
+    assert set(catalog()) == {"default", "alpha", beta}
+    assert "Advanced beta" in peer("snapshot", {})
+    assert "shared_thread=alpha" in cli("act", "goto", ORIGIN + "/cookie")
+    cli("act", "goto", ORIGIN + "/thread/home")
+    print("PASS owner-only removal with live siblings, stale preview rejection and shared login")
+
+
 def exercise():
     routes()
     manager = ROOT / "manager.sock"
@@ -252,6 +284,7 @@ def exercise():
         handoff(beta, a, b)
         assert "wrong_state" in a("extract", {"what": "requests"}, denied=True)
         browser_events(beta, a, b, Path(tmp))
+        deletion(beta, b)
         cli("workspace", "close", "alpha")
         wait(lambda: listener_closed(ALPHA), "alpha port shutdown", seconds=10)
         cli("snapshot", workspace="alpha", denied=True)
@@ -283,6 +316,8 @@ def permissions():
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             assert client.connect_ex(str(ROOT / path)) == errno.EACCES, path
     cli("workspace", "list", denied=True)
+    cli("workspace", "delete-closed", "--yes", denied=True)
+    cli("mcp", "--management", denied=True)
     cli("snapshot", denied=True)
     cli("snapshot", workspace="alpha", denied=True)
     cli("state", denied=True)

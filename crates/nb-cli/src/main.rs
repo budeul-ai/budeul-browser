@@ -6,6 +6,7 @@
 
 mod args;
 mod completion;
+mod management;
 mod output;
 mod plane;
 mod plugin;
@@ -113,7 +114,7 @@ fn main() -> ExitCode {
             return ExitCode::from(Exit::Unreachable as u8);
         }
     };
-    let is_mcp = matches!(cli.command, Command::Mcp);
+    let is_mcp = matches!(cli.command, Command::Mcp { .. });
     let exit = match runtime.block_on(run(&cli.global, cli.command)) {
         Ok(exit) => exit,
         Err(Failure(exit, message)) => {
@@ -156,6 +157,7 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         // Legacy spelling for the two original public search packages.
         Command::Navermap(command) => plugin::call(global, "navermap", command).await,
         Command::Navershopping(command) => plugin::call(global, "navershopping", command).await,
+        Command::Profile(command) => management::profile(global, command).await,
         Command::Workspace(command) => workspace::manage(global, command).await,
         Command::Snapshot(snapshot) => snapshot_tool(global, snapshot).await,
         Command::Act(act) => {
@@ -219,7 +221,8 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         Command::Cancel { call_id } => cancel(global, call_id).await,
         Command::Info => info(global).await,
         Command::Health { ready } => health(global, ready).await,
-        Command::Mcp => mcp(global).await,
+        Command::Mcp { management: false } => mcp(global).await,
+        Command::Mcp { management: true } => management::serve(global).await,
     }
 }
 

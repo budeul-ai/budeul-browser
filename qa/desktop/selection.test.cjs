@@ -56,6 +56,29 @@ test('a failed open never publishes the closed entry as selected', async () => {
   assert.deepEqual(changes, [])
 })
 
+test('deletion IPC accepts only reviewed fixed scopes and never closes an open selection', async () => {
+  const { profiles, register, calls } = setup()
+  register('work')
+  register('work/closed', { open: false })
+  profiles.refreshCatalog = async () => {}
+  const remove = fields => profiles.perform({ op: 'delete', profile: 'work', ...fields })
+  for (const bad of [
+    { target: 'profile' }, { profile: 'default', target: 'profile' },
+    { target: 'workspace', id: 'default' }, { target: 'workspace', id: 'absent' },
+    { target: 'workspace', id: '../other' }, { target: 'closed', profile: 'missing' },
+    { target: 'closed', confirm: '--yes' }, { target: 'closed', id: 'closed' }
+  ]) await assert.rejects(remove(bad))
+  assert.equal(calls.length, 0)
+  await remove({ target: 'workspace', id: 'closed' })
+  const token = 'a'.repeat(64)
+  await remove({ target: 'closed', confirm: token })
+  assert.deepEqual(calls, [
+    ['--json', '--profile', 'work', 'workspace', 'delete', 'closed'],
+    ['--json', '--profile', 'work', 'workspace', 'delete-closed', '--confirm', token]
+  ])
+  assert.equal(profiles.selected, 'default')
+})
+
 test('the last selection wins even when an older launch succeeds later', async () => {
   const { profiles, register, changes, select } = setup()
   register('work', { open: false })

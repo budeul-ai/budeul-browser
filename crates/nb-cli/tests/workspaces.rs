@@ -7,6 +7,9 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+#[path = "workspaces/deletion.rs"]
+mod deletion;
+
 const CLI: &str = env!("CARGO_BIN_EXE_budeul-browser");
 const HELPER: &str = env!("CARGO_BIN_EXE_budeul-browser-desktop");
 
@@ -780,6 +783,13 @@ fn tab_completion_reads_only_local_ids_and_never_opens_workspaces() {
         String::from_utf8(result.stdout).unwrap()
     };
     assert_eq!(complete(&["--profile", "s"], &[]), "state");
+    assert_eq!(complete(&["profile", "delete", "s"], &[]), "state");
+    assert_eq!(complete(&["profile", "delete", "def"], &[]), "");
+    assert_eq!(complete(&["workspace", "delete", "def"], &[]), "");
+    assert_eq!(
+        complete(&["--profile", "state", "workspace", "delete", "se"], &[]),
+        "secret-work"
+    );
     assert_eq!(complete(&["--workspace", "h"], &[]), "home");
     assert_eq!(
         complete(&["--profile", "state", "workspace", "open", "se"], &[]),

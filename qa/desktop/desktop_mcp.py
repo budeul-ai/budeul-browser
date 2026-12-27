@@ -31,6 +31,50 @@ def check_brand(info):
     assert base64.b64decode(icon["src"][len(prefix):], validate=True) == source.read_bytes()
 
 
+@contextlib.contextmanager
+def owner_mcp(command, *, desktop=False, env=None):
+    """Connect to an explicit local owner process. Never grant it to a page or agent."""
+    with subprocess.Popen([*command, "mcp", "--management"], env=env, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def rpc(method, params):
+            proc.stdin.write(json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)) + "\n")
+            proc.stdin.flush()
+            if not select.select([proc.stdout], [], [], 20)[0]:
+                raise RuntimeError("owner MCP did not respond")
+            response = json.loads(proc.stdout.readline())
+            assert response["id"] == 1 and "result" in response, response
+            return response["result"]
+
+        def tool(name, *, denied=False, **params):
+            result = rpc("tools/call", {"name": name, "arguments": params})
+            assert result["isError"] is denied, result
+            if not denied:
+                assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+                return result["structuredContent"]
+
+        try:
+            init = rpc("initialize", {"protocolVersion": VERSION, "capabilities": {},
+                                      "clientInfo": {"name": "owner-test", "version": "1"}})
+            assert "Owner management" in init["instructions"]
+            proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            expected = {"workspace_list", "workspace_delete", "workspace_delete_closed"}
+            if desktop:
+                expected.add("profile_delete")
+            listed = rpc("tools/list", {})["tools"]
+            assert {t["name"] for t in listed} == expected
+            assert all(not t["inputSchema"]["additionalProperties"] for t in listed)
+            tool("snapshot", denied=True)
+            tool("workspace_delete_closed", denied=True, profile="other")
+            tool("workspace_delete_closed", denied=True, yes=True)
+            tool("workspace_delete", denied=True, workspace="default")
+            yield tool
+            proc.stdin.close()
+            assert proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def mcp_snapshot(cli, env, profile, workspace=None):
     messages = [
         {"id": 1, "method": "initialize", "params": {"protocolVersion": VERSION, "capabilities": {},
@@ -151,7 +195,7 @@ def connect_mcp(port, token, origin, *, other_token=None):
     for path in ("/healthz", "/v1/info", "/v1/desktop/native", "/v1/desktop/preview", "/v1/desktop/frame",
                  "/v1/screenshot", "/live/"):
         exchange(None, 404, path=path)
-    for path in ("/v1/control/take", "/v1/tools/snapshot", "/v1/desktop/input"):
+    for path in ("/v1/control/take", "/v1/tools/snapshot", "/v1/desktop/input", "/v1/workspaces/delete"):
         exchange({}, 404, path=path)
     result = exchange(init)
     assert result["protocolVersion"] == VERSION

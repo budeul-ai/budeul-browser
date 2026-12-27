@@ -115,6 +115,8 @@ budeul-browser --run-dir "$root" workspace list
 
 Each workspace has its own tabs, action order, approvals, control, and records. Element references are local to the workspace. Closing one ends only its tabs and sharing. After a server restart, registrations persist and named workspaces must be reopened.
 
+To preview cleanup as the daemon owner, use `budeul-browser --run-dir "$root" workspace delete "$a"` after closing that workspace, or `budeul-browser --run-dir "$root" workspace delete-closed` for all closed named workspaces. Only a confirmed request deletes data. The default workspace, active sessions and shared login are retained. [Owner CLI and separate management MCP](agent-guide.md#delete-closed-workspaces-and-profiles)
+
 Keep the run directory and management sockets private to the owner. For external access, supply a distinct `--mcp-port` and `--mcp-token-file` when opening each named workspace. Its authenticated `/mcp` listener uses the IP from `BUDEUL_BROWSER_LISTEN`. Publish only the required ports and give each agent its assigned endpoint and token.
 
 ## Sign in from the conversation

@@ -48,6 +48,32 @@ budeul-browser --profile work --workspace trains snapshot
 
 The CLI resolves each ID from its flag, then `BUDEUL_BROWSER_PROFILE` or `BUDEUL_BROWSER_WORKSPACE`, then `default`. Tools fail if the target is missing or closed. Changing the visible tab in another workspace leaves this target unchanged.
 
+## Delete closed workspaces and profiles
+
+Only the owner should manage storage. Leave `--workspace` and `BUDEUL_BROWSER_WORKSPACE` unset. These commands preview the exact targets without deleting them.
+
+```sh
+budeul-browser profile list
+budeul-browser --profile work workspace delete hikes
+budeul-browser --profile work workspace delete-closed
+budeul-browser profile delete work
+```
+
+Review the profile, IDs and count. Repeat the same command with `--confirm <preview-value>` to commit. The CLI also accepts `--yes` to review and commit the current set in one invocation. Use `--json` for `profile`, `workspaces`, `count`, `deleted` and the preview's `confirm`. An empty bulk selection is safe. If the selection changed, review again.
+
+- Workspace deletion removes the thread mapping, journal, traces and private downloads. It preserves the profile's login and other conversations. Close a named workspace first. Bulk deletion skips open and default workspaces. Removed IDs stay reserved in this profile to keep stale clients from reaching a different conversation. Use `ensure` again to get a fresh ID.
+- Profile deletion removes **all** sign-ins, site data and workspaces for that desktop profile. Close it first. The built-in `default` profile and a server's deployment volume are protected. A multi-workspace server supports the workspace commands with `--run-dir /run/budeul-browser` instead of `--profile work`.
+
+For a trusted local owner client, start a separate, explicitly scoped stdio MCP process.
+
+```sh
+budeul-browser --profile work mcp --management
+# Or on a multi-workspace server, under the daemon owner's account
+budeul-browser --run-dir /run/budeul-browser mcp --management
+```
+
+It exposes `workspace_list`, `workspace_delete` (requires `workspace`), `workspace_delete_closed` and, for a named desktop profile, `profile_delete`. For example, call `workspace_delete` with `{"workspace":"hikes"}`, show the owner the selected items, and only after approval repeat with the returned `confirm` field. The confirmation binds the review to the selected data. It does not authenticate a caller. Never attach this management connection to a web automation agent. Normal stdio and HTTP MCP connections retain their workspace scope.
+
 ## MCP identity
 
 The server name is `budeul-browser` over both stdio and HTTP. Clients can display **budeul Browser** and a 32×32 PNG from `serverInfo` during initialization (2025-11-25) or discovery (2026-07-28). The icon travels as a data URI and requires no network request.

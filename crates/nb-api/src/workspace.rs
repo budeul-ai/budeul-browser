@@ -1,6 +1,6 @@
 //! A workspace's stable address and display metadata. A desktop profile owns
 //! one private catalog. Neither agent nor thread ids are used as filesystem paths.
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -11,6 +11,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+pub mod deletion;
 
 const DEFAULT: &str = "default";
 const CATALOG: &str = "workspaces.json";
@@ -125,6 +127,12 @@ impl Default for WorkspaceSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    /// A fresh Electron session path even if a deleted profile name is reused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_id: Option<WorkspaceId>,
+    /// Old socket addresses must never become aliases for new conversations.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub retired: BTreeSet<WorkspaceId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public_search: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +143,8 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            storage_id: None,
+            retired: BTreeSet::new(),
             public_search: false,
             agent_instance_id: None,
             workspaces: vec![WorkspaceSpec::default()],
@@ -168,7 +178,13 @@ impl Catalog {
         {
             return Ok((spec.clone(), false));
         }
-        let reserved: HashSet<_> = self.workspaces.iter().map(|w| w.id.as_str()).collect();
+        let reserved: HashSet<_> = self
+            .workspaces
+            .iter()
+            .map(|w| &w.id)
+            .chain(&self.retired)
+            .map(WorkspaceId::as_str)
+            .collect();
         let id = (1..=reserved.len() + 1)
             .map(|i| format!("thread-{i}"))
             .find(|id| !reserved.contains(id.as_str()))
@@ -214,6 +230,9 @@ impl Catalog {
         let mut ids = HashSet::new();
         let mut threads = HashSet::new();
         for item in &self.workspaces {
+            if self.retired.contains(&item.id) {
+                return Err(invalid("deleted workspace id is reserved; choose a new id"));
+            }
             if !ids.insert(&item.id) {
                 return Err(invalid("workspace already exists"));
             }

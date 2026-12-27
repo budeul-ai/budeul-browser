@@ -52,6 +52,7 @@ fn compatibility() -> Option<String> {
 }
 
 pub(super) async fn quit(profile: &Profile) -> Result<()> {
+    let _profile = profile.pin()?;
     let dir = profile.run_dir()?;
     if !dir.try_exists()? && !session_in_use(profile)? {
         return Ok(());
@@ -93,6 +94,7 @@ pub(super) async fn quit(profile: &Profile) -> Result<()> {
 /// Explicit workspace close never falls back to a profile-wide quit. Wait
 /// only for this socket to disappear, even for the default workspace.
 pub(super) async fn close_workspace(profile: &Profile, id: &WorkspaceId) -> Result<()> {
+    let _profile = profile.pin()?;
     let paths = profile.workspace(id)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
     let dir = profile.run_dir()?;
@@ -316,6 +318,7 @@ async fn reopen(
 }
 
 pub(super) async fn open(profile: &Profile, request: &OpenWorkspace) -> Result<()> {
+    let _profile = profile.pin()?;
     let paths = profile.workspace(&request.workspace)?;
     let control = Endpoint::Unix(paths.socket("control.sock")?);
     let dir = profile.prepare_run_dir()?;
@@ -323,6 +326,8 @@ pub(super) async fn open(profile: &Profile, request: &OpenWorkspace) -> Result<(
     let _workspace = workspace_lock(&dir, &request.workspace, deadline).await?;
     loop {
         let launch = lock(&dir.join("launcher.lock"), deadline).await?;
+        // A deletion can win between the initial lookup and this launch.
+        profile.workspace(&request.workspace)?;
         if !session_in_use(profile)? {
             let mut child = spawn(profile, &dir, request)?;
             while !session_in_use(profile)? {
