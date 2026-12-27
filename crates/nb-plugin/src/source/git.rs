@@ -130,6 +130,12 @@ impl Fetch {
 
     pub fn blob(&self, path: &str) -> io::Result<Vec<u8>> {
         let entry = self.text(&["ls-tree", "--full-tree", &self.commit, "--", path])?;
+        if entry.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no plugin file at this Git revision; check --package",
+            ));
+        }
         let missing = || {
             invalid("expected a regular Git blob at plugin.json or action path; check --package")
         };

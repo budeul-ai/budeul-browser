@@ -19,6 +19,67 @@ pub struct Package {
     pub login_origins: Vec<String>,
     pub search: Search,
     pub detail: Detail,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visit: Option<VisitRules>,
+}
+
+/// Extension to a verified places binding. All menu links stay within
+/// the selected detail frame's origin. Directions stay on the map origin.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VisitRules {
+    pub viewport_key: String,
+    pub menu_tab: String,
+    pub menu_paths: Vec<String>,
+    pub menu_badges: Vec<String>,
+    pub menu_headings: Vec<String>,
+    pub directions_path: String,
+    pub directions_button: String,
+    pub modes: String,
+    pub walking_tab: String,
+    pub start_field: String,
+    pub end_field: String,
+    pub place_option: String,
+    pub station_category: String,
+    pub station_suffix: String,
+    pub recommended: String,
+    pub route_detail: String,
+    pub close_detail: String,
+}
+
+impl VisitRules {
+    fn valid(&self) -> bool {
+        legal(&self.viewport_key)
+            && self
+                .viewport_key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            && labels(&self.menu_paths)
+            && self.menu_paths.iter().all(|v| {
+                v.split('/').filter(|s| *s == "{id}").count() == 1 && path(&v.replace("{id}", "1"))
+            })
+            && labels(&self.menu_badges)
+            && labels(&self.menu_headings)
+            && path(&self.directions_path)
+            && !self.directions_path.ends_with('/')
+            && self.start_field != self.end_field
+            && [
+                &self.menu_tab,
+                &self.directions_button,
+                &self.modes,
+                &self.walking_tab,
+                &self.start_field,
+                &self.end_field,
+                &self.place_option,
+                &self.station_category,
+                &self.station_suffix,
+                &self.recommended,
+                &self.route_detail,
+                &self.close_detail,
+            ]
+            .into_iter()
+            .all(|v| legal(v) && v.trim() == v)
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -180,7 +241,7 @@ impl Package {
         if start.query().is_some()
             || start.fragment().is_some()
             || !path(start.path())
-            || p.engine_api != 1
+            || !matches!((p.engine_api, &p.visit), (1, None) | (2, Some(_)))
         {
             return Err(invalid("incompatible site rules"));
         }
@@ -288,6 +349,9 @@ impl Package {
             ),
         };
         if !ok
+            || self.visit.as_ref().is_some_and(|v| {
+                self.binding() != Binding::Places || v.viewport_key == s.query_key || !v.valid()
+            })
             || !validate_routes(self)
             || d.fields.len() != fields.len()
             || fields.iter().any(|f| !d.fields.contains_key(*f))
@@ -304,6 +368,7 @@ impl Package {
 
     pub(crate) fn expands(&self, prior: &Self) -> bool {
         self.start != prior.start
+            || self.visit.is_some() && self.visit != prior.visit
             || self.binding() != prior.binding()
             || self.search.top_path != prior.search.top_path
             || self.detail.top_path != prior.detail.top_path

@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from public_cases import MAP_QUERY, check_detail, limit, selected
+from public_cases import MAP_QUERY, STATION, check_detail, compare_places, limit, selected
 
 
 class MapCases(unittest.TestCase):
@@ -14,6 +14,28 @@ class MapCases(unittest.TestCase):
             for i in range(5)
         ]
         self.decoy = {"item_id": "place_9", "label": "라멘 주점", "category": "이자카야"}
+
+    def test_walk_and_price_must_match_each_place_in_order(self):
+        details = [
+            dict(row, status="ok", address="길 10", verified_by="place_path_frame_match",
+                 walk=dict(verified_by="walking_route", distance_m=230, duration_min=3, truncated=False,
+                           steps=["역 1번 출구"], to=row["label"], **{"from": STATION}),
+                 menu=[dict(name="소바", price_krw=9000)])
+            for row in self.rows[:4]
+        ]
+        def run(*args):
+            self.assertEqual(args[2:6], tuple(r["item_id"] for r in self.rows[:4]))
+            self.assertEqual(args[-3:], ("--menu", "--walk-from", STATION))
+            return dict(items=details, status="ok")
+
+        with redirect_stdout(StringIO()):
+            compare_places(self.rows, run)
+            first = details[0]
+            for wrong in (details[1], dict(walk=details[1]["walk"]), dict(walk=None), dict(menu=[]),
+                          dict(menu=[dict(name="소바", price_krw=True)]), dict(status="partial")):
+                details[0] = {**first, **wrong}
+                with self.assertRaises(SystemExit):
+                    compare_places(self.rows, run)
 
     def test_category_not_substring_and_at_most_four_details(self):
         self.assertEqual(limit(MAP_QUERY), "10")

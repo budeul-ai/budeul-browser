@@ -19,6 +19,49 @@ impl Drop for Temp {
 const PLACES: &[u8] = include_bytes!("../../../qa/site-plugins/data/places.json");
 const PRODUCTS: &[u8] = include_bytes!("../../../qa/site-plugins/data/products.json");
 
+#[test]
+fn visits_are_an_explicit_places_capability() {
+    let legacy = Manifest::parse(PLACES, false).unwrap();
+    let tool = legacy.id().action(true);
+    let params = json!({"item_ids":["place_a","place_b"],"menu":true,"walk_from":"A station"});
+    assert!(legacy.invocation(tool, &params).is_err());
+    let mut package: Value = serde_json::from_slice(PLACES).unwrap();
+    let visit: Value =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
+    package["visit"] = visit.clone();
+    assert!(Manifest::parse(&serde_json::to_vec(&package).unwrap(), false).is_err());
+    package["engine_api"] = json!(2);
+    let upgraded = Manifest::parse(&serde_json::to_vec(&package).unwrap(), false).unwrap();
+    assert!(upgraded.expands(&legacy));
+    assert_eq!(upgraded.names(), legacy.names());
+    assert!(upgraded.invocation(tool, &params).is_ok());
+    assert!(
+        upgraded
+            .invocation(legacy.id().action(false), &params)
+            .is_err()
+    );
+    for (key, value) in [
+        ("directions_path", json!("https://other.example/route")),
+        ("directions_path", json!("/../route")),
+        ("viewport_key", json!("query")),
+        ("menu_paths", json!(["/view/{id}/{id}"])),
+        ("start_field", json!("To")),
+        ("menu_tab", json!("")),
+        ("execute_script", json!("anything")),
+    ] {
+        let mut wrong = package.clone();
+        wrong["visit"][key] = value;
+        assert!(
+            Manifest::parse(&serde_json::to_vec(&wrong).unwrap(), false).is_err(),
+            "{key}"
+        );
+    }
+    let mut shop: Value = serde_json::from_slice(PRODUCTS).unwrap();
+    shop["engine_api"] = json!(2);
+    shop["visit"] = visit;
+    assert!(Manifest::parse(&serde_json::to_vec(&shop).unwrap(), false).is_err());
+}
+
 fn local(temp: &Temp, store: &Store, bytes: &[u8]) -> Site {
     let file = temp.0.join("plugin.json");
     fs::write(&file, bytes).expect("create plugin");

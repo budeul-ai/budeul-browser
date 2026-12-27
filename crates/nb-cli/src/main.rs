@@ -155,7 +155,7 @@ async fn run(global: &Global, command: Command) -> Result<Exit, Failure> {
         Command::Skill { command } => skill::run(command, global),
         Command::Plugin(command) => plugin::manage(global, command).await,
         // Legacy spelling for the two original public search packages.
-        Command::Navermap(command) => plugin::call(global, "navermap", command).await,
+        Command::Navermap(command) => plugin::map(global, command).await,
         Command::Navershopping(command) => plugin::call(global, "navershopping", command).await,
         Command::Profile(command) => management::profile(global, command).await,
         Command::Workspace(command) => workspace::manage(global, command).await,

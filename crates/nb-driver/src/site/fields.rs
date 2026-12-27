@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use url::Url;
 
-fn clean(s: &str) -> Option<String> {
+pub(super) fn clean(s: &str) -> Option<String> {
     let text = s.trim();
     if text.is_empty() || text.chars().count() > 256 {
         return None;
@@ -139,7 +139,7 @@ pub(super) fn place_detail(p: &Package, nodes: &[&Node], row: &Row) -> Observati
     )
 }
 
-fn money(s: &str) -> Option<u64> {
+pub(super) fn money(s: &str) -> Option<u64> {
     let n = s.trim().strip_suffix('원')?.trim();
     let mut groups = n.split(',');
     let lead = groups.next()?;

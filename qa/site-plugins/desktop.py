@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fixture import Fixture, Mirror, fixture_digest
-from public_cases import CASES, check_detail, limit, selected
+from public_cases import CASES, MAP_QUERY, check_detail, compare_places, limit, selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from desktop_mcp import HOST, free_port, private_token
@@ -61,7 +61,7 @@ def rpc(port, token, method, params, expected=200):
         conn.close()
 
 
-def exercise(app, root, mirror, public, rounds=0):
+def exercise(app, root, mirror, public, rounds=0, compare=False):
     cli = app.binaries / "budeul-browser"
 
     def run(*args, ok=True):
@@ -191,6 +191,8 @@ def exercise(app, root, mirror, public, rounds=0):
         )
         if result["status"] not in ("ok", "partial") or not result["items"]:
             raise SystemExit(3)
+        if compare:
+            return compare_places(result["items"], lambda *a: tool(*a, ok=None))
         for candidate in selected(query, result["items"]):
             detail = tool(site, "detail", candidate["item_id"], ok=None)
             print(
@@ -252,9 +254,19 @@ def exercise(app, root, mirror, public, rounds=0):
         "PASS CLI → stdio → HTTP replay, current-document observation, map detail",
         flush=True,
     )
-    from places import check_places
+    from places import check_places, check_visits
 
     check_places(tool, Fixture)
+
+    def check_replay(arguments, call_id, expected):
+        params = {
+            "name": "navermap_detail", "arguments": arguments,
+            "_meta": {"ai.budeul.browser/callId": call_id},
+        }
+        assert stdio("tools/call", params)["structuredContent"] == expected
+        assert rpc(port, token, "tools/call", params)["structuredContent"] == expected
+
+    check_visits(tool, Fixture, check_replay)
     result = tool("navershopping", "search", "무선 마우스", "--limit", "3")
     assert result["status"] == "partial" and result["ads_skipped"] == 1 and len(result["items"]) == 1, result
     item = result["items"][0]
@@ -390,7 +402,10 @@ def main():
     parser.add_argument("--public", nargs=2, metavar=("SITE", "QUERY"))
     parser.add_argument("--benchmark", type=int, choices=[1, 5], default=0)
     parser.add_argument("--rule-update", action="store_true")
+    parser.add_argument("--compare", action="store_true")
     args = parser.parse_args()
+    if args.compare and args.public != ["navermap", MAP_QUERY]:
+        parser.error("--compare requires the public Map comparison case")
     if args.public and MAC:
         parser.error("public QA needs the visible installed app on a dedicated Linux desktop")
     if args.rule_update and not args.public:
@@ -420,7 +435,7 @@ def main():
         threading.Thread(target=http.serve_forever, daemon=True).start()
         try:
             with InstalledApp(args.bin_dir, env) as app:
-                exercise(app, root, mirror, args.public, args.benchmark)
+                exercise(app, root, mirror, args.public, args.benchmark, args.compare)
                 app.check_background()
         finally:
             http.shutdown()

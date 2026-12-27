@@ -90,3 +90,61 @@ async fn detail_retries_a_redraw_without_repeating_input_or_ignoring_revocation(
     assert_eq!(result, Err(Failure("unverified_query")));
     assert!((2..=100).contains(&reads));
 }
+
+#[tokio::test(start_paused = true)]
+async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
+    let recording = Recorded::open("hostile-text").await;
+    let inner = &recording.driver.inner;
+    let tab = inner.lock().pick_tab(None).unwrap();
+    let request = Request {
+        visitor: true,
+        call: &nb_api::new_call_id("view").unwrap(),
+        tool: "sample_places_detail".parse().unwrap(),
+        pin: &places(),
+        cancel: &Cancel::new(),
+        authorize: &|| Ok(()),
+    };
+    let flow = Flow {
+        inner,
+        request: &request,
+    };
+    let before = flow.inspect(tab).await.unwrap();
+    let i = before
+        .nodes()
+        .iter()
+        .position(|n| n.frame == 0 && n.has(crate::tree::flag::REFABLE))
+        .unwrap();
+    let mut after = flow.inspect(tab).await.unwrap();
+    after.top.url.query_pairs_mut().append_pair("c", "new");
+    assert_eq!(before.rebind(i, &after, "c"), Ok(i));
+    after.capture.stamp.input += 1;
+    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    after.capture.stamp.input -= 1;
+    after.top.number += 1;
+    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    after.top.number -= 1;
+    after.capture.tree.nodes[i].name = "Another branch".into();
+    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    assert_eq!(recording.sent("Input.dispatchMouseEvent"), 0);
+}
+
+#[test]
+fn only_a_view_change_can_trigger_a_pre_input_read() {
+    let url = Url::parse("https://start.example/path/123?query=a&c=1").unwrap();
+    assert!(evidence::viewport_change(
+        &url,
+        "https://start.example/path/123?c=2&query=a",
+        "c"
+    ));
+    for changed in [
+        "https://other.example/path/123?query=a&c=2",
+        "https://start.example/path/123?query=a&c=2&c=3",
+        "https://start.example/path/123?query=other&c=2",
+        "https://start.example/path/124?query=a&c=2",
+        "https://start.example/path/123?query=a&c=2#other",
+        "https://start.example/path/123?query=a&c=2&query=a",
+        "https://start.example/path/123?query=a&c=1",
+    ] {
+        assert!(!evidence::viewport_change(&url, changed, "c"));
+    }
+}

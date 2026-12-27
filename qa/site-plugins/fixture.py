@@ -41,6 +41,12 @@ class Fixture(BaseHTTPRequestHandler):
     @staticmethod
     def content(u):
         query = parse_qs(u.query).get("query", [""])[0]
+        if u.path.startswith(("/p/directions/", "/p/search/visits", "/place/52")) or query == "visits":
+            from visit_pages import content
+
+            rendered = content(u)
+            if rendered is not None:
+                return rendered
         if u.path == "/owner":
             return "<h1>시험 계정</h1>"
         if u.path == "/draft":
@@ -50,7 +56,8 @@ class Fixture(BaseHTTPRequestHandler):
             <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""
         if u.path == "/map":
             form = """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
-            <input name=q role=combobox aria-label="네이버지도 검색"></form>"""
+            <input name=q role=combobox aria-label="네이버지도 검색"></form>
+            <nav><button onclick="location.href='/p/directions/-/-/-/transit'">길찾기</button></nav>"""
             if Fixture.delay_map_field:
                 # The document is loaded before the control is present.
                 return f"""<template id="entry">{form}</template><script>
@@ -218,9 +225,15 @@ def official_dir():
 
 
 # Snapshot sources once. Long-running comparisons must use the same data at both ends.
+def package_file(name):
+    path = official_dir() / name
+    extended = path / "plugin.v2.json"
+    return extended if extended.exists() else path / "plugin.json"
+
+
 def packages():
     return {
-        name: (official_dir() / name / "plugin.json").read_bytes()
+        name: package_file(name).read_bytes()
         for name in ("navermap", "navershopping")
     }
 
@@ -277,11 +290,11 @@ class Mirror:
         (self.root / f"{self.version}.root.json").write_text(signed)
 
     def current_package(self, name):
-        payload = (official_dir() / name / "plugin.json").read_bytes()
+        payload = package_file(name).read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         (self.root / (digest + ".json")).write_bytes(payload)
         self.releases.append(
-            {"id": name, "version": json.loads(payload)["version"], "engine_api": 1, "sha256": digest}
+            {"id": name, "version": json.loads(payload)["version"], "engine_api": json.loads(payload)["engine_api"], "sha256": digest}
         )
 
     def release(self, name, version="1.1.0", transform=None):
@@ -299,7 +312,7 @@ class Mirror:
         payload = json.dumps(rules).encode()
         digest = hashlib.sha256(payload).hexdigest()
         (self.root / (digest + ".json")).write_bytes(payload)
-        self.releases.append({"id": name, "version": version, "engine_api": 1, "sha256": digest})
+        self.releases.append({"id": name, "version": version, "engine_api": rules["engine_api"], "sha256": digest})
         return digest
 
     def publish(self, *, expires=3600):

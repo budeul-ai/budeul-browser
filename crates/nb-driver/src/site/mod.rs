@@ -4,6 +4,7 @@ mod evidence;
 mod fields;
 #[cfg(test)]
 mod tests;
+mod visit;
 mod workflow;
 
 use nb_api::{
@@ -13,6 +14,7 @@ use nb_api::{
 };
 use nb_plugin::{Invocation, Manifest, Package, Pinned};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
 use url::Url;
@@ -122,6 +124,19 @@ pub struct Request<'a> {
     pub authorize: &'a (dyn Fn() -> std::result::Result<(), &'static str> + Send + Sync),
 }
 
+impl Request<'_> {
+    fn places(&self) -> Option<&nb_plugin::VisitRules> {
+        match &self.pin.manifest {
+            Manifest::Search(p) => p.visit.as_ref(),
+            Manifest::Workflow(_) => None,
+        }
+    }
+    fn viewport_change(&self, prior: &Url, next: &str) -> bool {
+        self.places()
+            .is_some_and(|v| evidence::viewport_change(prior, next, &v.viewport_key))
+    }
+}
+
 pub(crate) struct Restriction<'a> {
     request: &'a Request<'a>,
     doc: u64,
@@ -129,8 +144,13 @@ pub(crate) struct Restriction<'a> {
     top: u64,
     url: Option<&'a Url>,
     href: Option<&'a str>,
+    /// Only a refusal at the first pre-input check may ask for a fresh binding.
+    moved: Option<&'a AtomicBool>,
 }
 impl Restriction<'_> {
+    pub(crate) fn verifies_place(&self) -> bool {
+        self.request.places().is_some()
+    }
     pub(crate) fn before(&self, step: &StepSite) -> std::result::Result<(), ApiError> {
         let deny = || {
             ApiError::new(
@@ -143,6 +163,24 @@ impl Restriction<'_> {
             return Ok(());
         }
         let target = step.target.as_ref().ok_or_else(deny)?;
+        if let Some(moved) = self.moved
+            && step.facts.step == 1
+            && matches!(step.action, Action::Click | Action::Fill)
+            && self.doc == target.document
+            && self.node == target.node
+            && self.top == step.document
+            && target.download.is_none()
+            && target.href.as_deref() == self.href
+            && self
+                .url
+                .is_some_and(|url| self.request.viewport_change(url, &step.facts.url))
+        {
+            moved.store(true, Ordering::Relaxed);
+            return Err(ApiError::new(
+                ErrorCode::PageChanged,
+                "map view changed before input",
+            ));
+        }
         if self.doc != target.document
             || self.node != target.node
             || step.document != self.top
@@ -178,6 +216,14 @@ impl Restriction<'_> {
             return Err(deny());
         }
         match (self.request.tool.detail(), step.action) {
+            (true, Action::Fill)
+                if target.frames.is_empty()
+                    && target.document == step.document
+                    && target.href.is_none()
+                    && self.url.is_some_and(|url| visit::can_fill(p, url, step)) =>
+            {
+                Ok(())
+            }
             (false, Action::Fill | Action::PressEnter)
                 if target.document == step.document && target.frames.is_empty() =>
             {
@@ -227,8 +273,12 @@ impl Driver {
             Invocation::Search(Input::Search(s)) if !req.tool.detail() => {
                 flow.search(session, s).await
             }
-            Invocation::Search(Input::Detail(d)) if req.tool.detail() => {
-                flow.detail(session, &d.item_id).await
+            Invocation::Search(Input::Detail(d)) if req.tool.detail() => flow
+                .detail(session, &d.item_id, false)
+                .await
+                .map(|(value, _)| value),
+            Invocation::Search(Input::Visit(args)) if req.tool.detail() => {
+                flow.visit(session, args).await
             }
             Invocation::Workflow { steps, .. } => flow.workflow(session, steps).await,
             Invocation::Search(_) => Err(Failure("forbidden")),
@@ -261,7 +311,25 @@ impl Flow<'_> {
         if self.request.visitor {
             return self.inner.lock().tabs.contains_key(&tab.id);
         }
-        tab.saved.is_some() && tab.saved == self.ownership(tab.id)
+        tab.saved
+            .as_ref()
+            .is_some_and(|saved| self.same_owner(tab.id, saved))
+    }
+
+    fn same_owner(&self, tab: TabId, original: &Ownership) -> bool {
+        let Some(now) = self.ownership(tab) else {
+            return false;
+        };
+        if &now == original {
+            return true;
+        }
+        self.request.tool.detail()
+            && now.input == original.input
+            && now.people == original.people
+            && now.installation == original.installation
+            && now.document == original.document
+            && Url::parse(&original.address)
+                .is_ok_and(|url| self.request.viewport_change(&url, &now.address))
     }
 
     fn release_changed_tabs(&self, session: &mut Session) {
@@ -343,9 +411,21 @@ impl Flow<'_> {
     async fn observe<T>(
         &self,
         tab: TabId,
+        verify: impl FnMut(&Page) -> Result<Observation<T>>,
+    ) -> Result<(Page, T)> {
+        self.observe_for(tab, self.inner.options.step_timeout, verify)
+            .await
+    }
+
+    async fn observe_for<T>(
+        &self,
+        tab: TabId,
+        limit: Duration,
         mut verify: impl FnMut(&Page) -> Result<Observation<T>>,
     ) -> Result<(Page, T)> {
-        let deadline = Instant::now() + self.inner.options.step_timeout;
+        let started = Instant::now();
+        let deadline = started + limit.min(self.inner.options.step_timeout);
+        let visit = self.request.places().is_some();
         loop {
             let result = self
                 .inspect(tab)
@@ -361,9 +441,16 @@ impl Flow<'_> {
                 Err(Failure("unverified_query" | "layout_changed")) if now < deadline => {}
                 Err(error) => return Err(error),
             }
+            // Opening a menu or a route can update the existing panel
+            // immediately. Keep the ordinary interval for prolonged waits.
+            let ms = if visit && now.duration_since(started) < Duration::from_millis(450) {
+                70
+            } else {
+                150
+            };
             tokio::select! {
                 () = self.request.cancel.cancelled() => return Err(self.request.cancel.error().into()),
-                () = tokio::time::sleep_until(deadline.min(now + Duration::from_millis(150))) => {}
+                () = tokio::time::sleep_until(deadline.min(now + Duration::from_millis(ms))) => {}
             }
         }
     }
@@ -374,6 +461,44 @@ impl Flow<'_> {
         element: Option<(&Page, usize)>,
         steps: impl FnOnce(Option<ElementTarget>) -> Vec<Step>,
     ) -> Result<Vec<TabId>> {
+        self.dispatch(tab, element, steps, None).await
+    }
+
+    async fn bound_action(
+        &self,
+        tab: TabId,
+        page: &Page,
+        i: usize,
+        steps: impl Fn(Option<ElementTarget>) -> Vec<Step>,
+    ) -> Result<Vec<TabId>> {
+        let Some(visit) = self.request.places() else {
+            return self.act(tab, Some((page, i)), steps).await;
+        };
+        let moved = AtomicBool::new(false);
+        let result = self
+            .dispatch(tab, Some((page, i)), &steps, Some(&moved))
+            .await;
+        if result != Err(Failure("stale_result")) || !moved.load(Ordering::Relaxed) {
+            return result;
+        }
+        // The guard ran before begin()/dispatch. Never retry requests that
+        // might already have sent input, even on a timeout or lost response.
+        let (fresh, index) = self
+            .observe(tab, |fresh| {
+                page.rebind(i, fresh, &visit.viewport_key)
+                    .map(Observation::Ready)
+            })
+            .await?;
+        self.act(tab, Some((&fresh, index)), steps).await
+    }
+
+    async fn dispatch(
+        &self,
+        tab: TabId,
+        element: Option<(&Page, usize)>,
+        steps: impl FnOnce(Option<ElementTarget>) -> Vec<Step>,
+        moved: Option<&AtomicBool>,
+    ) -> Result<Vec<TabId>> {
         self.authorized()?;
         let mut limit = Restriction {
             request: self.request,
@@ -382,6 +507,7 @@ impl Flow<'_> {
             top: 0,
             url: None,
             href: None,
+            moved,
         };
         let target = if let Some((page, i)) = element {
             let tree = &page.capture.tree;
@@ -399,11 +525,19 @@ impl Flow<'_> {
                 page.check_link(self.package()?, i, address)?;
             }
             let mut state = self.inner.lock();
-            if state.tabs.get(&tab).is_none_or(|live| {
-                !live.stamp.same_structure(&page.capture.stamp)
-                    || live.stamp.input != page.capture.stamp.input
-                    || live.url() != page.top.url.as_str()
-            }) {
+            let live = state.tabs.get(&tab).ok_or(Failure("stale_result"))?;
+            if live.stamp.input != page.capture.stamp.input {
+                return Err(Failure("stale_result"));
+            }
+            if !live.stamp.same_structure(&page.capture.stamp)
+                || live.url() != page.top.url.as_str()
+            {
+                if let Some(moved) = moved
+                    && (page.top.url.as_str() == live.url()
+                        || self.request.viewport_change(&page.top.url, live.url()))
+                {
+                    moved.store(true, Ordering::Relaxed);
+                }
                 return Err(Failure("stale_result"));
             }
             Some(ElementTarget::Reference {
@@ -507,6 +641,29 @@ impl Flow<'_> {
         Ok(tab)
     }
 
+    async fn landing(
+        &self,
+        tab: TabId,
+        stable: bool,
+        locate: impl Fn(&Page) -> Result<usize>,
+    ) -> Result<(Page, usize)> {
+        let mut landing = None;
+        self.observe(tab, |page| {
+            let field = locate(page)?;
+            if stable {
+                // Maps may replace the initial URL as soon as the map is
+                // centred. Re-read before filling, never resubmit.
+                let key = (page.top.clone(), page.nodes()[field].backend);
+                if landing.as_ref() != Some(&key) {
+                    landing = Some(key);
+                    return Err(Failure("unverified_query"));
+                }
+            }
+            Ok(Observation::Ready(field))
+        })
+        .await
+    }
+
     async fn search(&self, session: &mut Session, args: Search) -> Result<Value> {
         let p = self.package()?;
         let prior = session.previous.remove(&p.id);
@@ -527,10 +684,10 @@ impl Flow<'_> {
         self.close_detail(session).await?;
         let tab = self.home(session).await?;
         let (page, field) = self
-            .observe(tab, |page| page.field(p).map(Observation::Ready))
+            .landing(tab, p.visit.is_some(), |page| page.field(p))
             .await?;
         let popups = self
-            .act(tab, Some((&page, field)), |target| {
+            .bound_action(tab, &page, field, |target| {
                 let Some(target) = target else {
                     return Vec::new();
                 };
@@ -668,7 +825,7 @@ impl Flow<'_> {
         let original = self.ownership(tab).ok_or(Failure("stale_result"))?;
         let (page, ()) = self
             .observe(tab, |_| {
-                if self.ownership(tab).as_ref() != Some(&original) {
+                if !self.same_owner(tab, &original) {
                     return Err(Failure("stale_result"));
                 }
                 Ok(Observation::Ready(()))
@@ -677,7 +834,36 @@ impl Flow<'_> {
         Ok(page)
     }
 
-    async fn detail(&self, session: &mut Session, id: &str) -> Result<Value> {
+    fn select_candidate(p: &Package, last: &Previous, page: &Page, row: &Row) -> Result<Row> {
+        let current = page.listing(p, &last.query).map_err(|e| match e.0 {
+            "layout_changed" | "unverified_query" => Failure("stale_result"),
+            _ => e,
+        })?;
+        if current.proof.top.number != last.evidence.top.number
+            || current.proof.list != last.evidence.list
+        {
+            return Err(Failure("stale_result"));
+        }
+        let mut matching = current
+            .rows
+            .iter()
+            .filter(|candidate| candidate.identity == row.identity);
+        let selected = matching.next().ok_or(Failure("stale_result"))?;
+        if matching.next().is_some() {
+            return Err(Failure("ambiguous"));
+        }
+        if selected.label != row.label || selected.secondary != row.secondary {
+            return Err(Failure("stale_result"));
+        }
+        Ok(selected.clone())
+    }
+
+    async fn detail(
+        &self,
+        session: &mut Session,
+        id: &str,
+        menu: bool,
+    ) -> Result<(Value, Option<String>)> {
         let p = self.package()?;
         let last = session.previous.get(&p.id).ok_or(Failure("stale_result"))?;
         if !self.same(last)
@@ -699,29 +885,10 @@ impl Flow<'_> {
         if last.at.elapsed() >= Duration::from_secs(300) {
             return Err(Failure("stale_result"));
         }
-        let current = page.listing(p, &last.query).map_err(|e| match e.0 {
-            "layout_changed" | "unverified_query" => Failure("stale_result"),
-            _ => e,
-        })?;
-        if current.proof.top.number != last.evidence.top.number
-            || current.proof.list != last.evidence.list
-        {
-            return Err(Failure("stale_result"));
-        }
-        let mut matching = current
-            .rows
-            .iter()
-            .filter(|candidate| candidate.identity == row.identity);
-        let selected = matching.next().ok_or(Failure("stale_result"))?;
-        if matching.next().is_some() {
-            return Err(Failure("ambiguous"));
-        }
-        if selected.label != row.label || selected.secondary != row.secondary {
-            return Err(Failure("stale_result"));
-        }
+        let selected = Self::select_candidate(p, last, &page, row)?;
         let existing = self.inner.lock().tabs.keys().copied().collect::<Vec<_>>();
         let popups = self
-            .act(tab, Some((&page, selected.target)), |target| {
+            .bound_action(tab, &page, selected.target, |target| {
                 target
                     .map(|target| Step::Click { target })
                     .into_iter()
@@ -759,18 +926,38 @@ impl Flow<'_> {
             }
             _ => return Err(Failure("origin_denied")),
         };
-        let (_, mut data) = self
+        let (verified_page, mut data) = self
             .observe(detail, |new| {
                 if p.binding() == Binding::Products
                     && (new.top.number == page.top.number || new.top.url.as_str() == "about:blank")
                 {
                     return Ok(Observation::waiting_for_detail());
                 }
-                new.detail(p, &last.query, selected)
+                new.detail(p, &last.query, &selected)
             })
             .await?;
+        let place = if p.visit.is_some() {
+            let key = verified_page
+                .place_id(p, &last.query)
+                .ok_or(Failure("detail_mismatch"))?
+                .to_owned();
+            if menu {
+                self.add_menu(
+                    detail,
+                    &verified_page,
+                    &last.query,
+                    &selected,
+                    &key,
+                    &mut data,
+                )
+                .await?;
+            }
+            Some(key)
+        } else {
+            None
+        };
         data["item_id"] = json!(id);
-        Ok(data)
+        Ok((data, place))
     }
 }
 

@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from fixture import Fixture, Mirror, fixture_digest
-from public_cases import CASES, check_detail, limit, selected
+from public_cases import CASES, MAP_QUERY, check_detail, compare_places, limit, selected
 
 BIN = "budeul-browser"
 HOST = "127.0.0.1"
@@ -20,7 +20,7 @@ SITE_TOOLS = "navermap_search,navermap_detail,navershopping_search,navershopping
 FIXTURE_PORT = 19327
 
 
-def inside(public, bench, kind, update):
+def inside(public, bench, kind, update, compare):
     server = None
     if not public:
         server = ThreadingHTTPServer((HOST, FIXTURE_PORT), Fixture)
@@ -121,6 +121,8 @@ def inside(public, bench, kind, update):
                         else "other",
                     )
                 raise SystemExit(3)
+            if compare:
+                return compare_places(data["items"], lambda *a: cli(*prefix, *a, ok=None)["data"])
             for item in selected(q, data["items"]):
                 detail = cli(*prefix, site, "detail", item["item_id"], ok=None)["data"]
                 print(
@@ -136,7 +138,7 @@ def inside(public, bench, kind, update):
                 )
                 check_detail(site, item, detail)
             return
-        from places import check_places
+        from places import check_places, check_visits
         from shopping import check_offers
 
         def tool(*args, ok=True):
@@ -154,6 +156,7 @@ def inside(public, bench, kind, update):
             if site == "navermap":
                 # Same-document reuse requires the map tab to still be active.
                 check_places(tool, Fixture)
+                check_visits(tool, Fixture)
         default = cli(*prefix, "navermap", "search", "default-limit", "--call-id", "retry-default")
         implicit = cli(
             *prefix,
@@ -173,7 +176,7 @@ def inside(public, bench, kind, update):
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
-        assert Fixture.visits == ["", "visitor=qa", "visitor=qa", "visitor=qa", ""], "a previous generation left a visitor cookie"
+        assert Fixture.visits == ["", *(["visitor=qa"] * 7), ""], "a previous generation left a visitor cookie"
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
         cli(*WS, "workspace", "close", ws)
@@ -289,7 +292,7 @@ def public_extension(cli, ws, prefix):
     )
 
 
-def host(image, public, bench, kind, update=False):
+def host(image, public, bench, kind, update=False, compare=False):
     def run(*command, **options):
         return subprocess.run(["podman", *command], check=True, **options)
 
@@ -301,7 +304,7 @@ def host(image, public, bench, kind, update=False):
         folder = Path(tmp) / "qa"
         folder.mkdir()
         here = Path(__file__).resolve().parent
-        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py", "places.py"]:
+        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py", "places.py", "visit_pages.py"]:
             (folder / filename).write_bytes((here / filename).read_bytes())
         opts = [
             "--env",
@@ -362,6 +365,7 @@ def host(image, public, bench, kind, update=False):
                 str(bench),
                 *(["--public", *public] if public else []),
                 *(["--rule-update"] if update else []),
+                *(["--compare"] if compare else []),
             )
         finally:
             logs = subprocess.run(["podman", "logs", name], text=True, check=False, capture_output=True)
@@ -383,12 +387,15 @@ if __name__ == "__main__":
     parser.add_argument("--inside", action="store_true")
     parser.add_argument("--image", default="localhost/budeul-browser:dev")
     parser.add_argument("--public", nargs=2)
+    parser.add_argument("--compare", action="store_true")
     parser.add_argument(
         "--rule-update", action="store_true", help="use the repository rules from a temporary signed mirror"
     )
     parser.add_argument("--benchmark", type=int, choices=[0, 1, 5], default=0)
     parser.add_argument("--kind", choices=["generic", "site", "regular"], default="site")
     args = parser.parse_args()
+    if args.compare and args.public != ["navermap", MAP_QUERY]:
+        parser.error("--compare requires the public Map comparison case")
     if args.rule_update and not args.public:
         parser.error("--rule-update requires a public scenario")
     if args.public and (args.benchmark or args.kind == "generic"):
@@ -396,7 +403,7 @@ if __name__ == "__main__":
     if args.public and args.public[1] not in CASES.get(args.public[0], ()):
         parser.error("unsupported public QA request")
     if args.inside:
-        inside(args.public, args.benchmark, args.kind, args.rule_update)
+        inside(args.public, args.benchmark, args.kind, args.rule_update, args.compare)
     else:
         if args.benchmark:
             from fixture import packages
@@ -406,5 +413,5 @@ if __name__ == "__main__":
         if not args.public and not args.benchmark:
             host(args.image, None, 0, "regular")
         host(
-            args.image, args.public, args.benchmark, "regular" if args.benchmark else "site", args.rule_update
+            args.image, args.public, args.benchmark, "regular" if args.benchmark else "site", args.rule_update, args.compare
         )
