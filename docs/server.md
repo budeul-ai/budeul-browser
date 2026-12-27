@@ -41,10 +41,10 @@ podman exec --user 65534:65534 budeul-browser-dev budeul-browser snapshot
 
 The [release packages](https://github.com/budeul-ai/budeul-browser/releases) include standalone CLI archives for macOS arm64 and Linux amd64 and arm64. The Linux archives also include the daemon.
 
-For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.2.0 from a checkout, run the following in place of the build and start commands above.
+For a prebuilt container, sign in to GHCR with package read access. The image tag omits the leading `v`. Both Linux architectures use the same tag. For example, to start version 0.2.1 from a checkout, run the following in place of the build and start commands above.
 
 ```sh
-version=0.2.0
+version=0.2.1
 image="ghcr.io/budeul-ai/budeul-browser:$version"
 podman pull "$image"
 podman tag "$image" "localhost/budeul-browser:$version"
@@ -154,7 +154,7 @@ Every conversation of the profile shares the resulting sign-in. Passkeys, HTTP a
 - `scripts/check.sh` runs formatting, linting, unit tests, dependency checks, and offline Kubernetes checks.
 - `scripts/e2e.sh` builds and tests Chromium in disposable containers. `qa/server-workspaces/run.sh` exercises [parallel workspaces](../qa/server-workspaces/README.md) on a local image. `qa/secure-input/run.sh` signs in [from a conversation](../qa/secure-input/README.md), through the input area, to a test site.
 - `qa/run.sh eval` evaluates agent tasks. `qa/run.sh bench` measures latency without a model. See the [QA guide](../qa/README.md) for prerequisites.
-- The [release workflow](../.github/workflows/release.yml) builds and tests desktop packages and Linux images on pull requests to `main`. A matching `vMAJOR.MINOR.PATCH` tag publishes the archives, checksums, and container images after verification.
+- [CI](../.github/workflows/ci.yml) selects Linux checks for pull requests and verifies affected Mac builds after merge. The [release workflow](../.github/workflows/release.yml) checks all platforms on manual runs and release tags. A matching `vMAJOR.MINOR.PATCH` tag publishes the archives, checksums, and container images after verification.
 
 ## Third-party notices
 

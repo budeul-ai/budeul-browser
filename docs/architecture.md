@@ -243,7 +243,7 @@ CLI의 `health`와 `health --ready`는 HTTP 상태와 JSON 본문을 함께 검�
 
 `nb-cli`는 [스킬 진입점](../skills/budeul-browser/SKILL.md)과 [도구 사용 안내](../skills/budeul-browser/guide.md)를 빌드할 때 포함한다. `skill` 하위 명령은 로컬에서 처리하며 소켓에 연결하거나 인증 파일을 읽지 않는다. `skill`은 버전과 안내를 출력한다. 실행 파일을 갱신하면 같은 진입점으로 새 안내를 읽을 수 있다. 사용자가 지정한 사이트 도구의 범위에서 멈추는 규칙은 CLI와 MCP의 공통 스킬에 둔다. 일반 프로필의 기본 도구는 그대로 제공되므로 플러그인의 도구 선택만으로 사이트 전체를 격리할 수 없다.
 
-`skill install`의 기본 대상은 `~/.agents/skills/budeul-browser/SKILL.md`와 `~/.claude/skills/budeul-browser/SKILL.md`다. `--target codex|claude|all`은 `install`, `status`, `uninstall`에 공통이다. 선택한 경로를 먼저 검사하고 사용자 파일과 링크를 덮어쓰지 않는다. 새 파일은 같은 디렉터리 안에서 기록을 마친 뒤 공개한다. v0.1.1과 v0.1.2가 배포한 공통 진입점은 별도로 보관한다. 홈 디렉터리 잠금 아래에서 이전 원본을 교체하기 직전에 소유자와 단일 링크, 파일 내용과 경로를 다시 확인한다. 이전 원본은 같은 디렉터리에서 원자적으로 교체한다. 제거할 때도 선택한 파일의 내용이 배포본과 일치하는지 확인하고 다른 파일은 남겨 둔다.
+`skill install`의 기본 대상은 `~/.agents/skills/budeul-browser/SKILL.md`와 `~/.claude/skills/budeul-browser/SKILL.md`다. `--target codex|claude|all`은 `install`, `status`, `uninstall`에 공통이다. 선택한 경로를 먼저 검사하고 사용자 파일과 링크를 덮어쓰지 않는다. 새 파일은 같은 디렉터리 안에서 기록을 마친 뒤 공개한다. v0.1.1과 v0.1.2의 공통 진입점, v0.2.0의 진입점을 각각 보관한다. 이전 배포본의 전체 바이트가 일치해야 교체할 수 있다. 홈 디렉터리 잠금 아래에서 이전 원본을 교체하기 직전에 소유자와 단일 링크, 파일 내용과 경로를 다시 확인한다. 이전 원본은 같은 디렉터리에서 원자적으로 교체한다. 제거할 때도 선택한 파일의 내용이 배포본과 일치하는지 확인하고 다른 파일은 남겨 둔다.
 
 ### 외부 플러그인 실행 경로
 

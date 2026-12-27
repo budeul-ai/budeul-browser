@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 const CLI: &str = env!("CARGO_BIN_EXE_budeul-browser");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PREVIOUS: &[u8] = include_bytes!("../compat/skill-v0.1.txt");
+const V020: &[u8] = include_bytes!("../compat/skill-v0.2.0.txt");
 const SKILL: &[u8] = include_bytes!("../../../skills/budeul-browser/SKILL.md");
 const GUIDE: &str = include_str!("../../../skills/budeul-browser/guide.md");
 const CODEX: &str = ".agents/skills/budeul-browser/SKILL.md";
@@ -191,6 +192,46 @@ fn only_unchanged_previous_launchers_are_updated() {
     );
     assert!(!codex.exists());
     assert_eq!(fs::read(claude).unwrap(), SKILL);
+}
+
+#[test]
+fn both_released_skill_versions_upgrade_together_without_overwriting_an_edit() {
+    let home = Home::new();
+    let codex = home.0.join(CODEX);
+    let claude = home.0.join(CLAUDE);
+    write(&codex, PREVIOUS);
+    let mut custom = V020.to_vec();
+    custom[0] = b'!';
+    write(&claude, &custom);
+    home.check(
+        &["install"],
+        1,
+        &[("codex", "outdated", false), ("claude", "conflict", false)],
+    );
+    assert_eq!(fs::read(&codex).unwrap(), PREVIOUS);
+    assert_eq!(fs::read(&claude).unwrap(), custom);
+    write(&claude, V020);
+    home.check(
+        &["status"],
+        1,
+        &[("codex", "outdated", false), ("claude", "outdated", false)],
+    );
+    home.check(
+        &["install"],
+        0,
+        &[("codex", "installed", true), ("claude", "installed", true)],
+    );
+    for path in [&codex, &claude] {
+        assert_eq!(fs::read(path).unwrap(), SKILL);
+    }
+    home.check(
+        &["install"],
+        0,
+        &[
+            ("codex", "installed", false),
+            ("claude", "installed", false),
+        ],
+    );
 }
 
 #[test]

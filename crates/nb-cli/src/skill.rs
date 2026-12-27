@@ -20,9 +20,12 @@ use crate::{Exit, Failure, print};
 const NAME: &str = "budeul-browser";
 const FILE: &str = "SKILL.md";
 const SKILL: &[u8] = include_bytes!("../../../skills/budeul-browser/SKILL.md");
-// These two releases shipped exactly the same launcher. Never infer a
-// managed file from a name, version string, byte count or front matter.
-const PREVIOUS: &[u8] = include_bytes!("../compat/skill-v0.1.txt");
+// v0.1.1 and v0.1.2 shipped the same launcher. Only exact released
+// bytes identify a managed file. A size match alone never does.
+const PREVIOUS: &[&[u8]] = &[
+    include_bytes!("../compat/skill-v0.1.txt"),
+    include_bytes!("../compat/skill-v0.2.0.txt"),
+];
 const GUIDE: &str = include_str!("../../../skills/budeul-browser/guide.md");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -273,7 +276,8 @@ fn inspect(dir: &File) -> io::Result<Status> {
     if !meta.is_file()
         || meta.uid() != Uid::effective().as_raw()
         || meta.nlink() != 1
-        || (meta.len() != SKILL.len() as u64 && meta.len() != PREVIOUS.len() as u64)
+        || (meta.len() != SKILL.len() as u64
+            && !PREVIOUS.iter().any(|old| meta.len() == old.len() as u64))
     {
         return Ok(Status::Conflict);
     }
@@ -286,7 +290,7 @@ fn inspect(dir: &File) -> io::Result<Status> {
     }
     Ok(if bytes == SKILL {
         Status::Installed
-    } else if bytes == PREVIOUS {
+    } else if PREVIOUS.contains(&bytes.as_slice()) {
         Status::Outdated
     } else {
         Status::Conflict
