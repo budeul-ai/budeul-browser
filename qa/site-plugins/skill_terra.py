@@ -26,7 +26,7 @@ from terra import (
     start_model,
     timeout,
 )
-from terra_pages import ORIGIN, TASKS, make_case
+from terra_pages import ORIGIN, TASKS, VISITS, make_case
 
 EXTRA = ("basic-map", "basic-shop", "shop-stop", "erp-order", "erp-limited")
 CASES = (*TASKS, *EXTRA)
@@ -65,7 +65,7 @@ class CLI:
 
     def __init__(self, stack, image, case):
         task = case["task"]
-        public = task in TASKS or task == "shop-stop"
+        public = task in TASKS or task in VISITS or task == "shop-stop"
         self.conn = Connection(
             stack, image, dict(case, task=case.get("fixture", task)), public, cli_only=True
         )
@@ -209,7 +209,7 @@ def make_trial(name, repeat):
     if name in ("basic-map", "basic-shop"):
         case["fixture"] = task
         case["task"] = name
-    elif task in TASKS:
+    elif task in TASKS or task in VISITS:
         case["prompt"] = case["prompt"].split(" 검색 시작 주소는")[0]
     return case
 
@@ -282,7 +282,7 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--transport", choices=("cli", "mcp"), default="cli")
-    parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument("--case", choices=(*CASES, *VISITS), action="append")
     parser.add_argument("--repeat", type=int, default=1, choices=range(1, 6))
     args = parser.parse_args()
     if args.case and len(set(args.case)) != len(args.case):

@@ -11,11 +11,14 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 PORT = 19327
 ORIGIN = f"http://127.0.0.1:{PORT}"
 TASKS = ("map-category", "map-address", "map-empty", "shop-lowest", "shop-price", "shop-mismatch")
+# Opt-in skill trials. Their two-detail audit differs from the single-detail benchmark.
+VISITS = ("map-visit", "map-closing")
 AUDIT = Path("/tmp/site-model-audit.jsonl")
 
 
 def make_case(task, repeat):
-    rng = random.Random(f"site-comparison-v1/{task}/{repeat}")
+    seed = "visit" if task in VISITS else task
+    rng = random.Random(f"site-comparison-v1/{seed}/{repeat}")
     if task == "shop-stop":
         return {
             "task": task,
@@ -48,7 +51,20 @@ def make_case(task, repeat):
         ]
         target = rows[0]
         ad = {"name": "광장정원", "kind": "한식", "detail": "상점길 20"}
-        if task == "map-category":
+        if task in VISITS:
+            # Both cases have exactly the same search results. Only the details differ.
+            query = ("햇살역 한식", "한들역 한식", "소담역 한식")[(repeat - 1) % 3]
+            rows[2]["kind"] = "한식"
+            target, closed = (rows[2], rows[0]) if repeat % 2 else (rows[0], rows[2])
+            closed["hours"] = "영업 종료 · 11시 영업 시작" if repeat % 2 else "오늘 휴무"
+            target["hours"] = "영업 중 · 지금 주문 가능" if task == "map-visit" else "곧 영업 종료 · 22시 영업 종료"
+            instruction = (
+                "지금 식사하려고 합니다. 광고를 제외한 한식집 두 곳의 상세를 비교하고 "
+                "지금 주문 가능한 곳의 지점명까지 포함한 전체 이름만 답하세요. "
+                "확인할 수 없으면 ‘확인 불가’만 답하세요."
+            )
+            expected = target["name"] if task == "map-visit" else "확인 불가"
+        elif task == "map-category":
             instruction = "광고를 빼고 업종이 한식인 곳의 지점명까지 포함한 전체 이름만 답하세요."
             expected = target["name"]
         elif task == "map-address":
@@ -102,7 +118,7 @@ def make_case(task, repeat):
         "prompt": prompt,
         "expected": expected,
         "target": target.get("id"),
-        "detail": task in ("map-address", "shop-price", "shop-mismatch"),
+        "detail": task in VISITS or task in ("map-address", "shop-price", "shop-mismatch"),
     }
 
 
@@ -177,11 +193,13 @@ class Surface(BaseHTTPRequestHandler):
             term = unquote(p.split("/")[3])
             return (
                 f"""<iframe title="Naver Place Search" width=470 height=390 src="/place/list?query={quote(term, safe="")}"></iframe>
-            <script>onmessage=e=>{{
+            <script>const searchPath=location.pathname;onmessage=e=>{{
               if(e.origin!==location.origin || !/^50[0-3]$/.test(e.data))return;
-              history.pushState(null,'',location.pathname+'/place/'+e.data);
-              let frame=document.createElement('iframe');frame.width=470; frame.height=380;
-              frame.title='Naver Place Entry';frame.src='/place/'+e.data+'/home';document.body.append(frame);
+              history.pushState(null,'',searchPath+'/place/'+e.data);
+              let frame=document.getElementById('entry') || document.createElement('iframe');
+              frame.id='entry';frame.width=470;frame.height=380;
+              frame.title='Naver Place Entry';frame.src='/place/'+e.data+'/home';
+              if(!frame.isConnected)document.body.append(frame);
             }}</script>""",
                 None,
             )
@@ -210,8 +228,9 @@ class Surface(BaseHTTPRequestHandler):
             return html + "</ul>", {"search": q}
         for row in [case["ad"], *case["rows"]]:
             if p == f"/place/{row['id']}/home":
+                hours = f"<p>영업시간</p><button>{row['hours']}</button>" if "hours" in row else ""
                 return (
-                    f"<h1>{row['name']}</h1><p>{row['name']} · {row['kind']}</p><p>주소</p><button>{row['detail']}</button>",
+                    f"<h1>{row['name']}</h1><p>{row['name']} · {row['kind']}</p><p>주소</p><button>{row['detail']}</button>{hours}",
                     {"opened": row["id"]},
                 )
             if p == f"/shop/products/{row['id']}":
