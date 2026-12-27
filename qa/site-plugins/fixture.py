@@ -148,8 +148,18 @@ class Fixture(BaseHTTPRequestHandler):
                 header = "<h2>다른 추천</h2>" + header
             if branch == "415":
                 header = f"<p>후기 · {name} · {category}</p>"
-            return (f"<h1>{title}</h1>{header}<p>주소</p><button>예시로 {branch}</button>"
-                    "<p>영업시간</p><button>오늘 11시부터</button>"
+            address = f"<p>주소</p><button>예시로 {branch}</button>"
+            hours = "<p>영업시간</p><button>오늘 11시부터</button>"
+            if branch in ("410", "411"):
+                # A matching heading can precede either field. Never fill a
+                # gap with data in the next section or click the place twice.
+                early, late = (address, hours) if branch == "410" else (hours, address)
+                return (f"<h1>{title}</h1>{header}{early}<template id='late'>{late}</template>"
+                        "<h2>관련 매장</h2><p>주소</p><button>다른 주소</button>"
+                        "<p>영업시간</p><button>다른 매장 시간</button>"
+                        "<script>setTimeout(()=>{const t=document.getElementById('late');"
+                        "t.replaceWith(t.content)},420)</script>")
+            return (f"<h1>{title}</h1>{header}{address}{hours}"
                     "<h2>관련 매장</h2><p>주소</p><button>다른 매장 주소</button><p>단체석</p>")
         if u.path in ("/shop", "/ns/search"):
             form = f'<form action="/ns/search"><input name=query aria-label="검색어 입력" value="{escape(query)}"></form>'

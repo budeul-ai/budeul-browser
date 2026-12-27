@@ -250,6 +250,7 @@ def exercise(app, root, mirror, public, rounds=0, compare=False):
         {"name": "navermap_detail", "arguments": {"item_id": item["item_id"]}},
     )
     assert res["structuredContent"]["address"] == "예시로 10", res
+    assert res["structuredContent"]["hours"] is None, res
     print(
         "PASS CLI → stdio → HTTP replay, current-document observation, map detail",
         flush=True,

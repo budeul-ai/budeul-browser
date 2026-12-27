@@ -912,6 +912,7 @@ impl Flow<'_> {
     ) -> Result<(Page, Value)> {
         let p = self.package()?;
         let mut ready = visit::MenuReady::default();
+        let mut incomplete = None;
         self.observe(tab, |page| {
             if p.binding() == Binding::Products
                 && (page.top.number == source.top.number || page.top.url.as_str() == "about:blank")
@@ -924,6 +925,31 @@ impl Flow<'_> {
                     ready = visit::MenuReady::default();
                 } else if !ready.sample(page, p)? {
                     return Ok(Observation::waiting_for_detail());
+                }
+            }
+            // A store's header often precedes its address or hours. Wait
+            // only for absent fields. Never combine two samples or click again.
+            if p.visit.is_some()
+                && let Observation::Ready(ref data) = observed
+            {
+                let missing = data["address"].is_null() || data["hours"].is_null();
+                if missing || incomplete.is_some() {
+                    let panel = p
+                        .detail
+                        .frame_title
+                        .as_deref()
+                        .ok_or(Failure("layout_changed"))?;
+                    let (_, frame) = page.panel(panel, &p.detail.origins)?;
+                    let (doc, entry, since) = incomplete
+                        .get_or_insert_with(|| (page.top.number, frame.clone(), Instant::now()));
+                    if *doc != page.top.number || entry != frame {
+                        return Err(Failure("detail_mismatch"));
+                    }
+                    if missing && since.elapsed() < Duration::from_secs(1) {
+                        return Ok(Observation::Pending {
+                            on_timeout: Ok(data.clone()),
+                        });
+                    }
                 }
             }
             Ok(observed)

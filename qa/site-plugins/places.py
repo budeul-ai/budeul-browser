@@ -37,7 +37,7 @@ def check_places(tool, fixture):
             assert detail == {"status": "detail_mismatch"}, (branch, detail)
         assert requests[start:].count(f"/place/{branch}/home") == 1, branch
     assert requests[start:].count("/place/list") == 1
-    print("PASS one map search, two exact details, five mismatches withheld, one click per place", flush=True)
+    print("PASS one search, delayed hours and address, five mismatches withheld, one click per place", flush=True)
 
 
 def check_visits(tool, fixture, replay=None):
