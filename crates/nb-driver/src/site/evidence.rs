@@ -18,6 +18,16 @@ pub(super) struct Document {
     pub loader: String,
     pub url: Url,
 }
+
+impl Document {
+    pub(super) fn same_location(&self, next: &Self, display_keys: &[&str]) -> bool {
+        self.number == next.number
+            && self.id == next.id
+            && self.loader == next.loader
+            && (self.url == next.url || viewport_change(&self.url, next.url.as_str(), display_keys))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Proof {
     pub top: Document,
@@ -58,11 +68,113 @@ fn one_index(matches: impl Iterator<Item = usize>) -> Result<usize> {
     }
     Ok(hit)
 }
+
+/// A centre/zoom update can race a place click. This classification permits
+/// a new *read* only. The next input goes through the full URL check again.
+pub(super) fn viewport_change(old: &Url, new: &str, keys: &[&str]) -> bool {
+    let Ok(next) = web(new) else { return false };
+    if &next == old
+        || old[..url::Position::AfterPath] != next[..url::Position::AfterPath]
+        || old.fragment() != next.fragment()
+    {
+        return false;
+    }
+    let rest = |u: &Url| {
+        u.query_pairs()
+            .filter(|(k, _)| !keys.contains(&k.as_ref()))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect::<Vec<_>>()
+    };
+    let slots = |u: &Url, key: &str| {
+        u.query_pairs()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut changed = false;
+    for key in keys {
+        let a = slots(old, key);
+        let b = slots(&next, key);
+        if a.len() > 1 || b.len() > 1 {
+            return false;
+        }
+        changed |= a != b;
+    }
+    changed && rest(old) == rest(&next)
+}
+
+fn same_label(a: &Node, b: &Node) -> bool {
+    a.role == b.role
+        && a.name == b.name
+        && a.said() == b.said()
+        && a.value == b.value
+        && a.href == b.href
+        && a.anchor == b.anchor
+        && (a.flags ^ b.flags)
+            & (flag::DISABLED
+                | flag::READONLY
+                | flag::SECRET
+                | flag::AD
+                | flag::SELECTED
+                | flag::FOCUSED
+                | flag::UNDRAWN
+                | flag::REFABLE)
+            == 0
+}
 fn child(tree: &Tree, i: usize) -> std::ops::Range<usize> {
     i + 1..tree.nodes[i].end as usize
 }
 
 impl Page {
+    fn same_target(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
+        let stale = Failure("stale_result");
+        if !self.top.same_location(&fresh.top, keys)
+            || self.capture.stamp.input != fresh.capture.stamp.input
+        {
+            tracing::debug!(stage = "map_document_changed", "site verification");
+            return Err(stale);
+        }
+        let prior = &self.nodes()[i];
+        let source = self.frames[usize::from(prior.frame)]
+            .as_ref()
+            .ok_or(stale)?;
+        let frame = if prior.frame == 0 {
+            0
+        } else {
+            let pos = fresh
+                .frames
+                .iter()
+                .position(|f| f.as_ref() == Some(source))
+                .ok_or(stale)?;
+            u16::try_from(pos).map_err(|_| stale)?
+        };
+        one_index(fresh.nodes().iter().enumerate().filter_map(|(index, n)| {
+            (n.frame == frame && n.backend == prior.backend && same_label(prior, n))
+                .then_some(index)
+        }))
+        .map_err(|_| {
+            tracing::debug!(stage = "map_target_changed", "site verification");
+            stale
+        })
+    }
+
+    /// A map redraw can move unrelated labels. Keep identity, state and
+    /// document checks, then resolve the exact action from its own evidence.
+    pub(super) fn rebind(
+        &self,
+        i: usize,
+        fresh: &Self,
+        keys: &[&str],
+        resolve: impl FnOnce(&Self) -> Result<Option<usize>>,
+    ) -> Result<usize> {
+        let index = self.same_target(i, fresh, keys)?;
+        if resolve(fresh)? != Some(index) {
+            tracing::debug!(stage = "map_context_changed", "site verification");
+            return Err(Failure("stale_result"));
+        }
+        Ok(index)
+    }
+
     pub fn new(
         inner: &Inner,
         tab: TabId,
@@ -181,6 +293,20 @@ impl Page {
                     .clone();
                 source.set_fragment(None);
                 url.set_fragment(None);
+                if node.role == "tab"
+                    && let Some(visit) = &p.visit
+                    && node.said() == visit.menu_tab
+                    && source.origin() == url.origin()
+                    && p.detail
+                        .origins
+                        .contains(&source.origin().ascii_serialization())
+                    && p.detail.paths.iter().any(|path| {
+                        parse_path(path, &source)
+                            .is_some_and(|home| menu_path(visit, &url, home.id))
+                    })
+                {
+                    return Ok(());
+                }
                 if source != url {
                     return Err(Failure("origin_denied"));
                 }
@@ -190,6 +316,12 @@ impl Page {
     }
 
     pub fn field(&self, p: &Package) -> Result<usize> {
+        self.search_input(p, None)
+    }
+
+    /// A placeholder may disappear on input. Consider an unnamed control
+    /// only when it is the focused original. Still count any named matches.
+    pub(super) fn search_input(&self, p: &Package, known: Option<i64>) -> Result<usize> {
         let start = web(&p.start)?;
         if self.top.url.as_str() == "about:blank" {
             return Err(Failure("unverified_query"));
@@ -208,14 +340,18 @@ impl Page {
         one_index(self.nodes().iter().enumerate().filter_map(|(i, n)| {
             (n.frame == 0
                 && n.role == p.search.input_role
-                && p.search.input_names.iter().any(|k| k == n.name.as_ref())
+                && (p.search.input_names.iter().any(|k| k == n.name.as_ref())
+                    || (known == Some(n.backend)
+                        && n.name.is_empty()
+                        && n.has(flag::FOCUSED)
+                        && n.value.as_deref().is_some_and(|v| !v.is_empty())))
                 && n.has(flag::REFABLE)
                 && !n.has(flag::SECRET | flag::DISABLED | flag::READONLY | flag::UNDRAWN))
             .then_some(i)
         }))
     }
 
-    fn panel(&self, name: &str, hosts: &[String]) -> Result<(u16, &Document)> {
+    pub(super) fn panel(&self, name: &str, hosts: &[String]) -> Result<(u16, &Document)> {
         let tree = &self.capture.tree;
         let owner = one_index(self.nodes().iter().enumerate().filter_map(|(i, n)| {
             (n.frame == 0 && n.role == "iframe" && n.name.as_ref() == name).then_some(i)
@@ -411,11 +547,25 @@ impl Page {
         }
     }
 
-    fn visible_fields(&self, frame: u16) -> Vec<&Node> {
+    pub(super) fn visible_fields(&self, frame: u16) -> Vec<&Node> {
         self.nodes()
             .iter()
             .filter(|n| n.frame == frame && !n.has(flag::UNDRAWN | flag::SECRET))
             .collect()
+    }
+
+    pub(super) fn place_id(&self, p: &Package, query: &str) -> Option<&str> {
+        if self.top.url.origin() != web(&p.start).ok()?.origin() {
+            return None;
+        }
+        let pattern = p.detail.top_path.as_deref()?;
+        if pattern.split('/').count() != self.top.url.path().split('/').count() {
+            return None;
+        }
+        match top_path(&self.top.url, Some(pattern), query)? {
+            Top::Entry(id) => Some(id),
+            Top::List => None,
+        }
     }
 
     fn place_detail(&self, p: &Package, q: &str, row: &Row) -> Result<Observation<Value>> {
@@ -540,6 +690,16 @@ fn ancestor(nodes: &[Node], index: usize, role: &str) -> bool {
 struct DetailPath<'a> {
     id: &'a str,
     store: Option<&'a str>,
+}
+
+pub(super) fn menu_path(v: &nb_plugin::VisitRules, url: &Url, id: &str) -> bool {
+    menu_id(v, url) == Some(id)
+}
+
+pub(super) fn menu_id<'a>(v: &nb_plugin::VisitRules, url: &'a Url) -> Option<&'a str> {
+    v.menu_paths
+        .iter()
+        .find_map(|pattern| parse_path(pattern, url).map(|part| part.id))
 }
 
 fn parse_path<'a>(pattern: &str, url: &'a Url) -> Option<DetailPath<'a>> {

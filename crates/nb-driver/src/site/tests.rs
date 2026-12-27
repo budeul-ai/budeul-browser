@@ -90,3 +90,247 @@ async fn detail_retries_a_redraw_without_repeating_input_or_ignoring_revocation(
     assert_eq!(result, Err(Failure("unverified_query")));
     assert!((2..=100).contains(&reads));
 }
+
+pub(super) async fn read_pair() -> (Recorded, Page, Page) {
+    let recording = Recorded::open("hostile-text").await;
+    let inner = &recording.driver.inner;
+    let tab = inner.lock().pick_tab(None).unwrap();
+    let request = Request {
+        visitor: true,
+        call: &nb_api::new_call_id("view").unwrap(),
+        tool: "sample_places_detail".parse().unwrap(),
+        pin: &places(),
+        cancel: &Cancel::new(),
+        authorize: &|| Ok(()),
+    };
+    let flow = Flow {
+        inner,
+        request: &request,
+    };
+    let before = flow.inspect(tab).await.unwrap();
+    let after = flow.inspect(tab).await.unwrap();
+    (recording, before, after)
+}
+
+#[tokio::test(start_paused = true)]
+async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
+    let (recording, before, mut after) = read_pair().await;
+    let i = before
+        .nodes()
+        .iter()
+        .position(|n| n.frame == 0 && n.has(crate::tree::flag::REFABLE))
+        .unwrap();
+    after.top.url.query_pairs_mut().append_pair("c", "new");
+    let same = |_: &Page| Ok(Some(i));
+    assert_eq!(before.rebind(i, &after, &["c"], same), Ok(i));
+    // Even an identical target is invalid if its original context no
+    // longer resolves it or has become ambiguous.
+    assert_eq!(
+        before.rebind(i, &after, &["c"], |_| Ok(None)),
+        Err(Failure("stale_result"))
+    );
+    assert_eq!(
+        before.rebind(i, &after, &["c"], |_| Ok(Some(i + 1))),
+        Err(Failure("stale_result"))
+    );
+    let rules: nb_plugin::VisitRules = serde_json::from_slice(include_bytes!(
+        "../../../../qa/site-plugins/data/visit.json"
+    ))
+    .unwrap();
+    let mut target = before.nodes()[i].clone();
+    target.role = "tab".into();
+    target.name = "Menu".into();
+    target.shown = None;
+    assert_eq!(Recheck::new(&rules, &target).keys, ["view"]);
+    target.frame = 1;
+    let menu = Recheck::new(&rules, &target);
+    assert_eq!(menu.keys, ["view", "panel"]);
+    target.name = "Other".into();
+    assert_eq!(Recheck::new(&rules, &target).keys, ["view"]);
+    let original = Url::parse("https://map.example/find/abc/view/42?view=1&panel=home").unwrap();
+    let updated = "https://map.example/find/abc/view/42?view=2&panel=menu";
+    assert!(evidence::viewport_change(&original, updated, &menu.keys));
+    assert!(!evidence::viewport_change(&original, updated, &["view"]));
+    assert!(!evidence::viewport_change(
+        &original,
+        &updated.replace("42", "43"),
+        &menu.keys
+    ));
+    assert!(!evidence::viewport_change(
+        &original,
+        &format!("{updated}&panel=home"),
+        &menu.keys
+    ));
+    after.capture.stamp.input += 1;
+    assert_eq!(
+        before.rebind(i, &after, &["c"], same),
+        Err(Failure("stale_result"))
+    );
+    after.capture.stamp.input -= 1;
+    after.top.number += 1;
+    assert_eq!(
+        before.rebind(i, &after, &["c"], same),
+        Err(Failure("stale_result"))
+    );
+    after.top.number -= 1;
+    after.capture.tree.nodes[i].name = "Another branch".into();
+    assert_eq!(
+        before.rebind(i, &after, &["c"], same),
+        Err(Failure("stale_result"))
+    );
+    assert_eq!(recording.sent("Input.dispatchMouseEvent"), 0);
+}
+
+#[test]
+fn only_a_view_change_can_trigger_a_pre_input_read() {
+    let url = Url::parse("https://start.example/path/123?query=a&c=1").unwrap();
+    assert!(evidence::viewport_change(
+        &url,
+        "https://start.example/path/123?c=2&query=a",
+        &["c"]
+    ));
+    for changed in [
+        "https://other.example/path/123?query=a&c=2",
+        "https://start.example/path/123?query=a&c=2&c=3",
+        "https://start.example/path/123?query=other&c=2",
+        "https://start.example/path/124?query=a&c=2",
+        "https://start.example/path/123?query=a&c=2#other",
+        "https://start.example/path/123?query=a&c=2&query=a",
+        "https://start.example/path/123?query=a&c=1",
+    ] {
+        assert!(!evidence::viewport_change(&url, changed, &["c"]));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn search_can_recheck_the_same_field_while_unrelated_map_text_changes() {
+    use crate::tree::flag;
+    let (recording, mut first, mut fresh) = read_pair().await;
+    let pin = places();
+    let Manifest::Search(p) = &pin.manifest else {
+        panic!("missing map fixture")
+    };
+    let i = first
+        .nodes()
+        .iter()
+        .position(|n| n.frame == 0 && n.has(flag::REFABLE))
+        .unwrap();
+    for page in [&mut first, &mut fresh] {
+        page.top.url = Url::parse(&p.start).unwrap();
+        let field = &mut page.capture.tree.nodes[i];
+        field.role = "combobox".into();
+        field.name = "Search".into();
+        field.shown = None;
+        field.flags = flag::REFABLE | flag::FOCUSED;
+    }
+    fresh.top.url.query_pairs_mut().append_pair("c", "moving");
+    let mut other = fresh.nodes()[i].clone();
+    other.backend += 1001;
+    other.role = "text".into();
+    other.name = "New map caption".into();
+    other.flags = 0;
+    fresh.capture.tree.nodes.push(other);
+    let stale = Err(Failure("stale_result"));
+    let backend = first.nodes()[i].backend;
+    let resolve = |page: &Page| {
+        page.search_input(p, Some(backend))
+            .map(Some)
+            .map_err(|_| Failure("stale_result"))
+    };
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), Ok(i));
+    for page in [&mut first, &mut fresh] {
+        let field = &mut page.capture.tree.nodes[i];
+        field.name = "".into();
+        field.value = Some("Example".into());
+    }
+    // A vanished placeholder cannot be used to discover a field at rest.
+    assert!(fresh.field(p).is_err());
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), Ok(i));
+    let saved = fresh.nodes()[i].clone();
+    fresh.capture.tree.nodes[i].value = Some("Other".into());
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    fresh.capture.tree.nodes[i].flags &= !flag::FOCUSED;
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    fresh.capture.tree.nodes[i].backend += 1002;
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
+    fresh.capture.tree.nodes[i] = saved.clone();
+    let mut duplicate = saved;
+    duplicate.backend += 1003;
+    duplicate.name = "Search".into();
+    fresh.capture.tree.nodes.push(duplicate);
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
+    assert_eq!(recording.sent("Input.dispatchKeyEvent"), 0);
+}
+
+#[test]
+fn a_late_panel_update_cannot_replay_a_step_or_redirect_a_click() {
+    let call = nb_api::new_call_id("pre-input").unwrap();
+    let request = Request {
+        visitor: true,
+        call: &call,
+        tool: "sample_places_detail".parse().unwrap(),
+        pin: &places(),
+        cancel: &Cancel::new(),
+        authorize: &|| Ok(()),
+    };
+    let old = Url::parse("https://start.example/find/a/view/12?panel=old").unwrap();
+    let current = "https://start.example/find/a/view/12?panel=new";
+    let mut step = StepSite {
+        call: call.clone(),
+        step: "click".into(),
+        action: Action::Click,
+        document: 1,
+        target: Some(crate::TargetSite {
+            node: 13,
+            document: 2,
+            ..Default::default()
+        }),
+        facts: nb_api::control::StepFacts {
+            step: 1,
+            origin: "https://start.example".into(),
+            url: current.into(),
+            title: String::new(),
+            target: None,
+            category: None,
+            approval_id: None,
+        },
+        form: None,
+        dialog: None,
+        key: String::new(),
+        opener_origin: None,
+        approval: None,
+    };
+    let check = |action: &StepSite| {
+        let moved = Recheck {
+            changed: AtomicBool::new(false),
+            keys: vec!["panel", "view"],
+        };
+        let guard = Restriction {
+            request: &request,
+            doc: 2,
+            node: 13,
+            top: 1,
+            url: Some(&old),
+            href: None,
+            moved: Some(&moved),
+        };
+        (
+            guard.before(action).unwrap_err().code,
+            moved.changed.load(Ordering::Relaxed),
+        )
+    };
+    assert_eq!(check(&step), (ErrorCode::PageChanged, true));
+    step.facts.step = 2;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.facts.step = 1;
+    step.action = Action::PressEnter;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.action = Action::Click;
+    step.target.as_mut().unwrap().node += 1;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.target.as_mut().unwrap().node -= 1;
+    step.facts.url = current.replace("/12", "/13");
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+}

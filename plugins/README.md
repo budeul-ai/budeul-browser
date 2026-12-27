@@ -145,6 +145,7 @@ budeul-browser --profile visitor --workspace "$ws" mcp
 | --- | --- | --- | --- |
 | `navermap search "정자역 회식"` | `navermap_search` | `query`, 선택적 `limit` | 장소명, 업종, 후보 ID |
 | `navermap detail "$item_id"` | `navermap_detail` | `item_id` | 장소명, 업종, 주소, 영업시간, 단체석 |
+| `navermap detail "$a" "$b" --menu --walk-from '정자역 신분당선'` | `navermap_detail` | `item_ids`, 선택적 `menu`, `walk_from` | 같은 검색의 장소 1~4곳, 메뉴별 원화 가격, 추천 도보 경로 |
 | `navershopping search "무선 마우스"` | `navershopping_search` | `query`, 선택적 `limit` | 상품명, 판매처, 가격, 배송비, 후보 ID |
 | `navershopping detail "$item_id"` | `navershopping_detail` | `item_id` | 상품명, 판매처, 상세 가격, 배송비, 옵션, 재고 상태 |
 
@@ -165,6 +166,30 @@ CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 
 업종으로 추릴 때는 `category`를 사용한다. 두 곳 이상을 반환한 검색의 `category_counts`는 응답 안에 있는 업종별 후보 수다. 예를 들어 `{"category":"일본식라면","count":5}`는 반환된 목록에 해당 업종이 다섯 곳 있다는 뜻이다. 추천 근거는 실제로 조회한 필드에 한정한다. 검색 순서만으로 거리·평점이나 맛을 추정하지 않는다. `hours`는 화면의 표시 문구이므로 하루 전체의 시간표가 아닐 수 있다.
 
 지금 방문하려는 경우 영업 종료·휴무·주문 마감인 곳은 제외한다. 영업시간이 표시되거나 곧 문을 닫는다고 해서 주문할 수 있다고 단정하지 않는다. 주문이 가능한 곳을 확인하지 못하면 이를 밝히고 다음에 방문할 후보를 구분한다. 확인된 조건이 같다면 그 기준으로는 우열을 가릴 수 없다고 설명한다.
+
+### 여러 매장의 도보 경로와 메뉴 비교
+
+지도 패키지 1.1.0과 브라우저 0.2.3 이상을 함께 사용한다. 설치 후 `budeul-browser plugin describe navermap`에서 활성 버전을 확인하고 대화에서 `budeul-browser plugin tools navermap_detail`의 입력 스키마에 `item_ids`가 있는지 확인한다. 브라우저 0.2.2 이하에서는 기존 1.0.4의 단일 장소 조회가 유지된다. 기존 설치의 메뉴와 길찾기 경로 추가는 소유자가 변경 범위와 해시를 검토한 뒤 `plugin update navermap --approve-scope <SHA256>`으로 승인한다. 승인 후 새 작업 공간에서 사용한다.
+
+```sh
+bb=budeul-browser
+ws=$("$bb" workspace ensure --thread-id nearby-lunch)
+"$bb" workspace open "$ws" --plugins navermap
+"$bb" --workspace "$ws" --json navermap search '정자역 라멘' --limit 10
+# 같은 검색의 응답에서 비교할 두 item_id를 a, b로 지정한 다음 실행한다.
+"$bb" --workspace "$ws" --json navermap detail "$a" "$b" --menu --walk-from '정자역 신분당선'
+```
+
+MCP에서 `navermap_detail`에 전달할 인자 형식이다. 실제 검색 결과의 ID를 사용한다.
+
+```json
+{"item_ids":["place_first","place_second"],"menu":true,"walk_from":"정자역 신분당선"}
+```
+
+- `item_id`와 `item_ids` 중 하나만 사용한다. 단건은 기존 객체, 배열은 요청한 순서의 `items`로 반환한다. CLI에서는 ID를 하나만 주면 단건이다. 같은 호출 ID로 같은 요청을 보내면 저장된 결과를 돌려준다.
+- `menu`를 켜면 선택된 매장의 메뉴 탭에서 메뉴명과 원화 가격을 확인한 항목을 최대 6개 반환한다. 다른 지점·리뷰·광고와 가격 범위는 제외한다. 일부 메뉴만 확인한 경우 전체 최저가나 현재 주문 가능 여부를 단정할 수 없다.
+- `walk_from`에는 출발할 장소명을 넣는다. 가능하면 역의 노선까지 지정한다. 같은 주소의 환승역을 노선 없이 요청하면 지도에 나온 첫 번째 노선을 기준으로 비교한다. `walk.from`에서 실제 출발지를 확인한다. 추천 경로의 미터 단위 거리(`distance_m`), 분 단위 시간(`duration_min`)과 단계(`steps`)를 반환한다. `truncated`가 참이면 24개 단계까지만 보인 결과다.
+- 선택한 정보를 확인할 수 없으면 해당 필드가 `null`인 `partial` 응답에 `menu_reason` 또는 `walk_reason`이 포함된다. 지점 불일치·로그인·차단·권한 회수는 비교를 중지하며 다른 매장의 값으로 채우지 않는다.
 
 ### 쇼핑 상세의 확인 기준
 
@@ -217,7 +242,8 @@ uv run --isolated --with cryptography python scripts/plugin-release.py --out "$m
   "$description" --sign-key "$root_a" --sign-key "$root_b"
 uv run --isolated --with cryptography python scripts/plugin-release.py --out "$mirror" index \
   --root "$mirror/1.root.json" --index-key "$index_key" --package-key "$package_key" \
-  --serial 1 --hours 48 --cli "$bb" ../budeul-browser-plugins/navermap/plugin.json ../budeul-browser-plugins/navershopping/plugin.json
+  --serial 1 --hours 48 --cli "$bb" ../budeul-browser-plugins/navermap/plugin.json \
+  ../budeul-browser-plugins/navermap/plugin.v2.json ../budeul-browser-plugins/navershopping/plugin.json
 ```
 
 패키지 내용을 `<sha256>.json`으로 먼저 배포하고 마지막에 `index.json`을 교체한다. 게시 경로는 읽기 전용으로 제공한다. 운영용 비밀 키는 배포 파일에 들어가지 않는다. 교체할 때 필요한 `N.root.json`은 과거 버전까지 제공한다. 정상 운영 중 색인은 변경이 없어도 하루 한 번 이상 새로 서명한다. 이 빌드에 연결된 별도 공개 배포 인프라는 없다.

@@ -111,6 +111,12 @@ pub(crate) struct Release {
     signature: String,
 }
 
+impl Release {
+    pub fn supported(&self) -> bool {
+        matches!(self.engine_api, 1 | 2)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Index {
@@ -273,9 +279,7 @@ impl Registry {
             .releases
             .iter()
             .filter(|r| {
-                r.id == id
-                    && (!compatible || r.engine_api == 1)
-                    && !index.revoked.contains(&r.sha256)
+                r.id == id && (!compatible || r.supported()) && !index.revoked.contains(&r.sha256)
             })
             .max_by_key(|r| version(&r.version).ok())
     }

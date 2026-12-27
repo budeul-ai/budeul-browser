@@ -67,6 +67,13 @@ impl Manifest {
         }
     }
 
+    pub(crate) fn engine_api(&self) -> u32 {
+        match self {
+            Self::Search(p) => p.engine_api,
+            Self::Workflow(p) => p.engine_api,
+        }
+    }
+
     pub(crate) fn scope(&self) -> Value {
         match self {
             Self::Workflow(p) => json!(p.permissions),
@@ -78,7 +85,12 @@ impl Manifest {
                 }
                 origins.sort();
                 origins.dedup();
-                json!({"origins":origins,"session":"public","actions":["navigate","read","fill","press","click"]})
+                let mut scope = json!({"origins":origins,"session":"public","actions":["navigate","read","fill","press","click"]});
+                if let Some(visit) = &p.visit {
+                    scope["menu_paths"] = json!(visit.menu_paths);
+                    scope["directions_path"] = json!(visit.directions_path);
+                }
+                scope
             }
         }
     }
@@ -118,9 +130,11 @@ impl Manifest {
     #[must_use]
     pub fn spec(&self, tool: ToolName) -> Option<Value> {
         match self {
-            Self::Search(p) if p.id.action(tool.detail()) == tool => {
-                Some(nb_api::site::spec(p.binding(), tool))
-            }
+            Self::Search(p) if p.id.action(tool.detail()) == tool => Some(if p.visit.is_some() {
+                nb_api::site::visit_spec(tool)
+            } else {
+                nb_api::site::spec(p.binding(), tool)
+            }),
             Self::Search(_) => None,
             Self::Workflow(p) => p
                 .tools
@@ -134,7 +148,11 @@ impl Manifest {
         let bad = || ApiError::invalid_argument("plugin does not provide that tool");
         match self {
             Self::Search(p) if p.id.action(tool.detail()) == tool => {
-                Input::parse(p.binding(), tool, arguments).map(Invocation::Search)
+                if p.visit.is_some() && tool.detail() {
+                    nb_api::site::Visit::parse(arguments).map(Invocation::Search)
+                } else {
+                    Input::parse(p.binding(), tool, arguments).map(Invocation::Search)
+                }
             }
             Self::Search(_) => Err(bad()),
             Self::Workflow(p) => {

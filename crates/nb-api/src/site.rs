@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use std::str::FromStr;
 use tinystr::TinyAsciiStr;
 
+mod visit;
+pub use visit::{MAX_DISHES, MAX_PLACES, MAX_STEPS, Visit, visit_spec};
+
 fn identifier(s: &str, separator: u8) -> bool {
     s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && s.split(char::from(separator)).all(|part| {
@@ -196,6 +199,7 @@ pub struct Detail {
 pub enum Input {
     Search(Search),
     Detail(Detail),
+    Visit(Visit),
 }
 
 impl Input {
@@ -209,16 +213,7 @@ impl Input {
         };
         if tool.detail() {
             let detail = Detail::deserialize(args).map_err(|_| bad())?;
-            if !detail
-                .item_id
-                .strip_prefix(site.prefix())
-                .is_some_and(|id| {
-                    (1..=64).contains(&id.len())
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                })
-            {
+            if !valid_id(site, &detail.item_id) {
                 return Err(bad());
             }
             Ok(Self::Detail(detail))
@@ -234,6 +229,15 @@ impl Input {
             Ok(Self::Search(search))
         }
     }
+}
+
+fn valid_id(site: Binding, value: &str) -> bool {
+    value.strip_prefix(site.prefix()).is_some_and(|id| {
+        (1..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    })
 }
 
 fn record(properties: Value) -> Value {

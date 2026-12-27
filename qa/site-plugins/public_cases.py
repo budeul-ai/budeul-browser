@@ -2,6 +2,7 @@
 
 BRAND_QUERY = "로지텍 G PRO X3 SUPERSTRIKE"
 MAP_QUERY = "정자역 라멘"
+STATION = "정자역 신분당선"
 CASES = {
     "navermap": ("노들섬", "정자역 회식", "강남역 카페", MAP_QUERY),
     "navershopping": ("무선 마우스", "로지텍 무선 마우스", "휴대용 선풍기", BRAND_QUERY),
@@ -59,3 +60,30 @@ def check_detail(site, item, detail):
             print("PUBLIC unconfirmed product, seller or price", flush=True)
             raise SystemExit(4)
         print("PASS confirmed product, seller and detail price", flush=True)
+
+
+def compare_places(rows, run):
+    """One read-only comparison, checked from rows of this search only."""
+    candidates = selected(MAP_QUERY, rows)
+    result = run("navermap", "detail", *(r["item_id"] for r in candidates), "--menu", "--walk-from", STATION)
+    details = result.get("items", [])
+    if result.get("status") != "ok" or len(candidates) != len(details):
+        print("PUBLIC incomplete comparison", result.get("status"), result.get("reason"), flush=True)
+        raise SystemExit(4)
+    for candidate, item in zip(candidates, details, strict=True):
+        check_detail("navermap", candidate, item)
+        walk, menu = item.get("walk") or {}, item.get("menu") or []
+        if not (
+            walk.get("verified_by") == "walking_route"
+            and walk.get("from") == STATION
+            and walk.get("to") == candidate["label"]
+            and all(type(walk.get(k)) is int and walk[k] > 0 for k in ("distance_m", "duration_min"))
+            and isinstance(walk.get("steps"), list) and walk["steps"]
+            and all(isinstance(s, str) and s.strip() for s in walk["steps"])
+            and walk.get("truncated") is False
+            and 1 <= len(menu) <= 6
+            and len({m["name"] for m in menu}) == len(menu)
+            and all(m["name"] and type(m.get("price_krw")) is int and m["price_krw"] > 0 for m in menu)
+        ):
+            raise SystemExit(4)
+    print("PASS public comparison", len(details), "verified places, menus and walking routes", flush=True)

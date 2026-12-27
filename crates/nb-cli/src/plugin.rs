@@ -1,13 +1,40 @@
 //! Owner management stays local. Site commands go through the normal agent transport.
 use crate::{
     Exit, Failure,
-    args::{Global, PluginCommand, SiteCommand},
+    args::{Global, MapCommand, PluginCommand, SiteCommand, SiteSearch},
     print, tool,
 };
 use nb_api::{PageText, site::Site};
 use nb_plugin::{Operation, Store};
 use serde_json::{Map, Value, json};
 use std::{env, path::PathBuf};
+
+pub(super) async fn map(global: &Global, command: MapCommand) -> Result<Exit, Failure> {
+    match command {
+        MapCommand::Search(search) => call(global, "navermap", SiteCommand::Search(search)).await,
+        MapCommand::Detail {
+            ids,
+            menu,
+            walk_from,
+            call,
+        } => {
+            let mut args = Map::new();
+            if let [one] = ids.as_slice() {
+                args.insert("item_id".into(), json!(one));
+            } else {
+                args.insert("item_ids".into(), json!(ids));
+            }
+            if menu {
+                args.insert("menu".into(), json!(true));
+            }
+            if let Some(origin) = walk_from {
+                args.insert("walk_from".into(), json!(origin));
+            }
+            let site = "navermap".parse::<Site>().map_err(Failure::usage)?;
+            tool(global, site.action(true), call.call_id, args, None).await
+        }
+    }
+}
 
 pub(super) async fn call(
     global: &Global,
@@ -17,7 +44,7 @@ pub(super) async fn call(
     let site = site.parse::<Site>().map_err(Failure::usage)?;
     let mut args = Map::new();
     let (detail, call) = match command {
-        SiteCommand::Search { query, limit, call } => {
+        SiteCommand::Search(SiteSearch { query, limit, call }) => {
             args.insert("query".into(), json!(query));
             args.insert("limit".into(), json!(limit));
             (false, call)

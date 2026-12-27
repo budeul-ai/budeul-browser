@@ -13,7 +13,7 @@ use nb_api::{
 };
 use registry::Registry;
 use rules::version;
-pub use rules::{BrandRoute, Detail, Package, Search, checked_url};
+pub use rules::{BrandRoute, Detail, Package, Search, VisitRules, checked_url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -264,7 +264,7 @@ impl Store {
             }
         }
         Ok(json!({
-            "id":package.id(), "version":package.version(), "engine_api":1,
+            "id":package.id(), "version":package.version(), "engine_api":package.engine_api(),
             "sha256":digest(&bytes), "valid":true, "tools":package.names(),
             "permissions":package.scope(),
         }))
@@ -658,6 +658,9 @@ impl Store {
                 return Err(invalid("package checksum mismatch"));
             }
             let package = Manifest::parse(&bytes, self.loopback)?;
+            if package.engine_api() != release.engine_api {
+                return Err(invalid("mismatched engine API in plugin release"));
+            }
             let pin = Pin {
                 version: release.version.clone(),
                 sha256: release.sha256.clone(),
@@ -1077,7 +1080,7 @@ fn verify_registry(reg: &Registry, site: Site, pin: &Pin) -> Result<(), &'static
         return Err("index_stale");
     }
     if !index.releases.iter().any(|r| {
-        r.id == site && r.version == pin.version && r.sha256 == pin.sha256 && r.engine_api == 1
+        r.id == site && r.version == pin.version && r.sha256 == pin.sha256 && r.supported()
     }) && !official::trusted(site, &pin.sha256)
     {
         return Err("plugin_revoked");
@@ -1097,7 +1100,7 @@ fn update_status(c: &Catalog, site: Site, pin: &Pin) -> &'static str {
     {
         return "available";
     }
-    if r.latest(site, false).is_some_and(|n| n.engine_api != 1) {
+    if r.latest(site, false).is_some_and(|n| !n.supported()) {
         "requires_app"
     } else {
         "current"

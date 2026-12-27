@@ -125,9 +125,9 @@ pub enum Command {
     /// Install, inspect, update or run a site plugin. Only the owner can manage packages.
     #[command(subcommand, visible_alias = "plugins")]
     Plugin(PluginCommand),
-    /// Search public Naver Map results or inspect one verified candidate.
+    /// Search Naver Map or compare verified places, menus and walking routes.
     #[command(subcommand)]
-    Navermap(SiteCommand),
+    Navermap(MapCommand),
     /// Search public Naver Shopping results or inspect one verified seller and product.
     #[command(subcommand)]
     Navershopping(SiteCommand),
@@ -556,16 +556,38 @@ pub struct Screenshot {
     pub out: PathBuf,
 }
 
+#[derive(Args)]
+pub struct SiteSearch {
+    pub query: String,
+    #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u8).range(1..=10))]
+    pub limit: u8,
+    #[command(flatten)]
+    pub call: Call,
+}
+
 #[derive(Subcommand)]
-pub enum SiteCommand {
-    /// Search the public site once. Only confirmed rows are returned.
-    Search {
-        query: String,
-        #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u8).range(1..=10))]
-        limit: u8,
+pub enum MapCommand {
+    /// Search once and return verified places.
+    Search(SiteSearch),
+    /// Read one place or compare up to four IDs from this workspace's latest search.
+    Detail {
+        #[arg(num_args=1..=4,required=true,value_name="ITEM_ID")]
+        ids: Vec<String>,
+        /// Read up to six verified menu prices in KRW per place.
+        #[arg(long)]
+        menu: bool,
+        /// Read the recommended walking route from this named place.
+        #[arg(long, value_name = "PLACE")]
+        walk_from: Option<String>,
         #[command(flatten)]
         call: Call,
     },
+}
+
+#[derive(Subcommand)]
+pub enum SiteCommand {
+    /// Search the public site once. Only confirmed rows are returned.
+    Search(SiteSearch),
     /// Read a candidate returned by the same workspace.
     Detail {
         item_id: String,

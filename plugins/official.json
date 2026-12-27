@@ -1,6 +1,7 @@
 {
   "navermap": {
-    "baseline": "144385d60c6967c6d59aa33c1d0709f2c34fffcf7c280667e73c033793fe8976",
+    "baseline": "16831cc4b1c68d34208d5cec37e72a1b9a42988b28c24042f5ad429d2bba1b6f",
+    "previous": ["144385d60c6967c6d59aa33c1d0709f2c34fffcf7c280667e73c033793fe8976"],
     "legacy": "fef7aa06027a7284bdd72ce84d2ad572f01ced0d4a235cf722f76393960325db"
   },
   "navershopping": {

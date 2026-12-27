@@ -808,7 +808,7 @@ impl<'a> Builder<'_, 'a> {
                 options: 0,
                 value: value.map(Into::into),
                 hint: hint.map(Into::into),
-                anchor: if out_role == "button" && facts.href.is_none() {
+                anchor: if matches!(out_role.as_ref(), "button" | "tab") && facts.href.is_none() {
                     context
                         .source
                         .dom

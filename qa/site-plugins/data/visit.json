@@ -1,0 +1,20 @@
+{
+  "viewport_key": "view",
+  "panel_key": "panel",
+  "menu_tab": "Menu",
+  "menu_paths": ["/record/{id}/menu", "/record/{id}/menu/list"],
+  "menu_badges": ["Featured"],
+  "menu_headings": ["Menu"],
+  "directions_path": "/directions",
+  "directions_button": "Directions",
+  "modes": "Transport",
+  "walking_tab": "Walk",
+  "start_field": "From",
+  "end_field": "To",
+  "place_option": "Place",
+  "station_category": "Station",
+  "station_suffix": "역",
+  "recommended": "추천",
+  "route_detail": "Steps",
+  "close_detail": "Hide steps"
+}

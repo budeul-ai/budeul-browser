@@ -106,6 +106,7 @@ pub(crate) enum Expect<'s> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StepWait {
     Between,
+    PluginObservation,
     Full,
     Adaptive,
     Load { confirmed: bool },
@@ -154,6 +155,7 @@ impl StepWait {
                 wait_for_answer: matches!(expect, Expect::Answer),
             },
             Self::Full => Pace::Full,
+            Self::PluginObservation => Pace::Skip,
             Self::Between if matches!(expect, Expect::Little) => Pace::Skip,
             Self::Between => Pace::Brief,
         }
@@ -630,7 +632,22 @@ impl Run<'_> {
                 if self.inner.options.native && self.restriction.is_none() {
                     self.inner.lock().begin_step(step);
                 }
-                self.wait = StepWait::for_step(args, index);
+                // A verified place action is followed by a read bound to the
+                // requested document. Its evidence is a stronger signal than
+                // network idle on a constantly updating map.
+                self.wait = if index + 1 == steps.len()
+                    && matches!(
+                        step,
+                        Step::Click { .. } | Step::Press { .. } | Step::Fill { .. }
+                    )
+                    && self
+                        .restriction
+                        .is_some_and(crate::site::Restriction::verifies_place)
+                {
+                    StepWait::PluginObservation
+                } else {
+                    StepWait::for_step(args, index)
+                };
                 let ran = self.step(index + 1, step, args).await;
                 // A person who has the browser by the time the step ended, or had it while
                 // it ran: what the step says it caused, and why it failed, may be of the

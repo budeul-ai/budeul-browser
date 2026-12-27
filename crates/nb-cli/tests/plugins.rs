@@ -114,6 +114,63 @@ impl Home {
 }
 
 #[test]
+fn newer_place_variants_are_pinned_reviewed_and_never_silently_downgraded() {
+    let home = Home::new();
+    let url = format!("file://{}", home.0.display());
+    let old = include_bytes!("../../../qa/site-plugins/data/places.json");
+    let mut next: Value = serde_json::from_slice(old).unwrap();
+    next["version"] = json!("1.1.0");
+    next["engine_api"] = json!(2);
+    next["visit"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
+    fs::write(home.0.join("plugin.json"), old).unwrap();
+    home.git(&["add", "plugin.json"]);
+    home.git(&["commit", "-qm", "v1"]);
+    let legacy = home.json(&["install", &url]);
+    assert_eq!(legacy["plugins"][0]["version"], "1.0.4");
+    let variant = home.0.join("plugin.v2.json");
+    fs::write(&variant, next.to_string()).unwrap();
+    let checked = home.json(&["check", "."]);
+    assert_eq!(checked["engine_api"], 2);
+    assert_eq!(home.json(&["check", "plugin.json"])["engine_api"], 1);
+    assert_eq!(
+        home.json(&["update", "sample-places"])["plugins"][0]["version"],
+        "1.0.4"
+    );
+    home.git(&["add", "plugin.v2.json"]);
+    home.git(&["commit", "-qm", "v2"]);
+    let error = home.cli(&["update", "sample-places"], false);
+    assert!(String::from_utf8_lossy(&error.stderr).contains("directions_path"));
+    let latest = home.json(&[
+        "update",
+        "sample-places",
+        "--approve-scope",
+        checked["sha256"].as_str().unwrap(),
+    ]);
+    assert_eq!(latest["plugins"][0]["version"], "1.1.0");
+    let restored = home.json(&["rollback", "sample-places"]);
+    assert_eq!(restored["plugins"][0]["version"], "1.0.4");
+    for bad in [
+        json!({}),
+        json!({"engine_api":2,"version":"1.1.0","id":"other"}),
+    ] {
+        fs::write(&variant, bad.to_string()).unwrap();
+        home.git(&["commit", "-qam", "broken companion"]);
+        home.cli(&["check", "."], false);
+        home.cli(&["update", "sample-places"], false);
+    }
+    fs::remove_file(&variant).unwrap();
+    symlink("plugin.json", &variant).unwrap();
+    home.git(&["commit", "-qam", "link"]);
+    home.cli(&["check", "."], false);
+    home.cli(&["update", "sample-places"], false);
+    assert_eq!(
+        home.json(&["describe", "sample-places"])["plugins"][0]["version"],
+        "1.0.4"
+    );
+}
+
+#[test]
 fn root_install_update_rollback_and_uninstall_follow_the_selected_git_ref() {
     let home = Home::new();
     let url = format!("file://{}", home.0.display());
