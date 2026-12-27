@@ -130,6 +130,7 @@ fn same_label(a: &Node, b: &Node) -> bool {
                 | flag::SECRET
                 | flag::AD
                 | flag::SELECTED
+                | flag::FOCUSED
                 | flag::UNDRAWN
                 | flag::REFABLE)
             == 0

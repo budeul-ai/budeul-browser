@@ -185,7 +185,8 @@ impl Restriction<'_> {
         let target = step.target.as_ref().ok_or_else(deny)?;
         if let Some(moved) = self.moved
             && step.facts.step == 1
-            && matches!(step.action, Action::Click | Action::Fill)
+            && (matches!(step.action, Action::Click | Action::Fill)
+                || (step.action == Action::PressEnter && !self.request.tool.detail()))
             && self.doc == target.document
             && self.node == target.node
             && self.top == step.document
@@ -721,8 +722,11 @@ impl Flow<'_> {
         let (page, field) = self
             .landing(tab, p.visit.is_some(), |page| page.field(p))
             .await?;
-        let popups = self
-            .bound_action(tab, &page, field, |target| {
+        let popups = if p.visit.is_some() {
+            self.submit_place_search(tab, &page, field, &args.query)
+                .await?
+        } else {
+            self.act(tab, Some((&page, field)), |target| {
                 let Some(target) = target else {
                     return Vec::new();
                 };
@@ -736,7 +740,8 @@ impl Flow<'_> {
                     },
                 ]
             })
-            .await?;
+            .await?
+        };
         if !popups.is_empty() {
             return Err(Failure("origin_denied"));
         }

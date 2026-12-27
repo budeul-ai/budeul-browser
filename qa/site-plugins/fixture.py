@@ -56,7 +56,10 @@ class Fixture(BaseHTTPRequestHandler):
             <tr><th>Title</th><th>Number</th></tr><tr><td>New opening</td><td>3</td></tr></table>"""
         if u.path == "/map":
             form = """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
-            <input name=q role=combobox aria-label="네이버지도 검색"></form>
+            <input name=q role=combobox aria-label="네이버지도 검색"
+              oninput="if(this.value==='visits')history.replaceState(null,'','/map?c=centred');
+                       if(this.value==='focus-moved')this.nextElementSibling.focus()">
+            <button type=submit>검색</button></form>
             <nav><button onclick="location.href='/p/directions/-/-/-/transit'">길찾기</button></nav>"""
             if Fixture.delay_map_field:
                 # The document is loaded before the control is present.

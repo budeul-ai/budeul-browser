@@ -37,6 +37,46 @@ fn unavailable(data: &mut Value, field: &str, why: &str) {
 }
 
 impl Flow<'_> {
+    /// Filling can centre the map before Enter. Bind the key to the
+    /// freshly verified field without ever replaying the fill or the key.
+    pub(super) async fn submit_place_search(
+        &self,
+        tab: TabId,
+        landing: &Page,
+        field: usize,
+        query: &str,
+    ) -> Result<Vec<TabId>> {
+        self.operate(tab, landing, field, Some(query)).await?;
+        let p = self.package()?;
+        let (page, index) = self
+            .observe(tab, |page| {
+                if page.top.number != landing.top.number
+                    || (page.top.url != landing.top.url
+                        && !self
+                            .request
+                            .viewport_change(&landing.top.url, page.top.url.as_str()))
+                {
+                    return Err(Failure("stale_result"));
+                }
+                let i = page.field(p)?;
+                let node = &page.nodes()[i];
+                if node.backend != landing.nodes()[field].backend
+                    || node.value.as_deref() != Some(query)
+                    || !node.has(flag::FOCUSED)
+                {
+                    return Err(Failure("stale_result"));
+                }
+                Ok(Observation::Ready(i))
+            })
+            .await?;
+        self.bound_action(tab, &page, index, |_| {
+            vec![Step::Press {
+                key: "Enter".into(),
+            }]
+        })
+        .await
+    }
+
     fn visits(&self) -> Result<&VisitRules> {
         self.request.places().ok_or(Failure("forbidden"))
     }
