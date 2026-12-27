@@ -8,6 +8,8 @@ pub(crate) const REPOSITORY: &str = "https://github.com/budeul-ai/budeul-browser
 #[derive(Deserialize)]
 struct Release {
     baseline: String,
+    #[serde(default)]
+    previous: Vec<String>,
     legacy: String,
 }
 
@@ -21,7 +23,7 @@ pub(crate) fn legacy(site: Site, hash: &str) -> bool {
 }
 
 pub(crate) fn trusted(site: Site, hash: &str) -> bool {
-    OFFICIAL
-        .get(&site)
-        .is_some_and(|v| v.baseline == hash || v.legacy == hash)
+    OFFICIAL.get(&site).is_some_and(|v| {
+        v.baseline == hash || v.legacy == hash || v.previous.iter().any(|d| d == hash)
+    })
 }

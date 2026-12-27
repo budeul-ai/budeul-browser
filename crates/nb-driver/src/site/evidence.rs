@@ -86,14 +86,26 @@ pub(super) fn viewport_change(old: &Url, new: &str, key: &str) -> bool {
 }
 
 fn controls(page: &Page, frame: u16) -> impl Iterator<Item = &Node> {
-    page.nodes().iter().filter(move |n| {
-        n.frame == frame
+    let nodes = page.nodes();
+    nodes.iter().enumerate().filter_map(move |(index, n)| {
+        // A zoom redraw changes the passive map scale. Distances in the
+        // directions panel, including all text in route cards, still bind.
+        if frame == 0
+            && n.role == "text"
+            && !n.has(flag::CONTROL | flag::REFABLE)
+            && super::visit::is_scale(n.said())
+            && ancestor(nodes, index, "application")
+        {
+            return None;
+        }
+        (n.frame == frame
             && !n.has(flag::UNDRAWN)
             && (n.has(flag::CONTROL)
                 || matches!(
                     n.role.as_ref(),
                     "text" | "listitem" | "heading" | "option" | "tab"
-                ))
+                )))
+        .then_some(n)
     })
 }
 
@@ -128,6 +140,7 @@ impl Page {
             || (self.top.url != fresh.top.url
                 && !viewport_change(&self.top.url, fresh.top.url.as_str(), key))
         {
+            tracing::debug!(stage = "map_document_changed", "site verification");
             return Err(stale);
         }
         let prior = &self.nodes()[i];
@@ -147,17 +160,22 @@ impl Page {
         let mut after = controls(fresh, frame);
         for before in controls(self, prior.frame) {
             if !after.next().is_some_and(|n| same_label(before, n)) {
+                tracing::debug!(stage = "map_controls_changed", "site verification");
                 return Err(stale);
             }
         }
         if after.next().is_some() {
+            tracing::debug!(stage = "map_controls_added", "site verification");
             return Err(stale);
         }
         one_index(fresh.nodes().iter().enumerate().filter_map(|(index, n)| {
             (n.frame == frame && n.backend == prior.backend && same_label(prior, n))
                 .then_some(index)
         }))
-        .map_err(|_| stale)
+        .map_err(|_| {
+            tracing::debug!(stage = "map_target_changed", "site verification");
+            stale
+        })
     }
 
     pub fn new(

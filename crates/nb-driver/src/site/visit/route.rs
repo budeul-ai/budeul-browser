@@ -127,7 +127,7 @@ fn number(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
-fn metres(s: &str) -> Option<u32> {
+pub(super) fn metres(s: &str) -> Option<u32> {
     let m = if let Some(km) = s.strip_suffix("km").map(str::trim_end) {
         let (whole, frac) = km.split_once('.').unwrap_or((km, "0"));
         if frac.is_empty() || frac.len() > 3 {

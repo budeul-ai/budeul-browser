@@ -474,22 +474,40 @@ impl Flow<'_> {
         let Some(visit) = self.request.places() else {
             return self.act(tab, Some((page, i)), steps).await;
         };
-        let moved = AtomicBool::new(false);
-        let result = self
-            .dispatch(tab, Some((page, i)), &steps, Some(&moved))
-            .await;
-        if result != Err(Failure("stale_result")) || !moved.load(Ordering::Relaxed) {
-            return result;
+        let deadline = Instant::now() + self.inner.options.step_timeout;
+        let mut refreshed: Option<(Page, usize)> = None;
+        let mut reads = 0;
+        loop {
+            let moved = AtomicBool::new(false);
+            let target = refreshed
+                .as_ref()
+                .map_or((page, i), |(fresh, index)| (fresh, *index));
+            let result = self.dispatch(tab, Some(target), &steps, Some(&moved)).await;
+            // The flag can only be set before the first input. A timeout,
+            // lost reply or even a refusal at step two cannot replay step one.
+            if result != Err(Failure("stale_result"))
+                || !moved.load(Ordering::Relaxed)
+                || reads >= 2
+                || Instant::now() >= deadline
+            {
+                return result;
+            }
+            reads += 1;
+            let binding = self
+                .observe_for(
+                    tab,
+                    deadline.saturating_duration_since(Instant::now()),
+                    |fresh| {
+                        page.rebind(i, fresh, &visit.viewport_key)
+                            .map(Observation::Ready)
+                    },
+                )
+                .await?;
+            if Instant::now() >= deadline {
+                return Err(Failure("stale_result"));
+            }
+            refreshed = Some(binding);
         }
-        // The guard ran before begin()/dispatch. Never retry requests that
-        // might already have sent input, even on a timeout or lost response.
-        let (fresh, index) = self
-            .observe(tab, |fresh| {
-                page.rebind(i, fresh, &visit.viewport_key)
-                    .map(Observation::Ready)
-            })
-            .await?;
-        self.act(tab, Some((&fresh, index)), steps).await
     }
 
     async fn dispatch(

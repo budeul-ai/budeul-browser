@@ -12,6 +12,10 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 pub(super) use walk::can_fill;
 
+pub(super) fn is_scale(text: &str) -> bool {
+    route::metres(text).is_some()
+}
+
 struct Place {
     key: String,
     detail: Value,

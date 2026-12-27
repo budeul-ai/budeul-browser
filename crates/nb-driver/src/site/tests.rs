@@ -108,7 +108,7 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
         inner,
         request: &request,
     };
-    let before = flow.inspect(tab).await.unwrap();
+    let mut before = flow.inspect(tab).await.unwrap();
     let i = before
         .nodes()
         .iter()
@@ -117,6 +117,32 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
     let mut after = flow.inspect(tab).await.unwrap();
     after.top.url.query_pairs_mut().append_pair("c", "new");
     assert_eq!(before.rebind(i, &after, "c"), Ok(i));
+    // The map canvas changes scale as directions open. A change to a
+    // distance in the results panel must still invalidate the binding.
+    for (page, scale) in [(&mut before, "100m"), (&mut after, "30m")] {
+        let at = u32::try_from(page.nodes().len()).unwrap();
+        let mut map = page.nodes()[i].clone();
+        map.role = "application".into();
+        map.parent = crate::layout::NO_NODE;
+        map.end = at + 2;
+        map.backend += 1001;
+        map.flags = 0;
+        let mut caption = map.clone();
+        caption.name = scale.into();
+        caption.role = "text".into();
+        caption.parent = at;
+        caption.backend += 1;
+        page.capture.tree.nodes.extend([map, caption]);
+    }
+    assert_eq!(before.rebind(i, &after, "c"), Ok(i));
+    for page in [&mut before, &mut after] {
+        page.capture.tree.nodes.last_mut().unwrap().parent = crate::layout::NO_NODE;
+    }
+    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    for page in [&mut before, &mut after] {
+        let len = page.nodes().len();
+        page.capture.tree.nodes.truncate(len - 2);
+    }
     after.capture.stamp.input += 1;
     assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
     after.capture.stamp.input -= 1;
