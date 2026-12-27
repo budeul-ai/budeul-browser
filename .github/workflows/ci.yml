@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: Check changes
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      images: ${{ steps.plan.outputs.images }}
+      rust: ${{ steps.plan.outputs.rust }}
+      mac: ${{ steps.plan.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        name: Select checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 -IB scripts/ci/plan.py
+      - name: Check changed lines
+        if: github.event_name == 'pull_request'
+        run: git diff --check HEAD^1 HEAD
+      - name: Provide the YAML parser for workflow and manifest checks
+        if: steps.plan.outputs.ci == 'true' || steps.plan.outputs.k8s == 'true'
+        run: |
+          if ! python3 -I -c 'import yaml' 2>/dev/null; then
+            python3 -m venv "$RUNNER_TEMP/yaml"
+            "$RUNNER_TEMP/yaml/bin/pip" install --only-binary=:all: PyYAML==6.0.3
+            echo "$RUNNER_TEMP/yaml/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Test CI routing and lint workflows
+        if: steps.plan.outputs.ci == 'true'
+        run: |
+          python3 -IB -m unittest discover -s scripts/ci -v
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Offline QA tests
+        if: steps.plan.outputs.qa == 'true'
+        run: |
+          python3 -I -m compileall -q qa
+          qa/run.sh list >/dev/null
+          qa/run.sh selftest
+      - name: Check shell scripts
+        if: steps.plan.outputs.shell == 'true'
+        run: shellcheck -x scripts/*.sh qa/run.sh qa/server-workspaces/run.sh qa/secure-input/*.sh qa/site-plugins/intranet/*.sh
+      - name: Check macOS bundle metadata
+        if: steps.plan.outputs.mac_files == 'true'
+        run: python3 -IB -c "import plistlib; plistlib.load(open('packaging/desktop/Info.plist','rb'))"
+      - uses: actions/setup-node@v6
+        if: steps.plan.outputs.node == 'true'
+        with:
+          node-version: 22
+      - name: Test JavaScript
+        if: steps.plan.outputs.node == 'true'
+        run: scripts/check-js.sh
+      - name: Check deployment manifests
+        if: steps.plan.outputs.k8s == 'true'
+        run: scripts/k8s-check.sh
+      - name: Test Rust without packaging
+        if: steps.plan.outputs.unit_only == 'true'
+        run: cargo test --workspace --locked
+
+  linux:
+    if: github.event_name == 'pull_request' && needs.checks.outputs.linux != '[]'
+    needs: checks
+    uses: ./.github/workflows/build.yml
+    with:
+      platforms: ${{ needs.checks.outputs.linux }}
+      rust_tests: ${{ needs.checks.outputs.rust == 'true' }}
+      desktop: ${{ needs.checks.outputs.desktop == 'true' }}
+
+  images:
+    if: github.event_name == 'pull_request' && needs.checks.outputs.images == 'true'
+    needs: [checks, linux]
+    uses: ./.github/workflows/image.yml
+
+  mac:
+    if: github.event_name == 'push' && needs.checks.outputs.mac == 'true'
+    needs: checks
+    uses: ./.github/workflows/build.yml
+    with:
+      platforms: '["macos-arm64"]'

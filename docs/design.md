@@ -1660,7 +1660,9 @@ budeul-browser/
 - 이미지는 빌드한 binary를 복사해 넣는다(§9.1).
 - **배포 형태.** 데스크톱 앱은 macOS arm64의 `.app`과 Ubuntu Desktop amd64·arm64의 설치 패키지로 제공한다. 앱과 CLI를 함께 설치한다. 서버용 Budeul 이미지는 `debian:trixie-slim`을 기반으로 CLI, daemon, Chromium·Xvnc·Openbox를 담는다. Linux 빌드의 amd64(x86-64)와 arm64(AArch64)는 CPU 아키텍처를 뜻한다. 아래 바이너리 릴리스와 데스크톱 설치 패키지는 별도 산출물이다.
 - **데스크톱 패키지.** macOS 앱 ZIP과 Ubuntu 24.04용 DEB에는 세 Rust 실행 파일, 해시로 고정한 아키텍처별 Electron 런타임과 공용 앱을 담는다. 사용자 데이터는 앱과 분리한다. Ubuntu 의존 라이브러리는 apt로 설치한다. 런타임은 패키지를 새 버전으로 교체할 때 함께 갱신한다. 릴리스 전에 실제 설치본으로 데스크톱 검사를 실행한다.
-- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`budeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. CI는 `main` 대상 PR과 수동 실행에서 세 플랫폼의 Rust 워크스페이스 테스트를 실행하고 설치본을 검증한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/budeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
+- **릴리스.** macOS arm64는 네이티브 CLI와 stdio MCP 서버(`budeul-browser`)를 배포한다. Linux amd64·arm64는 정적 musl CLI와 daemon을 배포한다. 두 Linux 이미지는 각각 같은 아키텍처의 릴리스 binary와 Debian Chromium을 담는다. 수동 실행과 릴리스 태그에서는 세 플랫폼의 Rust 워크스페이스 테스트와 설치본 검사를 모두 실행한다. workspace 버전에 맞는 `vMAJOR.MINOR.PATCH` 태그를 push하면 GitHub Release에 압축 파일과 SHA-256 체크섬을, GHCR에 `ghcr.io/budeul-ai/budeul-browser:MAJOR.MINOR.PATCH` 이미지를 발행한다.
+- **변경 범위별 CI.** `main` 대상 PR은 Linux에서 변경 파일을 확인하고 해당하는 검사만 합쳐서 실행한다. 일반 문서는 배포 빌드를 생략한다. QA 변경은 오프라인 검사와 해당 시험에 필요한 검사만 실행한다. CLI·MCP에 들어가는 스킬 문서와 아이콘은 제품 코드로 취급한다. 분류할 수 없는 변경은 넓게 검사한다.
+- **Mac 검사 시점.** PR에서는 macOS 러너를 요청하지 않는다. Mac 제품과 패키징에 영향을 주는 변경은 `main` 반영 후 따로 검증한다. 해당 결과는 다음 PR의 선행 조건이 아니다. 정식 발행은 해당 태그의 모든 플랫폼과 이미지 검사를 통과해야 한다.
 - 명령과 스크립트(`scripts/check.sh`, `scripts/build.sh`, `scripts/image.sh`, `scripts/run.sh`, `scripts/e2e.sh`)의 정확한 쓰임은 각 script의 머리 주석에, 끝내기 전의 검사 목록은 저장소의 AGENTS.md에 있다.
 
 ### 14.3 테스트

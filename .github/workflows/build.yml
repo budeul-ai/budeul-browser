@@ -1,0 +1,174 @@
+name: Platform packages
+
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        type: string
+        default: '["linux-amd64","linux-arm64","macos-arm64"]'
+      desktop:
+        type: boolean
+        default: true
+      rust_tests:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platforms) }}
+    runs-on: ${{ matrix.platform == 'macos-arm64' && 'macos-26' || matrix.platform == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.platform == 'macos-arm64' && 'aarch64-apple-darwin' || matrix.platform == 'linux-arm64' && 'aarch64-unknown-linux-musl' || 'x86_64-unknown-linux-musl' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test the Rust workspace
+        if: inputs.rust_tests
+        run: cargo test --locked --target "$TARGET" --workspace
+
+      - name: Build and package release binaries
+        run: |
+          cargo build --release --locked --target "$TARGET" -p nb-daemon -p nb-cli
+          binaries=(budeul-browser)
+          if [[ "$PLATFORM" == linux-* ]]; then binaries+=(budeul-browserd); fi
+          # The CLI archives contain executables only. Omit AppleDouble and host extended attributes.
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "budeul-browser-$PLATFORM.tar.gz" -C "target/$TARGET/release" "${binaries[@]}"
+
+      - name: Run the packaged CLI
+        run: |
+          tar -xzf "budeul-browser-$PLATFORM.tar.gz" -C "$RUNNER_TEMP"
+          cli="$RUNNER_TEMP/budeul-browser"
+          version=$("$cli" --version)
+          echo "$version"
+          "$cli" mcp --help
+          (
+            skill_home=$(mktemp -d "$RUNNER_TEMP/skill.XXXXXXXX")
+            trap 'rm -rf "$skill_home"' EXIT
+            export HOME="$skill_home"
+            "$cli" skill install
+            "$cli" skill status
+            for base in .agents .claude; do
+              cmp skills/budeul-browser/SKILL.md "$HOME/$base/skills/budeul-browser/SKILL.md"
+            done
+            "$cli" skill > "$HOME/guide"
+            { printf '%s\n\n' "$version"; cat skills/budeul-browser/guide.md; } | cmp - "$HOME/guide"
+            "$cli" skill uninstall
+          )
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag && "$version" != "budeul-browser ${GITHUB_REF_NAME#v}" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match the built CLI ($version)" >&2
+            exit 1
+          fi
+
+      - name: Verify the packaged macOS app and its native browser tabs
+        if: inputs.desktop && runner.os == 'macOS'
+        run: |
+          scripts/package-macos.sh "target/$TARGET/release" desktop-dist
+          # Keep Electron's credential store separate from other keys on the disposable runner.
+          keychain="$RUNNER_TEMP/budeul-desktop-qa.keychain-db"
+          security create-keychain -p '' "$keychain"
+          trap 'security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p '' "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip
+          qa/run.sh desktop --macos-archive desktop-dist/budeul-browser-desktop-macos-arm64.zip --show-window
+
+      - name: Install Ubuntu desktop packaging and test dependencies
+        if: inputs.desktop && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils ca-certificates curl unzip python3 \
+            desktop-file-utils dbus-x11 xvfb xauth x11-utils openbox xdotool weston python3-pil
+
+      - name: Package and install the Ubuntu desktop app
+        if: inputs.desktop && runner.os == 'Linux'
+        run: |
+          arch="${PLATFORM#linux-}"
+          scripts/package-ubuntu.sh "$arch" "target/$TARGET/release" desktop-dist
+          sudo apt-get install -y "./desktop-dist/budeul-browser-desktop-ubuntu-$arch.deb"
+          desktop-file-validate /usr/share/applications/ai.budeul.Browser.desktop
+          runtime=/usr/lib/budeul-browser/runtime
+          test -x "$runtime/budeul-engine"
+          test -s "$runtime/resources/app/main.js"
+          test ! -e "$runtime/resources/default_app.asar"
+          test ! -e "$runtime/chrome-sandbox"
+          unsafe=$(find "$runtime" \( ! -user root -o -perm /6022 \) -print -quit)
+          test -z "$unsafe"
+
+      - name: Exercise X11 keyboard, wheel and mouse input in the installed app
+        if: inputs.desktop && runner.os == 'Linux'
+        run: |
+          unset WAYLAND_DISPLAY
+          export XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+          xvfb-run -a -s '-screen 0 1440x900x24' bash -ec '
+            openbox >/dev/null 2>&1 &
+            qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --native-input
+          '
+
+      - name: Verify native tabs and the desktop application ID on Wayland
+        if: inputs.desktop && runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+          export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=weston WAYLAND_DISPLAY=budeul-qa
+          unset DISPLAY
+          dbus-run-session -- bash -e <<'WAYLAND'
+            WAYLAND_DEBUG=server weston --backend=headless-backend.so --width=1280 --height=800 \
+              --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$RUNNER_TEMP/weston.log" 2>&1 &
+            compositor=$!
+            trap "kill $compositor" EXIT
+            for attempt in {1..60}; do
+              test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break
+              sleep 0.2
+            done
+            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+            qa/run.sh desktop --bin-dir /usr/lib/budeul-browser --no-trace
+            # Every Electron workspace window must match the installed desktop entry.
+            awk '/xdg_toplevel[@#][0-9]+\.set_app_id\(/ {
+              if (!/set_app_id\("ai\.budeul\.Browser"\)/) wrong=1
+              seen++
+            } END { exit (wrong || seen < 1) }' "$RUNNER_TEMP/weston.log"
+          WAYLAND
+
+      - name: Remove the installed package after a local configuration change
+        if: inputs.desktop && matrix.platform == 'linux-amd64'
+        run: |
+          sudo mv /etc/apparmor.d/budeul-browser-chromium "$RUNNER_TEMP/budeul-browser-chromium"
+          sudo apt-get purge -y budeul-browser
+          test ! -e /usr/lib/budeul-browser/runtime/budeul-engine
+          test ! -e /usr/share/applications/ai.budeul.Browser.desktop
+          test ! -L /usr/bin/budeul-browser
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.desktop
+        with:
+          name: budeul-browser-desktop-${{ matrix.platform }}
+          path: desktop-dist/budeul-browser-desktop-*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: budeul-browser-${{ matrix.platform }}
+          path: budeul-browser-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
