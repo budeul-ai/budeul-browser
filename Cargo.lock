@@ -1140,20 +1140,21 @@ dependencies = [
 
 [[package]]
 name = "nb-api"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64",
  "jsonschema",
  "nix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tinystr",
  "zeroize",
 ]
 
 [[package]]
 name = "nb-cdp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "command-fds",
@@ -1168,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "nb-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64",
@@ -1189,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "nb-daemon"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64",
@@ -1221,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "nb-driver"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -1240,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "nb-e2e"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "futures-util",
  "hyper",
@@ -1254,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "nb-fixture"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "clap",
@@ -1268,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "nb-guard"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "getrandom 0.3.4",
  "nb-api",
@@ -1277,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "nb-input"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64",
@@ -1296,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "nb-live"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "bytes",
@@ -1316,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "nb-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64",
  "ed25519-dalek",

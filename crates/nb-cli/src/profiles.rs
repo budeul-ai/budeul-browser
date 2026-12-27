@@ -6,8 +6,12 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use nb_api::workspace::deletion::lock_catalog;
+
+mod removal;
 use nb_api::workspace::{Catalog, WorkspaceId, WorkspaceSpec};
 use nix::unistd::Uid;
+pub use removal::{Owner, Removal};
 
 pub const DEFAULT: &str = "default";
 const SERVER_RUN_DIR: &str = "/run/budeul-browser";
@@ -93,12 +97,6 @@ pub fn private_file(path: &Path, create: bool) -> io::Result<File> {
     Ok(file)
 }
 
-fn write_lock(dir: &Path) -> io::Result<File> {
-    let lock = private_file(&dir.join("catalog.lock"), true)?;
-    lock.lock()?;
-    Ok(lock)
-}
-
 fn private_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().mode(0o700).recursive(true).create(path)?;
     check_private(path).map(|_| ())
@@ -161,6 +159,17 @@ impl Profile {
         let catalog = Catalog {
             public_search,
             agent_instance_id,
+            storage_id: if id == DEFAULT {
+                None
+            } else {
+                Some(
+                    nb_api::new_call_id("p")
+                        .map_err(io::Error::other)?
+                        .as_str()
+                        .parse()
+                        .map_err(io::Error::other)?,
+                )
+            },
             ..Catalog::default()
         };
         catalog.validate()?;
@@ -170,7 +179,7 @@ impl Profile {
         private_dir(&all)?;
         // Serialize instance ownership checks across profiles in this home.
         // The lock is never held while a browser starts, runs or shuts down.
-        let _guard = write_lock(&base)?;
+        let _guard = lock_catalog(&base)?;
         if profile.data.try_exists()? || profile.data.is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -216,10 +225,41 @@ impl Profile {
         }
     }
 
-    /// Append-only metadata. Creating a workspace allocates no tabs, sockets
+    /// Pin this directory while starting a daemon or changing a registration.
+    /// Deletion never waits on a launch or closes a profile to get the lease.
+    pub fn pin(&self) -> io::Result<File> {
+        self.lease(false)
+    }
+
+    fn lease(&self, exclusive: bool) -> io::Result<File> {
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
+            .open(&self.data)?;
+        if exclusive {
+            dir.try_lock()
+        } else {
+            dir.try_lock_shared()
+        }
+        .map_err(|_| io::Error::other("profile operation in progress"))?;
+        self.verify_directory(&dir)?;
+        Ok(dir)
+    }
+
+    fn verify_directory(&self, dir: &File) -> io::Result<()> {
+        let actual = check_private(&self.data)?;
+        let opened = dir.metadata()?;
+        if actual.dev() != opened.dev() || actual.ino() != opened.ino() {
+            return Err(io::Error::other("profile changed during operation"));
+        }
+        Ok(())
+    }
+
+    /// Creating a workspace allocates no tabs, sockets
     /// or per-workspace storage. `Catalog::write` atomically publishes the change.
     pub fn create_workspace(&self, spec: WorkspaceSpec) -> io::Result<Option<String>> {
-        let _guard = write_lock(&self.data)?;
+        let _dir = self.pin()?;
+        let _guard = lock_catalog(&self.data)?;
         let mut catalog = Catalog::read(&self.data)?;
         self.paths(&spec)?;
         catalog.workspaces.push(spec);
@@ -234,7 +274,8 @@ impl Profile {
         thread_id: String,
         name: Option<String>,
     ) -> io::Result<(WorkspaceSpec, Option<String>)> {
-        let _guard = write_lock(&self.data)?;
+        let _dir = self.pin()?;
+        let _guard = lock_catalog(&self.data)?;
         let mut catalog = Catalog::read(&self.data)?;
         let (spec, created) = catalog.ensure(thread_id, name)?;
         self.paths(&spec)?;

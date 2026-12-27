@@ -116,7 +116,10 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SkillCommand>,
     },
-    /// List, create, open, or close workspaces.
+    /// List desktop profiles or delete a closed one.
+    #[command(subcommand)]
+    Profile(ProfileCommand),
+    /// List, create, open, close or delete workspaces.
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
     /// Install, inspect, update or run a site plugin. Only the owner can manage packages.
@@ -179,8 +182,34 @@ pub enum Command {
         #[arg(long)]
         ready: bool,
     },
-    /// Serve the five browser tools over stdio MCP.
-    Mcp,
+    /// Serve workspace tools over stdio MCP, or start a separate owner connection.
+    Mcp {
+        /// Owner only. Expose listing and deletion for one --profile or --run-dir.
+        #[arg(long)]
+        management: bool,
+    },
+}
+
+#[derive(Args)]
+pub struct DeleteOptions {
+    /// Delete immediately. Without --yes or --confirm, only preview the selection.
+    #[arg(long, conflicts_with = "confirm")]
+    pub yes: bool,
+    /// Delete only if the selection still matches an earlier preview.
+    #[arg(long, value_name = "PREVIEW")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ProfileCommand {
+    /// List local desktop profile IDs.
+    List,
+    /// Delete a stopped profile, including sign-ins and every workspace.
+    Delete {
+        id: WorkspaceId,
+        #[command(flatten)]
+        options: DeleteOptions,
+    },
 }
 
 #[derive(Subcommand)]
@@ -209,6 +238,23 @@ pub enum SkillTarget {
 
 #[derive(Subcommand)]
 pub enum WorkspaceCommand {
+    #[command(flatten)]
+    Lifecycle(WorkspaceOp),
+    /// Delete one closed named workspace. Retain shared sign-ins.
+    Delete {
+        id: WorkspaceId,
+        #[command(flatten)]
+        options: DeleteOptions,
+    },
+    /// Delete all closed named workspaces in this profile. Keep open and default workspaces.
+    DeleteClosed {
+        #[command(flatten)]
+        options: DeleteOptions,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorkspaceOp {
     /// List this profile's registered workspaces, including those closed.
     List,
     /// Print this thread's workspace id, registering it once if necessary.

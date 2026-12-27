@@ -70,10 +70,44 @@ impl Daemon for Endpoint {
     }
 }
 
+/// A stdio connection has a single authority for its entire lifetime. The
+/// owner service does not have a workspace endpoint or forward browser calls.
+pub trait Service: Send + Sync + 'static {
+    fn catalog(
+        &self,
+    ) -> impl Future<Output = Result<Option<protocol::PluginCatalog>, String>> + Send;
+    fn handshake(&self, result: Value, tools: &protocol::PluginCatalog) -> Value;
+    fn invoke(
+        &self,
+        tool: ToolName,
+        call_id: CallId,
+        arguments: Value,
+    ) -> impl Future<Output = Result<protocol::ToolReply, String>> + Send;
+}
+
+impl<D: Daemon> Service for D {
+    fn catalog(
+        &self,
+    ) -> impl Future<Output = Result<Option<protocol::PluginCatalog>, String>> + Send {
+        Daemon::catalog(self)
+    }
+    fn handshake(&self, result: Value, tools: &protocol::PluginCatalog) -> Value {
+        protocol::site_handshake(result, tools)
+    }
+    fn invoke(
+        &self,
+        tool: ToolName,
+        call_id: CallId,
+        arguments: Value,
+    ) -> impl Future<Output = Result<protocol::ToolReply, String>> + Send {
+        run(self, tool, call_id, arguments)
+    }
+}
+
 /// Serves until `input` ends, then cancels the calls still running.
 pub async fn serve<D, R, W>(daemon: D, mut input: R, output: W) -> io::Result<()>
 where
-    D: Daemon,
+    D: Service,
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
@@ -135,7 +169,7 @@ struct Session<D> {
     calls: Calls,
 }
 
-impl<D: Daemon> Session<D> {
+impl<D: Service> Session<D> {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, JoinHandle<()>>> {
         self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -203,7 +237,7 @@ impl<D: Daemon> Session<D> {
                 if matches!(method, "initialize" | "server/discover")
                     && let Ok(Some(names)) = self.daemon.catalog().await
                 {
-                    result = protocol::site_handshake(result, &names);
+                    result = self.daemon.handshake(result, &names);
                 }
                 self.send(protocol::success(id, &result));
             }
@@ -245,7 +279,7 @@ impl<D: Daemon> Session<D> {
         let task_key = key.clone();
         let task = tokio::spawn(async move {
             let response = match stable.map_or_else(|| new_call_id(CALLER), Ok) {
-                Ok(call_id) => run(&*daemon, tool, call_id, arguments).await,
+                Ok(call_id) => daemon.invoke(tool, call_id, arguments).await,
                 Err(error) => Err(error),
             };
             // An abort racing with completion may already have released this JSON-RPC

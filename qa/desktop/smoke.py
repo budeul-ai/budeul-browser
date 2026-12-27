@@ -34,6 +34,7 @@ def overview_files(assets):
         "overview.js": ("text/javascript", script),
     }
     for filename, mime in (("shell.js", "text/javascript"), ("workspace-model.js", "text/javascript"),
+                           ("removal.js", "text/javascript"),
                            ("shell.css", "text/css"), ("agent-glow.css", "text/css"), ("icon.svg", "image/svg+xml")):
         files[filename] = (mime, (assets / filename).read_bytes())
     for art in (assets / "sora").rglob("*.webp"):
@@ -129,6 +130,11 @@ class Fixture(BaseHTTPRequestHandler):
             if self.send_result.wait(10):
                 self.wfile.write(b"<p>Receipt T528 confirmed</p>")
             return
+        elif path in ("remember", "recall"):
+            body = """<main></main><script>
+            if (location.pathname === '/remember') localStorage.setItem('qa-marker', 'retained');
+            document.querySelector('main').textContent = 'Site data ' + (localStorage.getItem('qa-marker') || 'empty');
+            </script>"""
         elif path.startswith("thread/"):
             body = thread_page(path[7:], cookie)
         elif path in signals:

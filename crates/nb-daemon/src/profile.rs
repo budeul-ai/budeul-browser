@@ -6,6 +6,7 @@ use std::io;
 use std::sync::Arc;
 
 use nb_api::info::BrowserStatus;
+use nb_api::workspace::deletion;
 use nb_api::workspace::{Catalog, OpenWorkspace, WorkspaceId, WorkspaceSpec};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -29,12 +30,27 @@ pub(super) enum Action {
         name: Option<String>,
     },
     Close(WorkspaceId),
+    Delete(deletion::Request),
     Quit,
 }
 
 pub(super) struct Command {
     pub action: Action,
-    pub reply: oneshot::Sender<Result<Value, OpenError>>,
+    pub reply: oneshot::Sender<Result<Reply, OpenError>>,
+}
+
+pub(super) enum Reply {
+    Ready(Value),
+    Cleanup(tokio::task::JoinHandle<io::Result<deletion::Report>>),
+}
+
+impl Reply {
+    pub(super) async fn resolve(self) -> Result<Value, OpenError> {
+        match self {
+            Self::Ready(value) => Ok(value),
+            Self::Cleanup(task) => Ok(json!(task.await.map_err(io::Error::other)??)),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -205,8 +221,8 @@ impl ProfileRuntime {
         Ok(Value::Array(rows))
     }
 
-    async fn manage(&mut self, action: Action) -> Result<Value, OpenError> {
-        match action {
+    async fn manage(&mut self, action: Action) -> Result<Reply, OpenError> {
+        let result: Result<Value, OpenError> = match action {
             Action::Open(request) => {
                 let id = request.workspace.clone();
                 self.open(request).await?;
@@ -231,7 +247,28 @@ impl ProfileRuntime {
                 Ok(json!({"open":false}))
             }
             Action::List => Ok(self.list()?),
+            Action::Delete(request) => {
+                // A stopping slot may have lost its sockets while workers
+                // are still finishing a journal entry. Count it as active.
+                let active = self
+                    .active
+                    .keys()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                let data = self.base.data_dir.clone();
+                let run = self.base.run_dir.clone();
+                let change = tokio::task::spawn_blocking(move || {
+                    deletion::workspaces(&data, &run, &request, |id| active.contains(id))
+                })
+                .await
+                .map_err(io::Error::other)??;
+                // Already committed. Finish on disk even if the client leaves.
+                return Ok(Reply::Cleanup(tokio::task::spawn_blocking(move || {
+                    change.finish()
+                })));
+            }
             Action::Create(spec) => {
+                let _lock = deletion::lock_catalog(&self.base.data_dir)?;
                 let mut catalog = Catalog::read(&self.base.data_dir)?;
                 if catalog.get(&spec.id).is_some() {
                     return Err(OpenError::Conflict("workspace already exists"));
@@ -242,6 +279,7 @@ impl ProfileRuntime {
                 Ok(response)
             }
             Action::Ensure { thread_id, name } => {
+                let _lock = deletion::lock_catalog(&self.base.data_dir)?;
                 let mut catalog = Catalog::read(&self.base.data_dir)?;
                 let (spec, added) = catalog.ensure(thread_id, name)?;
                 if added {
@@ -250,7 +288,8 @@ impl ProfileRuntime {
                 Ok(metadata(&spec))
             }
             Action::Quit => Ok(json!({"open":false})),
-        }
+        };
+        result.map(Reply::Ready)
     }
 
     fn finished(&mut self, task: Id, outcome: &io::Result<()>) {
@@ -427,6 +466,30 @@ mod tests {
             .manage(Action::Close(alpha.id.clone()))
             .await
             .unwrap();
+        // The API may already show "closed" while the actor still owns the
+        // journal and sockets. Neither deletion path may remove that data.
+        let preview = |target| {
+            Action::Delete(deletion::Request {
+                target,
+                confirm: None,
+            })
+        };
+        assert!(
+            profile
+                .manage(preview(deletion::Target::Workspace(alpha.id.clone())))
+                .await
+                .is_err()
+        );
+        let plan = profile
+            .manage(preview(deletion::Target::Closed))
+            .await
+            .unwrap()
+            .resolve()
+            .await
+            .unwrap();
+        assert_eq!(plan["count"], 0);
+        assert!(alpha.id.data_dir(&config.data_dir).is_dir());
+        assert!(beta.id.data_dir(&config.data_dir).is_dir());
         assert!(matches!(
             profile.open(open(alpha.id.as_str())).await,
             Err(OpenError::Closing)

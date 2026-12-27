@@ -18,10 +18,20 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 
-use crate::args::{Global, WorkspaceCommand as Op};
+use crate::args::{Global, WorkspaceCommand, WorkspaceOp as Op};
 use crate::{Exit, Failure, print};
 
-pub(crate) async fn manage(global: &Global, mut op: Op) -> Result<Exit, Failure> {
+pub(crate) async fn manage(global: &Global, command: WorkspaceCommand) -> Result<Exit, Failure> {
+    use nb_api::workspace::deletion::Target;
+    let mut op = match command {
+        WorkspaceCommand::Delete { id, options } => {
+            return crate::management::delete(global, Target::Workspace(id), options).await;
+        }
+        WorkspaceCommand::DeleteClosed { options } => {
+            return crate::management::delete(global, Target::Closed, options).await;
+        }
+        WorkspaceCommand::Lifecycle(op) => op,
+    };
     if global.socket.is_some() || global.tcp.is_some() {
         return Err(Failure::usage(
             "workspace commands require a desktop profile or --run-dir",
@@ -141,7 +151,7 @@ fn show(profile: &str, op: &Op, result: &Value, global: &Global) -> Result<(), F
     }
 }
 
-async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
+pub(crate) async fn desktop(profile: &str, op: &Op) -> Result<Value, Failure> {
     // macOS can report the symlink used to launch the CLI. Only use the
     // helper next to the installed executable, never one next to the link.
     let path = std::env::current_exe()
@@ -231,7 +241,7 @@ pub(crate) fn server_socket(root: &Path, id: &WorkspaceId, name: &str) -> Result
     Ok(socket)
 }
 
-async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
+pub(crate) async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
     let path = server_socket(root, &WorkspaceId::default(), "manager.sock")?;
     profiles::check_socket(&path).map_err(|err| Failure::unreachable(err.to_string()))?;
     let manager = Endpoint::Unix(path);
@@ -316,7 +326,7 @@ async fn server(root: &Path, op: &Op) -> Result<Value, Failure> {
     }
 }
 
-fn response(path: &str, answer: &Answer) -> Result<Value, Failure> {
+pub(crate) fn response(path: &str, answer: &Answer) -> Result<Value, Failure> {
     if !answer.status.is_success() {
         let code = if answer.status == StatusCode::BAD_REQUEST {
             Exit::Usage

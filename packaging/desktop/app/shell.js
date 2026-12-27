@@ -38,7 +38,8 @@ const interactive = () => human() && tab && !current.dialog && !draft
 const titleOf = t => t.start ? text('New tab') :
   (!t.title || t.kind === 'untitled' || t.title === t.url) ? text('Untitled tab') : t.title
 const actualAddress = () => (tab && !tab.start ? tab.url : '') || ''
-const overlays = () => gallery || create.open || menu.open
+const removal = removalDialog({ $, text, node, workspaceName, workspaceCount, perform: command => host.perform(command) })
+const overlays = () => gallery || create.open || menu.open || removal.open
 // A tab number and a control grant can both be reused after a restart.
 const sessionKey = p => JSON.stringify([p?.profile, p?.generation, p?.turn])
 const tabKey = () => JSON.stringify([sessionKey(current), tab?.id, tab?.document])
@@ -898,7 +899,7 @@ function showGallery() {
 }
 
 function focusBoard(key) {
-  if (create.open) return
+  if (create.open || removal.open) return
   const cards = [...$('cards').querySelectorAll('button:enabled')]
   const target = cards.find(button => button.dataset.key === key) || cards[0] ||
     (gallery.detail ? $('back-profiles') : $('gallery-profile'))
@@ -1079,6 +1080,8 @@ function renderBoardHeader(group) {
   $('back-profiles').hidden = !group
   $('gallery-profile').hidden = Boolean(group)
   $('gallery-workspace').hidden = !group?.canCreate
+  $('manage-deletion').hidden = !group
+  $('manage-deletion').disabled = Boolean(profileBusy)
   $('gallery-profile').disabled = $('gallery-workspace').disabled = Boolean(profileBusy)
   $('leave-overview').querySelector('kbd').hidden = Boolean(group)
   setLabel($('overview-title'), group ? text('Workspaces in {0}', group.id) : text('All profiles'))
@@ -1431,6 +1434,9 @@ function update(next) {
   const catalog = workspaceModel.build(state.workspaceRows, workspaceName)
   groups = catalog.groups
   workspaces = catalog.workspaces
+  for (const [id, key] of lastWorkspace) {
+    if (!workspaces.has(key)) lastWorkspace.delete(id)
+  }
   current = workspaces.get(state.selected)
   access = current && workspaceModel.capabilities(current)
   tab = active(current)
@@ -1468,6 +1474,7 @@ $('account').onclick = () => openPicker('account')
 $('all-profiles').onclick = $('show-all').onclick = showGallery
 $('gallery-profile').onclick = $('add-profile').onclick = () => newEntry(null)
 $('gallery-workspace').onclick = () => newEntry(gallery?.detail?.id)
+$('manage-deletion').onclick = () => removal.show(groups.get(gallery?.detail?.id))
 $('back-profiles').onclick = backToProfiles
 $('add-workspace').onclick = () => newEntry(current?.profileId)
 $('leave-overview').onclick = () => leaveGallery()
@@ -1525,7 +1532,7 @@ $('response').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing && !e.repeat) answer(true)
 }
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing || menu.open || create.open) return
+  if (event.key !== 'Escape' || event.isComposing || menu.open || create.open || removal.open) return
   if (event.repeat) return
   if (!picker.hidden) closePicker(true)
   else if (gallery) backFromGallery()
@@ -1539,6 +1546,10 @@ $('tabs').addEventListener('wheel', event => {
 }, { passive: false })
 
 host.onShortcut(action => {
+  if (removal.open) {
+    if (action === 'escape') removal.close()
+    return
+  }
   if (action === 'escape') {
     if (menu.open) return menu.close()
     if (create.open) return create.close()

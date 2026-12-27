@@ -49,7 +49,9 @@ pub(crate) fn start(
         max_body: 8192,
         ..serve::LIMITS
     };
-    let app = Router::new().route("/v1/workspaces/open", post(open).layer(Extension(plugins)));
+    let app = Router::new()
+        .route("/v1/workspaces/open", post(open).layer(Extension(plugins)))
+        .route("/v1/workspaces/delete", post(delete_workspaces));
     let app = if server {
         app.route("/v1/workspaces", get(list))
             .route("/v1/workspaces/create", post(create))
@@ -106,6 +108,13 @@ async fn list(State(tx): State<Sender>) -> Response {
     dispatch(tx, Action::List).await
 }
 
+async fn delete_workspaces(
+    State(tx): State<Sender>,
+    Json(request): Json<nb_api::workspace::deletion::Request>,
+) -> Response {
+    dispatch(tx, Action::Delete(request)).await
+}
+
 async fn create(State(tx): State<Sender>, Json(spec): Json<WorkspaceSpec>) -> Response {
     dispatch(tx, Action::Create(spec)).await
 }
@@ -143,18 +152,23 @@ async fn dispatch(tx: Sender, action: Action) -> Response {
     if tx.send(Command { action, reply }).await.is_err() {
         return closing();
     }
-    match result.await {
-        Ok(Ok(result)) => Json(result).into_response(),
-        Ok(Err(OpenError::Closing)) | Err(_) => closing(),
-        Ok(Err(OpenError::Conflict(message))) => {
+    let result = match result.await {
+        Ok(Ok(reply)) => reply.resolve().await,
+        Ok(Err(error)) => Err(error),
+        Err(_) => return closing(),
+    };
+    match result {
+        Ok(result) => Json(result).into_response(),
+        Err(OpenError::Closing) => closing(),
+        Err(OpenError::Conflict(message)) => {
             routes::refusal(StatusCode::CONFLICT, ErrorCode::WrongState, message)
         }
-        Ok(Err(OpenError::Missing)) => routes::refusal(
+        Err(OpenError::Missing) => routes::refusal(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
             "workspace does not exist",
         ),
-        Ok(Err(OpenError::Io(error))) => {
+        Err(OpenError::Io(error)) => {
             let (status, code) = match error.kind() {
                 io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData => {
                     (StatusCode::BAD_REQUEST, ErrorCode::InvalidArgument)

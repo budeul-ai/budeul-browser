@@ -132,39 +132,52 @@ fn model(words: &mut [OsString], shell: &str) -> Command {
         });
     }
     if let Some(profile) = profile {
-        let workspaces = ArgValueCandidates::new(move || {
-            Profile::existing(&profile)
-                .and_then(|p| Catalog::read(&p.data))
-                .map_or_else(
-                    |_| Vec::new(),
-                    |catalog| {
-                        catalog
-                            .workspaces
-                            .into_iter()
-                            .map(|w| CompletionCandidate::new(w.id.to_string()))
-                            .collect::<Vec<_>>()
-                    },
-                )
-        });
+        let workspaces = workspace_ids(profile.clone(), false);
         command = command
-            .mut_arg("profile", |a| {
-                a.add(ArgValueCandidates::new(|| {
-                    profiles::list()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(CompletionCandidate::new)
-                        .collect::<Vec<_>>()
-                }))
-            })
+            .mut_arg("profile", |a| a.add(profile_ids(false)))
             .mut_arg("workspace", |a| a.add(workspaces.clone()))
+            .mut_subcommand("profile", |c| {
+                c.mut_subcommand("delete", |c| c.mut_arg("id", |a| a.add(profile_ids(true))))
+            })
             .mut_subcommand("workspace", |mut c| {
                 for sub in ["open", "close"] {
                     c = c.mut_subcommand(sub, |c| c.mut_arg("id", |a| a.add(workspaces.clone())));
                 }
-                c
+                c.mut_subcommand("delete", |c| {
+                    c.mut_arg("id", |a| a.add(workspace_ids(profile, true)))
+                })
             });
     }
     command
+}
+
+fn profile_ids(named_only: bool) -> ArgValueCandidates {
+    ArgValueCandidates::new(move || {
+        profiles::list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| !named_only || id != profiles::DEFAULT)
+            .map(CompletionCandidate::new)
+            .collect::<Vec<_>>()
+    })
+}
+
+fn workspace_ids(profile: String, named_only: bool) -> ArgValueCandidates {
+    ArgValueCandidates::new(move || {
+        Profile::existing(&profile)
+            .and_then(|p| Catalog::read(&p.data))
+            .map_or_else(
+                |_| Vec::new(),
+                |catalog| {
+                    catalog
+                        .workspaces
+                        .into_iter()
+                        .filter(|w| !named_only || !w.id.is_default())
+                        .map(|w| CompletionCandidate::new(w.id.to_string()))
+                        .collect::<Vec<_>>()
+                },
+            )
+    })
 }
 
 fn selected_profile(words: &[OsString]) -> Option<String> {

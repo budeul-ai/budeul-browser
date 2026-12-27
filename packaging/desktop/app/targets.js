@@ -44,10 +44,16 @@ function privateDir(name) {
   return name
 }
 
-function pageSession(profileData, visitor) {
+function pageSession({ profile_data: profileData, public_search: visitor, storage_id: storageId }) {
+  // Electron caches sessions by absolute path for the life of the app.
+  // Recreating a profile with the same label must get a fresh cookie jar.
+  if (storageId !== undefined && !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(storageId)) {
+    throw new Error('Invalid profile storage id')
+  }
+  const store = storageId ? 'native-profile-' + storageId : 'native-profile'
   const context = visitor
     ? session.fromPartition('visitor-' + randomUUID(), { cache: false })
-    : session.fromPath(fs.realpathSync(privateDir(path.join(profileData, 'native-profile'))))
+    : session.fromPath(fs.realpathSync(privateDir(path.join(profileData, store))))
   if (!configuredSessions.has(context)) {
     configuredSessions.add(context)
     context.setPermissionRequestHandler((_page, _permission, respond) => respond(false))
@@ -76,7 +82,7 @@ class Targets {
     this.pending = new Set()
     this.sessions = new Map()
     this.downloads = privateDir(path.join(host.data, 'downloads'))
-    this.context = pageSession(host.profile_data, host.public_search === true)
+    this.context = pageSession(host)
     const socket = this.socket = net.createConnection(path.join(host.run, 'native.sock'))
     socket.on('error', () => socket.destroy())
     socket.on('close', () => this.finish())

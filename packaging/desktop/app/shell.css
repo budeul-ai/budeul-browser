@@ -360,6 +360,23 @@ dialog::backdrop { background: #0a27172b; }
 .sheet .actions { margin-top: 20px; justify-content: flex-end; }
 #rules { white-space: pre-line; }
 #rules.invalid { color: var(--danger); }
+#manage-deletion { margin-inline-start: auto; border: 1px solid var(--line); }
+#removal { width: min(465px, 92%); overflow: auto; max-height: 90vh; }
+#removal-profile { display: block; margin-bottom: 6px; font-weight: 650; color: var(--accent); overflow-wrap: anywhere; }
+#removal h1 { margin-bottom: 10px; }
+#removal p { font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+#removal-items { margin: 16px 0; list-style: none; max-height: 34vh; overflow-y: auto; padding: 0; }
+#removal-items:empty { display: none; }
+#removal-items li, #removal-profile-action { display: flex; align-items: center; justify-content: space-between;
+  gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+#removal-items bdi { display: block; overflow-wrap: anywhere; font-weight: 600; }
+#removal-items small { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#removal-profile-action p { font-size: 12px; margin: 0; }
+#removal button { flex: none; }
+#removal .danger, #removal #removal-error { color: var(--danger); }
+#removal .danger:enabled:hover, #remove-closed { background: var(--danger-bg); }
+#removal-confirm { background: var(--danger); color: var(--base); font-weight: 650; }
+#removal-confirm:enabled:hover { filter: brightness(.93); }
 #site-message { color: var(--ink); font-size: 14px; max-height: 35vh; }
 #site { border: 1px solid var(--line); }
 @media (max-width: 980px) {
