@@ -93,30 +93,6 @@ pub(super) fn viewport_change(old: &Url, new: &str, keys: &[&str]) -> bool {
     changed && rest(old) == rest(&next)
 }
 
-fn controls(page: &Page, frame: u16) -> impl Iterator<Item = &Node> {
-    let nodes = page.nodes();
-    nodes.iter().enumerate().filter_map(move |(index, n)| {
-        // A zoom redraw changes the passive map scale. Distances in the
-        // directions panel, including all text in route cards, still bind.
-        if frame == 0
-            && n.role == "text"
-            && !n.has(flag::CONTROL | flag::REFABLE)
-            && super::visit::is_scale(n.said())
-            && ancestor(nodes, index, "application")
-        {
-            return None;
-        }
-        (n.frame == frame
-            && !n.has(flag::UNDRAWN)
-            && (n.has(flag::CONTROL)
-                || matches!(
-                    n.role.as_ref(),
-                    "text" | "listitem" | "heading" | "option" | "tab"
-                )))
-        .then_some(n)
-    })
-}
-
 fn same_label(a: &Node, b: &Node) -> bool {
     a.role == b.role
         && a.name == b.name
@@ -176,37 +152,19 @@ impl Page {
         })
     }
 
-    // Map tiles, labels and autocomplete results change while the user types.
-    // Only the unique, already identified search input may ignore that churn.
-    pub(super) fn rebind_search(
+    /// A map redraw can move unrelated labels. Keep identity, state and
+    /// document checks, then resolve the exact action from its own evidence.
+    pub(super) fn rebind(
         &self,
         i: usize,
         fresh: &Self,
         keys: &[&str],
-        p: &Package,
+        resolve: impl FnOnce(&Self) -> Result<Option<usize>>,
     ) -> Result<usize> {
         let index = self.same_target(i, fresh, keys)?;
-        let field = &self.nodes()[i];
-        if field.frame != 0 || fresh.search_input(p, Some(field.backend)) != Ok(index) {
+        if resolve(fresh)? != Some(index) {
+            tracing::debug!(stage = "map_context_changed", "site verification");
             return Err(Failure("stale_result"));
-        }
-        Ok(index)
-    }
-
-    pub(super) fn rebind(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
-        let index = self.same_target(i, fresh, keys)?;
-        let stale = Failure("stale_result");
-        let prior = &self.nodes()[i];
-        let mut after = controls(fresh, fresh.nodes()[index].frame);
-        for before in controls(self, prior.frame) {
-            if !after.next().is_some_and(|n| same_label(before, n)) {
-                tracing::debug!(stage = "map_controls_changed", "site verification");
-                return Err(stale);
-            }
-        }
-        if after.next().is_some() {
-            tracing::debug!(stage = "map_controls_added", "site verification");
-            return Err(stale);
         }
         Ok(index)
     }

@@ -127,7 +127,7 @@ fn number(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
-pub(super) fn metres(s: &str) -> Option<u32> {
+fn metres(s: &str) -> Option<u32> {
     let m = if let Some(km) = s.strip_suffix("km").map(str::trim_end) {
         let (whole, frac) = km.split_once('.').unwrap_or((km, "0"));
         if frac.is_empty() || frac.len() > 3 {
@@ -200,6 +200,12 @@ pub(super) fn card(nodes: &[Node], v: &VisitRules) -> Option<(usize, Summary)> {
         }))?;
         Some((child, Summary { distance, duration }))
     }))
+}
+
+/// The button alone does not identify the route offered above it.
+pub(super) fn matching_card(nodes: &[Node], v: &VisitRules, expected: Summary) -> Option<usize> {
+    let (button, current) = card(nodes, v)?;
+    (current == expected).then_some(button)
 }
 
 /// Wait for the old pair to leave the result panel after changing a destination.
@@ -326,6 +332,61 @@ mod tests {
         ] {
             assert!(parse(&bad).is_none(), "{bad}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_map_graphic_can_change_but_the_route_under_a_details_button_cannot() {
+        let (recording, mut before, mut after) = crate::site::tests::read_pair().await;
+        let p = package();
+        let v = p.visit.as_ref().unwrap();
+        let base = before
+            .nodes()
+            .iter()
+            .find(|n| n.frame == 0 && n.has(flag::REFABLE))
+            .unwrap()
+            .clone();
+        let mut nodes = vec![base; 4];
+        for (i, n) in nodes.iter_mut().enumerate() {
+            n.parent = crate::layout::NO_NODE;
+            n.end = 4;
+            n.flags = flag::REFABLE;
+            n.shown = None;
+            n.backend += i64::try_from(i).unwrap();
+            n.anchor = None;
+            n.href = None;
+        }
+        nodes[0].role = "generic".into();
+        nodes[0].end = 1;
+        nodes[1].role = "list".into();
+        nodes[2].parent = 1;
+        nodes[2].role = "button".into();
+        nodes[2].name = "추천 · 6분 · 349m".into();
+        nodes[3].parent = 2;
+        nodes[3].role = "button".into();
+        nodes[3].name = v.route_detail.clone().into();
+        before.capture.tree.nodes = nodes.clone();
+        after.capture.tree.nodes = nodes;
+        after
+            .top
+            .url
+            .query_pairs_mut()
+            .append_pair("view", "moving");
+        after.capture.tree.nodes[0].role = "graphic".into();
+        let (i, summary) = card(before.nodes(), v).unwrap();
+        let check = |page: &Page| Ok(matching_card(page.nodes(), v, summary));
+        assert_eq!(before.rebind(i, &after, &["view"], check), Ok(i));
+        for changed in [
+            "추천 · 6분 · 350m",
+            "추천 · 7분 · 349m",
+            "다른 제안 · 6분 · 349m",
+        ] {
+            after.capture.tree.nodes[2].name = changed.into();
+            assert_eq!(
+                before.rebind(i, &after, &["view"], check),
+                Err(Failure("stale_result"))
+            );
+        }
+        assert_eq!(recording.sent("Input.dispatchMouseEvent"), 0);
     }
 
     #[test]

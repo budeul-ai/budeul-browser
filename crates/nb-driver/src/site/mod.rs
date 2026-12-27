@@ -490,6 +490,7 @@ impl Flow<'_> {
         tab: TabId,
         page: &Page,
         i: usize,
+        resolve: impl Fn(&Page) -> Result<Option<usize>>,
         steps: impl Fn(Option<ElementTarget>) -> Vec<Step>,
     ) -> Result<Vec<TabId>> {
         let Some(visit) = self.request.places() else {
@@ -519,11 +520,7 @@ impl Flow<'_> {
                     tab,
                     deadline.saturating_duration_since(Instant::now()),
                     |fresh| {
-                        let index = if self.request.tool.detail() {
-                            page.rebind(i, fresh, &moved.keys)?
-                        } else {
-                            page.rebind_search(i, fresh, &moved.keys, self.package()?)?
-                        };
+                        let index = page.rebind(i, fresh, &moved.keys, &resolve)?;
                         Ok(Observation::Ready(index))
                     },
                 )
@@ -964,12 +961,18 @@ impl Flow<'_> {
         let selected = Self::select_candidate(p, last, &page, row)?;
         let existing = self.inner.lock().tabs.keys().copied().collect::<Vec<_>>();
         let popups = self
-            .bound_action(tab, &page, selected.target, |target| {
-                target
-                    .map(|target| Step::Click { target })
-                    .into_iter()
-                    .collect()
-            })
+            .bound_action(
+                tab,
+                &page,
+                selected.target,
+                |fresh| Ok(Some(Self::select_candidate(p, last, fresh, row)?.target)),
+                |target| {
+                    target
+                        .map(|target| Step::Click { target })
+                        .into_iter()
+                        .collect()
+                },
+            )
             .await?;
         let detail = match popups.as_slice() {
             [] => tab,

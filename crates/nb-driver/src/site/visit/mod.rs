@@ -13,10 +13,6 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 pub(super) use walk::can_fill;
 
-pub(super) fn is_scale(text: &str) -> bool {
-    route::metres(text).is_some()
-}
-
 struct Place {
     key: String,
     detail: Value,
@@ -47,8 +43,11 @@ impl Flow<'_> {
         field: usize,
         query: &str,
     ) -> Result<Vec<TabId>> {
-        self.operate(tab, landing, field, Some(query)).await?;
         let p = self.package()?;
+        self.operate(tab, landing, field, Some(query), |page| {
+            page.field(p).map(Some)
+        })
+        .await?;
         let before = &landing.nodes()[field];
         let (page, index) = self
             .observe(tab, |page| {
@@ -79,11 +78,22 @@ impl Flow<'_> {
                 Ok(Observation::Ready(i))
             })
             .await?;
-        self.bound_action(tab, &page, index, |_| {
-            vec![Step::Press {
-                key: "Enter".into(),
-            }]
-        })
+        self.bound_action(
+            tab,
+            &page,
+            index,
+            |fresh| {
+                fresh
+                    .search_input(p, Some(before.backend))
+                    .map(Some)
+                    .map_err(|_| Failure("stale_result"))
+            },
+            |_| {
+                vec![Step::Press {
+                    key: "Enter".into(),
+                }]
+            },
+        )
         .await
     }
 
@@ -165,9 +175,16 @@ impl Flow<'_> {
         Ok(found.map(|value| (page, value)))
     }
 
-    async fn operate(&self, tab: TabId, page: &Page, i: usize, fill: Option<&str>) -> Result<()> {
+    async fn operate(
+        &self,
+        tab: TabId,
+        page: &Page,
+        i: usize,
+        fill: Option<&str>,
+        resolve: impl Fn(&Page) -> Result<Option<usize>>,
+    ) -> Result<()> {
         let popups = self
-            .bound_action(tab, page, i, |target| {
+            .bound_action(tab, page, i, resolve, |target| {
                 target
                     .map(|target| {
                         if let Some(text) = fill {

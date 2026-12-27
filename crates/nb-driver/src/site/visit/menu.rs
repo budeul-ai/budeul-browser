@@ -206,7 +206,17 @@ impl Flow<'_> {
             return Err(Failure("detail_mismatch"));
         }
         home.check_link(p, index, href)?;
-        self.operate(tab_id, home, index, None).await?;
+        let resolve = |page: &Page| {
+            let current = page.detail(p, query, row)?;
+            if page.place_id(p, query) != Some(id)
+                || !matches!(current, Observation::Ready(ref item) if item == data)
+            {
+                return Err(Failure("detail_mismatch"));
+            }
+            let (frame, _) = page.panel(panel, &p.detail.origins)?;
+            Ok(tab(page, frame, rules))
+        };
+        self.operate(tab_id, home, index, None, resolve).await?;
         let mut previous = None;
         let found = self
             .optional(tab_id, |page| {

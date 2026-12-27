@@ -207,68 +207,67 @@ impl Flow<'_> {
         Ok(())
     }
 
+    async fn open_walking(&self, tab: TabId) -> Result<bool> {
+        let v = self.visits()?;
+        let p = self.package()?;
+        let directions = |page: &Page| {
+            page.field(p)?;
+            control(page.nodes(), "button", &v.directions_button).ok_or(Failure("layout_changed"))
+        };
+        let (home, button) = self.landing(tab, true, directions).await?;
+        self.operate(tab, &home, button, None, |page| directions(page).map(Some))
+            .await?;
+        let find_mode = |page: &Page| {
+            if page.top.url.origin() != home.top.url.origin() {
+                return Err(Failure("origin_denied"));
+            }
+            if Route::parse(p, &page.top.url).is_none() {
+                return Ok(None);
+            }
+            Ok(route::mode(page.nodes(), v))
+        };
+        let Some((page, mode)) = self.optional(tab, find_mode).await? else {
+            return Ok(false);
+        };
+        if !page.nodes()[mode].has(flag::SELECTED) {
+            self.operate(tab, &page, mode, None, find_mode).await?;
+        }
+        Ok(true)
+    }
+
     async fn origin(&self, tab: TabId, from: &str) -> Result<Option<Endpoint>> {
         let v = self.visits()?;
         let p = self.package()?;
-        let (home, button) = self
-            .landing(tab, true, |page| {
-                page.field(p)?;
-                let nodes = page.nodes();
-                let i = control(nodes, "button", &v.directions_button)
-                    .ok_or(Failure("layout_changed"))?;
-                Ok(i)
-            })
-            .await?;
-        self.operate(tab, &home, button, None).await?;
-        let Some((page, mode)) = self
-            .optional(tab, |page| {
-                if page.top.url.origin() != home.top.url.origin() {
-                    return Err(Failure("origin_denied"));
-                }
-                if Route::parse(p, &page.top.url).is_none() {
-                    return Ok(None);
-                }
-                Ok(route::mode(page.nodes(), v))
-            })
-            .await?
-        else {
+        if !self.open_walking(tab).await? {
             return Ok(None);
-        };
-        if !page.nodes()[mode].has(flag::SELECTED) {
-            self.operate(tab, &page, mode, None).await?;
         }
-        let Some((page, i)) = self
-            .optional(tab, |page| {
-                let route = Route::read(p, page)?;
-                if route.to.is_some() || route.from.is_some() {
-                    return Err(Failure("detail_mismatch"));
-                }
-                Ok((route.walk && walking(page.nodes(), v))
-                    .then(|| control(page.nodes(), "combobox", &v.start_field))
-                    .flatten())
-            })
-            .await?
-        else {
+        let input = |page: &Page| {
+            let route = Route::read(p, page)?;
+            if route.to.is_some() || route.from.is_some() {
+                return Err(Failure("detail_mismatch"));
+            }
+            Ok((route.walk && walking(page.nodes(), v))
+                .then(|| control(page.nodes(), "combobox", &v.start_field))
+                .flatten())
+        };
+        let Some((page, i)) = self.optional(tab, input).await? else {
             return Ok(None);
         };
-        self.operate(tab, &page, i, Some(from)).await?;
-        let Some((page, (i, label, kind))) = self
-            .optional(tab, |page| {
-                let route = Route::read(p, page)?;
-                if !route.walk
-                    || !walking(page.nodes(), v)
-                    || route.from.is_some()
-                    || route.to.is_some()
-                {
-                    return Ok(None);
-                }
-                Ok(start(page.nodes(), v, from))
-            })
-            .await?
-        else {
+        self.operate(tab, &page, i, Some(from), input).await?;
+        let pick = |page: &Page| {
+            if input(page)?.is_none() {
+                return Ok(None);
+            }
+            Ok(start(page.nodes(), v, from))
+        };
+        let Some((page, (i, label, kind))) = self.optional(tab, pick).await? else {
             return Ok(None);
         };
-        self.operate(tab, &page, i, None).await?;
+        self.operate(tab, &page, i, None, |fresh| {
+            Ok(pick(fresh)?
+                .and_then(|(j, name, category)| (name == label && category == kind).then_some(j)))
+        })
+        .await?;
         let started = self
             .optional(tab, |page| {
                 let route = Route::read(p, page)?;
@@ -299,6 +298,54 @@ impl Flow<'_> {
         Ok(route)
     }
 
+    async fn choose_destination(
+        &self,
+        tab: TabId,
+        from: &Endpoint,
+        place: &Place,
+        label: &str,
+        previous: Option<&str>,
+    ) -> Result<bool> {
+        let v = self.visits()?;
+        let input = |page: &Page| {
+            let route = self.on_walk(page, from)?;
+            if route
+                .to
+                .as_ref()
+                .is_some_and(|to| Some(to.id.as_str()) != previous)
+            {
+                return Err(Failure("detail_mismatch"));
+            }
+            Ok(control(page.nodes(), "combobox", &v.end_field))
+        };
+        let mut last_url = None;
+        let Some((page, index)) = self
+            .optional(tab, |page| {
+                let field = input(page)?;
+                if previous.is_some() && last_url.as_ref() != Some(&page.top.url) {
+                    last_url = Some(page.top.url.clone());
+                    return Ok(None);
+                }
+                Ok(field)
+            })
+            .await?
+        else {
+            return Ok(false);
+        };
+        self.operate(tab, &page, index, Some(label), input).await?;
+        let pick = |page: &Page| {
+            if input(page)?.is_none() {
+                return Ok(None);
+            }
+            Ok(destination(page.nodes(), v, place))
+        };
+        let Some((page, index)) = self.optional(tab, pick).await? else {
+            return Ok(false);
+        };
+        self.operate(tab, &page, index, None, pick).await?;
+        Ok(true)
+    }
+
     async fn walk_to(
         &self,
         tab: TabId,
@@ -310,38 +357,12 @@ impl Flow<'_> {
         let label = place.detail["label"]
             .as_str()
             .ok_or(Failure("detail_mismatch"))?;
-        let mut last_url = None;
-        let Some((page, index)) = self
-            .optional(tab, |page| {
-                let route = self.on_walk(page, from)?;
-                if route
-                    .to
-                    .as_ref()
-                    .is_some_and(|to| Some(to.id.as_str()) != previous.as_deref())
-                {
-                    return Err(Failure("detail_mismatch"));
-                }
-                if previous.is_some() && last_url.as_ref() != Some(&page.top.url) {
-                    last_url = Some(page.top.url.clone());
-                    return Ok(None);
-                }
-                Ok(control(page.nodes(), "combobox", &v.end_field))
-            })
+        if !self
+            .choose_destination(tab, from, place, label, previous.as_deref())
             .await?
-        else {
+        {
             return Ok(Walk::NoDestination);
-        };
-        self.operate(tab, &page, index, Some(label)).await?;
-        let Some((page, index)) = self
-            .optional(tab, |page| {
-                self.on_walk(page, from)?;
-                Ok(destination(page.nodes(), v, place))
-            })
-            .await?
-        else {
-            return Ok(Walk::NoDestination);
-        };
-        self.operate(tab, &page, index, None).await?;
+        }
         let prior = previous.replace(place.key.clone());
         let verify = |page: &Page, expanded: bool| -> Result<bool> {
             let route = self.on_walk(page, from)?;
@@ -378,7 +399,13 @@ impl Flow<'_> {
         else {
             return Ok(Walk::NoRoute);
         };
-        self.operate(tab, &page, more, None).await?;
+        self.operate(tab, &page, more, None, |fresh| {
+            if !verify(fresh, false)? {
+                return Ok(None);
+            }
+            Ok(route::matching_card(fresh.nodes(), v, summary))
+        })
+        .await?;
         let Some((_, route)) = self
             .optional(tab, |page| {
                 if !verify(page, true)?

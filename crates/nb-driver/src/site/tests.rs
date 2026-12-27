@@ -91,8 +91,7 @@ async fn detail_retries_a_redraw_without_repeating_input_or_ignoring_revocation(
     assert!((2..=100).contains(&reads));
 }
 
-#[tokio::test(start_paused = true)]
-async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
+pub(super) async fn read_pair() -> (Recorded, Page, Page) {
     let recording = Recorded::open("hostile-text").await;
     let inner = &recording.driver.inner;
     let tab = inner.lock().pick_tab(None).unwrap();
@@ -108,44 +107,32 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
         inner,
         request: &request,
     };
-    let mut before = flow.inspect(tab).await.unwrap();
+    let before = flow.inspect(tab).await.unwrap();
+    let after = flow.inspect(tab).await.unwrap();
+    (recording, before, after)
+}
+
+#[tokio::test(start_paused = true)]
+async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
+    let (recording, before, mut after) = read_pair().await;
     let i = before
         .nodes()
         .iter()
         .position(|n| n.frame == 0 && n.has(crate::tree::flag::REFABLE))
         .unwrap();
-    let mut after = flow.inspect(tab).await.unwrap();
     after.top.url.query_pairs_mut().append_pair("c", "new");
-    assert_eq!(before.rebind(i, &after, &["c"]), Ok(i));
-    // The map canvas changes scale as directions open. A change to a
-    // distance in the results panel must still invalidate the binding.
-    for (page, scale) in [(&mut before, "100m"), (&mut after, "30m")] {
-        let at = u32::try_from(page.nodes().len()).unwrap();
-        let mut map = page.nodes()[i].clone();
-        map.role = "application".into();
-        map.parent = crate::layout::NO_NODE;
-        map.end = at + 2;
-        map.backend += 1001;
-        map.flags = 0;
-        let mut caption = map.clone();
-        caption.name = scale.into();
-        caption.role = "text".into();
-        caption.parent = at;
-        caption.backend += 1;
-        page.capture.tree.nodes.extend([map, caption]);
-    }
-    assert_eq!(before.rebind(i, &after, &["c"]), Ok(i));
-    for page in [&mut before, &mut after] {
-        page.capture.tree.nodes.last_mut().unwrap().parent = crate::layout::NO_NODE;
-    }
+    let same = |_: &Page| Ok(Some(i));
+    assert_eq!(before.rebind(i, &after, &["c"], same), Ok(i));
+    // Even an identical target is invalid if its original context no
+    // longer resolves it or has become ambiguous.
     assert_eq!(
-        before.rebind(i, &after, &["c"]),
+        before.rebind(i, &after, &["c"], |_| Ok(None)),
         Err(Failure("stale_result"))
     );
-    for page in [&mut before, &mut after] {
-        let len = page.nodes().len();
-        page.capture.tree.nodes.truncate(len - 2);
-    }
+    assert_eq!(
+        before.rebind(i, &after, &["c"], |_| Ok(Some(i + 1))),
+        Err(Failure("stale_result"))
+    );
     let rules: nb_plugin::VisitRules = serde_json::from_slice(include_bytes!(
         "../../../../qa/site-plugins/data/visit.json"
     ))
@@ -176,19 +163,19 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
     ));
     after.capture.stamp.input += 1;
     assert_eq!(
-        before.rebind(i, &after, &["c"]),
+        before.rebind(i, &after, &["c"], same),
         Err(Failure("stale_result"))
     );
     after.capture.stamp.input -= 1;
     after.top.number += 1;
     assert_eq!(
-        before.rebind(i, &after, &["c"]),
+        before.rebind(i, &after, &["c"], same),
         Err(Failure("stale_result"))
     );
     after.top.number -= 1;
     after.capture.tree.nodes[i].name = "Another branch".into();
     assert_eq!(
-        before.rebind(i, &after, &["c"]),
+        before.rebind(i, &after, &["c"], same),
         Err(Failure("stale_result"))
     );
     assert_eq!(recording.sent("Input.dispatchMouseEvent"), 0);
@@ -218,24 +205,11 @@ fn only_a_view_change_can_trigger_a_pre_input_read() {
 #[tokio::test(start_paused = true)]
 async fn search_can_recheck_the_same_field_while_unrelated_map_text_changes() {
     use crate::tree::flag;
-    let recording = Recorded::open("hostile-text").await;
-    let inner = &recording.driver.inner;
-    let tab = inner.lock().pick_tab(None).unwrap();
-    let request = Request {
-        visitor: true,
-        call: &nb_api::new_call_id("search").unwrap(),
-        tool: "sample_places_search".parse().unwrap(),
-        pin: &places(),
-        cancel: &Cancel::new(),
-        authorize: &|| Ok(()),
+    let (recording, mut first, mut fresh) = read_pair().await;
+    let pin = places();
+    let Manifest::Search(p) = &pin.manifest else {
+        panic!("missing map fixture")
     };
-    let flow = Flow {
-        inner,
-        request: &request,
-    };
-    let p = flow.package().unwrap();
-    let mut first = flow.inspect(tab).await.unwrap();
-    let mut fresh = flow.inspect(tab).await.unwrap();
     let i = first
         .nodes()
         .iter()
@@ -257,8 +231,13 @@ async fn search_can_recheck_the_same_field_while_unrelated_map_text_changes() {
     other.flags = 0;
     fresh.capture.tree.nodes.push(other);
     let stale = Err(Failure("stale_result"));
-    assert_eq!(first.rebind(i, &fresh, &["c"]), stale);
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), Ok(i));
+    let backend = first.nodes()[i].backend;
+    let resolve = |page: &Page| {
+        page.search_input(p, Some(backend))
+            .map(Some)
+            .map_err(|_| Failure("stale_result"))
+    };
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), Ok(i));
     for page in [&mut first, &mut fresh] {
         let field = &mut page.capture.tree.nodes[i];
         field.name = "".into();
@@ -266,22 +245,22 @@ async fn search_can_recheck_the_same_field_while_unrelated_map_text_changes() {
     }
     // A vanished placeholder cannot be used to discover a field at rest.
     assert!(fresh.field(p).is_err());
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), Ok(i));
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), Ok(i));
     let saved = fresh.nodes()[i].clone();
     fresh.capture.tree.nodes[i].value = Some("Other".into());
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
     fresh.capture.tree.nodes[i] = saved.clone();
     fresh.capture.tree.nodes[i].flags &= !flag::FOCUSED;
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
     fresh.capture.tree.nodes[i] = saved.clone();
     fresh.capture.tree.nodes[i].backend += 1002;
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
     fresh.capture.tree.nodes[i] = saved.clone();
     let mut duplicate = saved;
     duplicate.backend += 1003;
     duplicate.name = "Search".into();
     fresh.capture.tree.nodes.push(duplicate);
-    assert_eq!(first.rebind_search(i, &fresh, &["c"], p), stale);
+    assert_eq!(first.rebind(i, &fresh, &["c"], resolve), stale);
     assert_eq!(recording.sent("Input.dispatchKeyEvent"), 0);
 }
 
