@@ -187,3 +187,4 @@ def check_switchers(app, acknowledgements, origin):
         for row in targets.values():
             desktop("release", row["profile"], "--workspace", row["workspace"])
     print("X11 browsed profiles, backed out and created in work, preserving tabs, control and MCP targets", flush=True)
+    return added

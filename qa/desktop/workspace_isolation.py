@@ -444,7 +444,7 @@ def check_closing(app, origin, alpha, beta, peer, pid):
     print("Workspace close, fresh reopen, last tab and whole-profile shutdown were independent", flush=True)
 
 
-def check_deletion(app, origin, alpha, beta, peer):
+def check_deletion(app, origin, alpha, beta, peer, created_in_ui):
     """The work profile still has a live default. The other profile keeps an active MCP tab."""
     cli = alpha.cli
     work = [cli, "--profile", "work"]
@@ -452,6 +452,11 @@ def check_deletion(app, origin, alpha, beta, peer):
     pid = active.daemon_pid()
     peer_pid = peer.live.daemon_pid()
     original = peer.live.page(origin + "/thread/peer")
+    # Native X11 input also created and closed a real workspace in work.
+    # Capture its ID from the creation step, not from the preview under test.
+    extra = {created_in_ui} if created_in_ui else set()
+    if created_in_ui:
+        assert (active.data / "workspaces" / created_in_ui).is_dir()
 
     def command(*args):
         return json.loads(app.run(*work, "--json", *args).stdout)
@@ -472,7 +477,7 @@ def check_deletion(app, origin, alpha, beta, peer):
         initial = owner("workspace_list")
         assert not any("tabs" in r or "thread_id" in r for r in initial["workspaces"])
         stale = owner("workspace_delete_closed")
-        assert {r["workspace"] for r in stale["workspaces"]} == {"alpha", "beta"}
+        assert {r["workspace"] for r in stale["workspaces"]} == {"alpha", "beta"} | extra
         command("workspace", "open", "beta")
         storage(beta.args, "recall", "retained")
         owner("workspace_delete_closed", confirm=stale["confirm"], denied=True)
@@ -486,10 +491,13 @@ def check_deletion(app, origin, alpha, beta, peer):
         command("workspace", "close", "beta")
         command("workspace", "create", "never-opened")
         plan = owner("workspace_delete_closed")
-        assert {r["workspace"] for r in plan["workspaces"]} == {"beta", "never-opened"}
+        assert {r["workspace"] for r in plan["workspaces"]} == {"beta", "never-opened"} | extra
         assert owner("workspace_delete_closed", confirm=plan["confirm"])["deleted"]
         assert command("workspace", "delete-closed")["count"] == 0
         assert not beta.live.data.exists() and not beta.live.run.exists()
+        if created_in_ui:
+            assert not (active.data / "workspaces" / created_in_ui).exists()
+            assert not (active.run / "ws" / created_in_ui).exists()
         assert active.daemon_pid() == pid and "identity=company" in cookie()
         storage(work, "recall", "retained")
     assert "Thread peer" in peer.http("snapshot", {})
@@ -607,11 +615,13 @@ def check_workspaces(app, root, origin, fixture, *, native_input):
     assert alpha.live.read()["tabs"] == before and len(peer.live.read()["tabs"]) == 1
     alpha.goto(origin + "/thread/alpha")
     beta.goto(origin + "/thread/beta")
+    created_in_ui = None
     if native_input:
         from x11 import check_switchers
 
-        check_switchers(app, fixture.focused, origin)
+        created_in_ui = check_switchers(app, fixture.focused, origin)
+        assert created_in_ui
     assert "Thread work" in app.run(cli, "--profile", "work", "snapshot").stdout
     assert "Thread alpha" in alpha.http("snapshot", {}) and "Thread beta" in beta.http("snapshot", {})
     check_closing(app, origin, alpha, beta, peer, pid)
-    check_deletion(app, origin, alpha, beta, peer)
+    check_deletion(app, origin, alpha, beta, peer, created_in_ui)
