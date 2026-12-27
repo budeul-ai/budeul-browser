@@ -15,7 +15,7 @@ The desktop package includes the CLI. With version 0.1.1 or later on your `PATH`
 | `budeul-browser skill status` | Show paths and installation status. |
 | `budeul-browser skill uninstall` | Remove only unchanged copies of the bundled skill. |
 
-The default install writes [SKILL.md](../skills/budeul-browser/SKILL.md) under both `~/.agents/skills/budeul-browser/` and `~/.claude/skills/budeul-browser/`. With v0.2.0, run `budeul-browser skill install` again to update an unchanged v0.1.1 or v0.1.2 launcher marked `outdated`. The installer preserves custom files and links. Browser data, shell configuration, and MCP connections stay untouched.
+The default install writes [SKILL.md](../skills/budeul-browser/SKILL.md) under both `~/.agents/skills/budeul-browser/` and `~/.claude/skills/budeul-browser/`. With v0.2.1 or later, run `budeul-browser skill install` again to update an unchanged v0.1.1, v0.1.2 or v0.2.0 launcher marked `outdated`. The installer preserves custom files and links. Browser data, shell configuration, and MCP connections stay untouched.
 
 ## One workspace per conversation
 
