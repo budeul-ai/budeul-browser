@@ -67,8 +67,12 @@ python3 -B qa/site-plugins/benchmark.py target/server-site.log
 uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
   --image "$image" --public navermap '노들섬'
 uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
+  --image "$image" --public navermap '정자역 라멘'
+uv run --isolated --with cryptography python -B qa/site-plugins/server.py \
   --image "$image" --public navershopping '로지텍 무선 마우스'
 ```
+
+‘정자역 라멘’은 검색 한 번에 최대 10개를 요청하고 업종이 일본식라면인 서로 다른 후보의 상세를 같은 대화에서 순서대로 2~4개 확인한다. 각 항목의 ID·상호·업종과 주소 표시를 대조한다. 후보가 부족하거나 검증에 실패하면 중단한다. 순위와 상호는 고정하지 않는다. 기본 모의 검사에서는 늦게 나타나는 검색창, 잘린 목록의 집계, 안내 표시가 있는 상세, 이전 상세가 늦게 교체되는 화면을 확인한다. 다른 지점·업종·추천 영역·구분자·장소 번호 때문에 잘못 연결될 수 있는 경우에는 상세가 반환되지 않아야 한다.
 
 쇼핑 검사는 검색에서 선택한 후보 ID, 상세 확인 방식, 상품명, 판매처와 양수인 원화 판매가를 확인한다. 상세에 가격이 없으면 가격 확인 검사는 실패한다. 등록한 브랜드 이동에서는 검색과 상세의 표시명이 달라도 된다.
 

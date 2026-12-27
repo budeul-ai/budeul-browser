@@ -2,12 +2,14 @@
 //! Nothing returned by this module exposes selectors, handles, frames or raw page text.
 mod evidence;
 mod fields;
+#[cfg(test)]
+mod tests;
 mod workflow;
 
 use nb_api::{
     ApiError, CallId, ErrorCode, TabId, ToolName,
     site::{Binding, Input, Search, Site},
-    tools::{ActArgs, ElementTarget, Observe, PageEvent, Step, TabOp},
+    tools::{ActArgs, ElementTarget, Observe, PageEvent, Step, TabOp, Until},
 };
 use nb_plugin::{Invocation, Manifest, Package, Pinned};
 use serde_json::{Value, json};
@@ -410,10 +412,26 @@ impl Flow<'_> {
         } else {
             None
         };
+        let steps = steps(target);
+        // The map landing page has a separate, strict field readiness check.
+        // Background tiles need not finish before we start looking for it.
+        let until = match (&self.request.pin.manifest, steps.as_slice()) {
+            (Manifest::Search(p), [Step::Goto { .. }]) if p.binding() == Binding::Places => {
+                Some(Until {
+                    load: Some(true),
+                    role: None,
+                    name: None,
+                    text: None,
+                    url: None,
+                    gone: None,
+                })
+            }
+            _ => None,
+        };
         let args = ActArgs {
             tab: Some(tab),
-            steps: steps(target),
-            until: None,
+            steps,
+            until,
             observe: Observe::None,
             max_chars: None,
             approval: None,
@@ -594,7 +612,10 @@ impl Flow<'_> {
         } else {
             &p.search.binding
         };
-        let result = json!({"status":status,"verified_by":proof,"scope":"captured_rows","query":args.query,"ads_skipped":listing.proof.ads,"items":items});
+        let mut result = json!({"status":status,"verified_by":proof,"scope":"captured_rows","query":args.query,"ads_skipped":listing.proof.ads,"items":items});
+        if p.binding() == Binding::Places && candidates.len() > 1 {
+            result["category_counts"] = category_counts(candidates.values());
+        }
         session.previous.insert(
             p.id,
             Previous {
@@ -638,6 +659,24 @@ impl Flow<'_> {
         Ok(())
     }
 
+    async fn detail_source(&self, binding: Binding, tab: TabId) -> Result<Page> {
+        if binding != Binding::Places {
+            return self.inspect(tab).await;
+        }
+        // A redraw is recoverable, but a navigation, input or handoff
+        // during that wait must not retarget a previously issued candidate.
+        let original = self.ownership(tab).ok_or(Failure("stale_result"))?;
+        let (page, ()) = self
+            .observe(tab, |_| {
+                if self.ownership(tab).as_ref() != Some(&original) {
+                    return Err(Failure("stale_result"));
+                }
+                Ok(Observation::Ready(()))
+            })
+            .await?;
+        Ok(page)
+    }
+
     async fn detail(&self, session: &mut Session, id: &str) -> Result<Value> {
         let p = self.package()?;
         let last = session.previous.get(&p.id).ok_or(Failure("stale_result"))?;
@@ -655,7 +694,11 @@ impl Flow<'_> {
         last.can_reuse = false;
         let tab = last.tab;
         let row = last.candidates.get(id).ok_or(Failure("stale_result"))?;
-        let page = self.inspect(tab).await?;
+        // Retry only the capture, never the listing decision or the click.
+        let page = self.detail_source(p.binding(), tab).await?;
+        if last.at.elapsed() >= Duration::from_secs(300) {
+            return Err(Failure("stale_result"));
+        }
         let current = page.listing(p, &last.query).map_err(|e| match e.0 {
             "layout_changed" | "unverified_query" => Failure("stale_result"),
             _ => e,
@@ -729,4 +772,19 @@ impl Flow<'_> {
         data["item_id"] = json!(id);
         Ok(data)
     }
+}
+
+/// Count only issued candidates, so a limit or a partial list cannot leak
+/// hidden rows. A category is untrusted text, never a field name.
+fn category_counts<'a>(rows: impl Iterator<Item = &'a Row>) -> Value {
+    let mut counts = BTreeMap::new();
+    for row in rows {
+        *counts.entry(&row.secondary).or_insert(0_usize) += 1;
+    }
+    Value::Array(
+        counts
+            .into_iter()
+            .map(|(category, count)| json!({"category":category,"count":count}))
+            .collect(),
+    )
 }

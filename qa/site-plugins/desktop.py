@@ -191,7 +191,7 @@ def exercise(app, root, mirror, public, rounds=0):
         )
         if result["status"] not in ("ok", "partial") or not result["items"]:
             raise SystemExit(3)
-        if candidate := selected(query, result["items"]):
+        for candidate in selected(query, result["items"]):
             detail = tool(site, "detail", candidate["item_id"], ok=None)
             print(
                 "PUBLIC detail",
@@ -224,6 +224,7 @@ def exercise(app, root, mirror, public, rounds=0):
             check_detail(site, candidate, detail)
         return
     first = tool("navermap", "search", "정자역 회식", "--limit", "1", "--call-id", "map-search-1")
+    assert "category_counts" not in first
     assert first["status"] == "ok" and first["ads_skipped"] == 1 and len(first["items"]) == 1, first
     replay = {
         "name": "navermap_search",
@@ -251,6 +252,9 @@ def exercise(app, root, mirror, public, rounds=0):
         "PASS CLI → stdio → HTTP replay, current-document observation, map detail",
         flush=True,
     )
+    from places import check_places
+
+    check_places(tool, Fixture)
     result = tool("navershopping", "search", "무선 마우스", "--limit", "3")
     assert result["status"] == "partial" and result["ads_skipped"] == 1 and len(result["items"]) == 1, result
     item = result["items"][0]
@@ -286,6 +290,7 @@ def exercise(app, root, mirror, public, rounds=0):
         res = tool("navermap", "search", term, ok=None)
         assert res["status"] == status, (term, res)
         if term == "twins":
+            assert res["category_counts"] == [{"category": "한식", "count": 2}]
             assert tool("navermap", "detail", res["items"][0]["item_id"], ok=False)["status"] == "ambiguous"
         if term == "blocked":
             assert res == {"status": "blocked", "reason": "page_check"}
