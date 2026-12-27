@@ -10,7 +10,7 @@ const vm = require('node:vm')
 const app = path.join(__dirname, '../../packaging/desktop/app')
 const source = fs.readFileSync(path.join(app, 'profiles.js'), 'utf8')
 
-function setup() {
+function setup(hosts = []) {
   const calls = []
   const changes = []
   const module = {}
@@ -21,7 +21,7 @@ function setup() {
       if (name === 'node:child_process') return {
         execFile(_path, args, _options, done) {
           calls.push([...args])
-          done(null, { stdout: '{}' })
+          done(null, { stdout: args[0] === 'hosts' ? JSON.stringify(hosts) : '{}' })
         }
       }
       return name.startsWith('.') ? require(path.join(app, name)) : require(name)
@@ -92,6 +92,20 @@ test('the last selection wins even when an older launch succeeds later', async (
   await slow
   assert.deepEqual(changes, ['study/live'])
   assert.equal(profiles.selected, 'study/live')
+})
+
+test('catalog refresh removes externally deleted records but preserves live and starting siblings', async () => {
+  const { profiles, register } = setup()
+  const active = register('work/live')
+  register('work/closed', { open: false })
+  register('work/starting', { open: false })
+  profiles.pending.set('work/starting', Promise.resolve())
+  profiles.selected = 'work/live'
+  await profiles.readHosts()
+  assert.equal(profiles.records.has('work/closed'), false)
+  assert.equal(profiles.records.has('work/starting'), true)
+  assert.equal(profiles.current, active)
+  assert.equal(profiles.selected, 'work/live')
 })
 
 test('stale, disconnected and replaced attachments cannot steal the selection', async () => {

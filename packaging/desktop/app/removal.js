@@ -52,7 +52,8 @@ function removalDialog({ $, text, node, workspaceName, workspaceCount, perform }
     items.replaceChildren()
     scope.textContent = text('Checking selection…')
     cancel.focus()
-    const command = { op: 'delete', target, profile: session.id, id }
+    const command = { op: 'delete', target, profile: session.id }
+    if (target === 'workspace') command.id = id
     try {
       const preview = await perform(command)
       if (visit !== session) return
