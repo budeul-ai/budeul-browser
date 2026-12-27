@@ -116,7 +116,7 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
         .unwrap();
     let mut after = flow.inspect(tab).await.unwrap();
     after.top.url.query_pairs_mut().append_pair("c", "new");
-    assert_eq!(before.rebind(i, &after, "c"), Ok(i));
+    assert_eq!(before.rebind(i, &after, &["c"]), Ok(i));
     // The map canvas changes scale as directions open. A change to a
     // distance in the results panel must still invalidate the binding.
     for (page, scale) in [(&mut before, "100m"), (&mut after, "30m")] {
@@ -134,23 +134,63 @@ async fn moving_a_map_cannot_rebind_a_different_control_or_document() {
         caption.backend += 1;
         page.capture.tree.nodes.extend([map, caption]);
     }
-    assert_eq!(before.rebind(i, &after, "c"), Ok(i));
+    assert_eq!(before.rebind(i, &after, &["c"]), Ok(i));
     for page in [&mut before, &mut after] {
         page.capture.tree.nodes.last_mut().unwrap().parent = crate::layout::NO_NODE;
     }
-    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    assert_eq!(
+        before.rebind(i, &after, &["c"]),
+        Err(Failure("stale_result"))
+    );
     for page in [&mut before, &mut after] {
         let len = page.nodes().len();
         page.capture.tree.nodes.truncate(len - 2);
     }
+    let rules: nb_plugin::VisitRules = serde_json::from_slice(include_bytes!(
+        "../../../../qa/site-plugins/data/visit.json"
+    ))
+    .unwrap();
+    let mut target = before.nodes()[i].clone();
+    target.role = "tab".into();
+    target.name = "Menu".into();
+    target.shown = None;
+    assert_eq!(Recheck::new(&rules, &target).keys, ["view"]);
+    target.frame = 1;
+    let menu = Recheck::new(&rules, &target);
+    assert_eq!(menu.keys, ["view", "panel"]);
+    target.name = "Other".into();
+    assert_eq!(Recheck::new(&rules, &target).keys, ["view"]);
+    let original = Url::parse("https://map.example/find/abc/view/42?view=1&panel=home").unwrap();
+    let updated = "https://map.example/find/abc/view/42?view=2&panel=menu";
+    assert!(evidence::viewport_change(&original, updated, &menu.keys));
+    assert!(!evidence::viewport_change(&original, updated, &["view"]));
+    assert!(!evidence::viewport_change(
+        &original,
+        &updated.replace("42", "43"),
+        &menu.keys
+    ));
+    assert!(!evidence::viewport_change(
+        &original,
+        &format!("{updated}&panel=home"),
+        &menu.keys
+    ));
     after.capture.stamp.input += 1;
-    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    assert_eq!(
+        before.rebind(i, &after, &["c"]),
+        Err(Failure("stale_result"))
+    );
     after.capture.stamp.input -= 1;
     after.top.number += 1;
-    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    assert_eq!(
+        before.rebind(i, &after, &["c"]),
+        Err(Failure("stale_result"))
+    );
     after.top.number -= 1;
     after.capture.tree.nodes[i].name = "Another branch".into();
-    assert_eq!(before.rebind(i, &after, "c"), Err(Failure("stale_result")));
+    assert_eq!(
+        before.rebind(i, &after, &["c"]),
+        Err(Failure("stale_result"))
+    );
     assert_eq!(recording.sent("Input.dispatchMouseEvent"), 0);
 }
 
@@ -160,7 +200,7 @@ fn only_a_view_change_can_trigger_a_pre_input_read() {
     assert!(evidence::viewport_change(
         &url,
         "https://start.example/path/123?c=2&query=a",
-        "c"
+        &["c"]
     ));
     for changed in [
         "https://other.example/path/123?query=a&c=2",
@@ -171,6 +211,77 @@ fn only_a_view_change_can_trigger_a_pre_input_read() {
         "https://start.example/path/123?query=a&c=2&query=a",
         "https://start.example/path/123?query=a&c=1",
     ] {
-        assert!(!evidence::viewport_change(&url, changed, "c"));
+        assert!(!evidence::viewport_change(&url, changed, &["c"]));
     }
+}
+
+#[test]
+fn a_late_panel_update_cannot_replay_a_step_or_redirect_a_click() {
+    let call = nb_api::new_call_id("pre-input").unwrap();
+    let request = Request {
+        visitor: true,
+        call: &call,
+        tool: "sample_places_detail".parse().unwrap(),
+        pin: &places(),
+        cancel: &Cancel::new(),
+        authorize: &|| Ok(()),
+    };
+    let old = Url::parse("https://start.example/find/a/view/12?panel=old").unwrap();
+    let current = "https://start.example/find/a/view/12?panel=new";
+    let mut step = StepSite {
+        call: call.clone(),
+        step: "click".into(),
+        action: Action::Click,
+        document: 1,
+        target: Some(crate::TargetSite {
+            node: 13,
+            document: 2,
+            ..Default::default()
+        }),
+        facts: nb_api::control::StepFacts {
+            step: 1,
+            origin: "https://start.example".into(),
+            url: current.into(),
+            title: String::new(),
+            target: None,
+            category: None,
+            approval_id: None,
+        },
+        form: None,
+        dialog: None,
+        key: String::new(),
+        opener_origin: None,
+        approval: None,
+    };
+    let check = |action: &StepSite| {
+        let moved = Recheck {
+            changed: AtomicBool::new(false),
+            keys: vec!["panel", "view"],
+        };
+        let guard = Restriction {
+            request: &request,
+            doc: 2,
+            node: 13,
+            top: 1,
+            url: Some(&old),
+            href: None,
+            moved: Some(&moved),
+        };
+        (
+            guard.before(action).unwrap_err().code,
+            moved.changed.load(Ordering::Relaxed),
+        )
+    };
+    assert_eq!(check(&step), (ErrorCode::PageChanged, true));
+    step.facts.step = 2;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.facts.step = 1;
+    step.action = Action::PressEnter;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.action = Action::Click;
+    step.target.as_mut().unwrap().node += 1;
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
+    step.target.as_mut().unwrap().node -= 1;
+    step.facts.url = current.replace("/12", "/13");
+    assert_eq!(check(&step), (ErrorCode::Forbidden, false));
 }

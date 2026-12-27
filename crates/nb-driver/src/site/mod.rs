@@ -133,7 +133,27 @@ impl Request<'_> {
     }
     fn viewport_change(&self, prior: &Url, next: &str) -> bool {
         self.places()
-            .is_some_and(|v| evidence::viewport_change(prior, next, &v.viewport_key))
+            .is_some_and(|v| evidence::viewport_change(prior, next, &[&v.viewport_key]))
+    }
+}
+
+struct Recheck<'a> {
+    changed: AtomicBool,
+    keys: Vec<&'a str>,
+}
+
+impl<'a> Recheck<'a> {
+    fn new(rules: &'a nb_plugin::VisitRules, node: &crate::tree::Node) -> Self {
+        let mut keys = vec![rules.viewport_key.as_str()];
+        // An entry panel can finish updating the map's presentation URL
+        // after rendering its menu tab. The child frame URL stays bound.
+        if node.frame != 0 && node.role == "tab" && node.said() == rules.menu_tab {
+            keys.push(&rules.panel_key);
+        }
+        Self {
+            changed: AtomicBool::new(false),
+            keys,
+        }
     }
 }
 
@@ -145,7 +165,7 @@ pub(crate) struct Restriction<'a> {
     url: Option<&'a Url>,
     href: Option<&'a str>,
     /// Only a refusal at the first pre-input check may ask for a fresh binding.
-    moved: Option<&'a AtomicBool>,
+    moved: Option<&'a Recheck<'a>>,
 }
 impl Restriction<'_> {
     pub(crate) fn verifies_place(&self) -> bool {
@@ -173,12 +193,12 @@ impl Restriction<'_> {
             && target.href.as_deref() == self.href
             && self
                 .url
-                .is_some_and(|url| self.request.viewport_change(url, &step.facts.url))
+                .is_some_and(|url| evidence::viewport_change(url, &step.facts.url, &moved.keys))
         {
-            moved.store(true, Ordering::Relaxed);
+            moved.changed.store(true, Ordering::Relaxed);
             return Err(ApiError::new(
                 ErrorCode::PageChanged,
-                "map view changed before input",
+                "map presentation changed before input",
             ));
         }
         if self.doc != target.document
@@ -478,7 +498,7 @@ impl Flow<'_> {
         let mut refreshed: Option<(Page, usize)> = None;
         let mut reads = 0;
         loop {
-            let moved = AtomicBool::new(false);
+            let moved = Recheck::new(visit, &page.nodes()[i]);
             let target = refreshed
                 .as_ref()
                 .map_or((page, i), |(fresh, index)| (fresh, *index));
@@ -486,7 +506,7 @@ impl Flow<'_> {
             // The flag can only be set before the first input. A timeout,
             // lost reply or even a refusal at step two cannot replay step one.
             if result != Err(Failure("stale_result"))
-                || !moved.load(Ordering::Relaxed)
+                || !moved.changed.load(Ordering::Relaxed)
                 || reads >= 2
                 || Instant::now() >= deadline
             {
@@ -497,10 +517,7 @@ impl Flow<'_> {
                 .observe_for(
                     tab,
                     deadline.saturating_duration_since(Instant::now()),
-                    |fresh| {
-                        page.rebind(i, fresh, &visit.viewport_key)
-                            .map(Observation::Ready)
-                    },
+                    |fresh| page.rebind(i, fresh, &moved.keys).map(Observation::Ready),
                 )
                 .await?;
             if Instant::now() >= deadline {
@@ -515,7 +532,7 @@ impl Flow<'_> {
         tab: TabId,
         element: Option<(&Page, usize)>,
         steps: impl FnOnce(Option<ElementTarget>) -> Vec<Step>,
-        moved: Option<&AtomicBool>,
+        moved: Option<&Recheck<'_>>,
     ) -> Result<Vec<TabId>> {
         self.authorized()?;
         let mut limit = Restriction {
@@ -552,9 +569,9 @@ impl Flow<'_> {
             {
                 if let Some(moved) = moved
                     && (page.top.url.as_str() == live.url()
-                        || self.request.viewport_change(&page.top.url, live.url()))
+                        || evidence::viewport_change(&page.top.url, live.url(), &moved.keys))
                 {
-                    moved.store(true, Ordering::Relaxed);
+                    moved.changed.store(true, Ordering::Relaxed);
                 }
                 return Err(Failure("stale_result"));
             }

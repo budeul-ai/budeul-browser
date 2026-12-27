@@ -29,6 +29,7 @@ pub struct Package {
 #[serde(deny_unknown_fields)]
 pub struct VisitRules {
     pub viewport_key: String,
+    pub panel_key: String,
     pub menu_tab: String,
     pub menu_paths: Vec<String>,
     pub menu_badges: Vec<String>,
@@ -49,11 +50,10 @@ pub struct VisitRules {
 
 impl VisitRules {
     fn valid(&self) -> bool {
-        legal(&self.viewport_key)
-            && self
-                .viewport_key
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        self.viewport_key != self.panel_key
+            && [&self.viewport_key, &self.panel_key].iter().all(|key| {
+                legal(key) && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            })
             && labels(&self.menu_paths)
             && self.menu_paths.iter().all(|v| {
                 v.split('/').filter(|s| *s == "{id}").count() == 1 && path(&v.replace("{id}", "1"))
@@ -350,7 +350,10 @@ impl Package {
         };
         if !ok
             || self.visit.as_ref().is_some_and(|v| {
-                self.binding() != Binding::Places || v.viewport_key == s.query_key || !v.valid()
+                self.binding() != Binding::Places
+                    || v.viewport_key == s.query_key
+                    || v.panel_key == s.query_key
+                    || !v.valid()
             })
             || !validate_routes(self)
             || d.fields.len() != fields.len()

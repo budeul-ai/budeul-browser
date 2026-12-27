@@ -1,5 +1,6 @@
 {
   "viewport_key": "view",
+  "panel_key": "panel",
   "menu_tab": "Menu",
   "menu_paths": ["/record/{id}/menu", "/record/{id}/menu/list"],
   "menu_badges": ["Featured"],

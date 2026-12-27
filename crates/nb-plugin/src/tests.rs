@@ -44,6 +44,8 @@ fn visits_are_an_explicit_places_capability() {
         ("directions_path", json!("https://other.example/route")),
         ("directions_path", json!("/../route")),
         ("viewport_key", json!("query")),
+        ("panel_key", json!("query")),
+        ("panel_key", json!("view")),
         ("menu_paths", json!(["/view/{id}/{id}"])),
         ("start_field", json!("To")),
         ("menu_tab", json!("")),

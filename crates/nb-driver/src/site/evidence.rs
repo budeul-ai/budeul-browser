@@ -61,7 +61,7 @@ fn one_index(matches: impl Iterator<Item = usize>) -> Result<usize> {
 
 /// A centre/zoom update can race a place click. This classification permits
 /// a new *read* only. The next input goes through the full URL check again.
-pub(super) fn viewport_change(old: &Url, new: &str, key: &str) -> bool {
+pub(super) fn viewport_change(old: &Url, new: &str, keys: &[&str]) -> bool {
     let Ok(next) = web(new) else { return false };
     if &next == old
         || old[..url::Position::AfterPath] != next[..url::Position::AfterPath]
@@ -71,18 +71,26 @@ pub(super) fn viewport_change(old: &Url, new: &str, key: &str) -> bool {
     }
     let rest = |u: &Url| {
         u.query_pairs()
-            .filter(|(k, _)| k != key)
+            .filter(|(k, _)| !keys.contains(&k.as_ref()))
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect::<Vec<_>>()
     };
-    let view = |u: &Url| {
+    let slots = |u: &Url, key: &str| {
         u.query_pairs()
             .filter(|(k, _)| k == key)
             .map(|(_, v)| v.into_owned())
             .collect::<Vec<_>>()
     };
-    let (a, b) = (view(old), view(&next));
-    a.len() <= 1 && b.len() <= 1 && a != b && rest(old) == rest(&next)
+    let mut changed = false;
+    for key in keys {
+        let a = slots(old, key);
+        let b = slots(&next, key);
+        if a.len() > 1 || b.len() > 1 {
+            return false;
+        }
+        changed |= a != b;
+    }
+    changed && rest(old) == rest(&next)
 }
 
 fn controls(page: &Page, frame: u16) -> impl Iterator<Item = &Node> {
@@ -131,14 +139,14 @@ fn child(tree: &Tree, i: usize) -> std::ops::Range<usize> {
 }
 
 impl Page {
-    pub(super) fn rebind(&self, i: usize, fresh: &Self, key: &str) -> Result<usize> {
+    pub(super) fn rebind(&self, i: usize, fresh: &Self, keys: &[&str]) -> Result<usize> {
         let stale = Failure("stale_result");
         if self.top.number != fresh.top.number
             || self.top.loader != fresh.top.loader
             || self.top.id != fresh.top.id
             || self.capture.stamp.input != fresh.capture.stamp.input
             || (self.top.url != fresh.top.url
-                && !viewport_change(&self.top.url, fresh.top.url.as_str(), key))
+                && !viewport_change(&self.top.url, fresh.top.url.as_str(), keys))
         {
             tracing::debug!(stage = "map_document_changed", "site verification");
             return Err(stale);

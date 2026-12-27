@@ -87,6 +87,33 @@ class SkillVerdictTests(unittest.TestCase):
             for a, b in zip(visit["rows"], closing["rows"], strict=True):
                 self.assertEqual({**a, "hours": None}, {**b, "hours": None})
 
+    def test_comparison_must_return_each_requested_id_in_order(self):
+        names = ["navermap_search", "navermap_detail"]
+        t = Trial("map-visit", names)
+        places = [r for r in t.case["rows"] if "hours" in r]
+        rows = [dict(item_id="place_" + r["id"], label=r["name"], category=r["kind"]) for r in places]
+        details = [
+            dict(row, status="ok", verified_by="place_path_frame_match", hours=place["hours"])
+            for row, place in zip(rows, places, strict=True)
+        ]
+        ids = [r["item_id"] for r in rows]
+        t.row["audit"]["cli"].extend({"opened": r["id"]} for r in places)
+        t.run(names[0], status="ok", query=t.case["query"], items=rows)
+        t.run(names[1], status="ok", items=details)
+        command = t.row["calls"][-1]["args"]
+        command["argv"].extend(["--args", json.dumps({"item_ids": ids})])
+        self.assertTrue(t.passed())
+        command["argv"] = ["budeul-browser", "--json", "navermap", "detail", *ids]
+        self.assertTrue(t.passed())
+        t.row.update(transport="mcp", tools=names,
+                     calls=[{"tool": names[0], "args": {}}, {"tool": names[1], "args": {"item_ids": ids}}])
+        t.row["audit"]["mcp"] = t.row["audit"]["cli"]
+        t.outputs = [json.dumps(json.loads(reply)["data"]) for reply in t.outputs[-2:]]
+        self.assertTrue(t.passed())
+        for wrong in (ids[::-1], ids[:1], [ids[0], ids[0]], []):
+            t.row["calls"][-1]["args"]["item_ids"] = wrong
+            self.assertFalse(t.passed())
+
     def test_plain_cli_and_json_cli_prove_the_same_action(self):
         for command in (["plugin", "run", "navermap_search"], ["navermap", "search", "햇살역 회식"]):
             t = Trial("map-empty", ["navermap_search"])

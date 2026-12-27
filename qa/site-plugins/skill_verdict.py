@@ -52,6 +52,28 @@ def listed(raw):
     return {line.split()[0] for line in raw.splitlines() if line.strip()}
 
 
+def comparison(call, data):
+    """Normalize a batch only after checking the returned ID sequence against the request."""
+    ids = call["args"].get("item_ids")
+    if call["tool"] == "run_command":
+        cmd = cli_command(call)
+        if cmd[:2] == ["navermap", "detail"]:
+            ids = [v for v in cmd[2:] if v.startswith("place_")]
+        elif "--args" in cmd and cmd.index("--args") + 1 < len(cmd):
+            ids = decoded(cmd[cmd.index("--args") + 1]).get("item_ids")
+        else:
+            ids = decoded(next((v[7:] for v in cmd if v.startswith("--args=")), "")).get("item_ids")
+    items = data.get("items")
+    if (
+        data.get("status") != "ok" or not isinstance(ids, list) or not 1 <= len(ids) <= 4
+        or not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids)
+        or not isinstance(items, list) or not all(isinstance(i, dict) for i in items)
+        or [i.get("item_id") for i in items] != ids
+    ):
+        return [{}]
+    return items
+
+
 def visit_evidence(case, items, details):
     """Require both independent observations, even when the answer is unknown."""
     wanted = {r["name"]: r for r in case["rows"] if "hours" in r}
@@ -147,7 +169,9 @@ def result(case, row, trace):
         if cmd == ["plugin", "tools"] and not call.get("error") and not replies:
             granted = listed(raw)
             discovered = True
-        if tool:
+        if tool == "navermap_detail" and "items" in data:
+            replies.extend((tool, item) for item in comparison(call, data))
+        elif tool:
             replies.append((tool, data))
         elif not call.get("error") and (not cli or cmd[:1] in (["act"], ["find"], ["snapshot"], ["extract"])):
             pages.append(raw)
