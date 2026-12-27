@@ -45,6 +45,48 @@ class Trial:
 
 
 class SkillVerdictTests(unittest.TestCase):
+    def test_visit_requires_both_details_and_their_matching_requests(self):
+        for task in ("map-visit", "map-closing"):
+            t = Trial(task, ["navermap_search", "navermap_detail"])
+            rows = [r for r in t.case["rows"] if "hours" in r]
+            items = [
+                {"label": r["name"], "category": r["kind"], "item_id": "place_" + r["id"]}
+                for r in rows
+            ]
+            t.run("navermap_search", status="partial", query=t.case["query"], items=items)
+            events = t.row["audit"]["cli"]
+            for row, item in reversed(list(zip(rows, items))):
+                self.assertFalse(t.passed())
+                t.run(
+                    "navermap_detail", **item, status="ok",
+                    verified_by="place_path_frame_match", hours=row["hours"],
+                )
+                events.append({"opened": row["id"]})
+            self.assertTrue(t.passed())
+            events[1:] = reversed(events[1:])
+            self.assertFalse(t.passed())
+            events[1:] = reversed(events[1:])
+            saved = t.outputs[-1]
+            for key, value in (("hours", None), ("item_id", items[1]["item_id"]), ("category", "일식")):
+                data = json.loads(saved)
+                data["data"][key] = value
+                t.outputs[-1] = json.dumps(data)
+                self.assertFalse(t.passed())
+            t.outputs[-1] = t.outputs[-2]
+            self.assertFalse(t.passed())
+            t.outputs[-1] = saved
+            t.row["answer"] = "확인 불가" if task == "map-visit" else rows[0]["name"]
+            self.assertFalse(t.passed())
+
+    def test_paired_visits_hide_the_answer_until_the_detail(self):
+        for repeat in (1, 2):
+            visit = make_case("map-visit", repeat)
+            closing = make_case("map-closing", repeat)
+            self.assertEqual(visit["prompt"], closing["prompt"])
+            self.assertNotEqual(visit["expected"], closing["expected"])
+            for a, b in zip(visit["rows"], closing["rows"], strict=True):
+                self.assertEqual({**a, "hours": None}, {**b, "hours": None})
+
     def test_plain_cli_and_json_cli_prove_the_same_action(self):
         for command in (["plugin", "run", "navermap_search"], ["navermap", "search", "햇살역 회식"]):
             t = Trial("map-empty", ["navermap_search"])

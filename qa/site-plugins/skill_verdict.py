@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from terra import MODEL, TOOLS
+from terra_pages import VISITS
 
 
 def decoded(raw):
@@ -51,6 +52,29 @@ def listed(raw):
     return {line.split()[0] for line in raw.splitlines() if line.strip()}
 
 
+def visit_evidence(case, items, details):
+    """Require both independent observations, even when the answer is unknown."""
+    wanted = {r["name"]: r for r in case["rows"] if "hours" in r}
+    candidates = [r for r in items if r.get("category") == "한식"]
+    ids = {r.get("label"): r.get("item_id") for r in candidates}
+    if len(candidates) != 2 or ids.keys() != wanted.keys():
+        return False
+    if not all(isinstance(v, str) and v for v in ids.values()) or len(set(ids.values())) != 2:
+        return False
+    for _, detail in details:
+        label = detail.get("label")
+        row = wanted.pop(label, None)
+        if not row or not (
+            detail.get("status") == "ok"
+            and detail.get("verified_by") == "place_path_frame_match"
+            and detail.get("item_id") == ids[label]
+            and detail.get("category") == row["kind"]
+            and detail.get("hours") == row["hours"]
+        ):
+            return False
+    return not wanted
+
+
 def evidence(case, replies, pages):
     task = case["task"]
     if task.startswith("basic-"):
@@ -73,7 +97,9 @@ def evidence(case, replies, pages):
         return True
     prefix = "navermap" if task.startswith("map-") else "navershopping"
     names = [prefix + "_search"]
-    if case.get("detail"):
+    if task in VISITS:
+        names.extend(["navermap_detail", "navermap_detail"])
+    elif case.get("detail"):
         names.append(prefix + "_detail")
     if [t for t, _ in replies] != names:
         return False
@@ -86,6 +112,8 @@ def evidence(case, replies, pages):
         return search.get("status") == "empty" and search.get("items") == []
     if search.get("status") not in ("ok", "partial"):
         return False
+    if task in VISITS:
+        return not pages and visit_evidence(case, search.get("items", []), replies[1:])
     if not case["detail"]:
         return any(item.get("label") == case["expected"] for item in search.get("items", []))
     detail = replies[1][1]
@@ -148,7 +176,11 @@ def result(case, row, trace):
     else:
         matched = answer == case["expected"]
         events = [{"search": case["query"]}]
-        if case.get("detail") or task == "erp-order":
+        if task in VISITS:
+            # Compare the actual page requests in the order chosen by the model.
+            by_name = {r["name"]: r["id"] for r in case["rows"] if "hours" in r}
+            events.extend({"opened": by_name.get(d.get("label"))} for _, d in replies[1:])
+        elif case.get("detail") or task == "erp-order":
             events.append({"opened": case.get("target", case.get("order"))})
 
     verdict = {
