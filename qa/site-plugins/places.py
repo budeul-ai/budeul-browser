@@ -90,8 +90,9 @@ def check_visits(tool, fixture, replay=None):
     assert "/audit/more/525" not in fixture.requests[first:]
     print("PASS absent menu, ambiguous station and wrong menu link, title or route withheld", flush=True)
     # The same form would submit on Enter even if focus left the input.
-    reads = len(fixture.requests)
-    moved = tool("navermap", "search", "focus-moved", ok=False)
-    assert moved == {"status": "stale_result"}, moved
-    assert "/p/search/focus-moved" not in fixture.requests[reads:]
-    print("PASS no search submission after focus moves to a different control", flush=True)
+    for term in ("focus-moved", "field-renamed"):
+        reads = len(fixture.requests)
+        moved = tool("navermap", "search", term, ok=False)
+        assert moved == {"status": "stale_result"}, moved
+        assert f"/p/search/{term}" not in fixture.requests[reads:]
+    print("PASS no search submission after focus moves or the control is renamed", flush=True)

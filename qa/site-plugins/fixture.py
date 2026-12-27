@@ -57,7 +57,11 @@ class Fixture(BaseHTTPRequestHandler):
         if u.path == "/map":
             form = """<form onsubmit="event.preventDefault(); location.href='/p/search/'+encodeURIComponent(this.q.value)">
             <input name=q role=combobox aria-label="네이버지도 검색"
-              oninput="if(this.value==='visits')history.replaceState(null,'','/map?c=centred');
+              oninput="if(this.value==='visits'){
+                         history.replaceState(null,'','/map?c=centred');
+                         this.removeAttribute('aria-label');
+                       }
+                       if(this.value==='field-renamed')this.setAttribute('aria-label','다른 작업');
                        if(this.value==='focus-moved')this.nextElementSibling.focus()">
             <button type=submit>검색</button></form>
             <nav><button onclick="location.href='/p/directions/-/-/-/transit'">길찾기</button></nav>"""

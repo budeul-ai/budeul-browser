@@ -47,10 +47,12 @@ impl Flow<'_> {
         query: &str,
     ) -> Result<Vec<TabId>> {
         self.operate(tab, landing, field, Some(query)).await?;
-        let p = self.package()?;
+        let before = &landing.nodes()[field];
         let (page, index) = self
             .observe(tab, |page| {
                 if page.top.number != landing.top.number
+                    || page.top.id != landing.top.id
+                    || page.top.loader != landing.top.loader
                     || (page.top.url != landing.top.url
                         && !self
                             .request
@@ -58,9 +60,19 @@ impl Flow<'_> {
                 {
                     return Err(Failure("stale_result"));
                 }
-                let i = page.field(p)?;
+                // A placeholder can be the accessible name and disappear on
+                // input. Never discover an unnamed field or accept a new one.
+                let i = unique(page.nodes().iter().enumerate().filter_map(|(i, n)| {
+                    (n.frame == 0 && n.backend == before.backend).then_some(i)
+                }))
+                .ok_or(Failure("stale_result"))?;
                 let node = &page.nodes()[i];
-                if node.backend != landing.nodes()[field].backend
+                if !usable(node)
+                    || node.has(flag::READONLY)
+                    || node.role != before.role
+                    || (!node.name.is_empty() && node.name != before.name)
+                    || node.href != before.href
+                    || node.anchor != before.anchor
                     || node.value.as_deref() != Some(query)
                     || !node.has(flag::FOCUSED)
                 {
