@@ -38,7 +38,14 @@ def content(u):
     if number == "523":
         target = "/place/520/menu"
     if number != "522":
-        intro += f"""<div role="tablist"><a role="tab" aria-selected="{str(is_menu).lower()}" href="{target}">메뉴</a></div>"""
+        tabs = f"""<div role="tablist"><a role="tab" aria-selected="{str(is_menu).lower()}" href="{target}">메뉴</a></div>"""
+        if number == "521" and not is_menu:
+            # A verified heading and address can precede the navigation tabs.
+            intro += f"""<template id="lazy">{tabs}</template><script>
+            setTimeout(()=>document.getElementById('lazy').replaceWith(
+              document.getElementById('lazy').content),350)</script>"""
+        else:
+            intro += tabs
     if not is_menu:
         return intro + f"<p>주소</p><button>단풍로 {number}</button><p>영업시간</p><button>영업 종료</button>"
     return intro + f"""<h2>추천 메뉴 2</h2><ul>

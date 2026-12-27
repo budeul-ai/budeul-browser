@@ -5,12 +5,64 @@ use super::{
     unique, usable,
 };
 use crate::{
+    layout::Rect,
     site::{Row, evidence, fields},
     tree::{Node, PART},
 };
 use nb_api::site::MAX_DISHES;
+use nb_plugin::Package;
 use std::collections::BTreeSet;
+use tokio::time::{Duration, Instant};
 use url::Url;
+
+#[derive(PartialEq)]
+struct Target {
+    top: evidence::Document,
+    frame: evidence::Document,
+    backend: i64,
+    rect: Rect,
+    link: Option<String>,
+}
+
+/// The heading can appear before the panel inserts or positions its tabs.
+/// Sample only after checking the home frame and the place on every read.
+#[derive(Default)]
+pub(in crate::site) struct MenuReady {
+    first: Option<Instant>,
+    previous: Option<Target>,
+}
+
+impl MenuReady {
+    pub(in crate::site) fn sample(&mut self, page: &Page, p: &Package) -> Result<bool> {
+        let rules = p.visit.as_ref().ok_or(Failure("forbidden"))?;
+        let panel = p
+            .detail
+            .frame_title
+            .as_deref()
+            .ok_or(Failure("layout_changed"))?;
+        let (frame, doc) = page.panel(panel, &p.detail.origins)?;
+        let first = self.first.get_or_insert_with(Instant::now);
+        let Some(i) = tab(page, frame, rules) else {
+            self.previous = None;
+            return Ok(first.elapsed() >= Duration::from_secs(1));
+        };
+        let node = &page.nodes()[i];
+        let current = Target {
+            top: page.top.clone(),
+            frame: doc.clone(),
+            backend: node.backend,
+            rect: node.rect,
+            link: node
+                .anchor
+                .as_deref()
+                .or(node.href.as_deref())
+                .map(str::to_owned),
+        };
+        let same = self.previous.as_ref() == Some(&current);
+        self.previous = Some(current);
+        Ok(same)
+    }
+}
 
 fn tab(page: &Page, frame: u16, rules: &VisitRules) -> Option<usize> {
     let nodes = page.nodes();

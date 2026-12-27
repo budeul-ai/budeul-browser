@@ -898,6 +898,35 @@ impl Flow<'_> {
         Ok(selected.clone())
     }
 
+    async fn read_detail(
+        &self,
+        tab: TabId,
+        source: &Page,
+        query: &str,
+        selected: &Row,
+        menu: bool,
+    ) -> Result<(Page, Value)> {
+        let p = self.package()?;
+        let mut ready = visit::MenuReady::default();
+        self.observe(tab, |page| {
+            if p.binding() == Binding::Products
+                && (page.top.number == source.top.number || page.top.url.as_str() == "about:blank")
+            {
+                return Ok(Observation::waiting_for_detail());
+            }
+            let observed = page.detail(p, query, selected)?;
+            if menu {
+                if !matches!(observed, Observation::Ready(_)) {
+                    ready = visit::MenuReady::default();
+                } else if !ready.sample(page, p)? {
+                    return Ok(Observation::waiting_for_detail());
+                }
+            }
+            Ok(observed)
+        })
+        .await
+    }
+
     async fn detail(
         &self,
         session: &mut Session,
@@ -967,14 +996,7 @@ impl Flow<'_> {
             _ => return Err(Failure("origin_denied")),
         };
         let (verified_page, mut data) = self
-            .observe(detail, |new| {
-                if p.binding() == Binding::Products
-                    && (new.top.number == page.top.number || new.top.url.as_str() == "about:blank")
-                {
-                    return Ok(Observation::waiting_for_detail());
-                }
-                new.detail(p, &last.query, &selected)
-            })
+            .read_detail(detail, &page, &last.query, &selected, menu)
             .await?;
         let place = if p.visit.is_some() {
             let key = verified_page

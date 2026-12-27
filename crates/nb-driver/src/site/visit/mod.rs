@@ -6,6 +6,7 @@ mod walk;
 
 use super::{Failure, Flow, Observation, Page, Result, Session};
 use crate::tree::{Node, flag};
+pub(super) use menu::MenuReady;
 use nb_api::{TabId, site::Visit, tools::Step};
 use nb_plugin::VisitRules;
 use serde_json::{Value, json};
