@@ -48,13 +48,16 @@ def content(u):
             intro += tabs
     if not is_menu:
         return intro + f"<p>주소</p><button>단풍로 {number}</button><p>영업시간</p><button>영업 종료</button>"
-    prices = f"""<h2>추천 메뉴 2</h2><ul>
+    # A separate count may be joined with the same separator as a menu row.
+    heading = "추천 메뉴 · 2" if number == "521" else "추천 메뉴 2"
+    prices = f"""<h2>{heading}</h2><ul>
     <li><a role="button" href="#">대표 · 잔치국수 {number} · 매일 뽑은 면 · {int(number) * 20:,}원</a></li>
     <li><a role="button" href="#">비빔면 · 매콤한 소스 8,500원</a></li>
     <li><a role="button" href="#">시가 · 가격 변동</a></li>
     <li><a role="button" href="#">가짜세트 · 7,000원 ~ 9,000원</a></li>
     <li><a role="button" href="#">겹침 · 10,000원</a></li>
     <li><a role="button" href="#">겹침 · 12,000원</a></li></ul>
+    <h2>관련 매장 메뉴 · 1</h2><ul><li><button>다른 매장 · 3,000원</button></li></ul>
     <h2>방문자 리뷰</h2><ul><li><button>다른 곳 · 5,000원</button></li></ul>"""
     if number == "520":
         # The menu panel already has its new heading. The previous contents
