@@ -171,9 +171,11 @@ CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 
 
 [지도 1.1.1](https://github.com/budeul-ai/budeul-browser-plugins/releases/tag/navermap-v1.1.1)과 브라우저 0.2.3 이상을 함께 사용한다. Git, 디렉터리, 파일 설치에서 같은 `navermap/plugin.json`을 사용한다. 메뉴 제목의 개수가 `추천 메뉴 4` 또는 `추천 메뉴 · 4`로 보이는 경우를 지원한다.
 
-배포된 브라우저 0.2.3에서는 첫 설치, 업데이트, 롤백 시 지문 확인을 요청할 수 있다. 공식 출처와 접근 범위, [해당 버전의 SHA-256](https://github.com/budeul-ai/budeul-browser-plugins/blob/navermap-v1.1.1/navermap/README.md)을 검토한 뒤 같은 명령에 `--approve-scope <SHA256>`을 추가한다. 기존 대화의 도구 권한을 자동으로 확대하지 않으므로 새 작업 공간에서 사용한다. `budeul-browser plugin describe navermap`에서 활성 버전을, `budeul-browser plugin tools navermap_detail`에서 `item_ids`, `menu`, `walk_from` 입력을 확인한다.
+공식 Git의 지도 1.1.1을 처음 설치할 때 브라우저 0.2.4는 내장 지문을 사용한다. 0.2.3은 소유자가 지문을 확인해야 한다. 두 브라우저 모두 1.1.0에서 1.1.1로 바꾸거나 되돌리면 대상 버전의 지문 확인을 요청한다. 이미 1.1.1을 사용하는 경우 브라우저만 갱신하면 기존 승인이 유지된다.
 
-macOS에서는 조회할 공개 검색 작업 공간을 앱에서 선택한 뒤 시작한다. 표시되지 않은 작업 공간에서는 검색 목록이 매장 패널을 가릴 수 있다. `not_interactable`이 오면 해당 시도를 중단한다.
+승인 요청이 나오면 공식 출처와 접근 범위, [해당 버전의 SHA-256](https://github.com/budeul-ai/budeul-browser-plugins/blob/navermap-v1.1.1/navermap/README.md)을 검토한 뒤 같은 명령에 `--approve-scope <SHA256>`을 추가한다. 권한이 바뀌면 새 작업 공간에서 시작한다. `budeul-browser plugin describe navermap`에서 활성 버전을, `budeul-browser plugin tools navermap_detail`에서 `item_ids`, `menu`, `walk_from` 입력을 확인한다.
+
+macOS에서 브라우저 0.2.4는 다른 작업 공간을 보는 동안에도 플러그인이 지도 패널의 전환을 확인한다. 0.2.3에서는 조회할 작업 공간을 먼저 선택한다. 실제 가림이 남아 `not_interactable`이 오면 해당 시도를 중단한다.
 
 브라우저 0.2.2 이하에서는 기존 1.0.4를 유지하거나 `budeul-browser plugin install navermap --ref 1f3dd5efa4c7058c6c1ff48f97053540cdd2ed36`으로 호환 커밋을 지정한다. 최신 규칙을 사용하려면 브라우저를 업그레이드한 뒤 `--ref HEAD`로 다시 설치한다.
 
