@@ -16,6 +16,7 @@ class Fixture(BaseHTTPRequestHandler):
     requests: ClassVar[list[str]] = []
     visits: ClassVar[list[str]] = []
     delay_map_field = False
+    origin_delay = 0.24
 
     def log_message(self, *args):
         pass
@@ -26,7 +27,7 @@ class Fixture(BaseHTTPRequestHandler):
         # In a hidden Mac window a 420 ms page timer can fire more than a
         # second late. Schedule this response on the fixture server so the
         # simulated field arrives within the documented one-second wait.
-        delays = {"/qa-field-ready": 0.420, "/qa-panel-move": 0.75, "/qa-origin-ready": 0.24}
+        delays = {"/qa-field-ready": 0.420, "/qa-panel-move": 0.75, "/qa-origin-ready": self.origin_delay}
         if u.path in delays:
             time.sleep(delays[u.path])
             self.send_response(204)

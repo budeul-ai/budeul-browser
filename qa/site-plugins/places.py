@@ -98,6 +98,18 @@ def check_visits(tool, fixture, replay=None):
     assert fixture.requests[first:].count("/audit/fill-end/525") == 1
     assert "/audit/more/525" not in fixture.requests[first:]
     print("PASS delayed focus, one Hangul commit per destination and no-autofocus fallback", flush=True)
+    offset = len(fixture.requests)
+    prior_delay = fixture.origin_delay
+    try:
+        fixture.origin_delay = 0.9
+        late = tool("navermap", "detail", ids[2], "--walk-from", "봄역")
+    finally:
+        fixture.origin_delay = prior_delay
+    assert late["status"] == "ok" and late["walk"]["distance_m"] == 522, late
+    seen = fixture.requests[offset:]
+    assert "/audit/early-end" not in seen and seen.count("/qa-origin-ready") == 1
+    assert seen.count("/audit/fill-end/522") == seen.count("/audit/end/522") == 1
+    print("PASS pending origin fetch delayed first focus by 900ms without an early fill", flush=True)
     print("PASS absent menu, ambiguous station and wrong menu link, title or route withheld", flush=True)
     # The same form would submit on Enter even if focus left the input.
     for term in ("focus-moved", "field-renamed", "second-field"):
