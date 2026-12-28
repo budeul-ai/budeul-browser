@@ -47,7 +47,7 @@ rm "$runtime/chrome-sandbox" "$runtime/resources/default_app.asar"
 mv "$runtime/electron" "$runtime/budeul-engine"
 check_arch "$runtime"/{budeul-engine,chrome_crashpad_handler,lib*.so*}
 harden_electron "$runtime/budeul-engine"
-install_electron_app "$assets" "$runtime/resources/app"
+install_electron_app "$assets" "$runtime/resources/app" "$version"
 install -m644 "$assets/debian/x11-start.py" "$runtime/resources/app/"
 mv "$runtime/LICENSE" "$doc/LICENSE.electron"
 mv "$runtime/LICENSES.chromium.html" "$doc/"

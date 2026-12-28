@@ -52,7 +52,7 @@ done
 
 # Ship only the local shell. Do not leave the upstream default application as a fallback.
 mv "$resources/default_app.asar" "$resources/electron.icns" "$tmp/engine/"
-install_electron_app "$assets" "$resources/app"
+install_electron_app "$assets" "$resources/app" "$version"
 install -m644 "$tmp/engine/LICENSE" "$resources/Electron-LICENSE"
 install -m644 "$tmp/engine/LICENSES.chromium.html" "$resources/"
 iconset="$tmp/BudeulBrowser.iconset"

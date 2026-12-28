@@ -26,8 +26,9 @@ class Fixture(BaseHTTPRequestHandler):
         # In a hidden Mac window a 420 ms page timer can fire more than a
         # second late. Schedule this response on the fixture server so the
         # simulated field arrives within the documented one-second wait.
-        if u.path in ("/qa-field-ready", "/qa-panel-move"):
-            time.sleep(0.420 if u.path == "/qa-field-ready" else 0.75)
+        delays = {"/qa-field-ready": 0.420, "/qa-panel-move": 0.75, "/qa-origin-ready": 0.24}
+        if u.path in delays:
+            time.sleep(delays[u.path])
             self.send_response(204)
             self.end_headers()
             return

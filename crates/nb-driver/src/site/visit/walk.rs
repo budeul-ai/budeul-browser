@@ -12,6 +12,7 @@ use crate::{
 };
 use nb_api::tools::{Step, TabOp};
 use nb_plugin::Package;
+use tokio::time::{Duration, Instant};
 use url::Url;
 
 pub(in crate::site) fn can_fill(p: &Package, url: &Url, step: &StepSite) -> bool {
@@ -319,9 +320,30 @@ impl Flow<'_> {
             Ok(control(page.nodes(), "combobox", &v.end_field))
         };
         let mut last_view: Option<Document> = None;
+        let mut first_field: Option<(Document, i64, Instant)> = None;
+        let grace = Duration::from_millis(450).min(self.inner.options.step_timeout / 4);
         let Some((page, index)) = self
             .optional(tab, |page| {
-                let field = input(page)?;
+                let Some(index) = input(page)? else {
+                    first_field = None;
+                    return Ok(None);
+                };
+                let field = &page.nodes()[index];
+                // The origin can be committed before the site's handler
+                // clears and focuses the first destination. Never retype a
+                // value lost in that handoff. Sites without autofocus may
+                // proceed after the same control has remained available.
+                if previous.is_none() && !field.has(flag::FOCUSED) {
+                    let (doc, node, since) = first_field
+                        .get_or_insert_with(|| (page.top.clone(), field.backend, Instant::now()));
+                    if *node != field.backend || !doc.same_location(&page.top, &[&v.viewport_key]) {
+                        first_field = Some((page.top.clone(), field.backend, Instant::now()));
+                        return Ok(None);
+                    }
+                    if since.elapsed() < grace {
+                        return Ok(None);
+                    }
+                }
                 if previous.is_some()
                     && last_view
                         .as_ref()
@@ -330,7 +352,7 @@ impl Flow<'_> {
                     last_view = Some(page.top.clone());
                     return Ok(None);
                 }
-                Ok(field)
+                Ok(Some(index))
             })
             .await?
         else {

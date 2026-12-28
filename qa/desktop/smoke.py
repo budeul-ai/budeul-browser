@@ -278,6 +278,13 @@ def installed_test(args, root, origin):
     Fixture.show_window = app.show_window
     run, desktop, workspace = app.run, app.desktop, app.workspace
 
+    assets = binaries.parent / "Resources/app" if MAC else binaries / "runtime/resources/app"
+    version = json.loads((assets / "package.json").read_text(encoding="utf-8"))["version"]
+    assert version and run(cli, "--version").stdout.strip() == f"budeul-browser {version}"
+    if MAC:
+        assert info["CFBundleVersion"] == info["CFBundleShortVersionString"] == version
+    print("PASS packaged Electron app version matches CLI", version, flush=True)
+
     workspaces = app.workspaces
 
     def active_title(profile):
@@ -488,7 +495,6 @@ def installed_test(args, root, origin):
         personal.request("/v1/desktop/native", agent=True, expected=403)
         personal.request("/v1/desktop/frame", expected=404)
         assert personal.read()["mcp_port"] is None
-        assets = binaries.parent / "Resources/app" if MAC else binaries / "runtime/resources/app"
         source = Path(__file__).resolve().parents[2] / "packaging/desktop"
         for filename in ("icon.svg", "icon-32.png"):
             assert (assets / filename).read_bytes() == (source / filename).read_bytes()

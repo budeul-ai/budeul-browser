@@ -39,13 +39,25 @@ electron_archive() (
 )
 
 install_electron_app() {
-  local assets=${1:?expected desktop assets} dest=${2:?expected resources/app}
+  local assets=${1:?expected desktop assets} dest=${2:?expected resources/app} release=${3:?expected app version}
+  [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid desktop version' >&2; return 1; }
   [[ -s $assets/app/package.json && -s $assets/app/main.js ]] || {
     echo 'The desktop application needs package.json and main.js' >&2
     return 1
   }
   mkdir -p "$dest"
   cp -R "$assets/app/." "$dest/"
+  # Keep the app's version independent of the pinned Electron runtime.
+  python3 -IB - "$dest/package.json" "$release" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+app = json.loads(path.read_text(encoding="utf-8"))
+app["version"] = sys.argv[2]
+path.write_text(json.dumps(app, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
   install -m644 "$assets/ko.json" "$assets/icon.svg" "$assets/icon-32.png" "$dest/"
 }
 
