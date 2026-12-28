@@ -16,6 +16,7 @@ class Fixture(BaseHTTPRequestHandler):
     requests: ClassVar[list[str]] = []
     visits: ClassVar[list[str]] = []
     delay_map_field = False
+    origin_delay = 0.24
 
     def log_message(self, *args):
         pass
@@ -26,8 +27,17 @@ class Fixture(BaseHTTPRequestHandler):
         # In a hidden Mac window a 420 ms page timer can fire more than a
         # second late. Schedule this response on the fixture server so the
         # simulated field arrives within the documented one-second wait.
-        if u.path in ("/qa-field-ready", "/qa-panel-move"):
-            time.sleep(0.420 if u.path == "/qa-field-ready" else 0.75)
+        # The origin audit is fire-and-forget. Return no body so an unread
+        # response cannot keep the network wait alive in the focus tests.
+        delays = {
+            "/audit/start": 0,
+            "/qa-field-ready": 0.420,
+            "/qa-panel-move": 0.75,
+            "/qa-origin-ready": self.origin_delay,
+        }
+        if u.path in delays:
+            if delays[u.path]:
+                time.sleep(delays[u.path])
             self.send_response(204)
             self.end_headers()
             return

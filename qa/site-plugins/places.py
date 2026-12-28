@@ -76,7 +76,9 @@ def check_visits(tool, fixture, replay=None):
     reads = fixture.requests[first:]
     assert reads.count("/place/list") == 1 and reads.count("/audit/start") == 1, reads
     assert reads.count("/qa-panel-move") == 1, reads
+    assert reads.count("/qa-origin-ready") == 1 and "/audit/early-end" not in reads, reads
     for n in (520, 521):
+        assert reads.count(f"/audit/fill-end/{n}") == 1, reads
         for path in [f"/place/{n}/home", f"/place/{n}/menu", f"/audit/end/{n}", f"/audit/more/{n}"]:
             assert reads.count(path) == 1, (path, reads)
     print("PASS two menus and walks, one origin, delayed tab and stale prices and route, replay and conflict", flush=True)
@@ -89,11 +91,26 @@ def check_visits(tool, fixture, replay=None):
     assert missing["menu"] is None and missing["menu_reason"] == "not_listed"
     assert missing["walk"] is None and missing["walk_reason"] == "origin_unconfirmed"
     assert fixture.requests[first:].count("/audit/start") == 1
-    for number, option in [(3, ("--menu",)), (4, ("--menu",)), (5, ("--walk-from", "봄역"))]:
+    for number, option in [(3, ("--menu",)), (4, ("--menu",)), (5, ("--walk-from", "봄역 신선"))]:
         wrong = tool("navermap", "detail", ids[number], *option, ok=False)
         assert wrong == {"status": "detail_mismatch"}, (number, wrong)
     assert fixture.requests[first:].count("/place/520/menu") == 1
+    assert fixture.requests[first:].count("/audit/fill-end/525") == 1
     assert "/audit/more/525" not in fixture.requests[first:]
+    print("PASS delayed focus, one Hangul commit per destination and no-autofocus fallback", flush=True)
+    offset = len(fixture.requests)
+    prior_delay = fixture.origin_delay
+    try:
+        fixture.origin_delay = 0.9
+        late = tool("navermap", "detail", ids[2], "--walk-from", "봄역")
+    finally:
+        fixture.origin_delay = prior_delay
+    assert late["status"] == "ok" and late["walk"]["distance_m"] == 522, late
+    seen = fixture.requests[offset:]
+    assert seen.count("/map") == 1 and seen.count("/qa-origin-ready") == 1
+    assert "/audit/early-end" not in seen
+    assert seen.count("/audit/fill-end/522") == seen.count("/audit/end/522") == 1
+    print("PASS pending origin fetch delayed first focus by 900ms without an early fill", flush=True)
     print("PASS absent menu, ambiguous station and wrong menu link, title or route withheld", flush=True)
     # The same form would submit on Enter even if focus left the input.
     for term in ("focus-moved", "field-renamed", "second-field"):

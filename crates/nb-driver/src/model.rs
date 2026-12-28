@@ -246,6 +246,8 @@ struct Request {
     at: Instant,
     frame: Option<Arc<str>>,
     loader: Box<str>,
+    /// Fetch or XHR. No URL, headers or response body are needed.
+    data: bool,
     /// The request of a navigation: its id is the id of the document it loads.
     document: bool,
     /// Its arrival can move things on the page.
@@ -758,6 +760,17 @@ impl Tab {
     /// Whether a request that began after `at` has no answer yet, however long it takes.
     pub fn waits_since(&self, at: Instant) -> bool {
         self.requests.values().any(|request| request.at >= at)
+    }
+
+    pub fn waits_for_main_data_since(&self, at: Instant) -> bool {
+        self.main_frame().is_some_and(|main| {
+            self.requests.values().any(|r| {
+                r.data
+                    && r.at >= at
+                    && r.frame.as_ref() == Some(&self.main)
+                    && r.loader == main.loader
+            })
+        })
     }
 
     pub fn requests_until(&self, now: Instant, mut until: Instant) -> Option<Instant> {
@@ -1871,7 +1884,8 @@ impl State {
                 };
                 let now = Instant::now();
                 tab.stir(now);
-                if matches!(request.kind, Some("Fetch" | "XHR")) {
+                let data = matches!(request.kind, Some("Fetch" | "XHR"));
+                if data {
                     tab.last_data_request = Some(now);
                 }
                 if tab.requests.len() >= MAX_REQUESTS {
@@ -1900,6 +1914,7 @@ impl State {
                             at: now,
                             frame,
                             loader: request.loader_id.into(),
+                            data,
                             document: kind == "Document" && request.request_id == request.loader_id,
                             layout: matches!(kind, "Stylesheet" | "Image" | "Font" | "Media"),
                         },

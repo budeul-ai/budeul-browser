@@ -12,6 +12,7 @@ use crate::{
 };
 use nb_api::tools::{Step, TabOp};
 use nb_plugin::Package;
+use tokio::time::{Duration, Instant};
 use url::Url;
 
 pub(in crate::site) fn can_fill(p: &Package, url: &Url, step: &StepSite) -> bool {
@@ -140,6 +141,11 @@ enum Walk {
     NoRoute,
 }
 
+struct Origin {
+    point: Endpoint,
+    selected_at: Instant,
+}
+
 impl Flow<'_> {
     pub(super) async fn walk(
         &self,
@@ -235,7 +241,7 @@ impl Flow<'_> {
         Ok(true)
     }
 
-    async fn origin(&self, tab: TabId, from: &str) -> Result<Option<Endpoint>> {
+    async fn origin(&self, tab: TabId, from: &str) -> Result<Option<Origin>> {
         let v = self.visits()?;
         let p = self.package()?;
         if !self.open_walking(tab).await? {
@@ -263,6 +269,7 @@ impl Flow<'_> {
         let Some((page, (i, label, kind))) = self.optional(tab, pick).await? else {
             return Ok(None);
         };
+        let selected_at = Instant::now();
         self.operate(tab, &page, i, None, |fresh| {
             Ok(pick(fresh)?
                 .and_then(|(j, name, category)| (name == label && category == kind).then_some(j)))
@@ -283,7 +290,7 @@ impl Flow<'_> {
                 .then_some(origin))
             })
             .await?;
-        Ok(started.map(|(_, point)| point))
+        Ok(started.map(|(_, point)| Origin { point, selected_at }))
     }
 
     fn on_walk(&self, page: &Page, from: &Endpoint) -> Result<Route> {
@@ -301,14 +308,14 @@ impl Flow<'_> {
     async fn choose_destination(
         &self,
         tab: TabId,
-        from: &Endpoint,
+        origin: &Origin,
         place: &Place,
         label: &str,
         previous: Option<&str>,
     ) -> Result<bool> {
         let v = self.visits()?;
         let input = |page: &Page| {
-            let route = self.on_walk(page, from)?;
+            let route = self.on_walk(page, &origin.point)?;
             if route
                 .to
                 .as_ref()
@@ -319,9 +326,40 @@ impl Flow<'_> {
             Ok(control(page.nodes(), "combobox", &v.end_field))
         };
         let mut last_view: Option<Document> = None;
+        let mut first_field: Option<(Document, i64, Instant)> = None;
+        let grace = Duration::from_millis(450).min(self.inner.options.step_timeout / 4);
+        let limit = Duration::from_millis(1200).min(self.inner.options.step_timeout / 4 * 3);
         let Some((page, index)) = self
             .optional(tab, |page| {
-                let field = input(page)?;
+                let Some(index) = input(page)? else {
+                    first_field = None;
+                    return Ok(None);
+                };
+                let field = &page.nodes()[index];
+                // The origin can be committed before the site's handler
+                // clears and focuses the first destination. Never retype a
+                // value lost in that handoff. Sites without autofocus may
+                // proceed after the same control has remained available.
+                if previous.is_none() && !field.has(flag::FOCUSED) {
+                    let (doc, node, since) = first_field
+                        .get_or_insert_with(|| (page.top.clone(), field.backend, Instant::now()));
+                    if *node != field.backend || !doc.same_location(&page.top, &[&v.viewport_key]) {
+                        first_field = Some((page.top.clone(), field.backend, Instant::now()));
+                        return Ok(None);
+                    }
+                    let elapsed = since.elapsed();
+                    if elapsed < grace
+                        || (elapsed < limit
+                            && self
+                                .inner
+                                .lock()
+                                .tabs
+                                .get(&tab)
+                                .is_some_and(|t| t.waits_for_main_data_since(origin.selected_at)))
+                    {
+                        return Ok(None);
+                    }
+                }
                 if previous.is_some()
                     && last_view
                         .as_ref()
@@ -330,7 +368,7 @@ impl Flow<'_> {
                     last_view = Some(page.top.clone());
                     return Ok(None);
                 }
-                Ok(field)
+                Ok(Some(index))
             })
             .await?
         else {
@@ -353,7 +391,7 @@ impl Flow<'_> {
     async fn walk_to(
         &self,
         tab: TabId,
-        from: &Endpoint,
+        origin: &Origin,
         place: &Place,
         previous: &mut Option<String>,
     ) -> Result<Walk> {
@@ -362,11 +400,12 @@ impl Flow<'_> {
             .as_str()
             .ok_or(Failure("detail_mismatch"))?;
         if !self
-            .choose_destination(tab, from, place, label, previous.as_deref())
+            .choose_destination(tab, origin, place, label, previous.as_deref())
             .await?
         {
             return Ok(Walk::NoDestination);
         }
+        let from = &origin.point;
         let prior = previous.replace(place.key.clone());
         let verify = |page: &Page, expanded: bool| -> Result<bool> {
             let route = self.on_walk(page, from)?;

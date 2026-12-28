@@ -460,6 +460,46 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn pending_page_data_is_bound_to_the_time_frame_and_loader() {
+        let page = Page::open().await;
+        let loader = page.inner().lock().tabs[&page.tab]
+            .main_frame()
+            .unwrap()
+            .loader
+            .clone();
+        let send = |id: &str, kind: &str, frame: &str, document: &str| {
+            page.emit(
+                "Network.requestWillBeSent",
+                json!({
+                    "requestId": id, "type": kind, "frameId": frame, "loaderId": document
+                }),
+            );
+        };
+        send("earlier", "Fetch", &page.frame, &loader);
+        crate::testkit::settle().await;
+        after(1).await;
+        let selected = Instant::now();
+        let pending = || page.inner().lock().tabs[&page.tab].waits_for_main_data_since(selected);
+        page.emit(
+            "Page.frameAttached",
+            json!({"frameId":"other","parentFrameId":page.frame}),
+        );
+        send("tile", "Image", &page.frame, &loader);
+        send("old", "XHR", &page.frame, "past");
+        send("child", "Fetch", "other", &loader);
+        crate::testkit::settle().await;
+        assert!(!pending());
+        for kind in ["Fetch", "XHR"] {
+            send(kind, kind, &page.frame, &loader);
+            crate::testkit::settle().await;
+            assert!(pending(), "{kind}");
+            page.emit("Network.loadingFinished", json!({"requestId": kind}));
+            crate::testkit::settle().await;
+            assert!(!pending());
+        }
+    }
+
     /// How a wait ended, without whether the page answered: the tests of that say so.
     #[derive(Debug)]
     struct Ended {

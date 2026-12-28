@@ -99,6 +99,7 @@ ROUTE = """
 const station='봄역 신선',base='/p/directions/', slot=(n,i,t)=>'x,y,'+encodeURIComponent(n)+','+i+','+t;
 const set=(a,b,mode)=>history.replaceState(null,'',base+a+'/'+b+'/-/'+mode);
 const origin=slot(station,'71','SUBWAY_STATION');
+let changingOrigin=false;
 walk.onclick=()=>{
   walk.setAttribute('aria-selected','true');transport.setAttribute('aria-selected','false');
   set('-','-','walk');
@@ -109,12 +110,28 @@ start.oninput=()=>{
   sources.innerHTML='<div role="listbox"><div role="option">검색어 · 봄역 맛집</div>'+
      '<div role="option" id="choose">장소 · 지하철,전철 · '+name+' · 단풍로 1</div>'+extra+'</div>';
   choose.onclick=()=>{
+    const moveFocus=start.value==='봄역';
     sources.replaceChildren();start.value=station;fetch('/audit/start');
     set(origin,'-','walk');
+    if(moveFocus){
+      // The route is already committed. An earlier destination fill
+      // would be cleared by this asynchronous form initialization.
+      changingOrigin=true;
+      fetch('/qa-origin-ready').then(()=>{
+        end.value='';destinations.replaceChildren();changingOrigin=false;end.focus();
+      });
+    }
   };
 };
+// One Hangul composition can emit several input events. Count commits
+// separately from the option click so retyping the same name also fails QA.
+end.addEventListener('compositionend',()=>{
+  const m=end.value.match(/^나무 (52[0-5])호점$/);
+  if(m)fetch('/audit/fill-end/'+m[1]);
+});
 end.oninput=()=>{
   const text=end.value,m=text.match(/^나무 (52[0-5])호점$/);if(!m)return;
+  if(changingOrigin){fetch('/audit/early-end');return;}
   const id=m[1];
   destinations.innerHTML='<div role="listbox"><div role="option">장소 · 카페 · '+text+' · 단풍로 9</div>'+
     '<div role="option" id="selectEnd">장소 · 한식 · '+text+' · 단풍로 '+id+'</div></div>';
