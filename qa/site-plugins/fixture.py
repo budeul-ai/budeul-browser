@@ -23,6 +23,14 @@ class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlsplit(self.path)
         self.requests.append(u.path)
+        # In a hidden Mac window a 420 ms page timer can fire more than a
+        # second late. Schedule this response on the fixture server so the
+        # simulated field arrives within the documented one-second wait.
+        if u.path == "/qa-field-ready":
+            time.sleep(0.420)
+            self.send_response(204)
+            self.end_headers()
+            return
         if u.path == "/map":
             self.visits.append(self.headers.get("Cookie", ""))
         html = self.content(u)
@@ -157,8 +165,8 @@ class Fixture(BaseHTTPRequestHandler):
                 return (f"<h1>{title}</h1>{header}{early}<template id='late'>{late}</template>"
                         "<h2>관련 매장</h2><p>주소</p><button>다른 주소</button>"
                         "<p>영업시간</p><button>다른 매장 시간</button>"
-                        "<script>setTimeout(()=>{const t=document.getElementById('late');"
-                        "t.replaceWith(t.content)},420)</script>")
+                        "<script>fetch('/qa-field-ready').then(()=>{const t=document.getElementById('late');"
+                        "t.replaceWith(t.content)})</script>")
             return (f"<h1>{title}</h1>{header}{address}{hours}"
                     "<h2>관련 매장</h2><p>주소</p><button>다른 매장 주소</button><p>단체석</p>")
         if u.path in ("/shop", "/ns/search"):
