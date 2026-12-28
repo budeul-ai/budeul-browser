@@ -172,11 +172,17 @@ def inside(public, bench, kind, update, compare):
         assert implicit["data"] == default["data"], implicit["data"]["status"]
         print("PASS implicit and explicit defaults share a journal entry", flush=True)
         check_offers(tool, Fixture.requests)
+        # Initial search, categories, nearby, visits, four directions tabs,
+        # three input changes and the default-limit search each open the map.
+        before_close = len(Fixture.visits)
+        assert before_close == 12, f"unexpected map visit count before close: {before_close}"
+        assert Fixture.visits == [""] + ["visitor=qa"] * (before_close - 1), "unexpected cookie in the first session"
         cli(*WS, "workspace", "close", ws)
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
-        assert Fixture.visits == ["", *(["visitor=qa"] * 10), ""], "a previous generation left a visitor cookie"
+        assert Fixture.visits[before_close:] == [""], "reopened visitor should make one clean map request"
+        print("PASS first session opened the map 12 times, reopened session started without a cookie", flush=True)
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
         cli(*WS, "workspace", "close", ws)

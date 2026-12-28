@@ -107,7 +107,8 @@ def check_visits(tool, fixture, replay=None):
         fixture.origin_delay = prior_delay
     assert late["status"] == "ok" and late["walk"]["distance_m"] == 522, late
     seen = fixture.requests[offset:]
-    assert "/audit/early-end" not in seen and seen.count("/qa-origin-ready") == 1
+    assert seen.count("/map") == 1 and seen.count("/qa-origin-ready") == 1
+    assert "/audit/early-end" not in seen
     assert seen.count("/audit/fill-end/522") == seen.count("/audit/end/522") == 1
     print("PASS pending origin fetch delayed first focus by 900ms without an early fill", flush=True)
     print("PASS absent menu, ambiguous station and wrong menu link, title or route withheld", flush=True)
