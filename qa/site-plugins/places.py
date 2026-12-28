@@ -75,10 +75,15 @@ def check_visits(tool, fixture, replay=None):
     assert conflict == {"status": "call_conflict"}
     reads = fixture.requests[first:]
     assert reads.count("/place/list") == 1 and reads.count("/audit/start") == 1, reads
+    assert reads.count("/qa-panel-move") == 1, reads
     for n in (520, 521):
         for path in [f"/place/{n}/home", f"/place/{n}/menu", f"/audit/end/{n}", f"/audit/more/{n}"]:
             assert reads.count(path) == 1, (path, reads)
     print("PASS two menus and walks, one origin, delayed tab and stale prices and route, replay and conflict", flush=True)
+    covered = tool("navermap", "detail", ids[5], "--menu", ok=False)
+    assert covered == {"status": "not_interactable", "reason": "obscured"}, covered
+    assert "/place/525/menu" not in fixture.requests[first:]
+    print("PASS delayed panel opened once, permanently covered menu never clicked", flush=True)
     missing = tool("navermap", "detail", ids[2], "--menu", "--walk-from", "겹역")
     assert missing["status"] == "partial" and missing["address"] == "단풍로 522"
     assert missing["menu"] is None and missing["menu_reason"] == "not_listed"

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -31,6 +32,19 @@ class DelayedListing(Fixture):
 
     @staticmethod
     def content(u):
+        if u.path == "/qa-panel-ready":
+            # Reply after the 750 ms navigation surface would have gone idle.
+            time.sleep(0.95)
+            return ""
+        if u.path == "/p/search/animated":
+            return """<h1>지도</h1><template id="panel"><iframe width="570" height="430"
+                title="Naver Place Search" src="/place/list?query=animated"></iframe></template>
+                <script>fetch('/qa-panel-ready').then(() => requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const panel = document.getElementById('panel');
+                    panel.replaceWith(panel.content);
+                  })
+                ))</script>"""
         if u.path == "/place/list" and parse_qs(u.query).get("query") in (
             ["revoked-during-search"],
             ["stop-other"],
@@ -59,6 +73,16 @@ def rpc(port, token, method, params, expected=200):
             return json.loads(body)["result"]
     finally:
         conn.close()
+
+
+def check_late_panel(run, scope):
+    # No click, preview or second search should be necessary for a panel
+    # waiting on a late animation frame in an unselected workspace.
+    offset = len(Fixture.requests)
+    animated = run(*scope, "navermap", "search", "animated", "--limit", "1")["data"]
+    assert [row["label"] for row in animated["items"]] == ["모의 식당"], animated
+    for path in ("/p/search/animated", "/qa-panel-ready", "/place/list"):
+        assert Fixture.requests[offset:].count(path) == 1, path
 
 
 def exercise(app, root, mirror, public, rounds=0, compare=False):
@@ -249,12 +273,20 @@ def exercise(app, root, mirror, public, rounds=0, compare=False):
         "tools/call",
         {"name": "navermap_detail", "arguments": {"item_id": item["item_id"]}},
     )
-    assert res["structuredContent"]["address"] == "예시로 10", res
+    assert res["structuredContent"].get("address") == "예시로 10", res
     assert res["structuredContent"]["hours"] is None, res
     print(
         "PASS CLI → stdio → HTTP replay, current-document observation, map detail",
         flush=True,
     )
+    check_late_panel(run, scope)
+    regular = run("workspace", "ensure", "--thread-id", "late-panel")["workspace"]
+    run("workspace", "open", regular)
+    try:
+        check_late_panel(run, ("--workspace", regular))
+    finally:
+        run("workspace", "close", regular)
+    print("PASS late animation in unselected visitor and regular workspaces, one search each", flush=True)
     from places import check_places, check_visits
 
     check_places(tool, Fixture)

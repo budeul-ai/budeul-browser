@@ -33,7 +33,12 @@ pub(in crate::site) struct MenuReady {
 }
 
 impl MenuReady {
-    pub(in crate::site) fn sample(&mut self, page: &Page, p: &Package) -> Result<bool> {
+    pub(in crate::site) fn sample(
+        &mut self,
+        page: &Page,
+        p: &Package,
+        step_timeout: Duration,
+    ) -> Result<bool> {
         let rules = p.visit.as_ref().ok_or(Failure("forbidden"))?;
         let panel = p
             .detail
@@ -60,8 +65,24 @@ impl MenuReady {
         };
         let same = self.previous.as_ref() == Some(&current);
         self.previous = Some(current);
-        Ok(same)
+        // Two identical boxes can belong to a panel still parked behind the
+        // results. Geometry alone cannot tell which frame is on top. Allow
+        // motion to finish, then leave the actual decision to the hit test.
+        let grace = Duration::from_secs(3).min(step_timeout / 4 * 3);
+        Ok(same && (first.elapsed() >= grace || !overlaps_listing(page.nodes(), p, node.rect)))
     }
+}
+
+fn overlaps_listing(nodes: &[Node], p: &Package, button: Rect) -> bool {
+    button.has_area()
+        && nodes.iter().any(|n| {
+            n.frame == 0
+                && n.role == "iframe"
+                && Some(n.name.as_ref()) == p.search.frame_title.as_deref()
+                && !n.has(flag::UNDRAWN)
+                && n.rect.has_area()
+                && n.rect.intersect(&button).has_area()
+        })
 }
 
 fn tab(page: &Page, frame: u16, rules: &VisitRules) -> Option<usize> {

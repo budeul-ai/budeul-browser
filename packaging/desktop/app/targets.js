@@ -193,6 +193,15 @@ class Targets {
       this.events.changed()
       return {}
     }
+    if (method === 'Budeul.capturePluginLayout') {
+      if (page.id !== id) throw new Error('Expected a top-level session')
+      // An offscreen panel can still be sliding into place after the input
+      // timer expires. Keep the surface alive only while the plugin reads it.
+      if (!this.closed && !page.closing && !page.failed && !this.events.human() && isWeb(page.wc.getURL())) {
+        this.events.prepareFrame(page)
+      }
+      return page.wc.debugger.sendCommand('DOMSnapshot.captureSnapshot', params)
+    }
     if (method === 'Page.captureScreenshot' &&
         params.format === 'jpeg' && page.id === id && this.events.capture) {
       return this.events.capture(page, params)

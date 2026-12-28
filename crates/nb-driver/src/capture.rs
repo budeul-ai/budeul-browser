@@ -107,6 +107,8 @@ pub(crate) struct Plan {
     pub cdp: Cdp,
     pub stamp: Stamp,
     pub frames: Vec<CapturedFrame>,
+    /// Ask the native shell to let this plugin's panel keep painting during layout reads.
+    pub native_plugin: bool,
     /// The frames that are left out, whose `iframe` lines say why.
     skipped: Vec<Skipped>,
     /// How the server answered for the top document.
@@ -166,6 +168,7 @@ impl Plan {
             cdp,
             stamp: tab_state.stamp,
             frames,
+            native_plugin: false,
             skipped,
             answered: tab_state.answer,
         })
@@ -198,6 +201,15 @@ impl Plan {
             of_frame.push(*index);
         }
         (sessions, of_frame)
+    }
+
+    /// Sessions are parent first. Preparing the top-level native view covers its child frames.
+    fn layout_method(&self, session_index: usize) -> &'static str {
+        if self.native_plugin && session_index == 0 {
+            "Budeul.capturePluginLayout"
+        } else {
+            CaptureSnapshot::METHOD
+        }
     }
 
     /// Whether the parent of frame `index` runs in another process.
@@ -251,15 +263,12 @@ async fn fetch(plan: &mut Plan, with_ax: bool) -> Round {
     }
     for (index, session) in sessions.iter().enumerate() {
         let (cdp, session) = (plan.cdp.clone(), session.clone());
+        let method = plan.layout_method(index);
         calls.spawn(async move {
             let params = CaptureSnapshot {
                 computed_styles: &COMPUTED_STYLES,
             };
-            Fetched::Layout(
-                index,
-                cdp.call_raw(Some(&session), CaptureSnapshot::METHOD, &params)
-                    .await,
-            )
+            Fetched::Layout(index, cdp.call_raw(Some(&session), method, &params).await)
         });
     }
     // The frame elements nobody knows yet, of frames in another process than their parent:
@@ -536,6 +545,7 @@ pub(crate) async fn refresh(plan: &Plan, capture: &mut Capture) -> Result<bool, 
         cdp: plan.cdp.clone(),
         stamp: plan.stamp,
         frames: capture.frames.clone(),
+        native_plugin: plan.native_plugin,
         skipped: Vec::new(),
         answered: plan.answered,
     };
