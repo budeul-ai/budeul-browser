@@ -338,13 +338,17 @@ impl Page {
                 if node.role == "tab"
                     && let Some(visit) = &p.visit
                     && node.said() == visit.menu_tab
-                    && source.origin() == url.origin()
                     && p.detail
                         .origins
                         .contains(&source.origin().ascii_serialization())
                     && p.detail.paths.iter().any(|path| {
-                        parse_path(path, &source)
-                            .is_some_and(|home| menu_path(visit, &url, home.id))
+                        parse_path(path, &source).is_some_and(|home| {
+                            (source.origin() == url.origin() && menu_path(visit, &url, home.id))
+                                || visit
+                                    .order_menu
+                                    .as_ref()
+                                    .is_some_and(|spec| provider_target(spec, &url))
+                        })
                     })
                 {
                     return Ok(());
@@ -618,10 +622,21 @@ impl Page {
             tracing::debug!(stage = "entry_route_pending", "place detail verification");
             return Ok(Observation::waiting_for_detail());
         };
-        let (frame, doc) = self.panel(
-            p.detail.frame_title.as_deref().unwrap_or_default(),
-            &p.detail.origins,
-        )?;
+        // A selection can update the top-level place before the previous
+        // service frame has gone away. Never read a home from that frame.
+        let panel = p.detail.frame_title.as_deref().unwrap_or_default();
+        let (frame, doc) = match self.panel(panel, &p.detail.origins) {
+            Err(Failure("origin_denied"))
+                if let Some(order) = p.visit.as_ref().and_then(|v| v.order_menu.as_ref()) =>
+            {
+                let (_, old) = self.panel(panel, std::slice::from_ref(&order.origin))?;
+                if !provider_target(order, &old.url) {
+                    return Err(Failure("origin_denied"));
+                }
+                return Ok(Observation::waiting_for_detail());
+            }
+            other => other?,
+        };
         if !p
             .detail
             .paths
@@ -775,6 +790,24 @@ fn parse_path<'a>(pattern: &str, url: &'a Url) -> Option<DetailPath<'a>> {
         return None;
     }
     Some(DetailPath { id: id?, store })
+}
+
+pub(super) fn provider_target(spec: &nb_plugin::OrderMenu, u: &Url) -> bool {
+    let mut keys = std::collections::BTreeSet::new();
+    u.origin().ascii_serialization() == spec.origin
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.fragment().is_none()
+        && parse_path(&spec.menu_path, u)
+            .and_then(|key| key.store)
+            .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+        && u.query_pairs().all(|(key, val)| {
+            spec.query_keys.iter().any(|k| k == &key)
+                && keys.insert(key.into_owned())
+                && val.len() <= 100
+                && !val.contains(['/', ':', '\\'])
+                && !val.chars().any(char::is_control)
+        })
 }
 
 fn product_target<'a>(p: &Package, u: &'a Url) -> Option<(String, &'a str)> {

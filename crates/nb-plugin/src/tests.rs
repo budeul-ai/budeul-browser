@@ -534,3 +534,104 @@ fn stopping_search_in_a_paired_binding_also_stops_its_detail() {
     assert_eq!(entry["status"], "plugin_disabled");
     assert_eq!(entry["available_tools"], json!([]));
 }
+
+#[test]
+fn expansion_is_scoped_and_never_implicitly_enabled() {
+    let mut value: Value = serde_json::from_slice(PLACES).unwrap();
+    value["visit"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
+    value["engine_api"] = json!(2);
+    let parse = |v: &Value| Manifest::parse(&serde_json::to_vec(v).unwrap(), false);
+    let old = parse(&value).unwrap();
+    let search = old.id().action(false);
+    let request = json!({"query":"noodles","category":"food"});
+    assert!(old.invocation(search, &request).is_err());
+    value["search"]["scroll_limit"] = json!(1);
+    assert!(parse(&value).is_err());
+    value["engine_api"] = json!(3);
+    let expanded = parse(&value).unwrap();
+    assert!(expanded.expands(&old));
+    assert!(expanded.invocation(search, &request).is_ok());
+    for invalid in [json!(null), json!(""), json!(" foo"), json!("\n"), json!(1)] {
+        assert!(
+            expanded
+                .invocation(search, &json!({"query":"food","category":invalid}))
+                .is_err()
+        );
+    }
+    value["visit"]["order_menu"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/order.json")).unwrap();
+    let provider = parse(&value).unwrap();
+    assert!(provider.expands(&expanded));
+    assert_eq!(provider.scope()["order_menu"]["read_only"], true);
+    for (key, invalid) in [
+        ("origin", "https://entry.example"),
+        ("origin", "https://menu.example/path"),
+        ("origin", "https://name@menu.example"),
+        ("origin", "http://menu.example"),
+        ("menu_path", "/catalog/{id}"),
+        ("menu_path", "/menu/{store}/{id}/../buy"),
+        ("pickup", "Dine in"),
+    ] {
+        let mut copy = value.clone();
+        copy["visit"]["order_menu"][key] = json!(invalid);
+        assert!(parse(&copy).is_err(), "{invalid}");
+    }
+    for n in [0, 4] {
+        value["search"]["scroll_limit"] = json!(n);
+        assert!(parse(&value).is_err());
+    }
+    let mut products: Value = serde_json::from_slice(PRODUCTS).unwrap();
+    products["engine_api"] = json!(3);
+    products["search"]["scroll_limit"] = json!(2);
+    let shop = parse(&products).unwrap();
+    assert!(shop.invocation(shop.id().action(false), &request).is_err());
+    assert_eq!(shop.scope()["scroll_limit"], 2);
+}
+
+#[test]
+fn api_three_discovery_matches_what_the_binding_accepts() {
+    let mut p: Value = serde_json::from_slice(PLACES).unwrap();
+    p["engine_api"] = json!(3);
+    p["search"]["scroll_limit"] = json!(2);
+    p["visit"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
+    p["visit"]["order_menu"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/order.json")).unwrap();
+    let package = Manifest::parse(&serde_json::to_vec(&p).unwrap(), false).unwrap();
+    let id = package.id();
+    let search = id.action(false);
+    let detail = id.action(true);
+    let spec = package.spec(detail).unwrap();
+    let validate = jsonschema::validator_for(&spec["inputSchema"]).unwrap();
+    for (args, valid) in [
+        (
+            json!({"item_id":"place_x","menu":true,"menu_limit":1}),
+            true,
+        ),
+        (
+            json!({"item_ids":["place_x","place_y"],"menu":true,"menu_limit":6}),
+            true,
+        ),
+        (json!({"item_id":"place_x","menu_limit":1}), false),
+        (
+            json!({"item_id":"place_x","menu":false,"menu_limit":1}),
+            false,
+        ),
+        (
+            json!({"item_id":"place_x","menu":true,"menu_limit":7}),
+            false,
+        ),
+        (
+            json!({"item_id":"place_x","menu":true,"menu_limit":null}),
+            false,
+        ),
+    ] {
+        assert_eq!(validate.is_valid(&args), valid);
+        assert_eq!(package.invocation(detail, &args).is_ok(), valid);
+    }
+    let spec = package.spec(search).unwrap();
+    let schema = jsonschema::validator_for(&spec["outputSchema"]).unwrap();
+    assert!(schema.is_valid(&json!({"status":"partial","query":"tea","verified_by":"frame_query_new_document","scope":"captured_rows","ads_skipped":1,"items":[],"scan":{"observed":8,"scrolls":2,"stop":"budget"}})));
+    assert!(schema.is_valid(&json!({"status":"approval_required"})));
+}

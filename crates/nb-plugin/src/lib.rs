@@ -13,7 +13,7 @@ use nb_api::{
 };
 use registry::Registry;
 use rules::version;
-pub use rules::{BrandRoute, Detail, Package, Search, VisitRules, checked_url};
+pub use rules::{BrandRoute, Detail, OrderMenu, Package, Search, VisitRules, checked_url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

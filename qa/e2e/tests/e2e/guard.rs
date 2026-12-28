@@ -472,3 +472,22 @@ async fn past_16_new_approvals_a_minute_the_next_is_not_kept() {
         panic!("a minute later: {refusal:?}");
     }
 }
+
+#[tokio::test]
+#[ignore = "end-to-end: scripts/e2e.sh runs it"]
+async fn clear_search_is_not_the_default_submitter_of_a_real_form() {
+    let s = Session::open("/guard/search-clear.html").await;
+    for (label, expected) in [
+        ("장소 검색", PreflightVerdict::Allowed),
+        ("검색 기록", PreflightVerdict::ApprovalRequired),
+        ("결제 항목", PreflightVerdict::ApprovalRequired),
+    ] {
+        let field = s.ref_of("searchbox", label).await;
+        s.run(json!([{"do":"click","ref":field}])).await;
+        let enter = preflight_one(&json!([{"do":"press","key":"Enter"}])).await;
+        assert_eq!(enter.verdict, expected, "{label}: {enter:?}");
+    }
+    let clear = buttons(&s, "삭제").await[0];
+    let click = preflight_one(&json!([{"do":"click","ref":clear}])).await;
+    assert_eq!(click.verdict, PreflightVerdict::ApprovalRequired);
+}

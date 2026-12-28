@@ -61,6 +61,50 @@ class Fixture(BaseHTTPRequestHandler):
     @staticmethod
     def content(u):
         query = parse_qs(u.query).get("query", [""])[0]
+        if u.path == "/p/search/expanded":
+            return """<iframe title="Naver Place Search" width=440 height=410 src="/place/list?query=expanded"></iframe>
+            <script>onmessage=e=>{
+              if(e.origin!==location.origin || !/^73[123]$/.test(e.data))return;
+              history.replaceState(null,'','/p/search/expanded/place/'+e.data);
+              const frame=document.getElementById('panel') || document.createElement('iframe');
+              frame.title='Naver Place Entry';frame.id='panel';frame.width=480;frame.height=410;
+              frame.src='/place/'+e.data+'/home';document.body.append(frame);
+            }</script>"""
+        if u.path == "/place/list" and query == "expanded":
+            return """<div style="height:145px;overflow-y:auto" id="results">
+              <ul id="rows">
+                <li><button>광고</button><button>광고 식당 · 한식</button></li>
+                <li style="height:240px"><button>다른 업종 · 식품</button></li>
+              </ul></div>
+              <script>results.onscroll=()=>{
+                if(!results.scrollTop)return;
+                results.onscroll=null;
+                for (const id of [731,732,733]) {
+                  const li=document.createElement('li'),b=document.createElement('button');
+                  b.textContent='샘플 '+id+' · 한식';b.onclick=()=>parent.postMessage(String(id),location.origin);
+                  li.append(b);rows.append(li);
+                }
+              }</script>"""
+        if u.path in ("/place/731/home", "/place/732/home", "/place/733/home"):
+            number = u.path.split("/")[2]
+            target = f"/order/bizes/847/items/{number}?theme=place"
+            return f"""<h1>샘플 {number}</h1><p>샘플 {number} · 한식</p>
+               <div role="tablist"><a role="tab" href="{target}">메뉴</a></div>
+               <p>주소</p><button>가람길 {number}</button><p>영업시간</p><button>영업 종료</button>"""
+        if u.path.startswith("/order/bizes/847/items/"):
+            number = u.path.split("/")[-1]
+            title = "다른 지점" if number == "733" else f"샘플 {number}"
+            selected = "true" if number == "731" else "false"
+            return f"""<header><h1>{title}</h1><div role="tablist"><span role="tab">메뉴</span></div></header>
+              <div role="tablist" aria-label="주문 유형 선택">
+                <span role=tab aria-selected="{selected}">포장</span><span role=tab aria-selected="false">매장</span>
+              </div>
+              <p>혜택 15,000원 이상 1,500원 할인</p>
+              <ul onclick="fetch('/audit/product')">
+                <li><a href="/order/bizes/999/items/{number}">다른 매장 · 500원</a></li>
+                <li><a href="#a">대표 · 들깨죽 · 6,500원 · 주문 9 섬네일</a></li>
+                <li><a href="#b">호박죽 · 7,000원 섬네일</a></li>
+              </ul>"""
         if u.path.startswith(("/p/directions/", "/p/search/visits", "/place/52")) or query == "visits":
             from visit_pages import content
 
@@ -273,9 +317,7 @@ def official_dir():
 
 # Snapshot sources once. Long-running comparisons must use the same data at both ends.
 def package_file(name):
-    path = official_dir() / name
-    extended = path / "plugin.v2.json"
-    return extended if extended.exists() else path / "plugin.json"
+    return official_dir() / name / "plugin.json"
 
 
 def packages():
@@ -350,6 +392,8 @@ class Mirror:
         rules.pop("landing_paths", None)
         rules["search"]["origin"] = self.origin
         rules["detail"]["origins"] = [self.origin]
+        if "order_menu" in rules.get("visit", {}):
+            rules["visit"]["order_menu"]["origin"] = self.origin
         # A loopback placeholder cannot be an approved public merchant.
         rules["detail"].pop("brand_routes", None)
         rules["search"]["empty_labels"] = ["검색 결과 없음"]

@@ -2,6 +2,7 @@
 //! Nothing returned by this module exposes selectors, handles, frames or raw page text.
 mod evidence;
 mod fields;
+mod list;
 #[cfg(test)]
 mod tests;
 mod visit;
@@ -83,6 +84,7 @@ struct Previous {
     evidence: Proof,
     candidates: BTreeMap<String, Row>,
     can_reuse: bool,
+    expanded: bool,
 }
 /// Owned by exactly one connection binding and generation.
 #[derive(Default)]
@@ -616,9 +618,7 @@ impl Flow<'_> {
             .await;
         self.authorized()?;
         if let Some(e) = response.error {
-            if e.code == ErrorCode::ApprovalRequired
-                && matches!(self.request.pin.manifest, Manifest::Workflow(_))
-            {
+            if e.code == ErrorCode::ApprovalRequired {
                 return Err(Failure("approval_required"));
             }
             return Err(e.into());
@@ -715,11 +715,32 @@ impl Flow<'_> {
             && self.inner.lock().pick_tab(None).ok() == Some(last.tab)
         {
             let page = self.inspect(last.tab).await?;
-            let current = page.listing(p, &args.query)?;
+            let mut current = page.listing(p, &args.query)?;
             if current.proof != last.evidence {
                 return Err(Failure("unverified_query"));
             }
-            return self.present(session, args, current, last.tab, Some(last.at));
+            if p.search.scroll_limit.is_some() {
+                list::remove_ambiguous(&mut current);
+                if !last.expanded
+                    && current
+                        .rows
+                        .iter()
+                        .filter(|row| list::matches(row, &args))
+                        .count()
+                        < args.limit
+                {
+                    let (list, scan) = self.expand_list(last.tab, page, current, &args).await?;
+                    return self.present(session, args, list, last.tab, Some(last), scan);
+                }
+            }
+            return self.present(
+                session,
+                args,
+                current,
+                last.tab,
+                Some(last),
+                list::Scan::reused(),
+            );
         }
         self.close_detail(session).await?;
         let tab = self.home(session).await?;
@@ -750,7 +771,7 @@ impl Flow<'_> {
             return Err(Failure("origin_denied"));
         }
         let mut places = evidence::PlaceListReady::default();
-        let (_, listing) = self
+        let (page, listing) = self
             .observe(tab, |fresh| {
                 if p.binding() == Binding::Products && fresh.top.number == page.top.number {
                     return Err(Failure("unverified_query"));
@@ -774,7 +795,8 @@ impl Flow<'_> {
                 Ok(Observation::Ready(current))
             })
             .await?;
-        self.present(session, args, listing, tab, None)
+        let (listing, scan) = self.expand_list(tab, page, listing, &args).await?;
+        self.present(session, args, listing, tab, None, scan)
     }
 
     fn present(
@@ -783,12 +805,19 @@ impl Flow<'_> {
         args: Search,
         listing: Listing,
         tab: TabId,
-        reused: Option<Instant>,
+        reused: Option<&Previous>,
+        scan: list::Scan,
     ) -> Result<Value> {
         let p = self.package()?;
         let mut candidates = BTreeMap::new();
         let mut items = Vec::new();
-        for row in listing.rows.into_iter().take(args.limit) {
+        let observed = listing.rows.len();
+        for row in listing
+            .rows
+            .into_iter()
+            .filter(|row| list::matches(row, &args))
+            .take(args.limit)
+        {
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes).map_err(|_| Failure("unavailable"))?;
             let nonce = u128::from_be_bytes(bytes);
@@ -818,13 +847,16 @@ impl Flow<'_> {
             &p.search.binding
         };
         let mut result = json!({"status":status,"verified_by":proof,"scope":"captured_rows","query":args.query,"ads_skipped":listing.proof.ads,"items":items});
+        if p.search.scroll_limit.is_some() {
+            result["scan"] = scan.summary(observed);
+        }
         if p.binding() == Binding::Places && candidates.len() > 1 {
             result["category_counts"] = category_counts(candidates.values());
         }
         session.previous.insert(
             p.id,
             Previous {
-                at: reused.unwrap_or_else(Instant::now),
+                at: reused.map_or_else(Instant::now, |old| old.at),
                 query: args.query,
                 tab,
                 digest: self.request.pin.digest.clone(),
@@ -833,6 +865,7 @@ impl Flow<'_> {
                 evidence: listing.proof,
                 candidates,
                 can_reuse: true,
+                expanded: reused.is_some_and(|old| old.expanded) || scan.scrolls > 0,
             },
         );
         Ok(result)
@@ -988,7 +1021,7 @@ impl Flow<'_> {
         if last.at.elapsed() >= Duration::from_secs(300) {
             return Err(Failure("stale_result"));
         }
-        let selected = Self::select_candidate(p, last, &page, row)?;
+        let (page, selected) = self.reveal_candidate(tab, page, last, row).await?;
         let existing = self.inner.lock().tabs.keys().copied().collect::<Vec<_>>();
         let popups = self
             .bound_action(

@@ -114,59 +114,55 @@ impl Home {
 }
 
 #[test]
-fn newer_place_variants_are_pinned_reviewed_and_never_silently_downgraded() {
+fn directory_and_git_require_the_canonical_manifest() {
     let home = Home::new();
     let url = format!("file://{}", home.0.display());
-    let old = include_bytes!("../../../qa/site-plugins/data/places.json");
-    let mut next: Value = serde_json::from_slice(old).unwrap();
-    next["version"] = json!("1.1.0");
-    next["engine_api"] = json!(2);
-    next["visit"] =
-        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
-    fs::write(home.0.join("plugin.json"), old).unwrap();
-    home.git(&["add", "plugin.json"]);
-    home.git(&["commit", "-qm", "v1"]);
-    let legacy = home.json(&["install", &url]);
-    assert_eq!(legacy["plugins"][0]["version"], "1.0.4");
-    let variant = home.0.join("plugin.v2.json");
-    fs::write(&variant, next.to_string()).unwrap();
-    let checked = home.json(&["check", "."]);
-    assert_eq!(checked["engine_api"], 2);
-    assert_eq!(home.json(&["check", "plugin.json"])["engine_api"], 1);
-    assert_eq!(
-        home.json(&["update", "sample-places"])["plugins"][0]["version"],
-        "1.0.4"
-    );
-    home.git(&["add", "plugin.v2.json"]);
-    home.git(&["commit", "-qm", "v2"]);
-    let error = home.cli(&["update", "sample-places"], false);
-    assert!(String::from_utf8_lossy(&error.stderr).contains("directions_path"));
-    let latest = home.json(&[
-        "update",
-        "sample-places",
-        "--approve-scope",
-        checked["sha256"].as_str().unwrap(),
-    ]);
-    assert_eq!(latest["plugins"][0]["version"], "1.1.0");
-    let restored = home.json(&["rollback", "sample-places"]);
-    assert_eq!(restored["plugins"][0]["version"], "1.0.4");
-    for bad in [
-        json!({}),
-        json!({"engine_api":2,"version":"1.1.0","id":"other"}),
-    ] {
-        fs::write(&variant, bad.to_string()).unwrap();
-        home.git(&["commit", "-qam", "broken companion"]);
-        home.cli(&["check", "."], false);
-        home.cli(&["update", "sample-places"], false);
+    let file = home.0.join("plugin.json");
+    let rules = include_bytes!("../../../qa/site-plugins/data/places.json");
+    fs::write(&file, rules).unwrap();
+    // Neither a stale companion nor a newer one may override plugin.json.
+    for name in ["plugin.v2.json", "plugin.v3.json"] {
+        fs::write(home.0.join(name), rules).unwrap();
     }
-    fs::remove_file(&variant).unwrap();
-    symlink("plugin.json", &variant).unwrap();
-    home.git(&["commit", "-qam", "link"]);
+    home.git(&["add", "plugin.json", "plugin.v2.json", "plugin.v3.json"]);
+    home.git(&["commit", "-qm", "manifest"]);
+    let checked = home.json(&["check", "plugin.json"]);
+    assert_eq!(home.json(&["check", "."]), checked);
+    let installed = home.json(&["install", &url]);
+    assert_eq!(installed["plugins"][0]["sha256"], checked["sha256"]);
+
+    fs::remove_file(&file).unwrap();
+    home.git(&["commit", "-qam", "missing manifest"]);
+    home.cli(&["check", "."], false);
+    home.cli(&["update", "sample-places"], false);
+    symlink("plugin.v2.json", &file).unwrap();
+    home.git(&["add", "plugin.json"]);
+    home.git(&["commit", "-qm", "link"]);
     home.cli(&["check", "."], false);
     home.cli(&["update", "sample-places"], false);
     assert_eq!(
-        home.json(&["describe", "sample-places"])["plugins"][0]["version"],
-        "1.0.4"
+        home.json(&["describe", "sample-places"])["plugins"][0]["sha256"],
+        checked["sha256"]
+    );
+}
+
+#[test]
+fn an_existing_local_install_can_switch_to_the_same_package_directory() {
+    let home = Home::new();
+    let old = home.0.join("plugin.v2.json");
+    fs::write(
+        &old,
+        include_bytes!("../../../qa/site-plugins/data/places.json"),
+    )
+    .unwrap();
+    home.json(&["install", "./plugin.v2.json"]);
+    fs::rename(&old, home.0.join("plugin.json")).unwrap();
+    let info = home.json(&["install", "."]);
+    assert!(
+        info["plugins"][0]["source"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("/plugin.json")
     );
 }
 
@@ -280,4 +276,56 @@ fn unsafe_sources_and_mixed_owner_agent_flags_fail_closed() {
         assert_eq!(result.status.code(), Some(2), "{args:?}");
     }
     assert_eq!(home.json(&["list"])["plugins"], json!([]));
+}
+
+#[test]
+fn upgrading_one_manifest_reviews_new_permissions_and_retains_local_rollback() {
+    let home = Home::new();
+    let url = format!("file://{}", home.0.display());
+    let mut rules: Value =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/places.json"))
+            .unwrap();
+    rules["version"] = json!("1.1.1");
+    rules["engine_api"] = json!(2);
+    rules["visit"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/visit.json")).unwrap();
+    fs::write(home.0.join("plugin.json"), rules.to_string()).unwrap();
+    home.git(&["add", "plugin.json"]);
+    home.git(&["commit", "-qm", "base"]);
+    home.json(&["install", &url]);
+    let old = home.json(&["check", "plugin.json"]);
+    rules["version"] = json!("1.2.0");
+    rules["engine_api"] = json!(3);
+    rules["search"]["scroll_limit"] = json!(1);
+    rules["visit"]["order_menu"] =
+        serde_json::from_slice(include_bytes!("../../../qa/site-plugins/data/order.json")).unwrap();
+    let file = home.0.join("plugin.json");
+    fs::write(&file, rules.to_string()).unwrap();
+    home.git(&["add", "plugin.json"]);
+    home.git(&["commit", "-qm", "provider"]);
+    let checked = home.json(&["check", "."]);
+    assert_eq!(checked["engine_api"], 3);
+    assert_eq!(home.json(&["check", "plugin.json"]), checked);
+    let denied = home.cli(&["update", "sample-places"], false);
+    let review = String::from_utf8_lossy(&denied.stderr);
+    assert!(review.contains("https://menu.example") && review.contains("scroll_limit"));
+    let new = home.json(&[
+        "update",
+        "sample-places",
+        "--approve-scope",
+        checked["sha256"].as_str().unwrap(),
+    ]);
+    assert_eq!(new["plugins"][0]["version"], "1.2.0");
+    // Returning to an earlier visit rule set can require a separate review.
+    let reverted = home.json(&[
+        "rollback",
+        "sample-places",
+        "--approve-scope",
+        old["sha256"].as_str().unwrap(),
+    ]);
+    assert_eq!(reverted["plugins"][0]["version"], "1.1.1");
+    fs::write(&file, "{}").unwrap();
+    home.git(&["commit", "-qam", "invalid manifest"]);
+    home.cli(&["check", "."], false);
+    home.cli(&["update", "sample-places"], false);
 }

@@ -1,0 +1,12 @@
+{
+  "origin": "https://menu.example",
+  "menu_path": "/catalog/{store}/menu/{id}",
+  "query_keys": ["theme", "language"],
+  "pickup": "Takeaway",
+  "dine_in": "Dine in",
+  "channel_selector": "Order mode",
+  "pickup_notice": "Takeaway orders only",
+  "badges": ["New", "Featured"],
+  "thumbnail": "Image",
+  "order_count": "Orders"
+}

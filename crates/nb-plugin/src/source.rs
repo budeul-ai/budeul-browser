@@ -13,29 +13,6 @@ mod git;
 
 pub(super) const LIMIT: usize = 64 * 1024;
 const MANIFEST: &str = "plugin.json";
-// Keep the old filename usable by installed browsers. Only absence permits
-// fallback: a corrupt file or symbolic link must fail the install.
-const V2: &str = "plugin.v2.json";
-
-#[derive(Deserialize)]
-struct Header {
-    id: Site,
-    engine_api: u32,
-    version: String,
-}
-
-fn variant(base: &[u8], next: Vec<u8>) -> io::Result<Vec<u8>> {
-    let prior: Header = serde_json::from_slice(base)?;
-    let variant: Header = serde_json::from_slice(&next)?;
-    if prior.id != variant.id
-        || prior.engine_api != 1
-        || variant.engine_api != 2
-        || crate::rules::version(&variant.version)? <= crate::rules::version(&prior.version)?
-    {
-        return Err(invalid("expected a newer API 2 variant of the same plugin"));
-    }
-    Ok(next)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -136,9 +113,18 @@ impl Source {
                 },
             ) => url == u && path == p,
             (Self::Local { file }, Self::Local { file: other }) => {
-                let manifest = |p: &Path| p.file_name().is_some_and(|n| n == MANIFEST || n == V2);
+                // A local owner may explicitly reinstall the same directory
+                // after its previously selected file was retired.
+                let prior_name = |p: &Path| {
+                    matches!(
+                        p.file_name().and_then(|v| v.to_str()),
+                        Some("plugin.v2.json" | "plugin.v3.json")
+                    )
+                };
                 file == other
-                    || (file.parent() == other.parent() && manifest(file) && manifest(other))
+                    || (file.parent() == other.parent()
+                        && ((prior_name(file) && other.ends_with(MANIFEST))
+                            || (prior_name(other) && file.ends_with(MANIFEST))))
             }
             _ => false,
         }
@@ -190,11 +176,7 @@ impl Source {
                 child(&root, &path)?
             };
             let file = if root.is_dir() {
-                match fs::symlink_metadata(root.join(V2)) {
-                    Ok(_) => root.join(V2),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => root.join(MANIFEST),
-                    Err(e) => return Err(e),
-                }
+                root.join(MANIFEST)
             } else {
                 root
             };
@@ -222,11 +204,6 @@ impl Source {
                     .parent()
                     .ok_or_else(|| invalid("missing plugin directory"))?;
                 let bytes = read_small(file, LIMIT)?;
-                let bytes = if file.file_name().is_some_and(|n| n == V2) {
-                    variant(&read_small(&dir.join(MANIFEST), LIMIT)?, bytes)?
-                } else {
-                    bytes
-                };
                 let bytes = bundle(bytes, |p| read_small(&child(dir, p)?, LIMIT))?;
                 Ok(Download {
                     bytes,
@@ -247,13 +224,7 @@ impl Source {
                         repo.blob(&format!("{path}/{name}"))
                     }
                 };
-                let base = read(MANIFEST)?;
-                let bytes = match read(V2) {
-                    Ok(bytes) => variant(&base, bytes)?,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => base,
-                    Err(e) => return Err(e),
-                };
-                let bytes = bundle(bytes, read)?;
+                let bytes = bundle(read(MANIFEST)?, read)?;
                 Ok(Download {
                     bytes,
                     commit: Some(repo.commit.clone()),

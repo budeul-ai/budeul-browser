@@ -11,10 +11,20 @@ use std::{env, path::PathBuf};
 
 pub(super) async fn map(global: &Global, command: MapCommand) -> Result<Exit, Failure> {
     match command {
-        MapCommand::Search(search) => call(global, "navermap", SiteCommand::Search(search)).await,
+        MapCommand::Search { search, category } => {
+            let mut args = Map::new();
+            args.insert("query".into(), json!(search.query));
+            args.insert("limit".into(), json!(search.limit));
+            if let Some(c) = category {
+                args.insert("category".into(), json!(c));
+            }
+            let site = "navermap".parse::<Site>().map_err(Failure::usage)?;
+            tool(global, site.action(false), search.call.call_id, args, None).await
+        }
         MapCommand::Detail {
             ids,
             menu,
+            menu_limit,
             walk_from,
             call,
         } => {
@@ -26,6 +36,9 @@ pub(super) async fn map(global: &Global, command: MapCommand) -> Result<Exit, Fa
             }
             if menu {
                 args.insert("menu".into(), json!(true));
+            }
+            if let Some(max) = menu_limit {
+                args.insert("menu_limit".into(), json!(max));
             }
             if let Some(origin) = walk_from {
                 args.insert("walk_from".into(), json!(origin));

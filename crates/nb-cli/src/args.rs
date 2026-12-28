@@ -568,7 +568,13 @@ pub struct SiteSearch {
 #[derive(Subcommand)]
 pub enum MapCommand {
     /// Search once and return verified places.
-    Search(SiteSearch),
+    Search {
+        #[command(flatten)]
+        search: SiteSearch,
+        /// Exact displayed category (requires a Map package with list expansion).
+        #[arg(long)]
+        category: Option<String>,
+    },
     /// Read one place or compare up to four IDs from this workspace's latest search.
     Detail {
         #[arg(num_args=1..=4,required=true,value_name="ITEM_ID")]
@@ -576,6 +582,9 @@ pub enum MapCommand {
         /// Read up to six verified menu prices in KRW per place.
         #[arg(long)]
         menu: bool,
+        /// Number of verified prices per place for Map API 3 (default 6).
+        #[arg(long,requires="menu",value_parser=clap::value_parser!(u8).range(1..=6))]
+        menu_limit: Option<u8>,
         /// Read the recommended walking route from this named place.
         #[arg(long, value_name = "PLACE")]
         walk_from: Option<String>,

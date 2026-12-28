@@ -122,6 +122,7 @@ async fn execute(
         cancel: &ticket.listed.cancel,
         authorize: &authorize,
     };
+    let budget = app.config.plugin_timeout(&args);
     let result = async {
         let mut session = app.sites.session.lock().await;
         if app.calls.cover(app.driver.counters()).is_err() {
@@ -150,7 +151,7 @@ async fn execute(
             }
         }
     };
-    let data = tokio::time::timeout(app.config.batch_timeout, result)
+    let data = tokio::time::timeout(budget, result)
         .await
         .unwrap_or_else(|_| json!({"status":"outcome_unknown"}));
     let data = match authorize() {

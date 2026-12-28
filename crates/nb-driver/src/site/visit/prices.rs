@@ -159,8 +159,7 @@ pub(super) fn dishes(
     doc: &Url,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut conflicts = BTreeSet::new();
+
     let mut first = true;
     let mut stop = nodes.len();
     for (i, n) in nodes.iter().enumerate().skip(index + 1) {
@@ -220,6 +219,18 @@ pub(super) fn dishes(
         let Some((name, amount)) = dish(n.said(), &rules.menu_badges) else {
             continue;
         };
+        rows.push((name, amount));
+    }
+    verified_prices(rows)
+}
+
+/// Compare the entire section before truncating. A later conflict must
+/// invalidate an earlier amount even if it came after the output limit.
+pub(super) fn verified_prices(entries: impl IntoIterator<Item = (String, u64)>) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut conflicts = BTreeSet::new();
+    for (name, amount) in entries {
         if seen.insert(name.clone()) {
             rows.push((name, amount));
         } else if rows
@@ -390,9 +401,11 @@ mod tests {
     }
     #[test]
     fn only_a_single_explicit_price_at_the_end_of_a_dish_is_evidence() {
-        let badges = &["대표".to_owned()];
+        let badges = &["대표".to_owned(), "신규".to_owned()];
         for (row, name, price) in [
             ("대표 · 국수 · 9,500원", "국수", 9500),
+            ("신규 · 만두 · 4,800원", "만두", 4800),
+            ("신규 · 대표 · 쌀국수 · 8,000원", "쌀국수", 8000),
             ("79국수 · 매콤한 국물 7,900원", "79국수", 7900),
             ("소바 · 메밀면 · 11000원", "소바", 11000),
         ] {

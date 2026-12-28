@@ -96,7 +96,7 @@ impl AppState {
         let driver = Driver::new(
             Options {
                 step_timeout: config.step_timeout,
-                batch_timeout: config.batch_timeout,
+                batch_timeout: config.batch_timeout(),
                 tab_limit: config.tab_limit,
                 desktop: config.desktop(),
                 native: config.native(),

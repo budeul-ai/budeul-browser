@@ -638,7 +638,10 @@ impl Run<'_> {
                 self.wait = if index + 1 == steps.len()
                     && matches!(
                         step,
-                        Step::Click { .. } | Step::Press { .. } | Step::Fill { .. }
+                        Step::Click { .. }
+                            | Step::Press { .. }
+                            | Step::Fill { .. }
+                            | Step::Scroll { .. }
                     )
                     && self
                         .restriction
@@ -815,6 +818,10 @@ impl Run<'_> {
     fn timeout_error(&self, what: &str) -> ApiError {
         let limit = seconds(self.options().step_timeout);
         ApiError::new(ErrorCode::Timeout, format!("{what} within {limit} s"))
+    }
+
+    pub(crate) fn awaiting_plugin_observation(&self) -> bool {
+        self.wait == StepWait::PluginObservation
     }
 
     /// When the whole call must be done.

@@ -113,7 +113,7 @@ pub(crate) struct Release {
 
 impl Release {
     pub fn supported(&self) -> bool {
-        matches!(self.engine_api, 1 | 2)
+        matches!(self.engine_api, 1..=3)
     }
 }
 

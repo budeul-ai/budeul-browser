@@ -83,12 +83,25 @@ impl Manifest {
                 if let Ok(start) = Url::parse(&p.start) {
                     origins.push(start.origin().ascii_serialization());
                 }
+                if let Some(order) = p.visit.as_ref().and_then(|v| v.order_menu.as_ref()) {
+                    origins.push(order.origin.clone());
+                }
                 origins.sort();
                 origins.dedup();
                 let mut scope = json!({"origins":origins,"session":"public","actions":["navigate","read","fill","press","click"]});
                 if let Some(visit) = &p.visit {
+                    if let Some(order) = &visit.order_menu {
+                        scope["order_menu"] = json!({"origin":order.origin,"menu_path":order.menu_path,"query_keys":order.query_keys,"read_only":true});
+                    }
                     scope["menu_paths"] = json!(visit.menu_paths);
                     scope["directions_path"] = json!(visit.directions_path);
+                }
+                if let Some(limit) = p.search.scroll_limit {
+                    scope["actions"]
+                        .as_array_mut()
+                        .expect("actions")
+                        .push(json!("scroll"));
+                    scope["scroll_limit"] = json!(limit);
                 }
                 scope
             }
@@ -130,11 +143,27 @@ impl Manifest {
     #[must_use]
     pub fn spec(&self, tool: ToolName) -> Option<Value> {
         match self {
-            Self::Search(p) if p.id.action(tool.detail()) == tool => Some(if p.visit.is_some() {
-                nb_api::site::visit_spec(tool)
-            } else {
-                nb_api::site::spec(p.binding(), tool)
-            }),
+            Self::Search(p) if p.id.action(tool.detail()) == tool => {
+                let mut spec = if p.visit.is_some() {
+                    nb_api::site::visit_spec(tool)
+                } else {
+                    nb_api::site::spec(p.binding(), tool)
+                };
+                if !tool.detail() && p.search.scroll_limit.is_some() {
+                    nb_api::site::list_options(&mut spec, p.binding());
+                }
+                if tool.detail() && p.visit.as_ref().is_some_and(|v| v.order_menu.is_some()) {
+                    let input = &mut spec["inputSchema"];
+                    input["properties"]["menu_limit"] = json!({"type":"integer","minimum":1,"maximum":6,"description":"Prices per place. Use 1 for a single example, default 6."});
+                    input["if"] = json!({"required":["menu_limit"]});
+                    input["then"] =
+                        json!({"required":["menu"],"properties":{"menu":{"const":true}}});
+                    spec["description"] = json!(
+                        "Compare up to four item_ids. Set menu for KRW prices and walk_from for walking routes. Label pickup and dine_in prices using menu_source. Null is unverified. Never infer order availability. Stop on errors."
+                    );
+                }
+                Some(spec)
+            }
             Self::Search(_) => None,
             Self::Workflow(p) => p
                 .tools
@@ -148,8 +177,15 @@ impl Manifest {
         let bad = || ApiError::invalid_argument("plugin does not provide that tool");
         match self {
             Self::Search(p) if p.id.action(tool.detail()) == tool => {
-                if p.visit.is_some() && tool.detail() {
+                if tool.detail() && p.visit.as_ref().is_some_and(|v| v.order_menu.is_some()) {
+                    nb_api::site::Visit::priced(arguments).map(Invocation::Search)
+                } else if p.visit.is_some() && tool.detail() {
                     nb_api::site::Visit::parse(arguments).map(Invocation::Search)
+                } else if !tool.detail()
+                    && p.binding() == nb_api::site::Binding::Places
+                    && p.search.scroll_limit.is_some()
+                {
+                    Input::filtered_search(tool, arguments).map(Invocation::Search)
                 } else {
                     Input::parse(p.binding(), tool, arguments).map(Invocation::Search)
                 }

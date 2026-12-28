@@ -22,7 +22,7 @@
 //! | `BUDEUL_BROWSER_ALLOW_LOOPBACK` | off | `1` lets `goto` and `tab new` open this container's own loopback (127.0.0.0/8, `::1`, `localhost`, `*.localhost`); private addresses are never opened |
 //! | `BUDEUL_BROWSER_TAB_LIMIT` | `8` | The most tabs the agent may have open, 1 to 64 |
 //! | `BUDEUL_BROWSER_STEP_TIMEOUT` | `10` | Seconds one `act` step may take, 1 to 120 |
-//! | `BUDEUL_BROWSER_BATCH_TIMEOUT` | `30` | Seconds one `act` call may take, 1 to 120 |
+//! | `BUDEUL_BROWSER_BATCH_TIMEOUT` | `30` | Explicit call limit, 1 to 120 seconds. Unset: 36/48s for 3/4 places with both prices and directions |
 //! | `BUDEUL_BROWSER_HELP_TIMEOUT` | `600` | Seconds a `request_help` waits for a person to take the browser, 1 to 86400 |
 //! | `BUDEUL_BROWSER_CONTROL_IDLE` | `600` | Seconds a person who has the browser may send no input before it goes back to the agent, 1 to 86400 |
 //! | `BUDEUL_BROWSER_TRACE` | `1` | `0` keeps no trace of what `act` did (records and pictures under `trace/`) |
@@ -102,7 +102,7 @@ pub struct Config {
     pub cookie_edits: Arc<tokio::sync::Mutex<()>>,
     pub tab_limit: usize,
     pub step_timeout: Duration,
-    pub batch_timeout: Duration,
+    batch_limit: Option<Duration>,
     /// How long a `request_help` waits for a person to take the browser.
     pub help_timeout: Duration,
     /// How long a person who has the browser may send no input before it goes back.
@@ -431,13 +431,36 @@ impl Config {
             cookie_edits: Arc::default(),
             tab_limit: usize::try_from(tab_limit).unwrap_or(usize::MAX),
             step_timeout: Duration::from_secs(step_timeout),
-            batch_timeout: Duration::from_secs(batch_timeout),
+            batch_limit: get("BUDEUL_BROWSER_BATCH_TIMEOUT")
+                .map(|_| Duration::from_secs(batch_timeout)),
             help_timeout: Duration::from_secs(help_timeout),
             control_idle: Duration::from_secs(control_idle),
             trace,
             guard,
             input,
         })
+    }
+
+    pub fn batch_timeout(&self) -> Duration {
+        self.batch_limit
+            .unwrap_or(Duration::from_secs(DEFAULT_BATCH_TIMEOUT_S))
+    }
+
+    /// Each verified destination adds a menu transition and a walking itinerary.
+    /// An operator's explicit limit is always a hard cap, even at the default value.
+    pub fn plugin_timeout(&self, invocation: &nb_plugin::Invocation) -> Duration {
+        if self.batch_limit.is_none()
+            && let nb_plugin::Invocation::Search(nb_api::site::Input::Visit(request)) = invocation
+            && request.menu
+            && request.walk_from.is_some()
+        {
+            return match request.ids.len() {
+                3 => Duration::from_secs(36),
+                4 => Duration::from_secs(48),
+                _ => self.batch_timeout(),
+            };
+        }
+        self.batch_timeout()
     }
 
     pub fn plugins(&self) -> nb_plugin::Store {
@@ -691,7 +714,7 @@ impl Config {
             cookie_edits: Arc::clone(&self.cookie_edits),
             tab_limit: self.tab_limit,
             step_timeout: self.step_timeout,
-            batch_timeout: self.batch_timeout,
+            batch_limit: self.batch_limit,
             help_timeout: self.help_timeout,
             control_idle: self.control_idle,
             trace: self.trace,
@@ -1238,6 +1261,31 @@ mod tests {
     }
 
     #[test]
+    fn comparison_budget_is_scoped_and_respects_explicit_caps() {
+        let cfg = config(&[]).unwrap();
+        for (count, menu, seconds) in [
+            (1, true, 30),
+            (2, true, 30),
+            (3, true, 36),
+            (4, true, 48),
+            (4, false, 30),
+        ] {
+            let ids = &["place_one", "place_two", "place_three", "place_four"][..count];
+            let call = nb_plugin::Invocation::Search(
+                nb_api::site::Visit::parse(
+                    &serde_json::json!({"item_ids":ids,"menu":menu,"walk_from":"station"}),
+                )
+                .unwrap(),
+            );
+            assert_eq!(cfg.plugin_timeout(&call), Duration::from_secs(seconds));
+            for cap in [3, 30, 60] {
+                let custom = config(&[("BUDEUL_BROWSER_BATCH_TIMEOUT", &cap.to_string())]).unwrap();
+                assert_eq!(custom.plugin_timeout(&call), Duration::from_secs(cap));
+            }
+        }
+    }
+
+    #[test]
     fn defaults_fit_the_image() {
         let config = config(&[]).unwrap();
         assert_eq!(
@@ -1264,7 +1312,7 @@ mod tests {
         assert!(!config.allow_loopback);
         assert_eq!(config.tab_limit, 8);
         assert_eq!(config.step_timeout, Duration::from_secs(10));
-        assert_eq!(config.batch_timeout, Duration::from_secs(30));
+        assert_eq!(config.batch_timeout(), Duration::from_secs(30));
         assert_eq!(config.journal_dir(), Path::new("/data/journal"));
         assert_eq!(config.trace_dir(), Path::new("/data/trace"));
         assert!(config.tokens.agent.is_none() && config.tokens.control.is_none());
@@ -1343,7 +1391,7 @@ mod tests {
         assert!(config.allow_loopback);
         assert_eq!(config.tab_limit, 3);
         assert_eq!(config.step_timeout, Duration::from_secs(5));
-        assert_eq!(config.batch_timeout, Duration::from_secs(120));
+        assert_eq!(config.batch_timeout(), Duration::from_secs(120));
         assert_eq!(
             config.tokens.agent.as_ref().unwrap().bytes(),
             AGENT.as_bytes()
