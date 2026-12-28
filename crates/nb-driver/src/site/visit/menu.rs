@@ -1,17 +1,16 @@
 //! Only the selected menu frame can supply prices. Never pair a name from
 //! one row with another row's price or with an amount in a visitor review.
+use super::prices::dishes;
 use super::{
-    Failure, Flow, Observation, Page, Result, TabId, Value, VisitRules, flag, json, unavailable,
-    unique, usable,
+    Failure, Flow, Observation, Page, Result, TabId, Value, VisitRules, flag, unavailable, unique,
+    usable,
 };
 use crate::{
     layout::Rect,
     site::{Row, evidence, fields},
-    tree::{Node, PART},
+    tree::Node,
 };
-use nb_api::site::MAX_DISHES;
 use nb_plugin::Package;
-use std::collections::BTreeSet;
 use tokio::time::{Duration, Instant};
 use url::Url;
 
@@ -109,90 +108,29 @@ fn tab(page: &Page, frame: u16, rules: &VisitRules) -> Option<usize> {
     }))
 }
 
-fn dish(text: &str, badges: &[String]) -> Option<(String, u64)> {
-    let mut parts = text
-        .split(PART)
-        .skip_while(|s| badges.iter().any(|b| b == s));
-    let name = fields::clean(parts.next()?)?;
-    let tail = parts.last()?;
-    let price = tail.split_whitespace().last()?;
-    // The terminal amount is the displayed price. A range, surcharge or
-    // second amount is ambiguous even when the last number looks valid.
-    let prefix = text.strip_suffix(price)?;
-    if prefix.contains(['~', '～'])
-        || prefix.trim_end().ends_with(['+', '-', '–'])
-        || prefix
-            .split('원')
-            .take(prefix.matches('원').count())
-            .any(|t| t.trim_end().ends_with(|c: char| c.is_ascii_digit()))
-        || name.chars().count() > 80
-    {
-        return None;
+/// An off-site order link is not a menu. Never follow it. A recognizable
+/// menu path still has to pass both the place and the origin checks.
+fn local_menu(
+    rules: &VisitRules,
+    home: &Url,
+    href: &str,
+    id: &str,
+    login: &[String],
+) -> Result<bool> {
+    let url = Url::parse(href).map_err(|_| Failure("detail_mismatch"))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Failure("origin_denied"));
     }
-    Some((name, fields::money(price)?))
-}
-
-fn dishes(nodes: &[Node], index: usize, frame: u16, rules: &VisitRules, doc: &Url) -> Vec<Value> {
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut conflicts = BTreeSet::new();
-    for (i, n) in nodes.iter().enumerate().skip(index + 1) {
-        if n.frame != frame || n.has(flag::UNDRAWN | flag::SECRET | flag::AD) {
-            continue;
-        }
-        if n.role == "heading"
-            && rules.menu_headings.iter().any(|label| {
-                n.said() == label
-                    || n.said()
-                        .strip_prefix(label)
-                        .and_then(|s| s.strip_prefix(' '))
-                        .is_some_and(|digits| {
-                            !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
-                        })
-            })
-        {
-            continue;
-        }
-        if matches!(n.role.as_ref(), "heading" | "article" | "contentinfo") {
-            break;
-        }
-        if n.role != "button" || !usable(n) {
-            continue;
-        }
-        let Some(list) = nodes.get(n.parent as usize) else {
-            continue;
-        };
-        if list.role != "list"
-            || list.frame != frame
-            || list.has(flag::UNDRAWN | flag::AD)
-            || n.parent as usize <= index
-            || list.end as usize <= i
-        {
-            continue;
-        }
-        if let Some(target) = n.anchor.as_deref().or(n.href.as_deref())
-            && !Url::parse(target)
-                .is_ok_and(|u| u.origin() == doc.origin() && u.path() == doc.path())
-        {
-            continue;
-        }
-        let Some((name, amount)) = dish(n.said(), &rules.menu_badges) else {
-            continue;
-        };
-        if seen.insert(name.clone()) {
-            rows.push((name, amount));
-        } else if rows
-            .iter()
-            .any(|(key, price)| key == &name && *price != amount)
-        {
-            conflicts.insert(name);
-        }
+    if login.contains(&url.origin().ascii_serialization()) {
+        return Err(Failure("needs_user"));
     }
-    rows.into_iter()
-        .filter(|(n, _)| !conflicts.contains(n))
-        .take(MAX_DISHES)
-        .map(|(name, price)| json!({"name":name,"price_krw":price}))
-        .collect()
+    match evidence::menu_id(rules, &url) {
+        Some(actual) if actual != id => Err(Failure("detail_mismatch")),
+        Some(_) if url.origin() != home.origin() => Err(Failure("origin_denied")),
+        Some(_) => Ok(true),
+        None if url.scheme() == "https" && url.origin() != home.origin() => Ok(false),
+        None => Err(Failure("detail_mismatch")),
+    }
 }
 
 impl Flow<'_> {
@@ -223,8 +161,9 @@ impl Flow<'_> {
             .as_deref()
             .or(n.href.as_deref())
             .ok_or(Failure("origin_denied"))?;
-        if !Url::parse(href).is_ok_and(|url| evidence::menu_path(rules, &url, id)) {
-            return Err(Failure("detail_mismatch"));
+        if !local_menu(rules, &doc.url, href, id, &p.login_origins)? {
+            unavailable(data, "menu", "unconfirmed");
+            return Ok(());
         }
         home.check_link(p, index, href)?;
         let resolve = |page: &Page| {
@@ -298,30 +237,39 @@ impl Flow<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::dish;
+    use super::*;
 
     #[test]
-    fn only_a_single_explicit_price_at_the_end_of_a_dish_is_evidence() {
-        let badges = &["대표".to_owned()];
-        for (row, name, price) in [
-            ("대표 · 국수 · 9,500원", "국수", 9500),
-            ("79국수 · 매콤한 국물 7,900원", "79국수", 7900),
-            ("소바 · 메밀면 · 11000원", "소바", 11000),
+    fn only_an_unopened_external_non_menu_link_is_optional() {
+        let rules: VisitRules = serde_json::from_slice(include_bytes!(
+            "../../../../../qa/site-plugins/data/visit.json"
+        ))
+        .unwrap();
+        let home = Url::parse("https://place.example/record/52").unwrap();
+        let check = |href| {
+            local_menu(
+                &rules,
+                &home,
+                href,
+                "52",
+                &["https://signin.example".into()],
+            )
+        };
+        assert_eq!(check("https://place.example/record/52/menu"), Ok(true));
+        assert_eq!(check("https://pay.example/order/items/16"), Ok(false));
+        for href in [
+            "https://place.example/record/53/menu",
+            "https://place.example/order/items/16",
+            "https://pay.example/record/53/menu",
+            "http://other.example/order",
+            "invalid",
         ] {
-            assert_eq!(dish(row, badges), Some((name.into(), price)));
+            assert_eq!(check(href), Err(Failure("detail_mismatch")), "{href}");
         }
-        for invalid in [
-            "변동 가격",
-            "행사 · 8,000원부터",
-            "반찬 · 무료",
-            "라면 · 100,00원",
-            "라면 · 3,000원 할인 10,000원",
-            "모둠 · 5,000~10,000원",
-            "간식 · 0원",
-            "선택 · +1,000원",
-            "대표 · 3,000원",
-        ] {
-            assert!(dish(invalid, badges).is_none(), "{invalid}");
-        }
+        assert_eq!(
+            check("https://pay.example/record/52/menu"),
+            Err(Failure("origin_denied"))
+        );
+        assert_eq!(check("https://signin.example/"), Err(Failure("needs_user")));
     }
 }

@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
+from map_cases import BY_KEY, BY_QUERY, CASES
 from public_cases import MAP_QUERY, STATION, check_detail, compare_places, limit, selected
 
 
@@ -43,6 +44,33 @@ class MapCases(unittest.TestCase):
             self.assertEqual(selected(MAP_QUERY, [self.decoy, *rows]), rows[:4])
         self.assertEqual(selected("노들섬", self.rows), self.rows[:1])
         self.assertEqual(selected("정자역 회식", self.rows), [])
+
+    def test_every_comparison_uses_its_own_category_and_full_station(self):
+        self.assertEqual(len(CASES), len(BY_KEY))
+        self.assertEqual(len(CASES), len(BY_QUERY))
+        for case in CASES:
+            with self.subTest(case=case.key), redirect_stdout(StringIO()):
+                rows = [dict(r, category=case.category) for r in self.rows]
+                decoy = dict(self.decoy, category=case.category + "점")
+                self.assertEqual(limit(case.query), "10")
+                self.assertEqual(selected(case.query, [decoy, *rows]), rows[:4])
+                items = [
+                    dict(r, status="ok", address="다른시 1", verified_by="place_path_frame_match",
+                         walk=dict(verified_by="walking_route", steps=["직진"], to=r["label"],
+                                   distance_m=998, duration_min=15, truncated=False, **{"from": case.station}),
+                         menu=[dict(name="오늘의 메뉴", price_krw=10000)])
+                    for r in rows[:4]
+                ]
+
+                def run(*args):
+                    self.assertEqual(args[2:6], tuple(r["item_id"] for r in rows[:4]))
+                    self.assertEqual(args[-3:], ("--menu", "--walk-from", case.station))
+                    return dict(status="ok", items=items)
+
+                compare_places([decoy, *rows], run, case.query)
+                items[0]["walk"]["from"] = case.station.split()[0]
+                with self.assertRaises(SystemExit):
+                    compare_places(rows, run, case.query)
 
     def test_duplicate_ids_and_too_few_matches_are_inconclusive(self):
         only = self.rows[0]

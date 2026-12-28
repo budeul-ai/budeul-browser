@@ -77,7 +77,19 @@ pub(super) fn place(nodes: &[Node], range: Range<usize>) -> Option<Row> {
     })
 }
 
-/// A header can carry one extra segment before the name. Accept that
+fn rating(label: &str) -> bool {
+    let Some((whole, fraction)) = label.strip_prefix("별점 ").and_then(|s| s.split_once('.'))
+    else {
+        return false;
+    };
+    matches!(whole, "0" | "1" | "2" | "3" | "4" | "5")
+        && (1..=2).contains(&fraction.len())
+        && fraction
+            .bytes()
+            .all(|c| c.is_ascii_digit() && (whole != "5" || c == b'0'))
+}
+
+/// A header can carry a badge before the name and a trailing rating. Accept that
 /// shape only for text segmented by layout, never a literal separator in
 /// an unrelated label. Both name and category must be complete parts.
 fn place_identity(node: &Node, row: &Row) -> bool {
@@ -93,6 +105,7 @@ fn place_identity(node: &Node, row: &Row) -> bool {
         && first.is_some_and(|s| !s.is_empty() && s != row.secondary)
         && second == Some(&row.label)
         && parts.next() == Some(&row.secondary)
+        && parts.next().is_none_or(rating)
         && parts.next().is_none()
 }
 
@@ -380,29 +393,7 @@ pub(super) fn product_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn node(role: &'static str, label: &str) -> Node {
-        Node {
-            parent: crate::layout::NO_NODE,
-            end: 1,
-            depth: 0,
-            frame: 0,
-            level: 0,
-            role: role.into(),
-            kind: crate::roles::Kind::of(role),
-            flags: 0,
-            name: label.into(),
-            shown: None,
-            options: 0,
-            value: None,
-            hint: None,
-            href: None,
-            anchor: None,
-            backend: 1,
-            rect: crate::layout::Rect::NONE,
-            place: crate::tree::Place::InView,
-            hidden: [0; 3],
-        }
-    }
+    use crate::site::tests::node;
 
     #[test]
     fn place_metadata_can_start_with_a_separate_badge_but_not_another_branch() {
@@ -437,6 +428,8 @@ mod tests {
         for (info, drawn) in [
             ("샘플 분점 · 일식", false),
             ("안내 · 샘플 분점 · 일식", true),
+            ("안내 · 샘플 분점 · 일식 · 별점 4.65", true),
+            ("안내 · 샘플 분점 · 일식 · 별점 5.0", true),
         ] {
             let data = verify("샘플 분점", info, drawn).expect("matching detail");
             assert_eq!(data["address"], "예시로 10");
@@ -451,6 +444,16 @@ mod tests {
             ("샘플 분점", "안내 · 샘플 분점 · 카페 · 일식", true),
             ("샘플 분점", "샘플 분점 · 카페 · 일식", true),
             ("샘플 분점", "추천 · 다른 곳 · 샘플 분점 · 일식", true),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식 · 별점 4.65", false),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식 · 별점 5.01", true),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식 · 별점 NaN", true),
+            (
+                "샘플 분점",
+                "안내 · 샘플 분점 · 일식 · 별점 4.6 · 카페",
+                true,
+            ),
+            ("샘플 분점", "안내 · 샘플 분점 · 카페 · 별점 4.6", true),
+            ("샘플 분점", "안내 · 샘플 분점 · 일식 · 다른 곳", true),
         ] {
             assert!(verify(title, info, drawn).is_none(), "{info}");
         }

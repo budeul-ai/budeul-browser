@@ -6,6 +6,30 @@ use super::*;
 use crate::testkit::Recorded;
 use nb_cdp::fake::{Answer, Request as BrowserRequest};
 
+pub(super) fn node(role: &'static str, label: &str) -> crate::tree::Node {
+    crate::tree::Node {
+        parent: crate::layout::NO_NODE,
+        end: 1,
+        depth: 0,
+        frame: 0,
+        level: 0,
+        role: role.into(),
+        kind: crate::roles::Kind::of(role),
+        flags: 0,
+        name: label.into(),
+        shown: None,
+        options: 0,
+        value: None,
+        hint: None,
+        href: None,
+        anchor: None,
+        backend: 1,
+        rect: crate::layout::Rect::NONE,
+        place: crate::tree::Place::InView,
+        hidden: [0; 3],
+    }
+}
+
 fn places() -> Pinned {
     let temp = std::env::temp_dir().join(nb_api::new_call_id("map-qa").unwrap().as_str());
     let store = nb_plugin::Store::new(temp.clone(), false);

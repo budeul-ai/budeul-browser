@@ -1,21 +1,23 @@
 """Explicit public smoke cases. No free-form actions or fallback clicks."""
 
+from map_cases import BY_KEY, BY_QUERY
+
 BRAND_QUERY = "로지텍 G PRO X3 SUPERSTRIKE"
-MAP_QUERY = "정자역 라멘"
-STATION = "정자역 신분당선"
+MAP_QUERY = BY_KEY["jeongja-ramen"].query
+STATION = BY_QUERY[MAP_QUERY].station
 CASES = {
-    "navermap": ("노들섬", "정자역 회식", "강남역 카페", MAP_QUERY),
+    "navermap": ("노들섬", "정자역 회식", "강남역 카페", *BY_QUERY),
     "navershopping": ("무선 마우스", "로지텍 무선 마우스", "휴대용 선풍기", BRAND_QUERY),
 }
 
 
 def limit(query):
-    return "10" if query in (BRAND_QUERY, MAP_QUERY) else "3"
+    return "10" if query == BRAND_QUERY or query in BY_QUERY else "3"
 
 
 def selected(query, rows):
-    if query == MAP_QUERY:
-        places = [r for r in rows if r.get("category") == "일본식라면"]
+    if query in BY_QUERY:
+        places = [r for r in rows if r.get("category") == BY_QUERY[query].category]
         if len(places) < 2 or len({r["item_id"] for r in places}) != len(places):
             print("PUBLIC cannot verify distinct places in the selected category", flush=True)
             raise SystemExit(5)
@@ -62,10 +64,11 @@ def check_detail(site, item, detail):
         print("PASS confirmed product, seller and detail price", flush=True)
 
 
-def compare_places(rows, run):
+def compare_places(rows, run, query=MAP_QUERY):
     """One read-only comparison, checked from rows of this search only."""
-    candidates = selected(MAP_QUERY, rows)
-    result = run("navermap", "detail", *(r["item_id"] for r in candidates), "--menu", "--walk-from", STATION)
+    candidates = selected(query, rows)
+    station = BY_QUERY[query].station
+    result = run("navermap", "detail", *(r["item_id"] for r in candidates), "--menu", "--walk-from", station)
     details = result.get("items", [])
     if result.get("status") != "ok" or len(candidates) != len(details):
         print("PUBLIC incomplete comparison", result.get("status"), result.get("reason"), flush=True)
@@ -75,7 +78,7 @@ def compare_places(rows, run):
         walk, menu = item.get("walk") or {}, item.get("menu") or []
         if not (
             walk.get("verified_by") == "walking_route"
-            and walk.get("from") == STATION
+            and walk.get("from") == station
             and walk.get("to") == candidate["label"]
             and all(type(walk.get(k)) is int and walk[k] > 0 for k in ("distance_m", "duration_min"))
             and isinstance(walk.get("steps"), list) and walk["steps"]
