@@ -11,7 +11,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from fixture import Fixture, Mirror, fixture_digest
-from public_cases import CASES, MAP_QUERY, check_detail, compare_places, limit, selected
+from map_cases import BY_QUERY
+from public_cases import CASES, check_detail, compare_places, limit, selected
 
 BIN = "budeul-browser"
 HOST = "127.0.0.1"
@@ -122,7 +123,7 @@ def inside(public, bench, kind, update, compare):
                     )
                 raise SystemExit(3)
             if compare:
-                return compare_places(data["items"], lambda *a: cli(*prefix, *a, ok=None)["data"])
+                return compare_places(data["items"], lambda *a: cli(*prefix, *a, ok=None)["data"], q)
             for item in selected(q, data["items"]):
                 detail = cli(*prefix, site, "detail", item["item_id"], ok=None)["data"]
                 print(
@@ -172,17 +173,17 @@ def inside(public, bench, kind, update, compare):
         assert implicit["data"] == default["data"], implicit["data"]["status"]
         print("PASS implicit and explicit defaults share a journal entry", flush=True)
         check_offers(tool, Fixture.requests)
-        # Initial search, categories, nearby, visits, four directions tabs,
+        # Initial search, categories, nearby, visits, five directions tabs,
         # three input changes and the default-limit search each open the map.
         before_close = len(Fixture.visits)
-        assert before_close == 12, f"unexpected map visit count before close: {before_close}"
+        assert before_close == 13, f"unexpected map visit count before close: {before_close}"
         assert Fixture.visits == [""] + ["visitor=qa"] * (before_close - 1), "unexpected cookie in the first session"
         cli(*WS, "workspace", "close", ws)
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
         assert started["generation"] != second["generation"]
         cli(*prefix, "navermap", "search", "again", "--limit", "1")
         assert Fixture.visits[before_close:] == [""], "reopened visitor should make one clean map request"
-        print("PASS first session opened the map 12 times, reopened session started without a cookie", flush=True)
+        print(f"PASS first session opened the map {before_close} times, reopened session started without a cookie", flush=True)
         cli(*prefix, "navershopping", "search", "test", ok=False)
         print("PASS visitor storage reset and policy narrowing after close", flush=True)
         cli(*WS, "workspace", "close", ws)
@@ -310,7 +311,8 @@ def host(image, public, bench, kind, update=False, compare=False):
         folder = Path(tmp) / "qa"
         folder.mkdir()
         here = Path(__file__).resolve().parent
-        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "shopping.py", "places.py", "visit_pages.py"]:
+        for filename in ["server.py", "fixture.py", "benchmark.py", "public_cases.py", "map_cases.py",
+                         "shopping.py", "places.py", "visit_pages.py"]:
             (folder / filename).write_bytes((here / filename).read_bytes())
         opts = [
             "--env",
@@ -400,7 +402,7 @@ if __name__ == "__main__":
     parser.add_argument("--benchmark", type=int, choices=[0, 1, 5], default=0)
     parser.add_argument("--kind", choices=["generic", "site", "regular"], default="site")
     args = parser.parse_args()
-    if args.compare and args.public != ["navermap", MAP_QUERY]:
+    if args.compare and not (args.public and args.public[0] == "navermap" and args.public[1] in BY_QUERY):
         parser.error("--compare requires the public Map comparison case")
     if args.rule_update and not args.public:
         parser.error("--rule-update requires a public scenario")

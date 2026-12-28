@@ -11,7 +11,7 @@ def content(u):
         title="Naver Place Search" src="/place/list?query=visits"></iframe>
         <script>
         onmessage=e=>{
-          if(e.origin!==location.origin || !/^52[0-5]$/.test(e.data))return;
+          if(e.origin!==location.origin || !/^52[0-8]$/.test(e.data))return;
           history.replaceState(null,'','/p/search/visits/place/'+e.data);
           const entry=document.getElementById('entry')||document.createElement('iframe');
           entry.id='entry';entry.title='Naver Place Entry';entry.width=550;entry.height=480;
@@ -31,9 +31,9 @@ def content(u):
     if u.path == "/place/list" and parse_qs(u.query).get("query") == ["visits"]:
         return "<ul>" + "".join(
             f"""<li><a role="button" href="#" onclick="parent.postMessage('{i}',location.origin);return false">나무 {i}호점 · 한식</a></li>"""
-            for i in range(520, 526)
+            for i in range(520, 529)
         ) + "</ul>"
-    match = re.fullmatch(r"/place/(52[0-5])/(home|menu|menu/list)", u.path)
+    match = re.fullmatch(r"/place/(52[0-8])/(home|menu|menu/list)", u.path)
     if not match:
         return None
     number, phase = match.groups()
@@ -42,12 +42,21 @@ def content(u):
     if number == "524" and is_menu:
         name = "나무 다른지점"
     intro = f"<h1>{name}</h1><p>{name} · 한식</p>"
+    if number == "520":
+        intro = (f'<h1>{name}</h1><button aria-label="매장 정보"><span>안내</span>'
+                 f'<span style="margin-left:20px">{name}</span>'
+                 '<span style="margin-left:20px">한식</span>'
+                 '<span style="margin-left:20px">별점 4.75</span></button>')
     target = f"/place/{number}/menu"
     if number == "523":
         target = "/place/520/menu"
+    if number == "526":
+        target = "https://127.0.0.1:1/order/items/21"
     if number != "522":
         tabs = f"""<div role="tablist"><a role="tab" aria-selected="{str(is_menu).lower()}" href="{target}">메뉴</a></div>"""
-        if number == "521" and not is_menu:
+        if number == "526":
+            intro += tabs.replace('role="tab"', '''role="tab" onclick="fetch('/audit/order');return false"''')
+        elif number == "521" and not is_menu:
             # A verified heading and address can precede the navigation tabs.
             intro += f"""<template id="lazy">{tabs}</template><script>
             setTimeout(()=>document.getElementById('lazy').replaceWith(
@@ -56,6 +65,22 @@ def content(u):
             intro += tabs
     if not is_menu:
         return intro + f"<p>주소</p><button>단풍로 {number}</button><p>영업시간</p><button>영업 종료</button>"
+    if number in ("527", "528"):
+        # Merchant-defined names. Match the number drawn as a separate
+        # part of the interactive heading against this list. Reading
+        # its label must not expand a group or open a related section.
+        count = 2 if number == "527" else 3
+        return f"""<main>{intro}
+        <div style="width:96px;overflow-x:auto;white-space:nowrap">
+          <a role="button" href="#">계절 한정</a>
+          <a role="button" href="#">다른 메뉴 분류</a>
+          <a role="button" href="#">별도 상품</a>
+        </div>
+        <h2 onclick="fetch('/audit/category')"><span>계절 한정</span><span style="margin-left:20px">{count}</span></h2>
+        <ul><li><a role="button" href="#"><span>들깨죽</span><span style="margin-left:20px">6,500원</span></a></li>
+        <li><a role="button" href="#"><span>단호박죽</span><span style="margin-left:20px">7,500원</span></a></li></ul>
+        <h2 onclick="fetch('/audit/category')"><span>관련 매장</span><span style="margin-left:20px">1</span></h2>
+        <ul><li><a role="button" href="#">다른 곳 · 5,000원</a></li></ul></main>"""
     # A separate count may be joined with the same separator as a menu row.
     heading = "추천 메뉴 · 2" if number == "521" else "추천 메뉴 2"
     prices = f"""<h2>{heading}</h2><ul>
@@ -126,11 +151,11 @@ start.oninput=()=>{
 // One Hangul composition can emit several input events. Count commits
 // separately from the option click so retyping the same name also fails QA.
 end.addEventListener('compositionend',()=>{
-  const m=end.value.match(/^나무 (52[0-5])호점$/);
+  const m=end.value.match(/^나무 (52[0-8])호점$/);
   if(m)fetch('/audit/fill-end/'+m[1]);
 });
 end.oninput=()=>{
-  const text=end.value,m=text.match(/^나무 (52[0-5])호점$/);if(!m)return;
+  const text=end.value,m=text.match(/^나무 (52[0-8])호점$/);if(!m)return;
   if(changingOrigin){fetch('/audit/early-end');return;}
   const id=m[1];
   destinations.innerHTML='<div role="listbox"><div role="option">장소 · 카페 · '+text+' · 단풍로 9</div>'+

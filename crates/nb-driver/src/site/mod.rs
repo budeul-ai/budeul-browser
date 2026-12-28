@@ -749,6 +749,7 @@ impl Flow<'_> {
         if !popups.is_empty() {
             return Err(Failure("origin_denied"));
         }
+        let mut places = evidence::PlaceListReady::default();
         let (_, listing) = self
             .observe(tab, |fresh| {
                 if p.binding() == Binding::Products && fresh.top.number == page.top.number {
@@ -766,6 +767,9 @@ impl Flow<'_> {
                         .is_some_and(|old| old.evidence.list.number == current.proof.list.number)
                 {
                     return Err(Failure("unverified_query"));
+                }
+                if p.visit.is_some() {
+                    return Ok(places.sample(current, args.limit));
                 }
                 Ok(Observation::Ready(current))
             })

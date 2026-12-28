@@ -1,6 +1,7 @@
 //! Comparisons have a single authorization and journal boundary. Every click
 //! still resolves its target on a fresh, verified page.
 mod menu;
+mod prices;
 mod route;
 mod walk;
 

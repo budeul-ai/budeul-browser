@@ -15,7 +15,8 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fixture import Fixture, Mirror, fixture_digest
-from public_cases import CASES, MAP_QUERY, check_detail, compare_places, limit, selected
+from map_cases import BY_QUERY
+from public_cases import CASES, check_detail, compare_places, limit, selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from desktop_mcp import HOST, free_port, private_token
@@ -216,7 +217,7 @@ def exercise(app, root, mirror, public, rounds=0, compare=False):
         if result["status"] not in ("ok", "partial") or not result["items"]:
             raise SystemExit(3)
         if compare:
-            return compare_places(result["items"], lambda *a: tool(*a, ok=None))
+            return compare_places(result["items"], lambda *a: tool(*a, ok=None), query)
         for candidate in selected(query, result["items"]):
             detail = tool(site, "detail", candidate["item_id"], ok=None)
             print(
@@ -437,7 +438,7 @@ def main():
     parser.add_argument("--rule-update", action="store_true")
     parser.add_argument("--compare", action="store_true")
     args = parser.parse_args()
-    if args.compare and args.public != ["navermap", MAP_QUERY]:
+    if args.compare and not (args.public and args.public[0] == "navermap" and args.public[1] in BY_QUERY):
         parser.error("--compare requires the public Map comparison case")
     if args.public and MAC:
         parser.error("public QA needs the visible installed app on a dedicated Linux desktop")

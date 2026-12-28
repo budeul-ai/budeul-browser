@@ -17,7 +17,8 @@ def check_places(tool, fixture):
         partial["status"], partial["verified_by"], partial.get("category_counts"))
     assert partial["category_counts"] == [{"category": "이자카야", "count": 1}, {"category": "일식", "count": 3}]
     assert requests.count("/place/list") == reads + 1
-    print("PASS category counts use only displayed non-ad candidates, including partial and capped lists", flush=True)
+    assert requests.count("/qa-rows-ready") == requests.count("/qa-slot-ready") == 1
+    print("PASS late categories after ads in one search, including partial and capped lists", flush=True)
 
     start = len(requests)
     result = tool("navermap", "search", "nearby", "--limit", "7")
@@ -44,9 +45,9 @@ def check_places(tool, fixture):
 def check_visits(tool, fixture, replay=None):
     """Check source requests as well as answers, including withheld fields."""
     first = len(fixture.requests)
-    data = tool("navermap", "search", "visits", "--limit", "6")
+    data = tool("navermap", "search", "visits", "--limit", "9")
     ids = [r["item_id"] for r in data["items"]]
-    assert len(ids) == 6
+    assert len(ids) == 9
     # Invalidating even the final entry must prevent *all* clicks.
     stale = tool("navermap", "detail", ids[0], "place_unknown", ok=False)
     assert stale == {"status": "stale_result"}, stale
@@ -112,6 +113,23 @@ def check_visits(tool, fixture, replay=None):
     assert seen.count("/audit/fill-end/522") == seen.count("/audit/end/522") == 1
     print("PASS pending origin fetch delayed first focus by 900ms without an early fill", flush=True)
     print("PASS absent menu, ambiguous station and wrong menu link, title or route withheld", flush=True)
+    offset = len(fixture.requests)
+    mixed = tool("navermap", "detail", *ids[6:], "--menu", "--walk-from", "봄역 신선")
+    assert mixed["status"] == "partial", mixed
+    outside, custom, incomplete = mixed["items"]
+    for number, item in enumerate(mixed["items"], 526):
+        assert item["item_id"] == ids[number - 520] and item["label"] == f"나무 {number}호점"
+        assert item["walk"]["distance_m"] == number and item["walk"]["to"] == item["label"]
+    for item in (outside, incomplete):
+        assert item["status"] == "partial" and item["menu"] is None and item["menu_reason"] == "unconfirmed", item
+    assert custom["status"] == "ok" and custom["menu"] == [
+        {"name": "들깨죽", "price_krw": 6500}, {"name": "단호박죽", "price_krw": 7500}
+    ], custom
+    seen = fixture.requests[offset:]
+    assert "/audit/order" not in seen and "/audit/category" not in seen
+    assert seen.count("/audit/start") == 1
+    assert seen.count("/place/527/menu") == seen.count("/place/528/menu") == 1
+    print("PASS no external order click, counted dishes only, three verified walking routes", flush=True)
     # The same form would submit on Enter even if focus left the input.
     for term in ("focus-moved", "field-renamed", "second-field"):
         reads = len(fixture.requests)
