@@ -17,7 +17,7 @@ def check_places(tool, fixture):
         partial["status"], partial["verified_by"], partial.get("category_counts"))
     assert partial["category_counts"] == [{"category": "이자카야", "count": 1}, {"category": "일식", "count": 3}]
     assert requests.count("/place/list") == reads + 1
-    assert requests.count("/qa-rows-ready") == 1
+    assert requests.count("/qa-rows-ready") == requests.count("/qa-slot-ready") == 1
     print("PASS late categories after ads in one search, including partial and capped lists", flush=True)
 
     start = len(requests)

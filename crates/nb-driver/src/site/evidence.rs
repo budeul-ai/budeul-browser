@@ -47,6 +47,48 @@ pub(super) struct Listing {
     pub empty: bool,
 }
 
+/// Sponsored slots can replace a place while the list fills in. Compare
+/// only the candidates about to be issued. Ad IDs and map tiles can rotate.
+#[derive(Default)]
+pub(super) struct PlaceListReady {
+    only_ads: Option<tokio::time::Instant>,
+    previous: Option<(u64, Document, Vec<String>)>,
+}
+
+impl PlaceListReady {
+    pub(super) fn sample(&mut self, current: Listing, limit: usize) -> Observation<Listing> {
+        if current.empty {
+            return Observation::Ready(current);
+        }
+        if current.rows.is_empty() {
+            self.previous = None;
+            let since = self.only_ads.get_or_insert_with(tokio::time::Instant::now);
+            if current.proof.ads > 0 && since.elapsed() < std::time::Duration::from_secs(1) {
+                return Observation::Pending {
+                    on_timeout: Ok(current),
+                };
+            }
+            return Observation::Ready(current);
+        }
+        if limit > 1 && (current.proof.ads > 0 || self.previous.is_some()) {
+            let keys = current
+                .rows
+                .iter()
+                .take(limit)
+                .map(|r| r.identity.clone())
+                .collect();
+            let now = (current.proof.top.number, current.proof.list.clone(), keys);
+            if self.previous.as_ref() != Some(&now) {
+                self.previous = Some(now);
+                return Observation::Pending {
+                    on_timeout: Err(Failure("unverified_query")),
+                };
+            }
+        }
+        Observation::Ready(current)
+    }
+}
+
 fn web(raw: &str) -> Result<Url> {
     let u = Url::parse(raw).map_err(|_| Failure("unverified_query"))?;
     if !u.username().is_empty() || u.password().is_some() {
@@ -755,6 +797,109 @@ pub(super) fn product_key(p: &Package, u: &Url) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn places_list(names: &[&str], ads: usize, doc: u64) -> Listing {
+        let document = Document {
+            number: doc,
+            id: "frame".into(),
+            loader: "loader".into(),
+            url: Url::parse("https://place.example/list").unwrap(),
+        };
+        let rows = names
+            .iter()
+            .enumerate()
+            .map(|(target, name)| Row {
+                target,
+                label: (*name).to_owned(),
+                secondary: "shop".into(),
+                identity: format!("{name}\0shop"),
+                price: None,
+                shipping: None,
+            })
+            .collect();
+        Listing {
+            rows,
+            empty: names.is_empty() && ads == 0,
+            proof: Proof {
+                top: document.clone(),
+                list: document,
+                rows: vec![],
+                ads,
+            },
+        }
+    }
+
+    #[test]
+    fn a_transient_place_cannot_supply_an_id_after_an_ad_slot_changes() {
+        let mut ready = PlaceListReady::default();
+        for (names, doc) in [
+            (&["First", "Gone"][..], 1),
+            (&["First"][..], 1),
+            (&["First", "New"][..], 1),
+            (&["New", "First"][..], 1),
+            (&["New", "First"][..], 2),
+        ] {
+            assert!(matches!(
+                ready.sample(places_list(names, 2, doc), 5),
+                Observation::Pending {
+                    on_timeout: Err(Failure("unverified_query"))
+                }
+            ));
+        }
+        let Observation::Ready(done) = ready.sample(places_list(&["New", "First"], 3, 2), 5) else {
+            panic!("rotating ads cannot hold stable candidates");
+        };
+        assert_eq!(done.rows.len(), 2);
+        assert_eq!(done.rows[0].label, "New");
+        assert_eq!(done.proof.ads, 3);
+    }
+
+    #[test]
+    fn single_clean_and_explicit_empty_listings_dont_need_an_extra_read() {
+        for (listing, limit) in [
+            (places_list(&["One"], 3, 1), 1),
+            (places_list(&["One", "Two"], 0, 1), 4),
+            (places_list(&[], 0, 1), 4),
+        ] {
+            assert!(matches!(
+                PlaceListReady::default().sample(listing, limit),
+                Observation::Ready(_)
+            ));
+        }
+        let mut ready = PlaceListReady::default();
+        assert!(matches!(
+            ready.sample(places_list(&["A", "B", "C"], 1, 1), 2),
+            Observation::Pending { .. }
+        ));
+        assert!(matches!(
+            ready.sample(places_list(&["A", "B", "D"], 1, 1), 2),
+            Observation::Ready(_)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ads_alone_remain_partial_and_do_not_confirm_a_previous_sample() {
+        let mut ready = PlaceListReady::default();
+        let next = || places_list(&["One"], 1, 1);
+        assert!(matches!(
+            ready.sample(next(), 5),
+            Observation::Pending { .. }
+        ));
+        assert!(matches!(
+            ready.sample(places_list(&[], 1, 1), 5),
+            Observation::Pending { on_timeout: Ok(_) }
+        ));
+        assert!(matches!(
+            ready.sample(next(), 5),
+            Observation::Pending { .. }
+        ));
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert!(matches!(
+            ready.sample(places_list(&[], 1, 1), 5),
+            Observation::Ready(_)
+        ));
+    }
+
     #[test]
     fn store_and_id_must_be_unambiguous_in_a_signed_template() {
         let mut p = Package::parse(

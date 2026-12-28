@@ -749,7 +749,7 @@ impl Flow<'_> {
         if !popups.is_empty() {
             return Err(Failure("origin_denied"));
         }
-        let mut ads_since = None;
+        let mut places = evidence::PlaceListReady::default();
         let (_, listing) = self
             .observe(tab, |fresh| {
                 if p.binding() == Binding::Products && fresh.top.number == page.top.number {
@@ -768,18 +768,8 @@ impl Flow<'_> {
                 {
                     return Err(Failure("unverified_query"));
                 }
-                // Sponsored rows may arrive alone before the actual places.
-                // Keep only the latest verified snapshot, never wait to fill
-                // the requested limit or submit the search a second time.
-                if p.visit.is_some()
-                    && current.rows.is_empty()
-                    && !current.empty
-                    && current.proof.ads > 0
-                    && ads_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(1)
-                {
-                    return Ok(Observation::Pending {
-                        on_timeout: Ok(current),
-                    });
+                if p.visit.is_some() {
+                    return Ok(places.sample(current, args.limit));
                 }
                 Ok(Observation::Ready(current))
             })

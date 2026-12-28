@@ -33,6 +33,7 @@ class Fixture(BaseHTTPRequestHandler):
             "/audit/start": 0,
             "/qa-field-ready": 0.420,
             "/qa-rows-ready": 0.420,
+            "/qa-slot-ready": 0.045,
             "/qa-panel-move": 0.75,
             "/qa-origin-ready": self.origin_delay,
         }
@@ -130,11 +131,14 @@ class Fixture(BaseHTTPRequestHandler):
                 <li><button>광고</button><button>광고 식당 · 일식</button></li>
                 </ul><template id="organic">
                 <li><button>라멘 주점 · 이자카야</button></li>
+                <li id="slot"><button>사라질 매장 · 한식</button></li>
                 <li><button>가 식당 · 일식</button></li>
                 <li><button>나 식당 · 일식</button></li>
                 <li><button>다 식당 · 일식</button></li></template>
-                <script>fetch('/qa-rows-ready').then(()=>document.getElementById('rows')
-                  .append(document.getElementById('organic').content))</script>"""
+                <script>fetch('/qa-rows-ready').then(()=>{
+                  document.getElementById('rows').append(document.getElementById('organic').content);
+                  return fetch('/qa-slot-ready');
+                }).then(()=>document.getElementById('slot').remove())</script>"""
             if query == "nearby":
                 return "<ul>" + "".join(
                     f"""<li><a href="#" role="button" onclick="parent.postMessage('{i}',location.origin);return false">샘플 {i}호점 · 일식</a></li>"""
