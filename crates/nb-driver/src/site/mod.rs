@@ -923,7 +923,7 @@ impl Flow<'_> {
             if menu {
                 if !matches!(observed, Observation::Ready(_)) {
                     ready = visit::MenuReady::default();
-                } else if !ready.sample(page, p)? {
+                } else if !ready.sample(page, p, self.inner.options.step_timeout)? {
                     return Ok(Observation::waiting_for_detail());
                 }
             }

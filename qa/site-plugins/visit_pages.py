@@ -7,7 +7,8 @@ def content(u):
     if u.path.startswith("/p/directions/"):
         return ROUTE
     if u.path == "/p/search/visits":
-        return """<iframe width="400" height="410" title="Naver Place Search" src="/place/list?query=visits"></iframe>
+        return """<iframe width="400" height="410" style="position:relative;z-index:1"
+        title="Naver Place Search" src="/place/list?query=visits"></iframe>
         <script>
         onmessage=e=>{
           if(e.origin!==location.origin || !/^52[0-5]$/.test(e.data))return;
@@ -15,8 +16,15 @@ def content(u):
           const entry=document.getElementById('entry')||document.createElement('iframe');
           entry.id='entry';entry.title='Naver Place Entry';entry.width=550;entry.height=480;
           setTimeout(()=>{
+            // Same tab position for several samples while the list still
+            // covers it. The final branch stays covered for the refusal case.
+            const covered=e.data==='520'||e.data==='525';
+            entry.style.cssText=covered?'position:absolute;left:24px;top:32px':'';
             entry.src='/place/'+e.data+'/home';
             if(!entry.isConnected)document.body.append(entry);
+            if(e.data==='520')fetch('/qa-panel-move').then(()=>{
+              if(location.pathname.endsWith('/520'))entry.style.cssText='';
+            });
           },180);
         };
         </script>"""

@@ -419,7 +419,9 @@ impl Inner {
                     capture: tab_state.capture.take(),
                 };
                 let held_frames = tab_state.held_frames();
-                let plan = Plan::of(&state, tab).ok_or_else(|| tab_gone(tab))?;
+                let mut plan = Plan::of(&state, tab).ok_or_else(|| tab_gone(tab))?;
+                plan.native_plugin = self.options.native
+                    && matches!(&state.call, Some((ToolName::Plugin(_), call)) if !call.is_cancelled());
                 (plan, lent, held_frames)
             };
             let stamp = plan.stamp;
@@ -1281,6 +1283,66 @@ mod tests {
 
     const AX: &str = "Accessibility.getFullAXTree";
     const LAYOUT: &str = "DOMSnapshot.captureSnapshot";
+
+    #[tokio::test(start_paused = true)]
+    async fn only_an_active_native_plugin_marks_top_level_layouts_including_refreshes() {
+        use crate::{Options, snapshot::Captured};
+        use nb_api::{TabId, ToolName};
+        use tokio::time::Instant;
+
+        const PLUGIN: &str = "Budeul.capturePluginLayout";
+        for native in [false, true] {
+            let r = Recorded::open_with(
+                "frame-nested",
+                Options {
+                    desktop: native,
+                    native,
+                    ..Options::default()
+                },
+            )
+            .await;
+            r.browser.answer(
+                PLUGIN,
+                Answer::Result(r.page["sessions"]["page"]["snapshot"].clone()),
+            );
+            let inner = &r.driver.inner;
+            let tab = TabId(1);
+            let plugin = "sample_places_detail".parse().unwrap();
+            for tool in [plugin, ToolName::Snapshot] {
+                let cancel = Cancel::new();
+                let _turn = inner.enter(tool, &cancel).await.unwrap();
+                for _ in 0..2 {
+                    let page = inner
+                        .capture_with_trust(
+                            tab,
+                            &cancel,
+                            Instant::now() + Duration::from_secs(2),
+                            Duration::ZERO,
+                        )
+                        .await
+                        .unwrap();
+                    let Captured::Page(page) = page else {
+                        panic!("expected a page")
+                    };
+                    inner.keep_capture(tab, *page);
+                }
+            }
+            let marked = if native { 2 } else { 0 };
+            assert_eq!(r.sent(PLUGIN), marked);
+            assert_eq!(
+                r.sent(LAYOUT) + marked,
+                4 * 3,
+                "one layout per session per read"
+            );
+            for request in r.browser.requests().iter().filter(|r| r.method == PLUGIN) {
+                assert_eq!(request.session_id.as_deref(), Some("page"));
+                assert_eq!(
+                    request.params,
+                    json!({"computedStyles":crate::layout::COMPUTED_STYLES})
+                );
+            }
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_capture_is_used_again_until_the_page_changes() {
