@@ -12,6 +12,8 @@ pub struct Visit {
     pub ids: Vec<String>,
     pub batch: bool,
     pub menu: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_limit: Option<usize>,
     pub walk_from: Option<String>,
 }
 
@@ -26,6 +28,33 @@ struct Options {
 }
 
 impl Visit {
+    pub fn priced(args: &Value) -> Result<Input, ApiError> {
+        let mut plain = args.clone();
+        let amount = plain.as_object_mut().and_then(|v| v.remove("menu_limit"));
+        let mut parsed = Self::parse(&plain)?;
+        if let Some(amount) = amount {
+            let bad = || {
+                ApiError::invalid_argument(
+                    "menu_limit requires menu=true and an integer from 1 to 6",
+                )
+            };
+            let Input::Visit(visit) = &mut parsed else {
+                return Err(bad());
+            };
+            if !visit.menu {
+                return Err(bad());
+            }
+            visit.menu_limit = Some(
+                amount
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=MAX_DISHES).contains(n))
+                    .ok_or_else(bad)?,
+            );
+        }
+        Ok(parsed)
+    }
+
     pub fn parse(args: &Value) -> Result<Input, ApiError> {
         let bad = || {
             ApiError::invalid_argument(
@@ -67,6 +96,7 @@ impl Visit {
             ids,
             batch,
             menu: options.menu,
+            menu_limit: None,
             walk_from: options.walk_from,
         }))
     }
@@ -114,7 +144,8 @@ pub fn visit_spec(tool: ToolName) -> Value {
     let props = &mut item["properties"];
     props["menu"] =
         json!({"type":["array","null"],"minItems":1,"maxItems":MAX_DISHES,"items":dish});
-    props["menu_reason"] = json!({"enum":["not_listed","unconfirmed"]});
+    props["menu_reason"] = json!({"enum":["not_listed","unconfirmed","unsupported_provider","channel_unconfirmed","price_unconfirmed"]});
+    props["menu_source"] = json!({"enum":["place","pickup","dine_in"]});
     props["walk"] = json!({"oneOf":[route,{"type":"null"}]});
     props["walk_reason"] =
         json!({"enum":["origin_unconfirmed","destination_unconfirmed","route_unconfirmed"]});

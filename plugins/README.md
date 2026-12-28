@@ -143,9 +143,9 @@ budeul-browser --profile visitor --workspace "$ws" mcp
 
 | CLI 명령 | MCP 도구 | 입력 | 주요 결과 |
 | --- | --- | --- | --- |
-| `navermap search "정자역 회식"` | `navermap_search` | `query`, 선택적 `limit` | 장소명, 업종, 후보 ID |
+| `navermap search "정자역 회식"` | `navermap_search` | `query`, 선택적 `limit`, `category` | 장소명, 업종, 후보 ID, 목록 탐색 결과 |
 | `navermap detail "$item_id"` | `navermap_detail` | `item_id` | 장소명, 업종, 주소, 영업시간, 단체석 |
-| `navermap detail "$a" "$b" --menu --walk-from '정자역 신분당선'` | `navermap_detail` | `item_ids`, 선택적 `menu`, `walk_from` | 같은 검색의 장소 1~4곳, 메뉴별 원화 가격, 추천 도보 경로 |
+| `navermap detail "$a" "$b" --menu --walk-from '정자역 신분당선'` | `navermap_detail` | `item_ids`, 선택적 `menu`, `menu_limit`, `walk_from` | 같은 검색의 장소 1~4곳, 메뉴별 원화 가격, 추천 도보 경로 |
 | `navershopping search "무선 마우스"` | `navershopping_search` | `query`, 선택적 `limit` | 상품명, 판매처, 가격, 배송비, 후보 ID |
 | `navershopping detail "$item_id"` | `navershopping_detail` | `item_id` | 상품명, 판매처, 상세 가격, 배송비, 옵션, 재고 상태 |
 
@@ -169,15 +169,17 @@ CLI의 `data` 또는 MCP의 `structuredContent`에서 `status`를 확인한다. 
 
 ### 여러 매장의 도보 경로와 메뉴 비교
 
-[지도 1.1.1](https://github.com/budeul-ai/budeul-browser-plugins/releases/tag/navermap-v1.1.1)과 브라우저 0.2.3 이상을 함께 사용한다. Git, 디렉터리, 파일 설치에서 같은 `navermap/plugin.json`을 사용한다. 메뉴 제목의 개수가 `추천 메뉴 4` 또는 `추천 메뉴 · 4`로 보이는 경우를 지원한다.
+브라우저 0.2.7 이상과 지도 1.2.0(API 3)을 함께 사용하면 검색 목록을 한 번 더 내리고 공개 주문 메뉴의 가격을 확인할 수 있다. 검색 결과에서 확인한 업종과 일치하는 행만 요청하려면 `--category`를 사용한다. 검색어 자체는 바뀌지 않는다.
 
-공식 Git의 지도 1.1.1을 처음 설치할 때 브라우저 0.2.4는 내장 지문을 사용한다. 0.2.3은 소유자가 지문을 확인해야 한다. 두 브라우저 모두 1.1.0에서 1.1.1로 바꾸거나 되돌리면 대상 버전의 지문 확인을 요청한다. 이미 1.1.1을 사용하는 경우 브라우저만 갱신하면 기존 승인이 유지된다.
+```sh
+budeul-browser navermap search '정자역 카페' --category '카페,디저트' --limit 10
+# 위 결과의 같은 작업 공간에서 발급된 ID를 사용한다.
+budeul-browser navermap detail "$id" --menu --menu-limit 1
+```
 
-승인 요청이 나오면 공식 출처와 접근 범위, [해당 버전의 SHA-256](https://github.com/budeul-ai/budeul-browser-plugins/blob/navermap-v1.1.1/navermap/README.md)을 검토한 뒤 같은 명령에 `--approve-scope <SHA256>`을 추가한다. 권한이 바뀌면 새 작업 공간에서 시작한다. `budeul-browser plugin describe navermap`에서 활성 버전을, `budeul-browser plugin tools navermap_detail`에서 `item_ids`, `menu`, `walk_from` 입력을 확인한다.
+`scan.observed`는 마지막 목록에서 고유하게 구분된 일반 행 수다. `scan.stop`은 요청 수 충족, 추가 행 없음, 탐색 예산 소진, 스크롤 영역 없음, 빈 목록, 기존 결과 재사용을 구분한다. 페이지 번호는 바꾸지 않는다. `menu_source`는 일반 가격(`place`), 포장(`pickup`), 매장 주문(`dine_in`)을 구분한다. 메뉴 상품과 주문 버튼을 누르지 않는다.
 
-macOS에서 브라우저 0.2.4는 다른 작업 공간을 보는 동안에도 플러그인이 지도 패널의 전환을 확인한다. 0.2.3에서는 조회할 작업 공간을 먼저 선택한다. 실제 가림이 남아 `not_interactable`이 오면 해당 시도를 중단한다.
-
-브라우저 0.2.2 이하에서는 기존 1.0.4를 유지하거나 `budeul-browser plugin install navermap --ref 1f3dd5efa4c7058c6c1ff48f97053540cdd2ed36`으로 호환 커밋을 지정한다. 최신 규칙을 사용하려면 브라우저를 업그레이드한 뒤 `--ref HEAD`로 다시 설치한다.
+Git과 디렉터리 설치, 서명 미러 발행은 모두 `navermap/plugin.json`을 사용한다. 이전 파일을 직접 설치했다면 같은 디렉터리를 다시 지정한다. 새 규칙으로 갱신할 때는 주문 메뉴 출처(`https://m.booking.naver.com`), 스크롤 권한과 [패키지 지문](https://github.com/budeul-ai/budeul-browser-plugins/blob/main/navermap/README.md)을 확인한다. 승인 요청이 나오면 검토한 지문을 `--approve-scope <SHA256>`로 전달하고 새 작업 공간을 연다.
 
 ```sh
 bb=budeul-browser
@@ -195,7 +197,7 @@ MCP에서 `navermap_detail`에 전달할 인자 형식이다. 실제 검색 결�
 ```
 
 - `item_id`와 `item_ids` 중 하나만 사용한다. 단건은 기존 객체, 배열은 요청한 순서의 `items`로 반환한다. CLI에서는 ID를 하나만 주면 단건이다. 같은 호출 ID로 같은 요청을 보내면 저장된 결과를 돌려준다.
-- `menu`를 켜면 선택된 매장의 메뉴 탭에서 메뉴명과 원화 가격을 확인한 항목을 최대 6개 반환한다. 다른 지점·리뷰·광고와 가격 범위는 제외한다. 일부 메뉴만 확인한 경우 전체 최저가나 현재 주문 가능 여부를 단정할 수 없다. 외부 주문 페이지로 연결되는 탭은 열지 않는다. 이 경우 해당 메뉴는 `null`, `menu_reason`은 `unconfirmed`이며 검증된 다른 지점과 도보 경로는 유지한다.
+- `menu`를 켜면 선택된 매장의 메뉴 탭에서 메뉴명과 원화 가격을 확인한 항목을 최대 6개 반환한다. 다른 지점·리뷰·광고와 가격 범위는 제외한다. 일부 메뉴만 확인한 경우 전체 최저가나 현재 주문 가능 여부를 단정할 수 없다. 허용된 주문 메뉴의 가격은 포장과 매장 주문으로 구분한다. 등록되지 않은 외부 메뉴는 열지 않고 `menu_reason`에 `unsupported_provider`를 반환한다.
 - `walk_from`에는 출발할 장소명을 넣는다. 가능하면 역의 노선까지 지정한다. 같은 주소의 환승역을 노선 없이 요청하면 지도에 나온 첫 번째 노선을 기준으로 비교한다. `walk.from`에서 실제 출발지를 확인한다. 추천 경로의 미터 단위 거리(`distance_m`), 분 단위 시간(`duration_min`)과 단계(`steps`)를 반환한다. `truncated`가 참이면 24개 단계까지만 보인 결과다.
 - 선택한 정보를 확인할 수 없으면 해당 필드가 `null`인 `partial` 응답에 `menu_reason` 또는 `walk_reason`이 포함된다. 지점 불일치·로그인·차단·권한 회수는 비교를 중지하며 다른 매장의 값으로 채우지 않는다.
 

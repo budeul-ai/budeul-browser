@@ -121,7 +121,8 @@ def check_visits(tool, fixture, replay=None):
         assert item["item_id"] == ids[number - 520] and item["label"] == f"나무 {number}호점"
         assert item["walk"]["distance_m"] == number and item["walk"]["to"] == item["label"]
     for item in (outside, incomplete):
-        assert item["status"] == "partial" and item["menu"] is None and item["menu_reason"] == "unconfirmed", item
+        reason = "unsupported_provider" if item is outside and "scan" in data else "unconfirmed"
+        assert item["status"] == "partial" and item["menu"] is None and item["menu_reason"] == reason, item
     assert custom["status"] == "ok" and custom["menu"] == [
         {"name": "들깨죽", "price_krw": 6500}, {"name": "단호박죽", "price_krw": 7500}
     ], custom
@@ -130,6 +131,8 @@ def check_visits(tool, fixture, replay=None):
     assert seen.count("/audit/start") == 1
     assert seen.count("/place/527/menu") == seen.count("/place/528/menu") == 1
     print("PASS no external order click, counted dishes only, three verified walking routes", flush=True)
+    if "scan" in data:
+        check_expansion(tool, fixture)
     # The same form would submit on Enter even if focus left the input.
     for term in ("focus-moved", "field-renamed", "second-field"):
         reads = len(fixture.requests)
@@ -137,3 +140,18 @@ def check_visits(tool, fixture, replay=None):
         assert moved == {"status": "stale_result"}, moved
         assert f"/p/search/{term}" not in fixture.requests[reads:]
     print("PASS no submission after focus moves, a field is renamed or a second match appears", flush=True)
+
+def check_expansion(tool, fixture):
+    offset = len(fixture.requests)
+    result = tool("navermap", "search", "expanded", "--category", "한식", "--limit", "3")
+    assert result["scan"] == {"observed": 4, "scrolls": 1, "stop": "limit"}, result
+    assert result["ads_skipped"] == 1 and [t["label"] for t in result["items"]] == ["샘플 731", "샘플 732", "샘플 733"]
+    a, b, c = [t["item_id"] for t in result["items"]]
+    item = tool("navermap", "detail", a, "--menu", "--menu-limit", "1")
+    assert item["menu"] == [{"name": "들깨죽", "price_krw": 6500}] and item["menu_source"] == "pickup", item
+    missing = tool("navermap", "detail", b, "--menu")
+    assert missing["menu"] is None and missing["menu_reason"] == "channel_unconfirmed", missing
+    wrong = tool("navermap", "detail", c, "--menu", ok=False)
+    assert wrong == {"status": "detail_mismatch"}, wrong
+    assert "/audit/product" not in fixture.requests[offset:]
+    print("PASS expanded list, category, verified pickup price, channel and merchant checks, no item clicks", flush=True)

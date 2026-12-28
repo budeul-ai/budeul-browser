@@ -335,7 +335,9 @@ def exercise(app, root, mirror, public, rounds=0, compare=False):
     ):
         res = tool("navermap", "search", term, ok=None)
         assert res["status"] == status, (term, res)
-        if term == "twins":
+        if term == "twins" and "scan" in res:
+            assert not res["items"]
+        elif term == "twins":
             assert res["category_counts"] == [{"category": "한식", "count": 2}]
             assert tool("navermap", "detail", res["items"][0]["item_id"], ok=False)["status"] == "ambiguous"
         if term == "blocked":

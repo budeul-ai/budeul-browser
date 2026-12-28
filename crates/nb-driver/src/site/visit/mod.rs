@@ -1,6 +1,7 @@
 //! Comparisons have a single authorization and journal boundary. Every click
 //! still resolves its target on a fresh, verified page.
 mod menu;
+mod order;
 mod prices;
 mod route;
 mod walk;
@@ -135,6 +136,13 @@ impl Flow<'_> {
         }
         if let Some(from) = args.walk_from {
             self.walk(session, listing, &from, &mut places).await?;
+        }
+        if let Some(max) = args.menu_limit {
+            for place in &mut places {
+                if let Some(menu) = place.detail.get_mut("menu").and_then(Value::as_array_mut) {
+                    menu.truncate(max);
+                }
+            }
         }
         if !args.batch {
             return places

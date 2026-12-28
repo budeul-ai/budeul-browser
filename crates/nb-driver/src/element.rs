@@ -1217,7 +1217,28 @@ impl Run<'_> {
     pub(crate) async fn center(&self, tab: TabId, element: &Element) -> Result<(), ApiError> {
         let (site, object) = (&element.site, &element.object);
         self.reveal(tab, site, object, true, true, &mut Vec::new())
-            .await
+            .await?;
+        if self.awaiting_plugin_observation() {
+            // Check just this box while scrolling settles. The caller still
+            // reads the entire list again before committing any input.
+            let mut last = self.quad(tab, &site.session, element.binding.node).await?;
+            for _ in 0..5 {
+                tokio::select! {
+                    ()=self.cancel.cancelled()=>return Err(self.cancel.error()),
+                    ()=tokio::time::sleep(Duration::from_millis(32))=>{}
+                }
+                let next = self.quad(tab, &site.session, element.binding.node).await?;
+                if next.is_some() && next == last {
+                    return Ok(());
+                }
+                last = next;
+            }
+            return Err(ApiError::new(
+                ErrorCode::PageChanged,
+                "the scroll target did not settle",
+            ));
+        }
+        Ok(())
     }
 
     /// Brings `object`, a node of the document of `site`, into view the way a person could

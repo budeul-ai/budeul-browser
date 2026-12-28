@@ -30,6 +30,11 @@ CASES = (
     MapCase("banwoldang-bakery", "반월당역 빵집", "베이커리", "반월당역 대구1호선", "followup"),
     MapCase("bupyeong-coffee", "부평역 카페", "카페,디저트", "부평역 1호선", "followup"),
     MapCase("sillim-sundae", "신림역 순대", "순대,순댓국", "신림역 2호선", "followup"),
+    # Generalization cases for the expanded result list and order menus.
+    MapCase("gangnam-pho", "강남역 쌀국수", "베트남음식", "강남역 2호선", "expansion"),
+    MapCase("konkuk-lamb", "건대입구역 양꼬치", "양꼬치", "건대입구역 2호선", "expansion"),
+    MapCase("dongdaegu-chicken", "동대구역 치킨", "치킨,닭강정", "동대구역 대구1호선", "expansion"),
+    MapCase("sangmu-jokbal", "상무역 족발", "족발,보쌈", "상무역 광주1호선", "expansion"),
 )
 
 BY_KEY = {case.key: case for case in CASES}

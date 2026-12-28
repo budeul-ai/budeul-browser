@@ -357,6 +357,24 @@
     }
     if (!around) return null;
     const fields = `input,select,textarea,${EDITED}`;
+    // A script-driven search often puts Search before its only field,
+    // followed by a non-submit clear button. Infer Enter from Search only
+    // for this unambiguous group. A real form's default submitter above,
+    // a direct click, or any other action keeps the ordinary guard.
+    if (!named && el.localName === 'input' && el.value &&
+        (attribute(el, 'type') === 'search' || attribute(el, 'role') === 'searchbox' ||
+         (attribute(el, 'role') === 'combobox' && /search|검색/i.test(fieldName(el)))) &&
+        button.localName === 'button' && attribute(button, 'type') === 'button' &&
+        !button.form && /^(삭제|검색어 삭제|clear|clear search)$/i.test(says(button))) {
+      const siblings = proto.querySelectorAll.call(around, buttons);
+      const search = siblings[0];
+      if (siblings.length === 2 && siblings[1] === button &&
+          search.localName === 'button' && !search.form && !disabled(search) && shown(search) &&
+          /^(검색|search)$/i.test(says(search)) && (comesAfter.call(search, el) & 4) &&
+          proto.querySelectorAll.call(around, fields).length === 1) {
+        button = search;
+      }
+    }
     return {
       name: named ? formName(named) : '',
       action: '',

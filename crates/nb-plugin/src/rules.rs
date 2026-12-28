@@ -23,13 +23,59 @@ pub struct Package {
     pub visit: Option<VisitRules>,
 }
 
-/// Extension to a verified places binding. All menu links stay within
-/// the selected detail frame's origin. Directions stay on the map origin.
+/// Only a verified menu tab can initiate a transition to this provider.
+/// Product links supply evidence but are never activated.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OrderMenu {
+    pub origin: String,
+    pub menu_path: String,
+    pub query_keys: Vec<String>,
+    pub thumbnail: String,
+    pub order_count: String,
+    pub pickup: String,
+    pub dine_in: String,
+    pub channel_selector: String,
+    pub pickup_notice: String,
+    pub badges: Vec<String>,
+}
+
+impl OrderMenu {
+    fn valid(&self) -> bool {
+        let menu = &self.menu_path;
+
+        let segment = |s: &str, key: &str| s.split('/').filter(|p| *p == key).count() == 1;
+        segment(menu, "{id}")
+            && segment(menu, "{store}")
+            && path(&menu.replace("{id}", "1").replace("{store}", "2"))
+            && labels(&self.query_keys)
+            && self.query_keys.iter().all(|key| {
+                key.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            })
+            && self.pickup != self.dine_in
+            && [
+                &self.pickup,
+                &self.dine_in,
+                &self.channel_selector,
+                &self.pickup_notice,
+                &self.thumbnail,
+                &self.order_count,
+            ]
+            .into_iter()
+            .all(|v| legal(v) && v.trim() == v)
+            && labels(&self.badges)
+    }
+}
+
+/// Extension to a verified places binding. Directions stay on the map origin.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VisitRules {
     pub viewport_key: String,
     pub panel_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_menu: Option<OrderMenu>,
     pub menu_tab: String,
     pub menu_paths: Vec<String>,
     pub menu_badges: Vec<String>,
@@ -84,6 +130,8 @@ impl VisitRules {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Search {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_limit: Option<u8>,
     pub binding: String,
     #[serde(default)]
     pub top_path: Option<String>,
@@ -241,7 +289,11 @@ impl Package {
         if start.query().is_some()
             || start.fragment().is_some()
             || !path(start.path())
-            || !matches!((p.engine_api, &p.visit), (1, None) | (2, Some(_)))
+            || !matches!((p.engine_api, &p.visit), (1, None) | (2, Some(_)) | (3, _))
+            || p.search.scroll_limit.is_some_and(|v| !(1..=3).contains(&v))
+            || (p.engine_api == 3)
+                != (p.search.scroll_limit.is_some()
+                    || p.visit.as_ref().is_some_and(|v| v.order_menu.is_some()))
         {
             return Err(invalid("incompatible site rules"));
         }
@@ -278,6 +330,18 @@ impl Package {
                 return Err(invalid("expected an exact origin"));
             }
             origins.insert(origin);
+        }
+        if let Some(order) = p.visit.as_ref().and_then(|v| v.order_menu.as_ref()) {
+            let service = checked_url(&order.origin, loopback)?;
+            if !order.valid()
+                || service.origin().ascii_serialization() != order.origin
+                || p.login_origins.contains(&order.origin)
+                || (service.scheme() == "https"
+                    && (origins.contains(&order.origin) || service.origin() == start.origin()))
+            {
+                return Err(invalid("invalid menu provider or path"));
+            }
+            origins.insert(&order.origin);
         }
         if origins
             .iter()
@@ -371,6 +435,7 @@ impl Package {
 
     pub(crate) fn expands(&self, prior: &Self) -> bool {
         self.start != prior.start
+            || self.search.scroll_limit > prior.search.scroll_limit
             || self.visit.is_some() && self.visit != prior.visit
             || self.binding() != prior.binding()
             || self.search.top_path != prior.search.top_path

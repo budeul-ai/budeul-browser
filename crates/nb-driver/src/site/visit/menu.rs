@@ -161,8 +161,21 @@ impl Flow<'_> {
             .as_deref()
             .or(n.href.as_deref())
             .ok_or(Failure("origin_denied"))?;
-        if !local_menu(rules, &doc.url, href, id, &p.login_origins)? {
-            unavailable(data, "menu", "unconfirmed");
+        let target = Url::parse(href).map_err(|_| Failure("detail_mismatch"))?;
+        let order = rules
+            .order_menu
+            .as_ref()
+            .filter(|spec| evidence::provider_target(spec, &target));
+        if order.is_none() && !local_menu(rules, &doc.url, href, id, &p.login_origins)? {
+            unavailable(
+                data,
+                "menu",
+                if rules.order_menu.is_some() {
+                    "unsupported_provider"
+                } else {
+                    "unconfirmed"
+                },
+            );
             return Ok(());
         }
         home.check_link(p, index, href)?;
@@ -177,64 +190,155 @@ impl Flow<'_> {
             Ok(tab(page, frame, rules))
         };
         self.operate(tab_id, home, index, None, resolve).await?;
+        let binding = MenuBinding {
+            p,
+            panel,
+            query,
+            row,
+            home,
+            id,
+            doc,
+            target,
+        };
         let mut previous = None;
+        let mut reason = "unconfirmed";
         let found = self
             .optional(tab_id, |page| {
                 let prior = previous.take();
-                if page.top.number != home.top.number || page.place_id(p, query) != Some(id) {
+                if page.top.number != binding.home.top.number || page.place_id(p, query) != Some(id)
+                {
                     return Err(Failure("detail_mismatch"));
                 }
-                let (frame, menu) = page.panel(panel, &p.detail.origins)?;
-                if menu.url.origin() != doc.url.origin() {
-                    return Err(Failure("origin_denied"));
-                }
-                if menu.url.path() == doc.url.path() {
-                    return Ok(None);
-                }
-                if evidence::menu_id(rules, &menu.url) != Some(id) {
-                    return Err(Failure("detail_mismatch"));
-                }
-                let Some(at) = tab(page, frame, rules) else {
+                let sample = if let Some(spec) = order {
+                    binding.provider(page, spec, &mut reason)?
+                } else {
+                    binding.local(page, rules)?
+                };
+                let Some(sample) = sample else {
                     return Ok(None);
                 };
-                if !page.nodes()[at].has(flag::SELECTED) {
-                    return Ok(None);
+                // Both providers can show the new title before the prices change.
+                if prior.as_ref() == Some(&sample) {
+                    return Ok(Some((sample.channel, sample.prices)));
                 }
-                let visible = page.visible_fields(frame);
-                if !matches!(
-                    fields::place_detail(p, &visible, row),
-                    Observation::Ready(_)
-                ) {
-                    return Err(Failure("detail_mismatch"));
-                }
-                let list = dishes(page.nodes(), at, frame, rules, &menu.url);
-                if list.is_empty() {
-                    return Ok(None);
-                }
-                // The selected tab and branch heading can arrive before
-                // both the menu rows and the parent panel's URL settle.
-                let current = (
-                    page.top.clone(),
-                    menu.clone(),
-                    page.nodes()[at].backend,
-                    list,
-                );
-                if prior.as_ref() == Some(&current) {
-                    return Ok(Some(current.3));
-                }
-                previous = Some(current);
+                previous = Some(sample);
                 Ok(None)
             })
             .await?;
-        if let Some((_, list)) = found {
+        if let Some((_, (channel, list))) = found {
             data["menu"] = Value::Array(list);
+            if rules.order_menu.is_some() {
+                data["menu_source"] = Value::from(channel);
+            }
         } else {
-            unavailable(data, "menu", "unconfirmed");
+            unavailable(data, "menu", reason);
         }
+
         Ok(())
     }
 }
 
+struct MenuBinding<'a> {
+    p: &'a Package,
+    panel: &'a str,
+    query: &'a str,
+    row: &'a Row,
+    home: &'a Page,
+    id: &'a str,
+    doc: &'a evidence::Document,
+    target: Url,
+}
+
+#[derive(PartialEq)]
+struct Sample {
+    top: evidence::Document,
+    frame: evidence::Document,
+    tab: i64,
+    channel: &'static str,
+    prices: Vec<Value>,
+}
+impl MenuBinding<'_> {
+    fn local(&self, page: &Page, rules: &VisitRules) -> Result<Option<Sample>> {
+        let (frame, menu) = page.panel(self.panel, &self.p.detail.origins)?;
+        if menu.url.origin() != self.doc.url.origin() {
+            return Err(Failure("origin_denied"));
+        }
+        if menu.url.path() == self.doc.url.path() {
+            return Ok(None);
+        }
+        if evidence::menu_id(rules, &menu.url) != Some(self.id) {
+            return Err(Failure("detail_mismatch"));
+        }
+        let Some(at) = tab(page, frame, rules) else {
+            return Ok(None);
+        };
+        if !page.nodes()[at].has(flag::SELECTED) {
+            return Ok(None);
+        }
+        let visible = page.visible_fields(frame);
+        if !matches!(
+            fields::place_detail(self.p, &visible, self.row),
+            Observation::Ready(_)
+        ) {
+            return Err(Failure("detail_mismatch"));
+        }
+        let prices = dishes(page.nodes(), at, frame, rules, &menu.url);
+        Ok((!prices.is_empty()).then(|| Sample {
+            top: page.top.clone(),
+            frame: menu.clone(),
+            tab: page.nodes()[at].backend,
+            channel: "place",
+            prices,
+        }))
+    }
+    fn provider(
+        &self,
+        page: &Page,
+        spec: &nb_plugin::OrderMenu,
+        reason: &mut &'static str,
+    ) -> Result<Option<Sample>> {
+        let (frame, menu) = match page.panel(self.panel, std::slice::from_ref(&spec.origin)) {
+            Err(Failure("origin_denied"))
+                if page
+                    .panel(self.panel, &self.p.detail.origins)
+                    .is_ok_and(|(_, f)| f == self.doc) =>
+            {
+                return Ok(None);
+            }
+            other => other?,
+        };
+        if menu == self.doc {
+            return Ok(None);
+        }
+        if !evidence::provider_target(spec, &menu.url) || menu.url.path() != self.target.path() {
+            return Err(Failure("detail_mismatch"));
+        }
+        let Some((channel, prices)) = super::order::read(
+            page.nodes(),
+            frame,
+            spec,
+            &menu.url,
+            &self.row.label,
+            self.p.visit.as_ref().and_then(|r| {
+                self.query
+                    .split_whitespace()
+                    .next()?
+                    .strip_suffix(&r.station_suffix)
+            }),
+            reason,
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Sample {
+            top: page.top.clone(),
+            frame: menu.clone(),
+            tab: 0,
+            channel,
+            prices,
+        }))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

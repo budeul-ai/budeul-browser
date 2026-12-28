@@ -14,9 +14,9 @@ budeul-browser --json plugin run "$tool" --args "$args_json"
 
 Check `data.status`. For `partial`, compare returned rows only. Stop if the list answers the question. For details use IDs from the latest result here. Return verified fields in the exact format requested.
 
-Match places by category. `category_counts` covers returned rows only. Compare verified details and disclose ties. Order cannot establish distance or quality. For visits now exclude closed places and past cutoffs. Hours or imminent closing cannot confirm orders. If none clearly fit now, say so and label future picks.
+If search offers `category`, pass the exact category requested. Check `scan.stop` for the reason collection ended. Match places by category. `category_counts` covers returned rows only. Compare verified details and disclose ties. Order cannot establish distance or quality. For visits now exclude closed places and past cutoffs. Hours or imminent closing cannot confirm orders. If none clearly fit now, say so and label future picks.
 
-If the detail schema offers `item_ids`, compare up to four distinct IDs in one call. Add `menu: true` for listed prices or `walk_from` for a named origin when relevant. Quote the actual start, walking minutes and metres. Check missing fields and truncated steps. A menu sample may omit cheaper items.
+If the detail schema offers `item_ids`, compare up to four distinct IDs in one call. Add `menu: true` for listed prices or `walk_from` for a named origin when relevant. If offered, set `menu_limit: 1` for one price per place. Label pickup or dine-in prices from `menu_source`. Quote the actual start, walking minutes and metres. Check missing fields and truncated steps. A menu sample may omit cheaper items.
 
 If a requested site tool lacks an action, report what you could verify and stop. Never switch to page controls to bypass a limit. Stop on blocks, sign-in, approval, layout changes or mismatch. Keep credentials and approval tokens out of calls. Never invent links.
 

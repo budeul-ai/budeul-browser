@@ -176,7 +176,7 @@ def inside(public, bench, kind, update, compare):
         # Initial search, categories, nearby, visits, five directions tabs,
         # three input changes and the default-limit search each open the map.
         before_close = len(Fixture.visits)
-        assert before_close == 13, f"unexpected map visit count before close: {before_close}"
+        assert before_close == 13 + int("scan" in default["data"]), f"unexpected map visit count before close: {before_close}"
         assert Fixture.visits == [""] + ["visitor=qa"] * (before_close - 1), "unexpected cookie in the first session"
         cli(*WS, "workspace", "close", ws)
         second = cli(*WS, "workspace", "open", ws, "--tools", "navermap_search")
