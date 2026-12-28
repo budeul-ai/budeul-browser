@@ -46,6 +46,34 @@ fn local_button(n: &Node, frame: u16, doc: &Url) -> bool {
             })
 }
 
+/// Long category strips can scroll independently of the menu. Look through
+/// just that one container when every entry is a local fragment button.
+fn has_shortcut(nodes: &[Node], tab: usize, at: usize, name: &str, doc: &Url) -> bool {
+    let heading = &nodes[at];
+    let local = |n: &Node| local_button(n, heading.frame, doc);
+    (tab + 1..at).any(|i| {
+        let n = &nodes[i];
+        if n.parent != heading.parent || n.frame != heading.frame {
+            return false;
+        }
+        if n.role == "button" {
+            return n.said() == name && local(n);
+        }
+        if n.role != "generic"
+            || !n.has(flag::SCROLLER)
+            || n.has(flag::UNDRAWN | flag::AD | flag::SECRET)
+            || n.end as usize > at
+        {
+            return false;
+        }
+        nodes.get(i + 1..n.end as usize).is_some_and(|buttons| {
+            buttons.len() >= 2
+                && buttons.iter().all(|b| b.parent as usize == i && local(b))
+                && buttons.iter().filter(|b| b.said() == name).count() == 1
+        })
+    })
+}
+
 /// A merchant may group the selected menu by its own section names.
 /// Accept only its first contiguous list. Require a separate layout count
 /// and a matching section shortcut or adjacent menu list. A bare heading,
@@ -111,9 +139,6 @@ fn first_group_end(
     {
         return None;
     }
-    let shortcut = nodes[tab + 1..at]
-        .iter()
-        .any(|n| n.parent == heading.parent && n.said() == name && local_button(n, frame, doc));
     let continued = nodes.get(end).is_some_and(|next| {
         next.role == "list"
             && next.parent == list.parent
@@ -123,7 +148,7 @@ fn first_group_end(
                 .get(end + 1)
                 .is_some_and(|n| n.parent as usize == end && priced(n))
     });
-    (shortcut || continued).then_some(end)
+    (continued || has_shortcut(nodes, tab, at, name, doc)).then_some(end)
 }
 
 pub(super) fn dishes(
@@ -284,6 +309,48 @@ mod tests {
         assert_eq!(read(&nodes), Vec::<Value>::new());
         nodes[2].name = "Seasonal".into();
         assert_eq!(read(&nodes), expected);
+    }
+
+    #[test]
+    fn a_scrolling_strip_of_menu_links_must_be_local_flat_and_unambiguous() {
+        let mut nodes = section();
+        nodes[7].role = "article".into();
+        let mut strip = node("generic", "");
+        strip.flags = flag::SCROLLER;
+        strip.parent = 0;
+        strip.end = 5;
+        let mut other = nodes[2].clone();
+        other.name = "A different category".into();
+        nodes.splice(2..2, [strip, other]);
+        for (i, n) in nodes.iter_mut().enumerate() {
+            if i == 0 || i >= 4 {
+                n.end += 2;
+            }
+            if i == 3 || i == 4 {
+                n.parent = 2;
+            } else if n.parent >= 4 {
+                n.parent += 2;
+            }
+        }
+        nodes[3].end = 4;
+        assert_eq!(read(&nodes).len(), 2);
+        let changes: &[fn(&mut [Node])] = &[
+            |v| v[2].flags = 0,
+            |v| v[2].flags |= flag::AD,
+            |v| v[2].frame = 1,
+            |v| v[2].role = "article".into(),
+            |v| v[2].end = 6,
+            |v| v[3].name = "Seasonal".into(),
+            |v| v[3].anchor = Some("https://elsewhere.example/record/5/menu#".into()),
+            |v| v[4].parent = 3,
+            |v| v[4].flags |= flag::UNDRAWN,
+            |v| v[4].name = "No matching category".into(),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut altered = nodes.clone();
+            change(&mut altered);
+            assert!(read(&altered).is_empty(), "case {i}");
+        }
     }
 
     #[test]

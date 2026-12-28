@@ -71,7 +71,11 @@ def content(u):
         # its label must not expand a group or open a related section.
         count = 2 if number == "527" else 3
         return f"""<main>{intro}
-        <a role="button" href="#">계절 한정</a>
+        <div style="width:96px;overflow-x:auto;white-space:nowrap">
+          <a role="button" href="#">계절 한정</a>
+          <a role="button" href="#">다른 메뉴 분류</a>
+          <a role="button" href="#">별도 상품</a>
+        </div>
         <h2 onclick="fetch('/audit/category')"><span>계절 한정</span><span style="margin-left:20px">{count}</span></h2>
         <ul><li><a role="button" href="#"><span>들깨죽</span><span style="margin-left:20px">6,500원</span></a></li>
         <li><a role="button" href="#"><span>단호박죽</span><span style="margin-left:20px">7,500원</span></a></li></ul>
